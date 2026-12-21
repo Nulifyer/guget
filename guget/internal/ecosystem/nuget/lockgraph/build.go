@@ -105,6 +105,10 @@ func Build(ctx context.Context, spec Spec) (*Lockfile, []string, error) {
 		}
 		projects := slices.Clone(res.Projects)
 		slices.SortStableFunc(projects, func(a, b *ProjectNode) int { return compareFold(a.Name, b.Name) })
+		versions := map[string]nugetversion.SemVer{}
+		for _, p := range projects {
+			versions[strings.ToLower(p.Name)] = p.Version
+		}
 		for _, p := range projects {
 			e := Entry{ID: spec.ProjectID(p.Name), Type: TypeProject}
 			for _, d := range p.Dependencies {
@@ -114,6 +118,8 @@ func Build(ctx context.Context, spec Spec) (*Lockfile, []string, error) {
 				text := "[1.0.0, )"
 				if d.HasRange {
 					text = RangeString(d.Range)
+				} else if v, ok := versions[strings.ToLower(d.Name)]; ok && v.Raw != "" {
+					text = "[" + v.Normalized() + ", )"
 				}
 				e.Dependencies = append(e.Dependencies, Pair{d.Name, text})
 			}

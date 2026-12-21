@@ -1,0 +1,35 @@
+{
+  "version": 1,
+  "dependencies": {
+    "net11.0": {
+      "Acme.A": {
+        "type": "Transitive",
+        "resolved": "1.0.0",
+        "contentHash": "HhySuueBezgF33/cc/PPdTAt5t0psd4RiePigIe/e6J58NALTMnGQsBeNrNtJcbydMr5xDzbW6pRVASub9hIjg==",
+        "dependencies": {
+          "Acme.B": "1.0.0"
+        }
+      },
+      "Acme.B": {
+        "type": "Transitive",
+        "resolved": "1.0.0",
+        "contentHash": "7hD/K1stCwY7FnpD2pNLL0NmLmviY/+vEhTLw/byFfrHDGHJEp4KlQ2UcQZdffUd3pJoK2eozpXByvFJYa8Nww=="
+      },
+      "lib": {
+        "type": "Project",
+        "dependencies": {
+          "Acme.A": "[1.0.0, )"
+        }
+      },
+      "lib2": {
+        "type": "Project",
+        "dependencies": {
+          "lib3": "[4.1.0, )"
+        }
+      },
+      "lib3": {
+        "type": "Project"
+      }
+    }
+  }
+}

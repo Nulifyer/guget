@@ -37,6 +37,7 @@ type lockPlan struct {
 type lockProject struct {
 	path       string
 	name       string
+	version    nugetversion.SemVer
 	frameworks []string
 	parsed     []framework.TargetFramework
 	inner      []*msbuild.Evaluation
@@ -395,6 +396,9 @@ func (ev *lockEvaluator) project(path string) (*lockProject, string, error) {
 		return nil, why, nil
 	}
 	p.name = name
+	if p.version, why = restoreVersion(base); why != "" {
+		return nil, why, nil
+	}
 	text, known, set := base.Property("TargetFrameworks")
 	multi := set && strings.TrimSpace(text) != ""
 	if set && !known {
@@ -474,6 +478,40 @@ func restoreName(e *msbuild.Evaluation, path string) (string, string) {
 		}
 	}
 	return strings.TrimSuffix(filepath.Base(path), filepath.Ext(path)), ""
+}
+
+// restoreVersion is the project's version in restore: PackageVersion,
+// else Version, which the SDK makes VersionPrefix-VersionSuffix, else
+// 1.0.0.
+func restoreVersion(e *msbuild.Evaluation) (nugetversion.SemVer, string) {
+	text := ""
+	for _, name := range []string{"PackageVersion", "Version"} {
+		value, known, set := e.Property(name)
+		if set && !known {
+			return nugetversion.SemVer{}, name + " needs MSBuild evaluation"
+		}
+		if text = strings.TrimSpace(value); text != "" {
+			break
+		}
+	}
+	if text == "" {
+		prefix, known, _ := e.Property("VersionPrefix")
+		suffix, suffixKnown, _ := e.Property("VersionSuffix")
+		if !known || !suffixKnown {
+			return nugetversion.SemVer{}, "VersionPrefix needs MSBuild evaluation"
+		}
+		if text = prefix; text == "" {
+			text = "1.0.0"
+		}
+		if suffix != "" {
+			text += "-" + suffix
+		}
+	}
+	v := nugetversion.ParseSemVer(text)
+	if !v.IsValid() {
+		return v, fmt.Sprintf("the project version %q is not valid", text)
+	}
+	return v, ""
 }
 
 func boolProperty(e *msbuild.Evaluation, name string) (bool, string) {
@@ -613,7 +651,7 @@ func (ev *lockEvaluator) graphProjects(root *lockProject, at int) (map[string]*l
 			if why := ev.pruneReferenced(p, pick, deps); why != "" {
 				return nil, why, nil
 			}
-			out[strings.ToLower(p.name)] = &lockgraph.ProjectNode{Name: p.name, Dependencies: deps}
+			out[strings.ToLower(p.name)] = &lockgraph.ProjectNode{Name: p.name, Version: p.version, Dependencies: deps}
 		}
 		for _, ref := range p.inner[pick].ProjectReferenceItems {
 			if !restored(ref) {

@@ -557,6 +557,25 @@ var lockScenarios = []lockScenario{
 		lockfiles: []string{"app/packages.lock.json"},
 	},
 	{
+		// A project that references another requires at least its
+		// version: PackageVersion, else Version, else VersionPrefix and
+		// VersionSuffix.
+		name:     "project-version",
+		packages: with(acme, netstandard),
+		files: map[string]string{
+			"app/app.csproj":   project("net11.0", ref("Acme.Core", "1.0.0"), pref("../mid/mid.csproj")),
+			"mid/mid.csproj":   projectWith("net11.0", "    <Version>1.23</Version>\n", pref("../lib/lib.csproj"), pref("../lib2/lib2.csproj")),
+			"lib/lib.csproj":   projectWith("net11.0", "    <VersionPrefix>2.0.0</VersionPrefix>\n    <VersionSuffix>beta.1</VersionSuffix>\n", ref("Acme.A", "1.0.0")),
+			"lib2/lib2.csproj": projectWith("net11.0", "    <Version>9.0.0</Version>\n    <PackageVersion>3.0.0.1+abc</PackageVersion>\n", pref("../lib3/lib3.csproj")),
+			"lib3/lib3.csproj": projectWith("net11.0", "    <VersionPrefix>4.1</VersionPrefix>\n"),
+		},
+		after: map[string]string{
+			"app/app.csproj": project("net11.0", ref("Acme.Core", "1.0.0"), ref("Acme.A", "1.0.0"), pref("../mid/mid.csproj")),
+		},
+		restore:   []string{"app/app.csproj"},
+		lockfiles: []string{"app/packages.lock.json", "mid/packages.lock.json", "lib2/packages.lock.json"},
+	},
+	{
 		// Where restore prunes, a referenced project's new dependency
 		// that is pruned keeps the lock file valid.
 		name:     "pruning-project-add-pruned",

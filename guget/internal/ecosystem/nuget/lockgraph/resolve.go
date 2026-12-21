@@ -51,7 +51,10 @@ type Package struct {
 // ProjectNode is a project in the graph, with its dependencies for the
 // target framework.
 type ProjectNode struct {
-	Name         string
+	Name string
+	// Version is the project's version in restore; a project that
+	// references it requires at least this version.
+	Version      nugetversion.SemVer
 	Dependencies []Dependency
 }
 
