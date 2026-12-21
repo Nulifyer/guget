@@ -557,3 +557,32 @@ local = { path = "../local" }
 		t.Errorf("mirrored PackageURL = %q", got)
 	}
 }
+
+// Load reads each directory's configuration once for all its
+// dependencies, and the next Load reads it again: a change between loads
+// counts.
+func TestLoadReadsConfigurationAgainNextTime(t *testing.T) {
+	root := writeTree(t, map[string]string{
+		"Cargo.toml": "[package]\nname = \"p\"\n\n[dependencies]\nserde = \"1\"\nlog = \"0.4\"\n",
+	})
+	a := newTestAdapter(t, Options{})
+	sources := func() []string {
+		projects, _ := a.Load(root, []string{filepath.Join(root, "Cargo.toml")})
+		var out []string
+		for _, d := range projects[0].Dependencies {
+			out = append(out, d.Source)
+		}
+		return out
+	}
+	before := sources()
+	if err := os.MkdirAll(filepath.Join(root, ".cargo"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, ".cargo", "config.toml"), []byte("[source.crates-io]\nreplace-with = \"mirror\"\n\n[source.mirror]\nregistry = \"sparse+https://mirror.example/\"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	after := sources()
+	if before[0] == after[0] || after[0] != after[1] || after[0] != "https://mirror.example/" {
+		t.Fatalf("sources before %q, after %q", before, after)
+	}
+}

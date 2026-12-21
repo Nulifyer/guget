@@ -82,6 +82,13 @@ type Adapter struct {
 	// configs holds registries' config.json; apiDocs holds web API answers.
 	configs *fetch.Cache[indexConfig]
 	apiDocs *fetch.Cache[[]byte]
+
+	// loading holds, while Load runs, the configuration of each directory
+	// it read, which every dependency of the directory asks for again;
+	// the files do not change during one Load. loadingMu guards it: Load
+	// asks for configuration while it holds mu.
+	loadingMu sync.Mutex
+	loading   map[string]cargoConfig
 }
 
 // DefaultAPI is crates.io's web API.
@@ -147,6 +154,14 @@ func (a *Adapter) Load(root string, files []string) ([]ecosystem.Project, []stri
 	if abs, err := filepath.Abs(root); err == nil {
 		root = abs
 	}
+	a.loadingMu.Lock()
+	a.loading = map[string]cargoConfig{}
+	a.loadingMu.Unlock()
+	defer func() {
+		a.loadingMu.Lock()
+		a.loading = nil
+		a.loadingMu.Unlock()
+	}()
 	manifests := map[string]*manifest{}
 	load := func(path string) *manifest {
 		if m, ok := manifests[path]; ok {

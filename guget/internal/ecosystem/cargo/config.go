@@ -164,6 +164,22 @@ func configPath(dir, name string) (path, warning string) {
 // variables override files. Tokens in $CARGO_HOME/credentials.toml override
 // tokens in configuration files.
 func (a *Adapter) cargoConfig(dir string) cargoConfig {
+	a.loadingMu.Lock()
+	cfg, ok := a.loading[dir]
+	a.loadingMu.Unlock()
+	if ok {
+		return cfg
+	}
+	cfg = a.readCargoConfig(dir)
+	a.loadingMu.Lock()
+	if a.loading != nil {
+		a.loading[dir] = cfg
+	}
+	a.loadingMu.Unlock()
+	return cfg
+}
+
+func (a *Adapter) readCargoConfig(dir string) cargoConfig {
 	merged := cargoConfig{
 		Registries: map[string]registryConfig{}, Sources: map[string]sourceConfig{},
 		credentialTokens: map[string]string{}, providers: map[string]provider{}, aliases: map[string]provider{},

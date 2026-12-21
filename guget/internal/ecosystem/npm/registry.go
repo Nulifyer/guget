@@ -319,6 +319,43 @@ type bulkAdvisory struct {
 // advisories asks a registry's bulk advisory endpoint, which npm audit uses,
 // about the given versions of each package in one request.
 func (c *registryClient) advisories(ctx context.Context, registry, auth string, versions map[string][]string) (map[string][]bulkAdvisory, error) {
+	// The endpoint answers each package on its own, so a command's memo
+	// keeps each package's answer, for the same versions, apart.
+	memo := fetch.MemoFrom(ctx)
+	key := func(name string) string {
+		return "npm-advisories\x00" + registry + "\x00" + fetch.CredentialID(registry, auth) + "\x00" + name + "\x00" + strings.Join(versions[name], "\x00")
+	}
+	out := map[string][]bulkAdvisory{}
+	if memo != nil {
+		asked := map[string][]string{}
+		for name, list := range versions {
+			if kept, ok := memo.Kept(key(name)); ok {
+				if found := kept.([]bulkAdvisory); found != nil {
+					out[name] = found
+				}
+				continue
+			}
+			asked[name] = list
+		}
+		if len(asked) == 0 {
+			return out, nil
+		}
+		found, err := c.askAdvisories(ctx, registry, auth, asked)
+		if err != nil {
+			return nil, err
+		}
+		for name := range asked {
+			memo.Keep(key(name), found[name])
+			if found[name] != nil {
+				out[name] = found[name]
+			}
+		}
+		return out, nil
+	}
+	return c.askAdvisories(ctx, registry, auth, versions)
+}
+
+func (c *registryClient) askAdvisories(ctx context.Context, registry, auth string, versions map[string][]string) (map[string][]bulkAdvisory, error) {
 	body, err := json.Marshal(versions)
 	if err != nil {
 		return nil, err
