@@ -28,6 +28,7 @@ type denoPackage struct {
 
 type denoEdge struct {
 	name, rng string // rng is "" for a locked edge whose range is not known yet
+	alias     string // the parent's name for it, when that is not name
 	optional  bool
 	to        string // version
 }
@@ -151,8 +152,14 @@ func buildDenoLock(ctx context.Context, a *Adapter, lockfile string, read func(s
 			list, _ := p.fields.Get(field).([]any)
 			for _, x := range list {
 				s, _ := x.(string)
-				name, version := s, ""
-				if n, v := splitDescriptor(s); v != "" {
+				name, version, alias := s, "", ""
+				if a, target, ok := strings.Cut(s, "@npm:"); ok && a != "" {
+					// An alias: deno writes alias@npm:name@version.
+					alias = a
+					if name, version = splitDescriptor(target); version == "" {
+						return nil, nil, refuse("guget does not read %s in deno.lock", s)
+					}
+				} else if n, v := splitDescriptor(s); v != "" {
 					name, version = n, v
 				} else if ids := byName[s]; len(ids) == 1 {
 					_, version = splitDescriptor(ids[0])
@@ -160,7 +167,7 @@ func buildDenoLock(ctx context.Context, a *Adapter, lockfile string, read func(s
 				if locked[name+"@"+version] == nil {
 					return nil, nil, fmt.Errorf("deno.lock: %s needs %s, which it does not lock", p.id(), s)
 				}
-				p.deps = append(p.deps, denoEdge{name: name, optional: field == "optionalDependencies", to: version})
+				p.deps = append(p.deps, denoEdge{name: name, alias: alias, optional: field == "optionalDependencies", to: version})
 			}
 		}
 	}
@@ -338,8 +345,13 @@ func buildDenoLock(ctx context.Context, a *Adapter, lockfile string, read func(s
 		}
 		maps.Copy(deps, opt)
 		for i := range p.deps {
-			p.deps[i].rng = deps[p.deps[i].name]
-			if p.deps[i].rng == "" {
+			e := &p.deps[i]
+			if e.alias == "" {
+				e.rng = deps[e.name]
+			} else if spec, ok := parseYarnSpec(e.alias, deps[e.alias]); ok && spec.alias && spec.name == e.name {
+				e.rng = spec.rng
+			}
+			if e.rng == "" {
 				return nil, nil, refuse("%s's dependencies are not those deno.lock has", id)
 			}
 		}
@@ -636,7 +648,10 @@ func denoFields(p *denoPackage, versionsOf map[string]int, cfg *registryConfig) 
 	var deps, opt []string
 	for _, e := range p.deps {
 		s := e.name
-		if versionsOf[e.name] > 1 {
+		switch {
+		case e.alias != "":
+			s = e.alias + "@npm:" + e.name + "@" + e.to
+		case versionsOf[e.name] > 1:
 			s += "@" + e.to
 		}
 		if e.optional {

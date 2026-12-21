@@ -485,6 +485,25 @@ var denoProbes = []lockScenario{
 		after: map[string]string{"package.json": `{"name":"app","version":"1.0.0","dependencies":{"z":"^0.2.3","a0":"npm:z@0.0.3","a1":"npm:z@0.1.0","a2":"npm:z@0.2.5","a3":"npm:z@1.0.0","a4":"npm:z@1.2.3","a5":"npm:z@2.0.0","f":"1","o":"1","q":"1"},"devDependencies":{"z1":"npm:z@^0.2.0","z2":"npm:z@^0.0.3","z3":"npm:z@~1.0.0","z4":"npm:z@~1.2.3","z6":"npm:z@1.2","z7":"npm:z@^1.0.0-beta.1","z8":"npm:z@~0.1.0","z9":"npm:z@<1.2.4","z11":"npm:z@1.2.x","z12":"npm:z@~1.2","z13":"npm:z@^1.2","z14":"npm:z@0.x","z15":"npm:z@^0.2","z16":"npm:z@<=1.2.3","z17":"npm:z@*","z19":"npm:z@~1","z20":"npm:z@^0.0.0 || ^1.1.0","z21":"npm:z@=1.2.3","z22":"npm:z@v1.2.3","z23":"npm:z@>1.1.0","z24":"npm:z@1.2.0 - 1.2.3","z25":"npm:z@1.x.x","z26":"npm:z@2"}}` + "\n"},
 	},
 	{
+		// A locked package's alias dependency (@typescript/typescript6
+		// has "@typescript/old": "npm:typescript@^6") is written as
+		// alias@npm:name@version.
+		name: "locked-alias-dependency",
+		registry: []fakePkg{fpkg("t", rel("1.0.0", 0), rel("2.0.0", 0)), fpkg("w", rel("1.0.0", 0).with("old", "npm:t@^1")),
+			fpkg("k", rel("1.0.0", 0))},
+		files: map[string]string{"package.json": pkgJSON(`"dependencies":{"w":"^1.0.0","t":"^2.0.0"}`)},
+		after: map[string]string{"package.json": pkgJSON(`"dependencies":{"w":"^1.0.0","t":"^2.0.0","k":"^1.0.0"}`)},
+		moves: []ecosystem.LockMove{pin("k", "1.0.0")},
+	},
+	{
+		// A newer version the alias's range allows joins the graph.
+		name:     "locked-alias-dependency-moves",
+		registry: []fakePkg{fpkg("t", rel("1.0.0", 0), rel("1.1.0", 1), rel("2.0.0", 0)), fpkg("w", rel("1.0.0", 0).with("old", "npm:t@^1"))},
+		files:    map[string]string{"package.json": pkgJSON(`"dependencies":{"w":"^1.0.0","t":"^2.0.0"}`)},
+		after:    map[string]string{"package.json": pkgJSON(`"dependencies":{"w":"^1.0.0","t":"^2.0.0","t1":"npm:t@~1.1.0"}`)},
+		moves:    []ecosystem.LockMove{pin("t1", "1.1.0")},
+	},
+	{
 		name:     "probe-ranges",
 		registry: []fakePkg{fpkg("s", rel("1.1.0", 0), rel("1.2.0", 0), rel("2.0.0", 0))},
 		files:    map[string]string{"package.json": pkgJSON(`"dependencies":{"s":"^1.0.0"}`)},
