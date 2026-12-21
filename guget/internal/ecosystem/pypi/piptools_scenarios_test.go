@@ -21,6 +21,7 @@ func pipScenarios() []lockScenario {
 		"urllib3":   {{version: "2.2.2", python: ">=3.8", sdist: true, day: 71}},
 		"packaging": {{version: "24.1"}},
 		"tomli":     {{version: "2.1.0", python: ">=3.13"}},
+		"six":       {{version: "1.17.0", python: ">=2.7, !=3.0.*, !=3.1.*, <4"}},
 	})
 	two := []map[string][]lockRelease{b, newer}
 	in := "requirements.in"
@@ -36,6 +37,8 @@ func pipScenarios() []lockScenario {
 			moves: pin("tomli", "2.1.0"), refuse: "requirements.txt needs a full resolution: tomli needs Python >=3.13"},
 		{name: "pip-compile add a leaf", stages: two, input: in, manifest: pipIn("rich>=13"), after: pipIn("rich>=13", "certifi>=2024"),
 			moves: pin("certifi", "2024.6.2")},
+		{name: "pip-compile add a package with a python range", stages: two, input: in, manifest: pipIn("rich>=13"), after: pipIn("rich>=13", "six"),
+			moves: pin("six", "1.17.0")},
 		{name: "pip-compile add a name with an underscore", stages: two, input: in, manifest: pipIn("rich>=13"), after: pipIn("rich>=13", "Typing_Extensions>=4"),
 			moves: pin("Typing_Extensions", "4.10.0")},
 		{name: "pip-compile add with dependencies", stages: two, input: in, manifest: pipIn("certifi"), after: pipIn("certifi", "requests"),
@@ -57,5 +60,39 @@ func pipScenarios() []lockScenario {
 func TestPipToolsLockScenarios(t *testing.T) {
 	for _, sc := range pipScenarios() {
 		t.Run(sc.name, func(t *testing.T) { replayFixedScenario(t, "pip-tools", "requirements.txt", sc) })
+	}
+}
+
+func TestPipPythonFits(t *testing.T) {
+	py, _ := ParseVersion("3.11")
+	for spec, want := range map[string]bool{
+		">=3.8":                             true,
+		">=3.11":                            true,
+		">=3.11.0":                          true,
+		">=3.11.2":                          false,
+		">=3.12":                            false,
+		">3.10.5":                           true,
+		">3.11":                             false,
+		"<4":                                true,
+		"<3.12":                             true,
+		"<3.11.9":                           false,
+		"<=3.11":                            false,
+		"!=3.0.*,!=3.1.*,!=3.2.*,>=2.7":     true,
+		">=2.7, !=3.0.*, !=3.1.*, !=3.11.*": false,
+		"!=3.11.1":                          false,
+		"!=2.*":                             true,
+		"==3.*":                             true,
+		"==3.11.*":                          true,
+		"==3.11":                            false,
+		"~=3.6":                             true,
+		"~=3.11.0":                          true,
+		"~=3.11.2":                          false,
+		">=3.8.0a1":                         false,
+		">=3.8 || <2":                       false,
+		"garbage":                           false,
+	} {
+		if got := pipPythonFits(spec, py); got != want {
+			t.Errorf("%q: %v, want %v", spec, got, want)
+		}
 	}
 }

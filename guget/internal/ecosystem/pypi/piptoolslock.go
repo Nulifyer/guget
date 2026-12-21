@@ -469,11 +469,8 @@ func (w *pipWriter) pick(name string, specs []string) (Version, string) {
 		if f.version != v.String() {
 			continue
 		}
-		if requires := strings.TrimSpace(f.requiresPython); requires != "" {
-			floor, ok := uvRequiresPythonFloor(requires)
-			if !ok || lessRelease(w.python, floor) {
-				return Version{}, "requirements.txt needs a full resolution: " + name + " needs Python " + requires
-			}
+		if requires := strings.TrimSpace(f.requiresPython); requires != "" && !pipPythonFits(requires, w.python) {
+			return Version{}, "requirements.txt needs a full resolution: " + name + " needs Python " + requires
 		}
 		if strings.HasSuffix(f.filename, "-none-any.whl") || strings.HasSuffix(f.filename, ".tar.gz") || strings.HasSuffix(f.filename, ".zip") {
 			portable = true
@@ -582,4 +579,75 @@ func without(list []string, s string) []string {
 func sortedStrings(list []string) []string {
 	sort.Strings(list)
 	return list
+}
+
+// pipPythonFits reports whether every patch release of python's minor
+// version (the header names only "3.11") meets requires. A specifier that
+// holds for some of them only, or that guget does not read, does not fit.
+func pipPythonFits(requires string, python Version) bool {
+	c, err := parseConstraint(requires)
+	if err != nil || len(c.alts) != 1 || len(python.release) < 2 {
+		return false
+	}
+	minor := [2]int{python.release[0], python.release[1]}
+	at := func(r []int, i int) int {
+		if i < len(r) {
+			return r[i]
+		}
+		return 0
+	}
+	// cmpMinor compares r's first two parts with minor.
+	cmpMinor := func(r []int) int {
+		for i := 0; i < 2; i++ {
+			if d := at(r, i) - minor[i]; d != 0 {
+				return d
+			}
+		}
+		return 0
+	}
+	// zero is true when r is minor.0 or lower: every patch release is at least r.
+	zero := func(r []int) bool {
+		d := cmpMinor(r)
+		if d != 0 {
+			return d < 0
+		}
+		for _, n := range r[min(2, len(r)):] {
+			if n != 0 {
+				return false
+			}
+		}
+		return true
+	}
+	for _, cl := range c.alts[0] {
+		v := cl.v
+		if cl.any || cl.op == "===" || v.epoch != 0 || v.IsPrerelease() || v.hasPost || len(v.local) > 0 || len(v.release) == 0 {
+			return false
+		}
+		r := v.release
+		fits := false
+		switch {
+		case cl.op == ">=":
+			fits = zero(r)
+		case cl.op == ">":
+			fits = zero(r) && cmpMinor(r) < 0
+		case cl.op == "<" || cl.op == "<=":
+			fits = cmpMinor(r) > 0
+		case cl.op == "!=" && cl.wildcard && len(r) == 1:
+			fits = r[0] != minor[0]
+		case cl.op == "!=":
+			fits = cmpMinor(r) != 0
+		case cl.op == "==" && cl.wildcard && len(r) == 1:
+			fits = r[0] == minor[0]
+		case cl.op == "==" && cl.wildcard && len(r) == 2:
+			fits = cmpMinor(r) == 0
+		case cl.op == "~=" && len(r) == 2:
+			fits = zero(r) && r[0] == minor[0]
+		case cl.op == "~=" && len(r) == 3:
+			fits = zero(r) && cmpMinor(r) == 0
+		}
+		if !fits {
+			return false
+		}
+	}
+	return true
 }
