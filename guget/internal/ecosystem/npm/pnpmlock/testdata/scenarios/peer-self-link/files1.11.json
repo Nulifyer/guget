@@ -1,0 +1,4 @@
+{
+  "package.json": "{\"name\":\"selfplug\",\"version\":\"1.0.0\",\"devDependencies\":{\"c\":\"^1.0.0\",\"cfgp\":\"^1.0.0\",\"selfplug\":\"workspace:*\"}}\n",
+  "pnpm-workspace.yaml": "packages:\n  - .\n"
+}

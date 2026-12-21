@@ -176,3 +176,18 @@ func TestWritePnpmLockSettingsAtDefaults(t *testing.T) {
 		}
 	}
 }
+
+// minimumReleaseAgeExcludePrune is followed where pnpm would prune nothing.
+func TestPnpmExcludePrune(t *testing.T) {
+	lock := []byte(pnpmLockLeftPad)
+	for _, c := range []struct{ ws, why string }{
+		{"minimumReleaseAgeExclude:\n  - left-pad\n", ""},
+		{"minimumReleaseAgeExcludePrune: true\nminimumReleaseAgeExclude:\n  - left-pad\n  - '@types/*'\n  - left-pad@1.0.0\n", ""},
+		{"minimumReleaseAgeExcludePrune: true\nminimumReleaseAgeExclude:\n  - right-pad\n", "pnpm prunes right-pad from minimumReleaseAgeExclude"},
+		{"minimumReleaseAgeExcludePrune: true\nminimumReleaseAgeExclude:\n  - left-pad@1.0.0 || 1.1.0\n", "pnpm prunes left-pad@1.0.0 || 1.1.0 from minimumReleaseAgeExclude"},
+	} {
+		if why := pnpmExcludePrune(parseYAMLite([]byte(c.ws)), lock); why != c.why {
+			t.Errorf("%q: why %q, want %q", c.ws, why, c.why)
+		}
+	}
+}

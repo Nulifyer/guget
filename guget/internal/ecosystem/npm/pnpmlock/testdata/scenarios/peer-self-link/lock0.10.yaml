@@ -1,0 +1,35 @@
+lockfileVersion: '9.0'
+
+settings:
+  autoInstallPeers: true
+  excludeLinksFromLockfile: false
+
+importers:
+
+  .:
+    devDependencies:
+      cfgp:
+        specifier: ^1.0.0
+        version: 1.0.0(selfplug@)
+      selfplug:
+        specifier: workspace:*
+        version: 'link:'
+
+packages:
+
+  cfgp@1.0.0:
+    resolution: {integrity: sha512-IcSV5ljKBkijMnU/9YvYjbhHPuaeeYaR0YmYRCNz4jj6oQm0AqPju18pWJYACfpoqxR/dHf/d5vBnznmZFFMzw==}
+    peerDependencies:
+      selfplug: '*'
+
+  d@1.0.0:
+    resolution: {integrity: sha512-pHAt2hhm/IV6KZb3HYUL63fxQXl5RYntxZwqhnTm80uhCiIy2kSYmLCDyaCwqvqQ54aey85ncczRyI33BkFUNg==}
+
+snapshots:
+
+  cfgp@1.0.0(selfplug@):
+    dependencies:
+      d: 1.0.0
+      selfplug: 'link:'
+
+  d@1.0.0: {}

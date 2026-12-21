@@ -562,8 +562,9 @@ later, or pin no version. It follows `catalog:` entries and plain overrides
 deprecation notices from the registry, and their `libc`, which pnpm
 records from 10.28.2 on for packages it reaches as optional. It resolves
 peer dependencies as pnpm does: suffixes such as `pp@1.0.0(react@18.2.0)`,
-nested and optional peers, peers from the workspace root, and missing peers
-pnpm installs from a version already in the tree. Settings at pnpm's
+nested and optional peers, peers from the workspace root or a workspace
+project, peer cycles, and missing peers pnpm installs from a version already
+in the tree. Settings at pnpm's
 defaults are followed, and so is `link-workspace-packages=true` when no
 dependency names a workspace project. Guget leaves `pnpm-lock.yaml` to the
 restore when:
@@ -574,7 +575,8 @@ restore when:
 - pnpm would install a missing peer from the registry, or pick a missing
   peer again because its versions or ranges changed;
 - pnpm may merge peer variants (`dedupe-peer-dependents`), keep a peer at
-  the version the lockfile had, or resolve peers through an alias;
+  the version the lockfile had, name a new package's peers by the order it
+  resolves a cycle, or resolve peers through an alias;
 - a new package lists a name as both a peer and a dependency;
 - a package only a missing peer reaches would get other dependencies, as
   pnpm resolves it again;
@@ -584,8 +586,9 @@ restore when:
 - a dependency of a dependency has to move without an override;
 - the workspace has a `.pnpmfile.cjs`, `patchedDependencies`,
   `resolutions`, a setting off its default that changes the lockfile (such
-  as `auto-install-peers=false`, `dedupe-peers`, or
-  `supportedArchitectures.libc`),
+  as `auto-install-peers=false`, `dedupe-peers`, `trustPolicy`, or
+  `supportedArchitectures.libc`), `minimumReleaseAgeExcludePrune` that
+  would prune an entry,
   or a project the lockfile does not list yet;
 - under pnpm 11, only removals or overrides change, or a dependency is added
   at a version the lockfile has, and a package's deprecation or `libc`

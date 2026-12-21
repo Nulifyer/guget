@@ -19,6 +19,9 @@ var peersRegistry = append(slices.Clone(baseRegistry),
 	pkg("pz", fakeVersion{v: "1.0.0", peer: map[string]string{"pa": "^1.0.0"}}),
 	pkg("pr", fakeVersion{v: "1.0.0", peer: map[string]string{"r": "^1.0.0"}}),
 	pkg("r", ver("1.0.0"), ver("1.1.0").at(1)),
+	pkg("lp", fakeVersion{v: "1.0.0", peer: map[string]string{"x": "^1.0.0"}}),
+	pkg("lw", ver("1.0.0", "lp", "^1.0.0")),
+	pkg("cfgp", fakeVersion{v: "1.0.0", deps: map[string]string{"d": "^1.0.0"}, peer: map[string]string{"selfplug": "*"}}),
 )
 
 func init() {
@@ -91,6 +94,28 @@ func init() {
 			registry: peersRegistry,
 			files:    map[string]string{"package.json": app(`"a":"^1.0.0","b":"^1.0.0","w":"^1.0.0"`)},
 			after:    map[string]string{"package.json": app(`"a":"^1.0.0","w":"^1.0.0"`)},
+		},
+		scenario{
+			// A workspace project is another package's peer.
+			name:     "peer-workspace-link",
+			registry: peersRegistry,
+			files: map[string]string{
+				"package.json":            `{"name":"root","private":true,"dependencies":{"lp":"^1.0.0","x":"workspace:*"}}` + "\n",
+				"pnpm-workspace.yaml":     "packages:\n  - packages/*\n",
+				"packages/x/package.json": `{"name":"x","version":"1.0.0"}` + "\n",
+			},
+			after: map[string]string{"package.json": `{"name":"root","private":true,"dependencies":{"lp":"^1.0.0","lw":"^1.0.0","x":"workspace:*"}}` + "\n"},
+		},
+		scenario{
+			// An ESLint plugin's repository: the plugin is its own config's
+			// peer.
+			name:     "peer-self-link",
+			registry: peersRegistry,
+			files: map[string]string{
+				"package.json":        `{"name":"selfplug","version":"1.0.0","devDependencies":{"cfgp":"^1.0.0","selfplug":"workspace:*"}}` + "\n",
+				"pnpm-workspace.yaml": "packages:\n  - .\n",
+			},
+			after: map[string]string{"package.json": `{"name":"selfplug","version":"1.0.0","devDependencies":{"c":"^1.0.0","cfgp":"^1.0.0","selfplug":"workspace:*"}}` + "\n"},
 		},
 		scenario{
 			// Lockfile settings at pnpm's defaults change nothing.

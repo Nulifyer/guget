@@ -5,6 +5,7 @@ import (
 	"encoding/hex"
 	"fmt"
 	"maps"
+	"path"
 	"regexp"
 	"slices"
 	"strconv"
@@ -248,13 +249,17 @@ type pgKid struct {
 // prov is a package that provides a name to the packages below it: a
 // project's dependency, or a package's.
 type prov struct {
-	id      string
-	link    string // a project's link: dependency
-	hoisted bool   // a missing peer pnpm installed for the project
-	v       *variant
-	in      map[string]*prov // the scope it resolves its peers in
-	busy    bool
-	old     string // its dependency path in the lockfile read
+	id   string
+	link string // a project's link: dependency
+	// target is the folder a link points to, from the workspace root;
+	// rootLink marks the workspace root's link in another project's scope.
+	target   string
+	rootLink bool
+	hoisted  bool // a missing peer pnpm installed for the project
+	v        *variant
+	in       map[string]*prov // the scope it resolves its peers in
+	busy     bool
+	old      string // its dependency path in the lockfile read
 	// broken is set when it is in a cycle of peers among its siblings:
 	// pnpm breaks the cycle by naming it by name and version, and every
 	// package below that waits for its dependency path gets that name.
@@ -285,9 +290,16 @@ type variant struct {
 	kidsMissing map[string]bool
 	transitive  []string
 	depPath     string
+	// link is set for a workspace project a link provides as a peer: the
+	// reference its dependents write.
+	link string
 	// plain are the resolved peers pnpm names by name and version alone
 	// (see groupCycles).
 	plain map[string]bool
+	// waitsOnCycle is set when a provider of a peer below it is in a
+	// cycle among its siblings: whether pnpm names that peer by name and
+	// version alone depends on the order it finishes resolving them.
+	waitsOnCycle bool
 	// uses are the providers of its binding in each place it is reached;
 	// ownProv the providers of the peers it takes.
 	uses    []map[string]*prov
@@ -465,8 +477,9 @@ func (g *peerPass) variantIn(id string, sc map[string]*prov, self *prov) *varian
 			binding[name] = selfProv
 			continue
 		case pr.link != "":
-			g.fail("a peer of %s resolves to the workspace package %s", id, pr.link)
-			return nil
+			key.WriteString("L" + pr.link + "|" + pr.target)
+			binding[name] = pr
+			continue
 		}
 		pv := g.resolveProv(pr)
 		if pv == nil {
@@ -528,6 +541,30 @@ func (g *peerPass) variantIn(id string, sc map[string]*prov, self *prov) *varian
 	g.count++
 	v := &variant{n: g.count, pkg: p, binding: binding, kept: kept, old: self.old, uses: []map[string]*prov{use}}
 	g.interned[key.String()] = v
+	return v
+}
+
+// linkVariant is the workspace project link pr provides as the peer
+// name. pnpm names it by its folder from the workspace root, with "+" for
+// "/", and the root by an empty version.
+func (g *peerPass) linkVariant(name string, pr *prov) *variant {
+	if pr.rootLink {
+		g.fail("a peer resolves to the workspace root's link %s from another project", name)
+		return nil
+	}
+	key := "L|" + name + "|" + pr.link + "|" + pr.target
+	if v := g.interned[key]; v != nil {
+		return v
+	}
+	version := ""
+	if pr.target != "." {
+		version = strings.ReplaceAll(pr.target, "/", "+")
+	}
+	g.count++
+	id := name + "@" + version
+	v := &variant{n: g.count, pkg: &pgPkg{id: id, name: name, version: version}, depPath: id, link: pr.link,
+		state: 2, resolved: map[string]*variant{}, own: map[string]*variant{}, plain: map[string]bool{}}
+	g.interned[key] = v
 	return v
 }
 
@@ -714,11 +751,12 @@ func (g *peerPass) resolve(v *variant, oldSnaps map[string]*Node) {
 			v.ownMissing[name] = d
 			continue
 		}
+		var pv *variant
 		if pr.link != "" {
-			g.fail("%s's peer %s resolves to the workspace package %s", v.pkg.id, name, pr.link)
-			return
+			pv = g.linkVariant(name, pr)
+		} else {
+			pv = g.resolveProv(pr)
 		}
-		pv := g.resolveProv(pr)
 		if pv == nil {
 			return
 		}
@@ -921,11 +959,10 @@ func (g *peerPass) plainPeers(v *variant) {
 				continue
 			}
 			if pr.broken {
-				if pr.kid && v.ownProv[name] == pr {
-					g.fail("%s takes as a peer its own dependency %s, which is in a cycle of peers", v.pkg.id, name)
-					return
-				}
 				plain[name] = true
+				if v.ownProv[name] != pr {
+					v.waitsOnCycle = true
+				}
 			}
 		}
 		if i > 0 && !maps.Equal(plain, v.plain) {
@@ -1003,6 +1040,7 @@ func runPeers(u *Node, hoisted map[string]map[string][2]string, old *Node, optio
 				pr := &prov{in: p.root}
 				if strings.HasPrefix(ref, "link:") {
 					pr.link = ref
+					pr.target = path.Clean(path.Join(p.id, strings.TrimPrefix(ref, "link:")))
 				} else {
 					pr.id = refDepPath(ref, alias)
 					if name, _, _ := splitDepPath(pr.id); name != alias {
@@ -1037,6 +1075,9 @@ func runPeers(u *Node, hoisted map[string]map[string][2]string, old *Node, optio
 			// pnpm resolves peers from the workspace root's dependencies
 			// too (resolve-peers-from-workspace-root).
 			for name, pr := range root.root {
+				if pr.link != "" {
+					pr = &prov{link: pr.link, target: pr.target, rootLink: true, in: p.root}
+				}
 				p.root[name] = pr
 			}
 		}
@@ -1097,7 +1138,7 @@ func (r *peerResult) reachable(p *peerProject) []*variant {
 	seen := map[*variant]bool{}
 	var walk func(v *variant)
 	walk = func(v *variant) {
-		if v == nil || seen[v] {
+		if v == nil || seen[v] || v.link != "" {
 			return
 		}
 		seen[v] = true
@@ -1157,6 +1198,9 @@ func (r *peerResult) lockfile(u *Node) (*Node, error) {
 			}
 			for _, name := range slices.Sorted(maps.Keys(v.own)) {
 				ref := NewStr(depPathRef(v.own[name].depPath, name))
+				if v.own[name].link != "" {
+					ref = NewStr(v.own[name].link)
+				}
 				if v.ownOptional[name] && g.optionalPeerSection {
 					opt.Set(name, ref)
 				} else {
@@ -1410,6 +1454,14 @@ func (b *builder) peerLockfile(out *Node) (*Node, error) {
 	if err := b.checkPinned(res); err != nil {
 		return nil, err
 	}
+	oldSnaps := index(b.peers.lf.Get("snapshots"))
+	for _, p := range res.projects {
+		for _, v := range res.reachable(p) {
+			if v.waitsOnCycle && oldSnaps[v.depPath] == nil {
+				return nil, unsupported("pnpm names the peers of %s by the order it resolves a cycle of peers", v.pkg.id)
+			}
+		}
+	}
 	b.peerEdges(res, final)
 	return final, nil
 }
@@ -1643,6 +1695,9 @@ func (b *builder) peerEdges(res *peerResult, final *Node) {
 		for _, sec := range []string{"dependencies", "optionalDependencies"} {
 			m := snaps.Vals[i].Get(sec)
 			for j, alias := range m.KeyList() {
+				if strings.HasPrefix(m.Vals[j].S, "link:") {
+					continue
+				}
 				_, peer := pkg.taken[alias]
 				add(refDepPath(m.Vals[j].S, alias), sec == "optionalDependencies", peer)
 			}

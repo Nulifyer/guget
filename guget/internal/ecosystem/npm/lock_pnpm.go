@@ -11,6 +11,7 @@ import (
 
 	"github.com/nulifyer/guget/internal/ecosystem"
 	"github.com/nulifyer/guget/internal/ecosystem/npm/arbor"
+	"github.com/nulifyer/guget/internal/ecosystem/npm/npmsemver"
 	"github.com/nulifyer/guget/internal/ecosystem/npm/pnpmlock"
 )
 
@@ -70,6 +71,7 @@ var pnpmWorkspaceKeys = []string{
 	"registry", "registries", "shellEmulator", "ignoreWorkspaceRootCheck", "ignoreWorkspaceCycles",
 	"updateNotifier", "verifyDepsBeforeRun", "confirmModulesPurge", "fetchRetries", "nodeOptions",
 	"updateConfig", "saveWorkspaceProtocol", "hoistWorkspacePackages", "symlink",
+	"minimumReleaseAgeExcludePrune",
 }
 
 // pnpmManifestKeys are the keys of package.json's pnpm field likewise.
@@ -160,10 +162,69 @@ func writePnpmLock(ctx context.Context, a *Adapter, lockfile string, read func(s
 	if err != nil {
 		return nil, nil, false, "", fmt.Errorf("%s: %w", filepath.Base(lockfile), err)
 	}
+	if ws, err := read(filepath.Join(dir, "pnpm-workspace.yaml")); err == nil {
+		if why := pnpmExcludePrune(parseYAMLite(ws), res.Lockfile); why != "" {
+			return nil, nil, false, why, nil
+		}
+	}
 	if !res.Changed {
 		return lockData, res.Held, true, "", nil
 	}
 	return res.Lockfile, res.Held, true, "", nil
+}
+
+// pnpmExcludePrune reports why the writer leaves the lockfile to pnpm when
+// minimumReleaseAgeExcludePrune would have pnpm drop entries of
+// minimumReleaseAgeExclude that the lockfile no longer holds: Guget would
+// leave pnpm-workspace.yaml as it was.
+func pnpmExcludePrune(ws *yamlNode, lockfile []byte) string {
+	if n := ws.get("minimumReleaseAgeExcludePrune"); n == nil || n.scalar != "true" {
+		if n != nil && n.scalar != "false" {
+			return "pnpm-workspace.yaml sets minimumReleaseAgeExcludePrune"
+		}
+		return ""
+	}
+	n := ws.get("minimumReleaseAgeExclude")
+	if n == nil {
+		return ""
+	}
+	doc, err := pnpmlock.Parse(lockfile)
+	if err != nil {
+		return "pnpm-workspace.yaml sets minimumReleaseAgeExcludePrune"
+	}
+	resolved := map[string]map[string]bool{}
+	for _, id := range doc.Get("packages").KeyList() {
+		at := strings.LastIndex(id, "@")
+		if at <= 0 {
+			continue
+		}
+		if resolved[id[:at]] == nil {
+			resolved[id[:at]] = map[string]bool{}
+		}
+		resolved[id[:at]][id[at+1:]] = true
+	}
+	for _, entry := range n.items {
+		if strings.Contains(entry, "*") {
+			continue
+		}
+		name, versions := entry, ""
+		if at := strings.LastIndex(entry, "@"); at > 0 {
+			name, versions = entry[:at], entry[at+1:]
+		}
+		if versions == "" {
+			if resolved[name] == nil {
+				return "pnpm prunes " + name + " from minimumReleaseAgeExclude"
+			}
+			continue
+		}
+		for _, v := range strings.Split(versions, "||") {
+			v = strings.TrimSpace(v)
+			if _, err := npmsemver.Parse(v); err != nil || !resolved[name][v] {
+				return "pnpm prunes " + entry + " from minimumReleaseAgeExclude"
+			}
+		}
+	}
+	return ""
 }
 
 // pnpmLockConfig reads into in the catalogs and overrides pnpm reads for
