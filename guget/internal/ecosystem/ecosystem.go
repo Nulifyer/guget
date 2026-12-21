@@ -20,6 +20,7 @@ import (
 	"time"
 
 	"github.com/nulifyer/guget/internal/edit"
+	"github.com/nulifyer/guget/internal/timing"
 )
 
 // ID names an ecosystem in output and on the command line.
@@ -470,6 +471,8 @@ func EmitAll(results [][]Assessment, emit func(project, dep int, a Assessment)) 
 // describes projects[i].Dependencies[j]. A dependency Assess gave no answer
 // for keeps the zero Assessment.
 func AssessAll(ctx context.Context, a Adapter, projects []Project) [][]Assessment {
+	ctx, sp := timing.Start(ctx, timing.Ecosystem, "assess", string(a.ID()))
+	defer sp.End()
 	out := make([][]Assessment, len(projects))
 	for i, project := range projects {
 		out[i] = make([]Assessment, len(project.Dependencies))

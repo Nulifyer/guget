@@ -117,7 +117,7 @@ func planNuGetRestore(snapshot *workspaceSnapshot, targets []*msbuild.ParsedProj
 	for i, project := range snapshot.ParsedProjects {
 		files[i] = project.FilePath
 	}
-	projects, _ := adapter.Load(snapshot.ProjectDir, files)
+	projects, _ := loadAdapter(adapter, snapshot.ProjectDir, files)
 	index := make(map[string]int, len(projects))
 	for i, project := range projects {
 		if !project.Imported {

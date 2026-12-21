@@ -9,6 +9,7 @@ import (
 	"github.com/nulifyer/guget/internal/ecosystem"
 	"github.com/nulifyer/guget/internal/edit"
 	"github.com/nulifyer/guget/internal/parallel"
+	"github.com/nulifyer/guget/internal/timing"
 )
 
 // deferredLocks is what an update without PACKAGE's nested updates leave
@@ -95,6 +96,8 @@ func (d *deferredLocks) changes(dryRun bool) []edit.Change {
 // dry run plans the same and writes nothing. Only an ended ctx is an
 // error.
 func (r *cliRuntime) writeDeferredLocks(ctx context.Context, doc *planDocument, d *deferredLocks, projects []*ecoProject, snapshot *workspaceSnapshot, dryRun bool) ([]string, error) {
+	ctx, sp := timing.Start(ctx, timing.Phase, "lockfiles.deferred", "")
+	defer sp.End()
 	changes := d.changes(dryRun)
 	if len(changes) == 0 && len(d.done.lockfiles) == 0 {
 		return nil, nil

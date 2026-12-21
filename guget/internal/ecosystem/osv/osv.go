@@ -26,6 +26,7 @@ import (
 
 	"github.com/nulifyer/guget/internal/ecosystem"
 	"github.com/nulifyer/guget/internal/ecosystem/fetch"
+	"github.com/nulifyer/guget/internal/timing"
 )
 
 // DefaultAPI is OSV's public API.
@@ -97,6 +98,9 @@ type Compare func(a, b string) (c int, ok bool)
 // means OSV could not be asked at all; a record that fails to load is
 // skipped.
 func (c *Client) Advisories(ctx context.Context, queries []Query, compare Compare) ([][]ecosystem.Advisory, error) {
+	ctx, sp := timing.Start(ctx, timing.Phase, "osv.advisories", "")
+	defer sp.End()
+	sp.Int("queries", int64(len(queries)))
 	ids, err := c.queryIDs(ctx, queries)
 	if err != nil {
 		return nil, err

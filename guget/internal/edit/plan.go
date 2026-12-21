@@ -12,6 +12,7 @@ import (
 	"strings"
 
 	"github.com/nulifyer/guget/internal/atomicfile"
+	"github.com/nulifyer/guget/internal/timing"
 )
 
 var ErrStale = errors.New("file changed after edit was planned")
@@ -348,6 +349,8 @@ func (p Plan) apply(write writeFunc) (Result, error) {
 // applyChecked applies the plan to the resolved files and reports each
 // path as the caller named it.
 func (p Plan) applyChecked(ctx context.Context, write checkedWriteFunc) (Result, error) {
+	ctx, sp := timing.Start(ctx, timing.Phase, "edit.apply", "")
+	defer sp.End()
 	result, err := p.resolvedPlan().applyResolved(ctx, write)
 	named := make(map[string]string, len(p.changes)+len(p.guards))
 	for _, change := range append(slices.Clone(p.guards), p.changes...) {

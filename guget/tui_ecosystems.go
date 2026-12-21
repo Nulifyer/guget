@@ -14,6 +14,7 @@ import (
 	"github.com/nulifyer/guget/internal/logging"
 	"github.com/nulifyer/guget/internal/model"
 	"github.com/nulifyer/guget/internal/set"
+	"github.com/nulifyer/guget/internal/timing"
 	ui "github.com/nulifyer/guget/internal/ui"
 )
 
@@ -517,6 +518,8 @@ const progressInterval = 25 * time.Millisecond
 // project with a lockfile behind its manifest is assessed at the version
 // the manifest asks for, in one batch (assessRequested).
 func assessEcoProjects(ctx context.Context, generation, batchID int, adapter ecosystem.Adapter, projects []*ecoProject, send func(ui.Event), stall time.Duration) {
+	ctx, sp := timing.Start(ctx, timing.Ecosystem, "assess", string(adapter.ID()))
+	defer sp.End()
 	// A source that sends nothing for stall is given up on;
 	// ctx, which a newer load ends, still decides whether results are sent.
 	guard := newStallGuard(ctx, stall)

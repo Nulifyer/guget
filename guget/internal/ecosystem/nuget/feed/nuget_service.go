@@ -24,6 +24,7 @@ import (
 	nugetversion "github.com/nulifyer/guget/internal/ecosystem/nuget/version"
 	"github.com/nulifyer/guget/internal/logging"
 	"github.com/nulifyer/guget/internal/set"
+	"github.com/nulifyer/guget/internal/timing"
 )
 
 type serviceIndex struct {
@@ -276,7 +277,7 @@ func newAuthTransport(source nugetconfig.Source) *authTransport {
 	}
 	return &authTransport{
 		// A command that runs updates inside it asks each URL once.
-		base:       fetch.MemoTransport(sourceTransport(source.Proxy)),
+		base:       fetch.MemoTransport(timing.Transport(sourceTransport(source.Proxy))),
 		sourceURL:  source.URL,
 		sourceName: source.Name,
 		username:   username,
@@ -665,7 +666,7 @@ func extractGitHubOwner(sourceURL string) string {
 }
 
 // githubClient is a shared HTTP client for GitHub API calls with a timeout.
-var githubClient = &http.Client{Timeout: 15 * time.Second}
+var githubClient = &http.Client{Transport: timing.Transport(nil), Timeout: 15 * time.Second}
 
 type ghPackageResponse struct {
 	Repository struct {

@@ -21,6 +21,7 @@ import (
 
 	"github.com/nulifyer/guget/internal/history"
 	"github.com/nulifyer/guget/internal/logging"
+	"github.com/nulifyer/guget/internal/timing"
 )
 
 // DefaultTimeout is the time limit of a run when the tool-timeout setting
@@ -215,6 +216,8 @@ func Run(ctx context.Context, c Command, o Options) Result {
 		return Result{Err: errors.New("no command to run")}
 	}
 	name := c.String()
+	ctx, sp := timing.Start(ctx, timing.Process, c.Argv[0], name)
+	defer sp.End()
 	prefix := ""
 	if o.Label != "" {
 		prefix = o.Label + ": "

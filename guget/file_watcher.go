@@ -12,6 +12,7 @@ import (
 	"github.com/nulifyer/guget/internal/atomicfile"
 	"github.com/nulifyer/guget/internal/logging"
 	"github.com/nulifyer/guget/internal/parallel"
+	"github.com/nulifyer/guget/internal/timing"
 	ui "github.com/nulifyer/guget/internal/ui"
 )
 
@@ -208,6 +209,8 @@ func readWatchedFile(path string) ([]byte, watchedFileState, bool, error) {
 // scanWatchedWorkspaceFiles walks rootDir and reads every watched file it
 // finds plus extraPaths, such as imports outside the workspace.
 func scanWatchedWorkspaceFiles(rootDir string, opts workspaceScanOptions, extraPaths ...string) (map[string]watchedFileState, error) {
+	sp := timing.Begin(timing.Phase, "watch.walk", rootDir)
+	defer sp.End()
 	tree, err := walkWorkspace(rootDir, opts)
 	if err != nil {
 		return make(map[string]watchedFileState), err

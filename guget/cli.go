@@ -26,6 +26,7 @@ import (
 	"github.com/nulifyer/guget/internal/logging"
 	"github.com/nulifyer/guget/internal/model"
 	"github.com/nulifyer/guget/internal/selfupdate"
+	"github.com/nulifyer/guget/internal/timing"
 	"github.com/nulifyer/guget/internal/toolrun"
 )
 
@@ -474,6 +475,8 @@ func (r *cliRuntime) dispatch(ctx context.Context, argv []string) ExitCode {
 		writeHelp(r.stderr, settings, argsDisableColor(argv[1:]), cliUsageWith)
 		return ExitUsage
 	}
+	ctx, sp := timing.Start(ctx, timing.Command, spec.Name, "")
+	defer sp.End()
 	if wantsHelp(argv[1:]) {
 		r.writeVerbHelp(spec, argsDisableColor(argv[1:]))
 		return ExitSuccess
@@ -1043,7 +1046,7 @@ func nugetAssetsGraphs(ctx context.Context, snapshot *workspaceSnapshot) (map[st
 	for i, project := range snapshot.ParsedProjects {
 		files[i] = project.FilePath
 	}
-	loaded, _ := adapter.Load(snapshot.ProjectDir, files)
+	loaded, _ := loadAdapter(adapter, snapshot.ProjectDir, files)
 	for _, project := range loaded {
 		if project.Imported || ctx.Err() != nil {
 			continue

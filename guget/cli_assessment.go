@@ -22,6 +22,7 @@ import (
 	"github.com/nulifyer/guget/internal/logging"
 	"github.com/nulifyer/guget/internal/model"
 	"github.com/nulifyer/guget/internal/set"
+	"github.com/nulifyer/guget/internal/timing"
 )
 
 // defaultMetadataTimeout bounds the package metadata fetch of list and update
@@ -169,6 +170,9 @@ func (m cliMetadata) forProject(packageID, projectPath string) feed.PackageMetad
 // merged metadata of each package, eight packages at a time. A package is
 // fetched once for each distinct set of sources its projects may use.
 func (r *cliRuntime) fetchCLIMetadata(ctx context.Context, snapshot *workspaceSnapshot, requests []metadataRequest) cliMetadata {
+	ctx, sp := timing.Start(ctx, timing.Ecosystem, "nuget.metadata", "")
+	defer sp.End()
+	sp.Int("requests", int64(len(requests)))
 	result := cliMetadata{packages: make(map[string]map[int]feed.PackageMetadata, len(requests)), mapping: snapshot.SourceMapping}
 	if len(requests) == 0 {
 		return result

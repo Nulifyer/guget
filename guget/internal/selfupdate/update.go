@@ -15,6 +15,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/nulifyer/guget/internal/timing"
 	"io"
 	"net"
 	"net/http"
@@ -61,7 +62,7 @@ var errNotFound = errors.New("not found")
 // New accepts an optional HTTP client so callers can control network transport.
 func New(current string, client *http.Client) *Updater {
 	if client == nil {
-		client = &http.Client{Timeout: 30 * time.Second}
+		client = &http.Client{Transport: timing.Transport(nil), Timeout: 30 * time.Second}
 	}
 	return &Updater{current: current, client: client,
 		releaseURL:   "https://api.github.com/repos/nulifyer/guget/releases/latest",

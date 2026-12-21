@@ -16,6 +16,7 @@ import (
 	"github.com/nulifyer/guget/internal/ecosystem/npm"
 	"github.com/nulifyer/guget/internal/ecosystem/osv"
 	"github.com/nulifyer/guget/internal/ecosystem/pypi"
+	"github.com/nulifyer/guget/internal/timing"
 )
 
 // Ecosystems other than NuGet are adapters (internal/ecosystem). NuGet keeps
@@ -212,7 +213,9 @@ func (r *cliRuntime) runDetect(_ context.Context, inv *cliInvocation) ExitCode {
 		return inv.fail(ExitWorkspace, "%v", err)
 	}
 	doc.Workspace = root
+	walking := timing.Begin(timing.Phase, "workspace.walk", root)
 	tree, err := walkWorkspace(root, cliScanOptions(inv.args))
+	walking.End()
 	if err != nil {
 		return inv.fail(ExitWorkspace, "%v", err)
 	}

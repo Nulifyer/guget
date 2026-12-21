@@ -300,7 +300,7 @@ func asWritten(root string, all, touched []*ecoProject) []*ecoProject {
 			}
 		}
 		slices.Sort(files)
-		loaded, _ := adapter.Load(root, slices.Compact(files))
+		loaded, _ := loadAdapter(adapter, root, slices.Compact(files))
 		for i, p := range touched {
 			if p.project.Ecosystem != id {
 				continue

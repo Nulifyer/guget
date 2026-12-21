@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/nulifyer/guget/internal/logging"
+	"github.com/nulifyer/guget/internal/timing"
 )
 
 // GitHubRelease represents a single release from the GitHub Releases API.
@@ -38,7 +39,7 @@ func ParseGitHubRepo(rawURL string) (owner, repo string) {
 }
 
 // githubClient is a shared HTTP client for GitHub API calls with a timeout.
-var githubClient = &http.Client{Timeout: 15 * time.Second}
+var githubClient = &http.Client{Transport: timing.Transport(nil), Timeout: 15 * time.Second}
 
 func FetchGitHubReleasesContext(ctx context.Context, owner, repo string, limit int) ([]GitHubRelease, error) {
 	apiURL := fmt.Sprintf("https://api.github.com/repos/%s/%s/releases?per_page=%d", owner, repo, limit)

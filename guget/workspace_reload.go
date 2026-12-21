@@ -19,6 +19,7 @@ import (
 	"github.com/nulifyer/guget/internal/logging"
 	"github.com/nulifyer/guget/internal/parallel"
 	"github.com/nulifyer/guget/internal/set"
+	"github.com/nulifyer/guget/internal/timing"
 )
 
 type workspaceSnapshot struct {
@@ -150,6 +151,8 @@ func scanWorkspaceWithParser(projectDir string, opts workspaceScanOptions, parse
 // from the attempt's reads, which the reads before parsing fill. walk, when
 // set, is the first attempt's walk (scanWorkspaceReusingWalk).
 func scanWorkspaceAttempts(projectDir string, opts workspaceScanOptions, walk *workspaceTree, parserFor func(*scanFileReads) func(string) (*msbuild.ParsedProject, error)) (*workspaceSnapshot, error) {
+	sp := timing.Begin(timing.Phase, "workspace.scan", projectDir)
+	defer sp.End()
 	fullProjectPath, err := filepath.Abs(projectDir)
 	if err != nil {
 		return nil, fmt.Errorf("getting absolute project directory: %w", err)
@@ -160,7 +163,9 @@ func scanWorkspaceAttempts(projectDir string, opts workspaceScanOptions, walk *w
 		tree := walk
 		walk = nil
 		if tree == nil {
+			walking := sp.Child(timing.Phase, "workspace.walk", "")
 			tree, err = walkWorkspace(fullProjectPath, opts)
+			walking.End()
 			if err != nil {
 				return nil, plainPathError(err, true)
 			}
@@ -173,7 +178,9 @@ func scanWorkspaceAttempts(projectDir string, opts workspaceScanOptions, walk *w
 		if err != nil {
 			return nil, plainPathError(err, false)
 		}
+		parsing := sp.Child(timing.Phase, "workspace.parse", "")
 		snapshot, consumed, err := scanWorkspaceOnce(fullProjectPath, tree, parserFor(reads), reads, before, opts)
+		parsing.End()
 		if errors.Is(err, errWorkspaceInputsChanged) {
 			continue
 		}

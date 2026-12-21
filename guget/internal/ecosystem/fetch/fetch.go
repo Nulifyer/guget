@@ -40,6 +40,7 @@ import (
 	"time"
 
 	"github.com/nulifyer/guget/internal/ecosystem"
+	"github.com/nulifyer/guget/internal/timing"
 )
 
 // Defaults for Options fields left zero.
@@ -117,6 +118,7 @@ func New(opts Options) *Client {
 	if c.http == nil {
 		c.http = defaultHTTP
 	}
+	c.http = timing.Doer(c.http)
 	if c.timeout <= 0 {
 		c.timeout = DefaultTimeout
 	}
@@ -199,8 +201,10 @@ func (c *Client) Do(ctx context.Context, r Request) (*Response, error) {
 			limit = r.MaxBody
 		}
 		if key, ok := clientMemoKey(method, r, limit); ok {
+			asked := timing.Now()
 			e, ok, finish := memo.lookup(ctx, key)
 			if ok {
+				timing.MemoHit(ctx, method, r.URL, asked)
 				return e.response(), nil
 			}
 			resp, err := c.do(ctx, method, r)
@@ -264,7 +268,10 @@ func (c *Client) do(ctx context.Context, method string, r Request) (*Response, e
 		if deadline, ok := ctx.Deadline(); ok && time.Until(deadline) < delay+c.timeout/2 {
 			return nil, err
 		}
-		if err := c.wait(ctx, delay); err != nil {
+		_, backoff := timing.Start(ctx, timing.Phase, "http.backoff", host)
+		err = c.wait(ctx, delay)
+		backoff.End()
+		if err != nil {
 			return nil, err
 		}
 		waited = fe.RateLimited
@@ -302,14 +309,19 @@ func (c *Client) awaitHold(ctx context.Context, host string) error {
 		e := *h.err
 		return &e
 	}
+	_, held := timing.Start(ctx, timing.Phase, "http.backoff", host)
+	defer held.End()
 	return c.wait(ctx, left)
 }
 
 func (c *Client) once(ctx context.Context, method string, r Request) (*Response, error) {
 	if c.sem != nil {
+		_, slot := timing.Start(ctx, timing.Phase, "http.slot", "")
 		select {
 		case c.sem <- struct{}{}:
+			slot.End()
 		case <-ctx.Done():
+			slot.End()
 			return nil, ctx.Err()
 		}
 		defer func() { <-c.sem }()

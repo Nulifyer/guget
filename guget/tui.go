@@ -319,6 +319,7 @@ func (m *App) HandleEvent(msg ui.Event) ui.Effect {
 	previousFooterLines, previousFocus := m.footerLines(), m.focus
 	defer func() {
 		m.endEvent()
+		m.profileReady()
 		// A narrow terminal shows the detail in place of the Projects
 		// panel while it has the focus.
 		if m.footerLines() != previousFooterLines || (m.narrowLayout() && m.focus != previousFocus) {

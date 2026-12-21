@@ -158,7 +158,7 @@ func (r *cliRuntime) loadCLINuGetProjects(snapshot *workspaceSnapshot, policy Up
 	for i, project := range snapshot.ParsedProjects {
 		files[i] = project.FilePath
 	}
-	loaded, _ := adapter.Load(snapshot.ProjectDir, files)
+	loaded, _ := loadAdapter(adapter, snapshot.ProjectDir, files)
 	var projects []*ecoProject
 	for _, project := range loaded {
 		if !project.Imported {

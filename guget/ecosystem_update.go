@@ -12,6 +12,7 @@ import (
 	"github.com/nulifyer/guget/internal/edit"
 	"github.com/nulifyer/guget/internal/logging"
 	"github.com/nulifyer/guget/internal/model"
+	"github.com/nulifyer/guget/internal/timing"
 )
 
 // ecoUpdate is a planned version change of one package's declarations in an
@@ -167,6 +168,8 @@ func leftBehind(name string, all, scope, edited []ecoRef, versions []string) (na
 // assessment has not arrived. Each declaration moves to its own target, so
 // one project's target is never written into another.
 func planEcoUpdate(ctx context.Context, refs []ecoRef, pick model.UpdatePick) (ecoUpdate, error) {
+	ctx, sp := timing.Start(ctx, timing.Phase, "plan.update", "")
+	defer sp.End()
 	up := chooseEcoUpdate(refs, model.UpdateOptions{}, pick)
 	err := up.makeChanges(ctx)
 	return up, err
@@ -302,6 +305,8 @@ func ecoRefsOf(refs []model.Ref, owners map[*model.Project]*ecoProject) []ecoRef
 // version their tool would pick), so the TUI runs it off the event loop.
 // It runs no command.
 func (up *ecoUpdate) makeChanges(ctx context.Context) error {
+	ctx, sp := timing.Start(ctx, timing.Phase, "plan.changes", "")
+	defer sp.End()
 	up.changes, up.changeRefs, up.changeVersions = nil, nil, nil
 	up.moves, up.moved, up.movedVersions = nil, nil, nil
 	up.locks, up.locked, up.lockRefs, up.lockVersions, up.held, up.lockLeft, up.lockLeftFiles = nil, nil, nil, nil, nil, nil, nil
@@ -538,6 +543,8 @@ type lockEntry struct {
 // tool's moves for the next restore (addMove), and lockLeft says why
 // (writeLockfile).
 func (up *ecoUpdate) writeLocks(ctx context.Context, locks []*lockPlan) error {
+	ctx, sp := timing.Start(ctx, timing.Phase, "lockfiles", "")
+	defer sp.End()
 	for _, plan := range up.liveLocks(locks) {
 		entries := plan.entries
 		var moves []ecosystem.LockMove
@@ -587,6 +594,8 @@ func (up *ecoUpdate) writeLocks(ctx context.Context, locks []*lockPlan) error {
 // registry did not answer, or the tool would refuse the tree too. Only an
 // ended ctx is an error.
 func writeLockfile(ctx context.Context, writer ecosystem.LockWriter, lockfile string, changes []edit.Change, moves []ecosystem.LockMove) (change edit.Change, held []string, left string, err error) {
+	ctx, sp := timing.Start(ctx, timing.Lockfile, "write", lockfile)
+	defer sp.End()
 	change, held, ok, why, err := writer.WriteLock(ctx, lockfile, changes, moves)
 	if err != nil && ctx.Err() != nil {
 		return edit.Change{}, nil, "", err

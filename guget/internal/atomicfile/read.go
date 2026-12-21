@@ -1,6 +1,7 @@
 package atomicfile
 
 import (
+	"github.com/nulifyer/guget/internal/timing"
 	"io"
 	"os"
 	"time"
@@ -18,6 +19,8 @@ import (
 // while the read holds the file either; the read sees the old contents or
 // the new ones whole.
 func ReadFile(path string) ([]byte, error) {
+	sp := timing.Begin(timing.Disk, "read", path)
+	defer sp.End()
 	file, err := OpenShared(path)
 	if err != nil {
 		return nil, err

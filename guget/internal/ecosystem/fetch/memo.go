@@ -11,6 +11,8 @@ import (
 	"slices"
 	"strconv"
 	"sync"
+
+	"github.com/nulifyer/guget/internal/timing"
 )
 
 // Memo keeps the successful answers of one command, so a request it sends
@@ -234,8 +236,10 @@ func (t memoTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 		return t.base.RoundTrip(req)
 	}
 	key := memoKey(req.Method, req.URL.String(), req.Header, nil)
+	asked := timing.Now()
 	e, ok, finish := m.lookup(req.Context(), key)
 	if ok {
+		timing.MemoHitURL(req.Context(), req.Method, req.URL, asked)
 		data := e.data()
 		return &http.Response{
 			Status: strconv.Itoa(e.status) + " " + http.StatusText(e.status), StatusCode: e.status,

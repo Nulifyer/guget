@@ -26,7 +26,7 @@ func writeNuGetLockfiles(ctx context.Context, snapshot *workspaceSnapshot, chang
 	for _, p := range snapshot.ParsedProjects {
 		files = append(files, p.FilePath)
 	}
-	adapter.Load(snapshot.ProjectDir, files)
+	loadAdapter(adapter, snapshot.ProjectDir, files)
 	// Each lock file is worked out from the same changes, at the same
 	// time, and taken in order.
 	type lockWrite struct {

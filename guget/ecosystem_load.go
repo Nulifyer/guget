@@ -4,6 +4,7 @@ import (
 	"path/filepath"
 
 	"github.com/nulifyer/guget/internal/ecosystem"
+	"github.com/nulifyer/guget/internal/timing"
 )
 
 // ecosystemLoad is what the adapters found in a workspace. projects[i] came
@@ -36,7 +37,7 @@ func loadEcosystemProjects(root string, adapters []ecosystem.Adapter, ecosystemF
 		if len(wanted) == 0 {
 			continue
 		}
-		projects, warnings := adapter.Load(root, wanted)
+		projects, warnings := loadAdapter(adapter, root, wanted)
 		load.projects[i] = projects
 		load.warnings = append(load.warnings, warnings...)
 	}
@@ -66,4 +67,12 @@ func loadEcosystemProjects(root string, adapters []ecosystem.Adapter, ecosystemF
 // project, with no manifest of its own.
 func vendoredOnly(p ecosystem.Project) bool {
 	return p.Ecosystem == ecosystem.LibMan && p.Tool == "none"
+}
+
+// loadAdapter is adapter.Load, timed.
+func loadAdapter(adapter ecosystem.Adapter, root string, files []string) ([]ecosystem.Project, []string) {
+	sp := timing.Begin(timing.Ecosystem, "load", string(adapter.ID()))
+	defer sp.End()
+	sp.Int("files", int64(len(files)))
+	return adapter.Load(root, files)
 }

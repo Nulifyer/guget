@@ -3,6 +3,7 @@ package atomicfile
 import (
 	"errors"
 	"fmt"
+	"github.com/nulifyer/guget/internal/timing"
 	"os"
 	"path/filepath"
 	"time"
@@ -62,6 +63,8 @@ var (
 )
 
 func writeFileWith(path string, data []byte, fallbackMode os.FileMode, check func() error, replace func(string, string) error, durability Durability) error {
+	sp := timing.Begin(timing.Disk, "write", path)
+	defer sp.End()
 	dir := filepath.Dir(path)
 	base := filepath.Base(path)
 	tmp, err := os.CreateTemp(dir, "."+base+".tmp-*")

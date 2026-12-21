@@ -22,6 +22,7 @@ import (
 	"github.com/nulifyer/guget/internal/logging"
 	"github.com/nulifyer/guget/internal/model"
 	"github.com/nulifyer/guget/internal/set"
+	"github.com/nulifyer/guget/internal/timing"
 	"github.com/nulifyer/guget/internal/updates"
 )
 
@@ -172,6 +173,8 @@ type outdatedPackage struct {
 // reported and the rest go on, except a failed write, a timeout, or an
 // interrupt, which stop the run.
 func (r *cliRuntime) runUpdateOutdated(ctx context.Context, inv *cliInvocation, doc *planDocument) ExitCode {
+	ctx, sp := timing.Start(ctx, timing.Phase, "update.all", "")
+	defer sp.End()
 	if fetch.MemoFrom(ctx) == nil {
 		// Each nested update loads the workspace afresh, with adapters of
 		// its own, as when run alone; what the registries answered stays

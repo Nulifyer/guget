@@ -4,6 +4,8 @@ import (
 	"context"
 	"sync"
 	"time"
+
+	"github.com/nulifyer/guget/internal/timing"
 )
 
 // Cache keeps values loaded per key for a TTL. Callers asking for the same
@@ -76,9 +78,12 @@ func (c *Cache[V]) Get(ctx context.Context, key string, load func(ctx context.Co
 				}
 			default:
 				c.mu.Unlock()
+				_, wait := timing.Start(ctx, timing.Ecosystem, "lookup.wait", key)
 				select {
 				case <-e.done:
+					wait.End()
 				case <-ctx.Done():
+					wait.End()
 					return zero, ctx.Err()
 				}
 				// The load this caller waited on may have been cancelled by
@@ -112,7 +117,9 @@ func (c *Cache[V]) run(ctx context.Context, key string, e *entry[V], stale *V, l
 		c.mu.Unlock()
 		close(e.done)
 	}()
+	ctx, sp := timing.Start(ctx, timing.Ecosystem, "lookup", key)
 	v, err = load(ctx, stale)
+	sp.End()
 	finished = true
 	return v, err
 }

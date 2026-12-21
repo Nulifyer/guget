@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"github.com/nulifyer/guget/internal/logging"
+	"github.com/nulifyer/guget/internal/timing"
 )
 
 // Outcome is how an action or a step ended.
@@ -100,6 +101,7 @@ type Action struct {
 	onStep     func(Step)
 	now        func() time.Time
 	version    atomic.Uint64
+	span       timing.Span
 }
 
 // New starts an action that key (the key pressed, or "" for a job guget
@@ -109,7 +111,7 @@ func New(key, title string, now func() time.Time) *Action {
 	if now == nil {
 		now = time.Now
 	}
-	a := &Action{key: key, title: title, now: now}
+	a := &Action{key: key, title: title, now: now, span: timing.Begin(timing.UI, "action", title)}
 	a.start = now()
 	return a
 }
@@ -158,6 +160,8 @@ func (a *Action) Finish(outcome Outcome) {
 	}
 	a.end, a.outcome = a.now(), outcome
 	a.version.Add(1)
+	a.span.Int("outcome", int64(outcome))
+	a.span.End()
 }
 
 // Settle ends the action as an expected state that its notes explain, not

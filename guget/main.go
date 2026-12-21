@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/nulifyer/guget/internal/logging"
+	"github.com/nulifyer/guget/internal/timing"
 	"github.com/nulifyer/guget/internal/toolrun"
 	ui "github.com/nulifyer/guget/internal/ui"
 )
@@ -323,6 +324,7 @@ func main() {
 	}
 	tuiCtx, stopTUI := signal.NotifyContext(context.Background(), os.Interrupt)
 	defer stopTUI()
+	tuiSpan := timing.Begin(timing.Command, "tui", "")
 
 	settings := effectiveSettings()
 	setEnabledEcosystems(settings.Ecosystems)
@@ -389,6 +391,7 @@ func main() {
 	defer stopWatcher()
 
 	err = p.Run()
+	tuiSpan.End()
 	stopProfiling()
 	m.FlushHistory()
 	if err != nil {

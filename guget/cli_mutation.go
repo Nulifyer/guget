@@ -16,6 +16,7 @@ import (
 	nugetversion "github.com/nulifyer/guget/internal/ecosystem/nuget/version"
 	"github.com/nulifyer/guget/internal/edit"
 	"github.com/nulifyer/guget/internal/logging"
+	"github.com/nulifyer/guget/internal/timing"
 )
 
 // add, update, and remove take one path for every ecosystem:
@@ -110,6 +111,8 @@ type mutationPlan struct {
 }
 
 func (r *cliRuntime) runMutation(ctx context.Context, verb string, inv *cliInvocation) ExitCode {
+	ctx, sp := timing.Start(ctx, timing.Phase, "mutation", verb)
+	defer sp.End()
 	args := inv.args
 	dryRun := args.bools["dry-run"]
 	doc := &planDocument{
@@ -179,6 +182,8 @@ func (r *cliRuntime) runMutation(ctx context.Context, verb string, inv *cliInvoc
 // exits 0, and lockfilesBehind lists them. A failed restore exits 6.
 // plan.partial turns a success into ExitPartial.
 func (r *cliRuntime) applyMutation(ctx context.Context, inv *cliInvocation, doc *planDocument, verb string, plan mutationPlan) ExitCode {
+	ctx, sp := timing.Start(ctx, timing.Phase, "apply", verb)
+	defer sp.End()
 	args := inv.args
 	if args.bools["dry-run"] {
 		if args.bools["restore"] {
