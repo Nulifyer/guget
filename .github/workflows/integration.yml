@@ -46,8 +46,9 @@ jobs:
 
   package-managers:
     # Each ecosystem's oracle tests run the real package manager against a
-    # fake registry and compare it with guget. A skipped oracle proves
-    # nothing, so this job installs every tool and fails on any skip.
+    # fake registry and compare it with guget. An oracle that skips proves
+    # nothing, so this job installs every tool and fails on any skip that
+    # .scripts/check-test-skips.go does not list as deliberate.
     name: Package manager oracles
     runs-on: ubuntu-latest
     timeout-minutes: 60
@@ -139,8 +140,4 @@ jobs:
       - name: Run the oracle tests
         run: |
           set -o pipefail
-          go test -tags=integration -count=1 -v -timeout=50m ./internal/ecosystem/... | tee "$RUNNER_TEMP/oracle.log"
-          if grep -E '^\s*--- SKIP' "$RUNNER_TEMP/oracle.log"; then
-            echo "::error::an oracle test skipped; every package manager must be installed"
-            exit 1
-          fi
+          go test -tags=integration -count=1 -v -json -timeout=50m ./internal/ecosystem/... | go run ../.scripts/check-test-skips.go

@@ -11,6 +11,10 @@ func init() {
 	scenarios = append(scenarios, overrideScenarios...)
 	scenarios = append(scenarios, flagScenarios...)
 	for seed := range 40 {
+		// npm install refuses these two (ERESOLVE), so no lockfile exists.
+		if seed == 25 || seed == 26 {
+			continue
+		}
 		scenarios = append(scenarios, randomScenario(uint64(seed)))
 	}
 	// npm install with nothing changed still recomputes the flags and
