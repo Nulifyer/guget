@@ -568,7 +568,7 @@ func (r *cliRuntime) runUpdateOutdated(ctx context.Context, inv *cliInvocation, 
 		sub := &planDocument{}
 		code, failure := r.nestedRun(ctx, "update", argv, sub)
 		if deferred != nil {
-			deferred.commit(code == ExitSuccess || code == ExitPartial)
+			deferred.commit(p.name, code == ExitSuccess || code == ExitPartial)
 		}
 		doc.Changes = append(doc.Changes, sub.Changes...)
 		doc.Skipped += sub.Skipped
@@ -632,7 +632,42 @@ func (r *cliRuntime) runUpdateOutdated(ctx context.Context, inv *cliInvocation, 
 		}
 		return code, failure
 	}
+	// writeLocks writes the lockfiles the finished updates deferred, once.
+	writeLocks := func() error {
+		d := deferred
+		deferred, r.deferLocks = nil, nil
+		lockWarnings, err := r.writeDeferredLocks(ctx, doc, d, projects, snapshot, dryRun)
+		if err != nil {
+			return err
+		}
+		for _, warning := range lockWarnings {
+			if !slices.Contains(doc.Warnings, warning) {
+				doc.Warnings = append(doc.Warnings, logging.RedactCredentials(warning))
+			}
+		}
+		r.emitWarnings(lockWarnings)
+		return nil
+	}
+	// noteBehind is one summary of what the run leaves behind.
+	noteBehind := func() {
+		notes := outdatedLockfileWarnings(doc.LockfilesBehind)
+		for _, note := range notes {
+			doc.Warnings = append(doc.Warnings, logging.RedactCredentials(note))
+		}
+		r.emitWarnings(notes)
+	}
 	stop := func(code ExitCode, failure string) ExitCode {
+		// The updates that finished keep their lockfiles, unless ctx ended
+		// the run: a write would outlast the interrupt or --timeout, so
+		// those lockfiles are only reported behind. No restore follows.
+		if deferred != nil && ctx.Err() == nil {
+			if err := writeLocks(); err != nil {
+				warning := logging.RedactCredentials(err.Error())
+				doc.Warnings = append(doc.Warnings, warning)
+				r.emitWarnings([]string{warning})
+			}
+		}
+		noteBehind()
 		doc.Status = "failed"
 		inv.failure = failure
 		message := logging.RedactCredentials(failure)
@@ -704,28 +739,15 @@ func (r *cliRuntime) runUpdateOutdated(ctx context.Context, inv *cliInvocation, 
 		result = ExitPartial
 	}
 	if deferred != nil {
-		r.deferLocks = nil
-		lockWarnings, err := r.writeDeferredLocks(ctx, doc, deferred, projects, snapshot, dryRun)
-		if err != nil {
+		if err := writeLocks(); err != nil {
 			if ctx.Err() != nil {
 				return stop(ExitInterrupted, err.Error())
 			}
 			return stop(ExitWrite, err.Error())
 		}
-		for _, warning := range lockWarnings {
-			if !slices.Contains(doc.Warnings, warning) {
-				doc.Warnings = append(doc.Warnings, logging.RedactCredentials(warning))
-			}
-		}
-		r.emitWarnings(lockWarnings)
 	}
 	if !args.bools["restore"] {
-		// One summary of what the run leaves behind, dry run or not.
-		notes := outdatedLockfileWarnings(doc.LockfilesBehind)
-		for _, note := range notes {
-			doc.Warnings = append(doc.Warnings, logging.RedactCredentials(note))
-		}
-		r.emitWarnings(notes)
+		noteBehind() // dry run or not
 	}
 	if dryRun {
 		if args.bools["restore"] {

@@ -26,6 +26,8 @@ type deferredStep struct {
 	lockfiles []string
 	moves     map[string][]ecosystem.LockMove
 	changes   []edit.Change
+	// packages name the update of each change.
+	packages []string
 }
 
 func (d *deferredLocks) lock(lockfile string, moves []ecosystem.LockMove) {
@@ -42,9 +44,9 @@ func (d *deferredLocks) planned(changes []edit.Change) {
 	d.step.changes = append(d.step.changes, changes...)
 }
 
-// commit keeps the running nested update's part when it succeeded, and
-// drops it otherwise.
-func (d *deferredLocks) commit(ok bool) {
+// commit keeps the running nested update's part, of package, when it
+// succeeded, and drops it otherwise.
+func (d *deferredLocks) commit(pkg string, ok bool) {
 	step := d.step
 	d.step = deferredStep{}
 	if !ok {
@@ -60,15 +62,21 @@ func (d *deferredLocks) commit(ok bool) {
 		d.done.moves[lockfile] = append(d.done.moves[lockfile], step.moves[lockfile]...)
 	}
 	d.done.changes = append(d.done.changes, step.changes...)
+	for range step.changes {
+		d.done.packages = append(d.done.packages, pkg)
+	}
 }
 
 // changes are the run's file changes as one set from the files as the run
 // loaded them: a dry run's, which no update wrote, merged; otherwise each
 // file from its content before the first update to what is on disk now.
-func (d *deferredLocks) changes(dryRun bool) []edit.Change {
+// left are the dry run's changes that edit where an earlier one did, as
+// when go get of one module raises another that has its own update: the
+// real run plans each from the file as the one before wrote it, which no
+// merge of the two knows, so the dry run plans without them.
+func (d *deferredLocks) changes(dryRun bool) (_ []edit.Change, left []int) {
 	if dryRun {
-		merged, _ := edit.Merge(d.done.changes)
-		return merged
+		return edit.Merge(d.done.changes)
 	}
 	var out []edit.Change
 	seen := map[string]bool{}
@@ -85,7 +93,7 @@ func (d *deferredLocks) changes(dryRun bool) []edit.Change {
 			out = append(out, change)
 		}
 	}
-	return out
+	return out, nil
 }
 
 // writeDeferredLocks writes each lockfile the run's updates moved, once,
@@ -95,15 +103,29 @@ func (d *deferredLocks) changes(dryRun bool) []edit.Change {
 // restore stays behind, with its moves waiting, and a warning says why. A
 // dry run plans the same and writes nothing. Only an ended ctx is an
 // error.
-func (r *cliRuntime) writeDeferredLocks(ctx context.Context, doc *planDocument, d *deferredLocks, projects []*ecoProject, snapshot *workspaceSnapshot, dryRun bool) ([]string, error) {
+func (r *cliRuntime) writeDeferredLocks(ctx context.Context, doc *planDocument, d *deferredLocks, projects []*ecoProject, snapshot *workspaceSnapshot, dryRun bool) (_ []string, err error) {
 	ctx, sp := timing.Start(ctx, timing.Phase, "lockfiles.deferred", "")
 	defer sp.End()
-	changes := d.changes(dryRun)
+	changes, left := d.changes(dryRun)
 	if len(changes) == 0 && len(d.done.lockfiles) == 0 {
 		return nil, nil
 	}
 	var warnings []string
+	for _, i := range left {
+		c := d.done.changes[i]
+		warning := fmt.Sprintf("dry run: lockfiles planned without %s: its edit of %s meets an earlier update's", d.done.packages[i], relOrAbs(doc.Workspace, c.Path))
+		if !slices.Contains(warnings, warning) {
+			warnings = append(warnings, warning)
+		}
+	}
 	var written []edit.Change
+	// A failure leaves every lockfile behind, as it was.
+	behind := slices.Clone(doc.LockfilesBehind)
+	defer func() {
+		if err != nil {
+			doc.LockfilesBehind = behind
+		}
+	}()
 	wrote := func(lockfile string) {
 		doc.LockfilesBehind = slices.DeleteFunc(doc.LockfilesBehind, func(row lockfileBehindRow) bool { return row.Lockfile == lockfile })
 	}
