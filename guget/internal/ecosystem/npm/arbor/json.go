@@ -515,6 +515,27 @@ func nextRune(s string, i int) (rune, int) {
 	return utf8.DecodeRuneInString(s[i:])
 }
 
+// Pick names the parts of a document to keep: each key of an object to
+// keep, "*" standing for any other, with what to keep of its value; nil
+// keeps a value whole.
+type Pick map[string]Pick
+
+// ParseObjectPick is ParseObject keeping only what pick names, for a
+// reader that reads nothing else of a large document. Values that are
+// not objects are kept whole.
+func ParseObjectPick(data []byte, pick Pick) (*Object, error) {
+	if !json.Valid(data) {
+		return ParseObject(data)
+	}
+	p := &parser{data: data}
+	p.space()
+	o, ok := p.picked(pick).(*Object)
+	if !ok {
+		return nil, fmt.Errorf("not a JSON object")
+	}
+	return o, nil
+}
+
 // parser reads a document json.Valid accepts as parseValue does, without
 // the cost of json.Decoder's tokens.
 type parser struct {
@@ -522,7 +543,11 @@ type parser struct {
 	i    int
 }
 
-func (p *parser) value() any {
+func (p *parser) value() any { return p.picked(nil) }
+
+// picked is the value at p.i, with only what pick names when it is an
+// object.
+func (p *parser) picked(pick Pick) any {
 	switch p.data[p.i] {
 	case '{':
 		p.i++
@@ -541,7 +566,19 @@ func (p *parser) value() any {
 			p.space()
 			p.i++ // :
 			p.space()
-			o.Set(key, p.value())
+			if pick == nil {
+				o.Set(key, p.value())
+				continue
+			}
+			sub, ok := pick[key]
+			if !ok {
+				sub, ok = pick["*"]
+			}
+			if !ok {
+				p.skip()
+				continue
+			}
+			o.Set(key, p.picked(sub))
 		}
 	case '[':
 		p.i++
@@ -586,19 +623,8 @@ func (p *parser) value() any {
 // decoded by encoding/json.
 func (p *parser) str() string {
 	start := p.i
-	i := p.i + 1
-	for {
-		i += bytes.IndexByte(p.data[i:], '"')
-		escapes := 0
-		for k := i - 1; p.data[k] == '\\'; k-- {
-			escapes++
-		}
-		i++
-		if escapes%2 == 0 {
-			break
-		}
-	}
-	p.i = i
+	p.skipString()
+	i := p.i
 	text := p.data[start+1 : i-1]
 	if utf8.Valid(text) {
 		if bytes.IndexByte(text, '\\') < 0 {
@@ -641,6 +667,54 @@ func unescape(text []byte) string {
 		out = append(out, c)
 	}
 	return string(out)
+}
+
+// skip moves past the value at p.i.
+func (p *parser) skip() {
+	switch p.data[p.i] {
+	case '"':
+		p.str()
+		return
+	case '{', '[':
+	default:
+		p.value()
+		return
+	}
+	depth := 0
+	for {
+		switch p.data[p.i] {
+		case '"':
+			p.skipString()
+			continue
+		case '{', '[':
+			depth++
+		case '}', ']':
+			depth--
+			if depth == 0 {
+				p.i++
+				return
+			}
+		}
+		p.i++
+	}
+}
+
+// skipString moves past the string at p.i: to the first quote not
+// escaped by an odd run of backslashes.
+func (p *parser) skipString() {
+	i := p.i + 1
+	for {
+		i += bytes.IndexByte(p.data[i:], '"')
+		escapes := 0
+		for k := i - 1; p.data[k] == '\\'; k-- {
+			escapes++
+		}
+		i++
+		if escapes%2 == 0 {
+			p.i = i
+			return
+		}
+	}
 }
 
 func (p *parser) space() {

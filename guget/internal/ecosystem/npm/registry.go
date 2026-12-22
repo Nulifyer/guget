@@ -50,6 +50,9 @@ type registryClient struct {
 	// manifests holds version manifests and full documents read whole,
 	// for the lockfiles guget writes (lockRegistry).
 	manifests *fetch.Cache[*arbor.Object]
+	// bunDocs holds package documents with only what bun reads of them
+	// (bunlock.DocumentPick).
+	bunDocs *fetch.Cache[*arbor.Object]
 }
 
 // packument is the part of a package document guget reads. The abbreviated
@@ -232,7 +235,8 @@ func (d *packument) publishTime(version string) time.Time {
 func newRegistryClient(opts Options) *registryClient {
 	c := &registryClient{fetch: fetch.New(fetch.Options{HTTP: opts.HTTP}), home: opts.Home, env: opts.Env, environ: opts.Environ,
 		runHelper: runTokenHelper, configs: map[string]*registryConfig{}, berry: map[string]bool{}, pnpm: map[string]string{},
-		docs: fetch.NewCache[*packument](docTTL), manifests: fetch.NewCache[*arbor.Object](docTTL)}
+		docs: fetch.NewCache[*packument](docTTL), manifests: fetch.NewCache[*arbor.Object](docTTL),
+		bunDocs: fetch.NewCache[*arbor.Object](docTTL)}
 	if c.env == nil {
 		c.env = os.Getenv
 		if c.environ == nil {

@@ -81,3 +81,57 @@ func FuzzLocaleCompare(f *testing.F) {
 		}
 	})
 }
+
+// pruned is v with only what pick names, as ParseObjectPick keeps it.
+func pruned(v any, pick Pick) any {
+	o, ok := v.(*Object)
+	if !ok || pick == nil {
+		return v
+	}
+	out := NewObject()
+	for _, k := range o.Keys() {
+		sub, ok := pick[k]
+		if !ok {
+			sub, ok = pick["*"]
+		}
+		if ok {
+			out.Set(k, pruned(o.Get(k), sub))
+		}
+	}
+	return out
+}
+
+var testPick = Pick{"a": nil, "v": {"*": {"x": nil, "y": {"z": nil}}}}
+
+func checkPick(t *testing.T, data []byte) {
+	t.Helper()
+	full, fullErr := ParseObject(data)
+	got, err := ParseObjectPick(data, testPick)
+	if (err == nil) != (fullErr == nil) || err != nil && err.Error() != fullErr.Error() {
+		t.Fatalf("err = %v; ParseObject: %v\n%q", err, fullErr, data)
+	}
+	if err != nil {
+		return
+	}
+	if want := pruned(full, testPick); !reflect.DeepEqual(any(got), want) {
+		t.Fatalf("picked\n%#v\nwant\n%#v\n%q", got, want, data)
+	}
+}
+
+func TestParseObjectPick(t *testing.T) {
+	for _, doc := range []string{
+		`{}`, `[]`, `null`, `{"a":1`,
+		`{"a":{"deep":[1,{"b":2}]},"b":{"x":1},"v":{"1":{"x":"s","y":{"z":1,"w":2},"w":[{"x":1}]},"2":[{"x":1}],"3":null}}`,
+		`{"v":{"1":{"x":1,"x":2,"q":"a\"}b"}},"a":"x","a":"y","c":"\u00e9 {"}`,
+		`{"v":5,"b":[{"}":"]"}]}`,
+	} {
+		checkPick(t, []byte(doc))
+	}
+}
+
+func FuzzParseObjectPick(f *testing.F) {
+	f.Add([]byte(`{"a":{"deep":[1]},"b":{"x":1},"v":{"1":{"x":"s","y":{"z":1,"w":2},"w":[{"x":"\""}]}}}`))
+	f.Fuzz(func(t *testing.T, data []byte) {
+		checkPick(t, data)
+	})
+}

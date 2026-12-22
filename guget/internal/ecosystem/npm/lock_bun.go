@@ -170,8 +170,8 @@ func (r *bunRegistry) Packument(ctx context.Context, name string) (*bunlock.Pack
 	if r.cfg.gate.active() && !r.cfg.gate.exempt(name, "") {
 		gate = &r.cfg.gate
 	}
-	doc, err := fetch.Get(ctx, r.c.fetch, r.c.manifests, docRequest(registry, auth, name, gate != nil || bunlock.FullDocument(name)), func(resp *fetch.Response) (*arbor.Object, error) {
-		doc, err := arbor.ParseObject(resp.Body)
+	doc, err := fetch.Get(ctx, r.c.fetch, r.c.bunDocs, docRequest(registry, auth, name, gate != nil || bunlock.FullDocument(name)), func(resp *fetch.Response) (*arbor.Object, error) {
+		doc, err := arbor.ParseObjectPick(resp.Body, bunlock.DocumentPick)
 		if err != nil {
 			return nil, fmt.Errorf("%s: unreadable answer for %s", fetch.Host(registry), name)
 		}

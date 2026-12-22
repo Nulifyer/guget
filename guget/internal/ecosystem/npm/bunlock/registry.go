@@ -27,6 +27,14 @@ func FullDocument(name string) bool {
 	return strings.Contains(name, "linux") || strings.Contains(name, "musl") || strings.Contains(name, "glibc")
 }
 
+// DocumentPick is what ParsePackumentObject and a release-age gate read
+// of a package document.
+var DocumentPick = arbor.Pick{"dist-tags": nil, "time": nil, "versions": {"*": {
+	"deprecated": nil, "bundleDependencies": nil, "bundledDependencies": nil, "os": nil, "cpu": nil, "libc": nil,
+	"hasInstallScript": nil, "scripts": nil, "bin": nil, "directories": nil, "dist": nil,
+	"dependencies": nil, "optionalDependencies": nil, "peerDependencies": nil, "peerDependenciesMeta": nil,
+}}}
+
 // Packument is what bun reads of a package document.
 type Packument struct {
 	Latest   string
