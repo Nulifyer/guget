@@ -381,6 +381,10 @@ func (a *Adapter) assessAll(ctx context.Context, projects []ecosystem.Project) [
 		}
 	}
 
+	// OSV needs only the locked versions: ask it while the index answers.
+	var advisories sync.WaitGroup
+	advisories.Go(func() { a.assessAdvisories(ctx, projects, out) })
+
 	type fetched struct {
 		versions []indexVersion
 		err      error
@@ -410,6 +414,7 @@ func (a *Adapter) assessAll(ctx context.Context, projects []ecosystem.Project) [
 		}()
 	}
 	wg.Wait()
+	advisories.Wait()
 
 	// Every dependency on the same crate shares one version list, unless
 	// its project's rust-version makes the Compat flags differ.
@@ -445,7 +450,6 @@ func (a *Adapter) assessAll(ctx context.Context, projects []ecosystem.Project) [
 			}
 		}
 	}
-	a.assessAdvisories(ctx, projects, out)
 	return out
 }
 

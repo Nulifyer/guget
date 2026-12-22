@@ -167,7 +167,7 @@ func (m cliMetadata) forProject(packageID, projectPath string) feed.PackageMetad
 }
 
 // fetchCLIMetadata creates a service for every HTTP source and fetches the
-// merged metadata of each package, eight packages at a time. A package is
+// merged metadata of each package, sixteen packages at a time. A package is
 // fetched once for each distinct set of sources its projects may use.
 func (r *cliRuntime) fetchCLIMetadata(ctx context.Context, snapshot *workspaceSnapshot, requests []metadataRequest) cliMetadata {
 	ctx, sp := timing.Start(ctx, timing.Ecosystem, "nuget.metadata", "")
@@ -216,7 +216,7 @@ func (r *cliRuntime) fetchCLIMetadata(ctx context.Context, snapshot *workspaceSn
 	for _, request := range requests {
 		scopesOf[strings.ToLower(request.ID)] = snapshot.SourceMapping.ScopesForPaths(request.Projects...)
 	}
-	for range min(8, len(requests)) {
+	for range min(16, len(requests)) {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
