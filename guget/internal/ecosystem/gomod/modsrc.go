@@ -19,6 +19,7 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
+	"time"
 
 	"golang.org/x/mod/module"
 	"golang.org/x/mod/sumdb/dirhash"
@@ -212,15 +213,26 @@ func goModHash(data []byte) (string, error) {
 // oldest trees are dropped and fetched again when asked.
 const maxKeptTrees = 128 << 20
 
+// ownTreesIdle is how long the Adapter's own treeStore keeps its trees
+// once nothing asks it: long enough for a plan and its go.sum write, short
+// enough that a TUI session does not hold them until quit.
+var ownTreesIdle = 30 * time.Second
+
 // treeStore keeps module trees, with their hashes, once fetched: a plan's
-// go get and the go.sum write after it read and hash each module once. It lives as long as the command's
-// fetch.Memo (update --all plans each package with adapters of their own),
-// else as long as the Adapter. A failed fetch is not kept.
+// go get and the go.sum write after it read and hash each module once. It
+// lives as long as the command's fetch.Memo (update --all plans each
+// package with adapters of their own), else with the Adapter, which drops
+// its trees after ownTreesIdle unused. A failed fetch is not kept.
 type treeStore struct {
 	mu    sync.Mutex
 	calls map[module.Version]*treeCall
 	order []module.Version // the kept trees, oldest first
 	size  int64
+
+	idle   time.Duration // > 0: drop every tree once unused this long
+	active int           // gets running
+	gen    int           // counts gets, so a stale idle timer drops nothing
+	timer  *time.Timer
 }
 
 type treeCall struct {
@@ -234,6 +246,13 @@ type treeCall struct {
 func newTreeStore() *treeStore { return &treeStore{calls: map[module.Version]*treeCall{}} }
 
 func (s *treeStore) get(ctx context.Context, m module.Version, fetch func(context.Context) (modFiles, string, int64, error)) (*treeCall, error) {
+	if s.idle > 0 {
+		s.mu.Lock()
+		s.active++
+		s.gen++
+		s.mu.Unlock()
+		defer s.rest()
+	}
 	for {
 		s.mu.Lock()
 		c, ok := s.calls[m]
@@ -265,6 +284,26 @@ func (s *treeStore) get(ctx context.Context, m module.Version, fetch func(contex
 	}
 }
 
+// rest arms the idle timer once the last running get ends.
+func (s *treeStore) rest() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.active--; s.active > 0 {
+		return
+	}
+	gen := s.gen
+	if s.timer != nil {
+		s.timer.Stop()
+	}
+	s.timer = time.AfterFunc(s.idle, func() {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		if s.active == 0 && s.gen == gen {
+			s.calls, s.order, s.size = map[module.Version]*treeCall{}, nil, 0
+		}
+	})
+}
+
 // keep counts c, dropping the oldest trees past maxKeptTrees. Called with
 // s.mu held.
 func (s *treeStore) keep(m module.Version, c *treeCall) {
@@ -283,7 +322,10 @@ func (s *treeStore) keep(m module.Version, c *treeCall) {
 func (a *Adapter) trees(ctx context.Context) *treeStore {
 	memo := fetch.MemoFrom(ctx)
 	if memo == nil {
-		a.treesOnce.Do(func() { a.ownTrees = newTreeStore() })
+		a.treesOnce.Do(func() {
+			a.ownTrees = newTreeStore()
+			a.ownTrees.idle = ownTreesIdle
+		})
 		return a.ownTrees
 	}
 	h := sha256.New()

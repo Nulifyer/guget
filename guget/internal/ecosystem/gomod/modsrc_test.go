@@ -13,6 +13,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"golang.org/x/mod/module"
 	"golang.org/x/mod/sumdb/dirhash"
@@ -203,6 +204,50 @@ func TestTreeStoreDropsTheOldestPastItsBudget(t *testing.T) {
 	s.get(context.Background(), big, tree(maxKeptTrees+1))
 	if _, ok := s.calls[big]; ok {
 		t.Error("a tree larger than the budget kept")
+	}
+}
+
+func TestTreeStoreDropsItsTreesOnceIdle(t *testing.T) {
+	s := newTreeStore()
+	s.idle = 20 * time.Millisecond
+	kept := func() int {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		return len(s.calls)
+	}
+	a := module.Version{Path: "example.com/a", Version: "v1.0.0"}
+	b := module.Version{Path: "example.com/b", Version: "v1.0.0"}
+	tree := func(context.Context) (modFiles, string, int64, error) { return zipFiles{}, "h1:x", 1, nil }
+	s.get(context.Background(), a, tree)
+	started, release := make(chan struct{}), make(chan struct{})
+	go s.get(context.Background(), b, func(context.Context) (modFiles, string, int64, error) {
+		close(started)
+		<-release
+		return zipFiles{}, "h1:x", 1, nil
+	})
+	<-started
+	time.Sleep(3 * s.idle)
+	if n := kept(); n != 2 {
+		t.Fatalf("%d trees kept while a get runs, want 2", n)
+	}
+	close(release)
+	deadline := time.Now().Add(5 * time.Second)
+	for kept() != 0 {
+		if time.Now().After(deadline) {
+			t.Fatalf("%d trees kept once idle", kept())
+		}
+		time.Sleep(s.idle)
+	}
+}
+
+func TestAdapterTreesDropOnceIdle(t *testing.T) {
+	env := map[string]string{"GOPROXY": "https://proxy.example", "HOME": t.TempDir()}
+	a := New(Options{Env: func(k string) string { return env[k] }})
+	if a.trees(context.Background()).idle != ownTreesIdle || ownTreesIdle <= 0 {
+		t.Error("the Adapter's own store keeps its trees until quit")
+	}
+	if a.trees(fetch.WithMemo(context.Background(), fetch.NewMemo())).idle != 0 {
+		t.Error("the memo's store drops its trees before the command ends")
 	}
 }
 
