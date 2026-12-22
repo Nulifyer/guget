@@ -38,6 +38,8 @@ type Memo struct {
 	// dead holds, by route and origin, the failure to connect that a
 	// later request there fails with at once.
 	dead map[string]*Error
+	// packs are the entries being deflated (packLater).
+	packs sync.WaitGroup
 }
 
 type memoEntry struct {
@@ -78,6 +80,27 @@ func (e *memoEntry) pack() {
 		}
 	}
 	e.body = bytes.Clone(e.body)
+}
+
+// packSlots bounds the entries deflated at once.
+var packSlots = make(chan struct{}, 2)
+
+// packLater deflates the entry kept under key, if it is still e.
+func (m *Memo) packLater(key [sha256.Size]byte, e memoEntry) {
+	defer m.packs.Done()
+	packSlots <- struct{}{}
+	raw := len(e.body)
+	e.pack()
+	<-packSlots
+	if !e.packed {
+		return
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if cur, ok := m.entries[key]; ok && !cur.packed && len(cur.body) == raw {
+		m.entries[key] = e
+		m.size += int64(len(e.body) - raw)
+	}
 }
 
 // data is a copy of e's body as received.
@@ -211,17 +234,23 @@ func (m *Memo) lookup(ctx context.Context, key [sha256.Size]byte) (e memoEntry, 
 			m.inflight[key] = done
 			m.mu.Unlock()
 			return memoEntry{}, false, func(e *memoEntry) {
-				if e != nil && len(e.body) <= memoEntryLimit {
-					e.pack()
-				}
+				var kept *memoEntry
 				m.mu.Lock()
-				defer m.mu.Unlock()
 				if e != nil && len(e.body) <= memoEntryLimit && m.size+int64(len(e.body)) <= memoBudget {
-					m.entries[key] = *e
-					m.size += int64(len(e.body))
+					// Kept as received at once; deflated later, off the
+					// path of the request and of those waiting for it.
+					entry := memoEntry{status: e.status, header: e.header, err: e.err, body: bytes.Clone(e.body), size: len(e.body)}
+					m.entries[key] = entry
+					m.size += int64(len(entry.body))
+					kept = &entry
 				}
 				delete(m.inflight, key)
 				close(done)
+				m.mu.Unlock()
+				if kept != nil && len(kept.body) >= 1<<10 {
+					m.packs.Add(1)
+					go m.packLater(key, *kept)
+				}
 			}
 		}
 		m.mu.Unlock()

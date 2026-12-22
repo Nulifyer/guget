@@ -229,8 +229,17 @@ func TestMemoReturnsAKeptBodyAsReceived(t *testing.T) {
 		t.Fatalf("%d requests, want 2", hits.Load())
 	}
 	m := MemoFrom(ctx)
-	if m.size >= int64(len(body)) {
-		t.Fatalf("kept %d bytes for two bodies of %d: not deflated", m.size, len(body))
+	m.packs.Wait()
+	m.mu.Lock()
+	size := m.size
+	m.mu.Unlock()
+	if size >= int64(len(body)) {
+		t.Fatalf("kept %d bytes for two bodies of %d: not deflated", size, len(body))
+	}
+	// A kept body read after it was deflated is still as received.
+	resp, err := c.Do(ctx, Request{URL: srv.URL + "/doc"})
+	if err != nil || !bytes.Equal(resp.Body, body) || hits.Load() != 2 {
+		t.Fatalf("after deflate: %v, %d bytes, %d requests", err, len(resp.Body), hits.Load())
 	}
 }
 
