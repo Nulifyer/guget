@@ -110,7 +110,9 @@ than once, stretches with one request in flight, and where to improve.
 `GUGET_TIMING_NET=record:DIR` saves every answer and how long it took;
 `replay:DIR` answers from DIR alone, waiting as long as the recording did
 (`GUGET_TIMING_LATENCY=none` answers at once). A request DIR has no answer
-for fails and is counted. DIR keeps no credential.
+for fails and is counted. DIR keeps no credential: a request that carries
+one is sent but not saved, and counted (`net.record.refused`). Answers'
+bodies are saved as they came, so record against public registries only.
 
 `tools/timing/scenarios.json` lists the bench's scenarios: commands on the
 committed fixtures and on public repositories pinned to a commit. The bench
