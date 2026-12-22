@@ -8,7 +8,6 @@ import (
 	"slices"
 	"strconv"
 	"strings"
-	"sync"
 
 	"github.com/nulifyer/guget/internal/ecosystem"
 	"github.com/nulifyer/guget/internal/graphdraw"
@@ -114,22 +113,10 @@ func (r *cliRuntime) runGraph(ctx context.Context, inv *cliInvocation) ExitCode 
 
 	// The graphs, read side by side.
 	gps := make([]graphProject, len(projects))
-	errs := make([]error, len(projects))
-	var wg sync.WaitGroup
+	graphs, errs := readGraphs(ctx, projects)
 	for i, p := range projects {
-		gps[i] = graphProject{name: ecoProjectName(p), id: p.project.Ecosystem, ecosystemName: p.adapter.Info().DisplayName, manifest: p.project.Manifest}
-		pm, err := packageManagerOf(p.adapter)
-		if err != nil {
-			errs[i] = err
-			continue
-		}
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			gps[i].graph, errs[i] = drawnGraph(ctx, pm, p.project)
-		}()
+		gps[i] = graphProject{name: ecoProjectName(p), id: p.project.Ecosystem, ecosystemName: p.adapter.Info().DisplayName, manifest: p.project.Manifest, graph: graphs[i]}
 	}
-	wg.Wait()
 	if ctx.Err() != nil {
 		return ExitInterrupted
 	}
@@ -138,8 +125,12 @@ func (r *cliRuntime) runGraph(ctx context.Context, inv *cliInvocation) ExitCode 
 		if err != nil {
 			gps[i].unread, partial = true, true
 			warnings = append(warnings, fmt.Sprintf("%s: no graph: %v", ecoProjectName(projects[i]), err))
+		} else if warning := graphWarning(projects[i], graphs[i]); warning != "" {
+			partial = true
+			warnings = append(warnings, warning)
 		}
 	}
+	warnings = append(warnings, estimateNotes(projects, graphs)...)
 
 	var src graphModel
 	base := ""
@@ -148,21 +139,9 @@ func (r *cliRuntime) runGraph(ctx context.Context, inv *cliInvocation) ExitCode 
 		for i := range src.nodes {
 			src.nodes[i].in = []int{0}
 		}
-		if gps[0].graph.Approximate {
-			base += " · approximate"
-			warnings = append(warnings, fmt.Sprintf("%s: guget estimated this graph from %s; the package manager can resolve differently", gps[0].name, gps[0].graph.From))
-		}
+		base += graphQuality(gps[0].graph)
 	} else {
 		src, _ = workspaceGraphModel(gps)
-		var estimated []string
-		for _, gp := range gps {
-			if gp.graph.Approximate {
-				estimated = append(estimated, gp.name)
-			}
-		}
-		if len(estimated) > 0 {
-			warnings = append(warnings, fmt.Sprintf("guget estimated the graphs of %s; the package manager can resolve differently", strings.Join(estimated, ", ")))
-		}
 		base = "All Projects"
 	}
 

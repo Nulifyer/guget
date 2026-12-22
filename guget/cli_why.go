@@ -6,7 +6,6 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
-	"sync"
 
 	"github.com/nulifyer/guget/internal/ecosystem"
 	"github.com/nulifyer/guget/internal/remediation"
@@ -60,9 +59,9 @@ type whyRow struct {
 	// for NuGet), or what Guget built the graph from ("go.mod files",
 	// "POM files", "build.gradle and POM files").
 	From *string `json:"from"`
-	// Approximate is true when Guget estimated the graph the path comes
-	// from: a Gradle project without gradle.lockfile, whose build scripts
-	// can change it, or a Python project without a lockfile.
+	// Approximate is true when Guget resolved the graph the path comes
+	// from itself: the project's lockfile is missing or out of date, or
+	// the project is not restored.
 	Approximate bool `json:"approximate"`
 }
 
@@ -173,25 +172,12 @@ func unreadThatMatter(unread []unreadGraph, rows []whyRow) ([]string, bool) {
 // ecoWhyRows are the paths to packageID in each project's resolved graph,
 // and the projects whose graph could not be read. Such a project that
 // declares the package still gets its direct row.
-// A project whose graph cannot be read, or whose ecosystem has none, adds
-// a warning and makes the result partial.
+// A project whose graph cannot be read or lacks something (graphProblem),
+// or whose ecosystem has none, adds a warning and makes the result partial.
 func ecoWhyRows(ctx context.Context, projects []*ecoProject, packageID string) (rows []whyRow, warnings []string, unread []unreadGraph) {
-	graphs := make([]ecosystem.Graph, len(projects))
-	errs := make([]error, len(projects))
-	var wg sync.WaitGroup
-	for i, p := range projects {
-		pm, err := packageManagerOf(p.adapter)
-		if err != nil {
-			errs[i] = err
-			continue
-		}
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			graphs[i], errs[i] = pm.Graph(ctx, p.project)
-		}()
-	}
-	wg.Wait()
+	graphs, errs := readGraphs(ctx, projects)
+	var shown []*ecoProject
+	var shownGraphs []ecosystem.Graph
 	for i, p := range projects {
 		id := p.project.Ecosystem
 		match := func(node ecosystem.GraphNode) bool { return samePackage(id, node.Name, packageID) }
@@ -217,7 +203,10 @@ func ecoWhyRows(ctx context.Context, projects []*ecoProject, packageID string) (
 			unread = append(unread, unreadGraph{ecosystem: string(id), warning: notRestoredHint(fmt.Sprintf("%s: cannot show transitive paths to %s: %v", ecoProjectName(p), packageID, errs[i]), errs[i], p.project.Manifest)})
 			continue
 		}
-		g := graphs[i]
+		g, before := graphs[i], len(rows)
+		if warning := graphWarning(p, g); warning != "" {
+			unread = append(unread, unreadGraph{ecosystem: string(id), warning: warning})
+		}
 		views := []whyView{{graph: g}}
 		if frameworks := g.Frameworks(); len(frameworks) > 0 {
 			views = whyViews(g, frameworks, match)
@@ -254,8 +243,11 @@ func ecoWhyRows(ctx context.Context, projects []*ecoProject, packageID string) (
 				rows = append(rows, row)
 			}
 		}
+		if len(rows) > before {
+			shown, shownGraphs = append(shown, p), append(shownGraphs, g)
+		}
 	}
-	return rows, warnings, unread
+	return rows, append(warnings, estimateNotes(shown, shownGraphs)...), unread
 }
 
 // whyView is the part of a graph why reads paths from: the whole graph, or

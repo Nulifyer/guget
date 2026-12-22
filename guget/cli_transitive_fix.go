@@ -79,7 +79,13 @@ func (r *cliRuntime) planTransitiveFixCommand(ctx context.Context, inv *cliInvoc
 		case set != nil && len(set.project.project.Dependencies) > 0:
 			found = append(found, set)
 		}
+		if set != nil {
+			if warning := graphWarning(set.owner, set.graph); warning != "" {
+				warnings = append(warnings, warning)
+			}
+		}
 	}
+	warnings = append(warnings, setNotes(found)...)
 	if len(found) == 0 {
 		r.emitWarnings(warnings)
 		doc.Warnings = append(doc.Warnings, redactAll(warnings)...)

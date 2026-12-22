@@ -231,9 +231,9 @@ func TestGraphKeepsEachFrameworksResolution(t *testing.T) {
 
 // Under central package management the versions come from
 // Directory.Packages.props; a central version restore has not seen yet
-// makes the assets file out of date, and Graph says to restore rather
-// than show the old graph.
-func TestGraphRefusesAnOutOfDateRestore(t *testing.T) {
+// makes the assets file out of date. Graph shows the old graph, saying so,
+// where guget cannot resolve the new one: this is no SDK-style project.
+func TestRestoredGraphRefusesAnOutOfDateRestore(t *testing.T) {
 	f := newAssetsFixture(t)
 	f.write("NuGet.Config", `<configuration><packageSources><clear/><add key="feed" value="https://feed.example.test/v3/index.json"/></packageSources></configuration>`)
 	central := `<Project><PropertyGroup><ManagePackageVersionsCentrally>true</ManagePackageVersionsCentrally></PropertyGroup><ItemGroup><PackageVersion Include="Top" Version="1.0.0" /></ItemGroup></Project>`
@@ -241,34 +241,38 @@ func TestGraphRefusesAnOutOfDateRestore(t *testing.T) {
 	app := f.write("App/App.csproj", `<Project><PropertyGroup><TargetFramework>net8.0</TargetFramework></PropertyGroup><ItemGroup><PackageReference Include="Top" /></ItemGroup></Project>`)
 	f.assets(app, map[string]map[string]map[string]string{"net8.0": {"Top/1.0.0": nil}}, map[string]string{"Top": "1.0.0"})
 	a := New(Options{})
-	if _, err := a.Graph(context.Background(), f.load(a, "App.csproj")); err != nil {
+	if _, err := a.RestoredGraph(context.Background(), f.load(a, "App.csproj")); err != nil {
 		t.Fatalf("a current restore: %v", err)
 	}
 	f.write("Directory.Packages.props", strings.Replace(central, `Version="1.0.0"`, `Version="2.0.0"`, 1))
 	a = New(Options{})
-	_, err := a.Graph(context.Background(), f.load(a, "App.csproj"))
+	_, err := a.RestoredGraph(context.Background(), f.load(a, "App.csproj"))
 	var notRestored *NotRestoredError
 	if !errors.As(err, &notRestored) || err.Error() != "the restore of App.csproj is out of date: App.csproj references Top 2.0.0, but its last restore used [1.0.0, )" {
 		t.Fatalf("err = %v", err)
+	}
+	old, err := a.Graph(context.Background(), f.load(a, "App.csproj"))
+	if err != nil || len(old.Nodes) != 1 || old.Nodes[0].Version != "1.0.0" || old.Outdated != notRestored.Problems+"; guget cannot resolve it: App.csproj is not an SDK-style project" {
+		t.Errorf("Graph: %+v, %v", old, err)
 	}
 	// A reference the last restore did not see at all.
 	f.write("App/App.csproj", `<Project><PropertyGroup><TargetFramework>net8.0</TargetFramework></PropertyGroup><ItemGroup><PackageReference Include="Top" /><PackageReference Include="New" /></ItemGroup></Project>`)
 	f.write("Directory.Packages.props", strings.Replace(central, `<PackageVersion Include="Top"`, `<PackageVersion Include="New" Version="1.0.0" /><PackageVersion Include="Top"`, 1))
 	a = New(Options{})
-	if _, err := a.Graph(context.Background(), f.load(a, "App.csproj")); err == nil || !strings.Contains(err.Error(), "references New, which its last restore did not") {
+	if _, err := a.RestoredGraph(context.Background(), f.load(a, "App.csproj")); err == nil || !strings.Contains(err.Error(), "references New, which its last restore did not") {
 		t.Fatalf("err = %v", err)
 	}
 }
 
 // Without an assets file, and without dotnet to ask, the project is not
-// restored, and Graph says where it looked.
-func TestGraphOfAnUnrestoredProject(t *testing.T) {
+// restored, and RestoredGraph says where it looked.
+func TestRestoredGraphOfAnUnrestoredProject(t *testing.T) {
 	f := newAssetsFixture(t)
 	f.write("NuGet.Config", `<configuration><packageSources><clear/><add key="feed" value="https://feed.example.test/v3/index.json"/></packageSources></configuration>`)
 	f.write("Directory.Build.props", `<Project><PropertyGroup><BaseIntermediateOutputPath>$(MSBuildThisFileDirectory)build/obj/$(MSBuildProjectName)/</BaseIntermediateOutputPath></PropertyGroup></Project>`)
 	f.write("App/App.csproj", `<Project><PropertyGroup><TargetFramework>net8.0</TargetFramework></PropertyGroup></Project>`)
 	a := New(Options{})
-	_, err := a.Graph(context.Background(), f.load(a, "App.csproj"))
+	_, err := a.RestoredGraph(context.Background(), f.load(a, "App.csproj"))
 	var notRestored *NotRestoredError
 	want := "App.csproj is not restored: " + filepath.Join(f.root, "build", "obj", "App", "project.assets.json") + " does not exist"
 	if !errors.As(err, &notRestored) || err.Error() != want {

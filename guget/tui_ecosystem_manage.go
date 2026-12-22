@@ -8,7 +8,6 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
-	"sync"
 
 	"github.com/nulifyer/guget/internal/ecosystem"
 	"github.com/nulifyer/guget/internal/ecosystem/nuget"
@@ -1106,7 +1105,7 @@ func (m *App) openEcoGraph(p *ecoProject) ui.Effect {
 		if err != nil {
 			return ecoTreeReadyMsg{requestID: requestID, err: err}
 		}
-		g, err := drawnGraph(ctx, pm, p.project)
+		g, err := pm.Graph(ctx, p.project)
 		if err != nil {
 			return ecoTreeReadyMsg{requestID: requestID, err: err}
 		}
@@ -1120,10 +1119,7 @@ func (m *App) openEcoGraph(p *ecoProject) ui.Effect {
 			start = src.find(selected)
 		}
 		gv := newGraphView(src, start)
-		gv.base, gv.root = ecoProjectName(p), root
-		if g.Approximate {
-			gv.base += " · approximate"
-		}
+		gv.base, gv.root, gv.problem = ecoProjectName(p)+graphQuality(g), root, graphProblem(g)
 		assess := func() ui.Event {
 			report := assessEcoTransitive(ctx, p, g)
 			if ctx.Err() != nil {
@@ -1173,26 +1169,13 @@ func (m *App) openWorkspaceGraph() ui.Effect {
 	root := m.projectDir
 	return func() ui.Event {
 		gps := make([]graphProject, len(projects))
-		var wg sync.WaitGroup
+		graphs, errs := readGraphs(ctx, projects)
 		for i, p := range projects {
-			gps[i] = graphProject{name: ecoProjectName(p), id: p.project.Ecosystem, ecosystemName: p.adapter.Info().DisplayName, manifest: p.project.Manifest, unread: true}
-			pm, err := packageManagerOf(p.adapter)
-			if err != nil {
-				gps[i].why = err.Error()
-				continue
+			gps[i] = graphProject{name: ecoProjectName(p), id: p.project.Ecosystem, ecosystemName: p.adapter.Info().DisplayName, manifest: p.project.Manifest, graph: graphs[i]}
+			if errs[i] != nil {
+				gps[i].unread, gps[i].why = true, logging.RedactCredentials(noGraphWhy(errs[i]))
 			}
-			wg.Add(1)
-			go func() {
-				defer wg.Done()
-				g, err := drawnGraph(ctx, pm, p.project)
-				if err != nil {
-					gps[i].why = logging.RedactCredentials(noGraphWhy(err))
-					return
-				}
-				gps[i].graph, gps[i].unread = g, false
-			}()
 		}
-		wg.Wait()
 		if ctx.Err() != nil {
 			return nil
 		}
@@ -1216,6 +1199,8 @@ func (m *App) openWorkspaceGraph() ui.Effect {
 		for _, gp := range gps {
 			if gp.unread {
 				gv.unread = append(gv.unread, gp.name)
+			} else if graphProblem(gp.graph) != "" {
+				gv.partial++
 			}
 		}
 		assess := func() ui.Event {

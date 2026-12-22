@@ -351,7 +351,7 @@ func (a *Adapter) Dependencies(ctx context.Context, project ecosystem.Project, n
 	return nil, fmt.Errorf("%s %s is not published by the project's NuGet sources", name, version)
 }
 
-// Graph reads the restored graph from the project's project.assets.json
+// RestoredGraph reads the restored graph from the project's project.assets.json
 // (AssetsFile), a file read with no process, so it works offline: every
 // package and ProjectReference restore resolved, what requires what, and
 // for a project with several target frameworks, which frameworks each is
@@ -359,8 +359,9 @@ func (a *Adapter) Dependencies(ctx context.Context, project ecosystem.Project, n
 // source package source mapping lets the project get it from, as Load
 // gives a declaration's, so a privately mapped package is never labelled
 // with a public source. A project without the file is not restored
-// (NotRestoredError).
-func (a *Adapter) Graph(ctx context.Context, project ecosystem.Project) (ecosystem.Graph, error) {
+// (NotRestoredError), and one whose file is out of date is that too, with
+// the graph the file has.
+func (a *Adapter) RestoredGraph(ctx context.Context, project ecosystem.Project) (ecosystem.Graph, error) {
 	if err := ctx.Err(); err != nil {
 		return ecosystem.Graph{}, err
 	}
@@ -379,15 +380,15 @@ func (a *Adapter) Graph(ctx context.Context, project ecosystem.Project) (ecosyst
 		}
 		return ecosystem.Graph{}, &NotRestoredError{Problems: fmt.Sprintf("%s is not restored: %s does not exist", parsed.FileName, a.shownPath(project, path))}
 	}
-	if stale := staleAssets(parsed, data); stale != "" {
-		return ecosystem.Graph{}, &NotRestoredError{Problems: fmt.Sprintf("the restore of %s is out of date: %s", parsed.FileName, stale)}
-	}
+	stale := staleAssets(parsed, data)
 	graph, err := assetsGraph(project.Manifest, path, data)
-	if err != nil {
-		return ecosystem.Graph{}, err
+	if err == nil {
+		a.fillGraphSources(project, &graph)
 	}
-	a.fillGraphSources(project, &graph)
-	return graph, nil
+	if stale != "" {
+		return graph, &NotRestoredError{Problems: fmt.Sprintf("the restore of %s is out of date: %s", parsed.FileName, stale)}
+	}
+	return graph, err
 }
 
 // shownPath is path relative to the project's directory when it is under

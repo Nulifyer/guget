@@ -1,6 +1,7 @@
 package nuget
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -13,32 +14,37 @@ import (
 	nugetversion "github.com/nulifyer/guget/internal/ecosystem/nuget/version"
 )
 
-// GraphOrEstimate is Graph or, for a project that is not restored or whose
-// restore is out of date, the graph guget resolves from its files as they
-// are (EstimateGraph). When that fails too, the error is Graph's
-// NotRestoredError with why.
-func (a *Adapter) GraphOrEstimate(ctx context.Context, project ecosystem.Project) (ecosystem.Graph, error) {
-	graph, err := a.Graph(ctx, project)
+// Graph is the project's resolved graph. It is the restored one
+// (RestoredGraph) when that is current; for a project that is not restored
+// or whose restore is out of date, guget resolves one from the project
+// files as they are (estimateGraph). When that fails too, a restore that is
+// out of date is shown as it was (Graph.Outdated), and a project without
+// one is a NotRestoredError with why.
+func (a *Adapter) Graph(ctx context.Context, project ecosystem.Project) (ecosystem.Graph, error) {
+	graph, err := a.RestoredGraph(ctx, project)
 	var notRestored *NotRestoredError
 	if !errors.As(err, &notRestored) {
 		return graph, err
 	}
-	graph, estimateErr := a.EstimateGraph(ctx, project)
-	if ctx.Err() != nil {
+	estimate, estimateErr := a.estimateGraph(ctx, project)
+	switch {
+	case ctx.Err() != nil:
 		return ecosystem.Graph{}, ctx.Err()
+	case estimateErr == nil:
+		return estimate, nil
+	case len(graph.Nodes) > 0:
+		graph.Outdated = fmt.Sprintf("%s; guget cannot resolve it: %v", notRestored.Problems, estimateErr)
+		return graph, nil
 	}
-	if estimateErr != nil {
-		return ecosystem.Graph{}, &NotRestoredError{Problems: fmt.Sprintf("%s; guget cannot estimate its graph: %v", notRestored.Problems, estimateErr), Estimate: estimateErr.Error()}
-	}
-	return graph, nil
+	return ecosystem.Graph{}, &NotRestoredError{Problems: fmt.Sprintf("%s; guget cannot estimate its graph: %v", notRestored.Problems, estimateErr), Estimate: estimateErr.Error()}
 }
 
-// EstimateGraph resolves the project's graph from its files the way
+// estimateGraph resolves the project's graph from its files the way
 // restore does, from the NuGet package folder and the project's sources,
 // and runs no dotnet. The graph is Approximate: restore also reads what
 // guget does not, such as a condition only MSBuild evaluates or the list
 // of packages an older SDK prunes.
-func (a *Adapter) EstimateGraph(ctx context.Context, project ecosystem.Project) (ecosystem.Graph, error) {
+func (a *Adapter) estimateGraph(ctx context.Context, project ecosystem.Project) (ecosystem.Graph, error) {
 	// The lookups started ahead of the walk end with it.
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
@@ -80,6 +86,7 @@ func (a *Adapter) EstimateGraph(ctx context.Context, project ecosystem.Project) 
 		Libraries:                   map[string]assetsLocation{},
 	}
 	doc.Project.Frameworks = map[string]assetsFramework{}
+	packages, failed := map[string]bool{}, map[string]error{}
 	for _, fw := range plan.Frameworks {
 		req := lockgraph.Request{Root: fw.Root, Prune: fw.Prune, Estimate: true}
 		if fw.Pinning {
@@ -95,7 +102,12 @@ func (a *Adapter) EstimateGraph(ctx context.Context, project ecosystem.Project) 
 			return ecosystem.Graph{}, errors.New(why)
 		}
 		target := map[string]assetsLibrary{}
+		for id, err := range res.Failed {
+			why, _ := unsupportedWhy(err)
+			failed[id] = errors.New(cmp.Or(why, err.Error()))
+		}
 		for _, p := range res.Packages {
+			packages[p.ID] = true
 			target[p.ID+"/"+p.Version.Normalized()] = assetsLibrary{Type: "package", Dependencies: assetsRanges(p.Dependencies)}
 		}
 		for _, p := range res.Projects {
@@ -111,8 +123,16 @@ func (a *Adapter) EstimateGraph(ctx context.Context, project ecosystem.Project) 
 		}
 		doc.Project.Frameworks[fw.Name] = assetsFramework{TargetAlias: fw.Name}
 	}
+	if len(failed) > 0 && len(failed) == len(packages) {
+		return ecosystem.Graph{}, errors.New(ecosystem.Incompletion(failed))
+	}
 	graph := doc.graph(project.Manifest)
-	graph.From, graph.Approximate = "the project files", true
+	graph.From, graph.Approximate, graph.Incomplete = "the project files", true, ecosystem.Incompletion(failed)
+	for i, node := range graph.Nodes {
+		if failed[node.Name] != nil {
+			graph.Nodes[i].Version = ""
+		}
+	}
 	a.fillGraphSources(project, &graph)
 	return graph, nil
 }

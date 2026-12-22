@@ -19,8 +19,8 @@ const transitiveEditReason = "transitive: not declared by the project; guget upd
 // ecoTransitiveSets reads the packages each project's resolved graph has
 // beyond the ones it declares, or only onlyPackage, as list and show
 // --include-transitive add them. A project whose graph cannot be read adds
-// a warning and makes the result partial, as an unrestored .NET project
-// does.
+// a warning and makes the result partial, as does one whose graph lacks
+// something (graphProblem).
 func ecoTransitiveSets(ctx context.Context, projects []*ecoProject, onlyPackage string) (sets []*transitiveSet, warnings []string, partial bool) {
 	var keep func(ecosystem.ID, string) bool
 	if onlyPackage != "" {
@@ -35,11 +35,12 @@ func ecoTransitiveSets(ctx context.Context, projects []*ecoProject, onlyPackage 
 			}
 			continue
 		}
-		if all[i] != nil {
-			sets = append(sets, all[i])
+		sets = append(sets, all[i])
+		if warning := graphWarning(p, all[i].graph); warning != "" {
+			warnings, partial = append(warnings, warning), true
 		}
 	}
-	return sets, warnings, partial
+	return sets, append(warnings, setNotes(sets)...), partial
 }
 
 // ecoTransitiveRows are the list rows of the sets' packages, each with the

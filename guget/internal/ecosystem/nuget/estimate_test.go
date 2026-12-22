@@ -133,7 +133,7 @@ func TestEstimateGraphIsRestores(t *testing.T) {
 				}
 				a := New(Options{})
 				project := loadedProject(t, a, dir, rel)
-				g, err := a.EstimateGraph(context.Background(), project)
+				g, err := a.estimateGraph(context.Background(), project)
 				if err != nil {
 					t.Errorf("%s: %v", rel, err)
 					continue
@@ -186,10 +186,10 @@ func TestEstimateGraphOfWhatRestoreMayDoDifferently(t *testing.T) {
 	a := New(Options{})
 	project := loadedProject(t, a, dir, "app/app.csproj")
 	var notRestored *NotRestoredError
-	if _, err := a.Graph(context.Background(), project); !errors.As(err, &notRestored) {
-		t.Fatalf("Graph: %v, want NotRestoredError", err)
+	if _, err := a.RestoredGraph(context.Background(), project); !errors.As(err, &notRestored) {
+		t.Fatalf("RestoredGraph: %v, want NotRestoredError", err)
 	}
-	g, err := a.GraphOrEstimate(context.Background(), project)
+	g, err := a.Graph(context.Background(), project)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -217,12 +217,33 @@ func TestEstimateGraphFailureKeepsTheRestoreProblem(t *testing.T) {
 	dir := t.TempDir()
 	writeWorkspace(t, dir, lockScenario{files: map[string]string{"app/app.csproj": project("net8.0", ref("Gone", "1.0.0"))}}, feed, false)
 	a := New(Options{})
-	_, err := a.GraphOrEstimate(context.Background(), loadedProject(t, a, dir, "app/app.csproj"))
+	_, err := a.Graph(context.Background(), loadedProject(t, a, dir, "app/app.csproj"))
 	var notRestored *NotRestoredError
 	if !errors.As(err, &notRestored) {
 		t.Fatalf("%v, want NotRestoredError", err)
 	}
 	if text := fmt.Sprint(err); !strings.Contains(text, "obj/project.assets.json does not exist") || !strings.Contains(text, "no source has Gone") {
 		t.Errorf("error %q", text)
+	}
+}
+
+// A package whose lookup fails stands without a version or dependencies,
+// and the graph says so.
+func TestEstimateGraphKeepsWhatResolves(t *testing.T) {
+	isolate(t)
+	feed := serveFeed(t, []fakePackage{pkg("Top", "1.0.0", group("netstandard2.0", dep("Leaf", "1.0.0"))), pkg("Leaf", "1.0.0")})
+	dir := t.TempDir()
+	writeWorkspace(t, dir, lockScenario{files: map[string]string{"app/app.csproj": project("net8.0", ref("Top", "1.0.0"), ref("Gone", "1.0.0"))}}, feed, false)
+	a := New(Options{})
+	g, err := a.Graph(context.Background(), loadedProject(t, a, dir, "app/app.csproj"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []string{"gone  direct", "leaf 1.0.0", "top 1.0.0 direct", "top 1.0.0 direct > leaf"}
+	if got := graphLines(g); !slices.Equal(got, want) {
+		t.Errorf("graph %q, want %q", got, want)
+	}
+	if !g.Approximate || !strings.HasPrefix(g.Incomplete, "Gone: no source has Gone") {
+		t.Errorf("incomplete %q", g.Incomplete)
 	}
 }

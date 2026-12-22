@@ -44,6 +44,24 @@ type graphModelNode struct {
 	// approximate is set when guget estimated it.
 	unread      string
 	approximate bool
+	// problem says what a project node's graph lacks (graphProblem).
+	problem string
+}
+
+// graphQuality is what a graph's title adds for a graph that is not simply
+// what a lockfile records.
+func graphQuality(g ecosystem.Graph) string {
+	out := ""
+	if g.Approximate {
+		out += " · approximate"
+	}
+	if g.Incomplete != "" {
+		out += " · incomplete"
+	}
+	if g.Outdated != "" {
+		out += " · out of date"
+	}
+	return out
 }
 
 // partialFrameworks are the target frameworks that resolve n, when
@@ -123,7 +141,7 @@ func workspaceGraphModel(projects []graphProject) (graphModel, [][]int) {
 			}
 			src.draw.Groups = append(src.draw.Groups, name)
 		}
-		src.add(graphModelNode{name: project.name, ecosystem: project.id, kind: graphKindProject, in: []int{p}, unread: project.why, approximate: project.graph.Approximate}, true)
+		src.add(graphModelNode{name: project.name, ecosystem: project.id, kind: graphKindProject, in: []int{p}, unread: project.why, approximate: project.graph.Approximate, problem: graphProblem(project.graph)}, true)
 		src.draw.Nodes[p].Group = g
 		if project.unread {
 			// Apart from a project without packages.

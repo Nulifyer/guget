@@ -62,7 +62,7 @@ type lockEvaluator struct {
 	sdkWhy   string
 	sdkFound bool
 	assumed  []string
-	// estimate evaluates for a graph to look at (EstimateGraph), not for a
+	// estimate evaluates for a graph to look at (estimateGraph), not for a
 	// lock file: what restore may do differently is let through.
 	estimate bool
 }

@@ -3,7 +3,6 @@ package main
 import (
 	"context"
 	"strings"
-	"sync"
 
 	"github.com/nulifyer/guget/internal/ecosystem"
 	"github.com/nulifyer/guget/internal/edit"
@@ -47,30 +46,28 @@ func newTransitiveSet(owner *ecoProject, g ecosystem.Graph, keep func(id ecosyst
 	}
 }
 
+// setNotes are the estimateNotes of the sets with packages in them.
+func setNotes(sets []*transitiveSet) []string {
+	var projects []*ecoProject
+	var graphs []ecosystem.Graph
+	for _, set := range sets {
+		if len(set.project.project.Dependencies) > 0 {
+			projects, graphs = append(projects, set.owner), append(graphs, set.graph)
+		}
+	}
+	return estimateNotes(projects, graphs)
+}
+
 // readTransitiveSets reads every project's resolved graph at once. errs[i]
 // says why projects[i] has none; sets[i] is nil then.
-func readTransitiveSets(ctx context.Context, projects []*ecoProject, keep func(id ecosystem.ID, name string) bool) (sets []*transitiveSet, errs []error) {
-	sets = make([]*transitiveSet, len(projects))
-	errs = make([]error, len(projects))
-	var wg sync.WaitGroup
+func readTransitiveSets(ctx context.Context, projects []*ecoProject, keep func(id ecosystem.ID, name string) bool) ([]*transitiveSet, []error) {
+	sets := make([]*transitiveSet, len(projects))
+	graphs, errs := readGraphs(ctx, projects)
 	for i, p := range projects {
-		pm, err := packageManagerOf(p.adapter)
-		if err != nil {
-			errs[i] = err
-			continue
+		if errs[i] == nil {
+			sets[i] = newTransitiveSet(p, graphs[i], keep)
 		}
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			g, err := pm.Graph(ctx, p.project)
-			if err != nil {
-				errs[i] = err
-				return
-			}
-			sets[i] = newTransitiveSet(p, g, keep)
-		}()
 	}
-	wg.Wait()
 	return sets, errs
 }
 

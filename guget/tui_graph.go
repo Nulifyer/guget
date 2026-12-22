@@ -57,8 +57,8 @@ type graphLayoutMsg struct {
 
 // graphView is T's drawn graph and where the user is in it.
 type graphView struct {
-	// base heads the title: the project, and "approximate" for a graph
-	// guget estimated; "All Projects" for the workspace's graph.
+	// base heads the title: the project and its graph's graphQuality;
+	// "All Projects" for the workspace's graph.
 	base       string
 	src        *graphdraw.Graph
 	nodes      []graphModelNode
@@ -99,6 +99,10 @@ type graphView struct {
 	// unread names the projects of a workspace graph whose graphs could
 	// not be read.
 	unread []string
+	// problem says what one project's graph lacks (graphProblem); partial
+	// counts the projects of a workspace graph whose graphs lack something.
+	problem string
+	partial int
 	// vulnerable counts the packages the check found vulnerable; fixes
 	// are their fix plans, by node, one per project that has the package.
 	vulnerable int
@@ -613,12 +617,21 @@ func (gv *graphView) caption(width int, checking string) string {
 		if gv.nodes[gv.cursor].approximate {
 			parts = append(parts, styleMuted.Render("approximate"))
 		}
+		if problem := gv.nodes[gv.cursor].problem; problem != "" {
+			parts = append(parts, styleYellow.Render(problem))
+		}
 	}
 	if gv.note != "" {
 		parts = append(parts, styleYellow.Render(gv.note))
 	}
+	if gv.problem != "" {
+		parts = append(parts, styleYellow.Render(gv.problem))
+	}
 	if len(gv.unread) > 0 {
 		parts = append(parts, styleYellow.Render(fmt.Sprintf("%d unread", len(gv.unread))))
+	}
+	if gv.partial > 0 {
+		parts = append(parts, styleYellow.Render(fmt.Sprintf("%d incomplete", gv.partial)))
 	}
 	v := gv.lay.View()
 	if v.Hidden > 0 {

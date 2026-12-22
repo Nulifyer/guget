@@ -77,7 +77,8 @@ type Request struct {
 	// lowercase name, with the highest version it leaves out.
 	Prune map[string]nugetversion.SemVer
 	// Estimate keeps a graph restore warns about or refuses: a chosen
-	// version outside a dependency's range, or a cycle.
+	// version outside a dependency's range, a cycle, or a package whose
+	// lookup failed (Result.Failed).
 	Estimate bool
 }
 
@@ -88,6 +89,10 @@ type Result struct {
 	Projects []*ProjectNode
 	// Warnings are restore warnings the graph raises (NU1601).
 	Warnings []string
+	// Failed is why the lookup of a package in Packages failed, by its ID,
+	// for an Estimate: it stands at its range's lower bound, without
+	// dependencies.
+	Failed map[string]error
 }
 
 // ErrUnsupported is a graph the resolver does not resolve as restore
@@ -149,6 +154,7 @@ type resolver struct {
 	ranges   map[string]int
 	libs     map[int]*lib // by range index
 	projects map[string]bool
+	failed   map[*Package]error
 }
 
 // Resolve walks the graph as NuGet's DependencyGraphResolver does: a
@@ -158,7 +164,7 @@ type resolver struct {
 // would fail or warn on in a way guget does not reproduce is
 // ErrUnsupported.
 func Resolve(ctx context.Context, p Provider, req Request) (*Result, error) {
-	r := &resolver{ctx: ctx, p: p, req: req, names: map[string]int{}, ranges: map[string]int{}, libs: map[int]*lib{}, projects: map[string]bool{}}
+	r := &resolver{ctx: ctx, p: p, req: req, names: map[string]int{}, ranges: map[string]int{}, libs: map[int]*lib{}, projects: map[string]bool{}, failed: map[*Package]error{}}
 	rootDep := Dependency{Name: req.Root.Name, Kind: KindProject}
 	r.nameIndex(req.Root.Name)
 	r.rangeIndex(rootDep)
@@ -247,11 +253,15 @@ func (r *resolver) item(q queued) (*lib, error) {
 			return nil, unsupported("%s has no version", q.dep.Name)
 		}
 		pkg, err := r.p.Package(r.ctx, q.dep.Name, q.dep.Range)
+		if err == nil && pkg == nil {
+			err = unsupported("no source has %s %s (NU1102)", q.dep.Name, RangeString(q.dep.Range))
+		}
+		if err != nil && r.req.Estimate && r.ctx.Err() == nil {
+			pkg = &Package{ID: q.dep.Name, Version: q.dep.Range.Min}
+			r.failed[pkg], err = err, nil
+		}
 		if err != nil {
 			return nil, err
-		}
-		if pkg == nil {
-			return nil, unsupported("no source has %s %s (NU1102)", q.dep.Name, RangeString(q.dep.Range))
 		}
 		l = &lib{name: pkg.ID, pkg: pkg, deps: r.pruned(pkg.Dependencies)}
 	}
@@ -584,7 +594,7 @@ func preciseEqual(a, b Dependency) bool {
 // dependency's range) or a cycle fails or warns in restore, so it is
 // ErrUnsupported.
 func (r *resolver) flatten(resolved map[int]*chosen) (*Result, error) {
-	out := &Result{}
+	out := &Result{Failed: map[string]error{}}
 	visited := set{}
 	queue := []int{0}
 	added := set{}
@@ -604,6 +614,9 @@ func (r *resolver) flatten(resolved map[int]*chosen) (*Result, error) {
 					pkg := *c.lib.pkg
 					pkg.Dependencies = c.lib.deps
 					out.Packages = append(out.Packages, &pkg)
+					if err := r.failed[c.lib.pkg]; err != nil {
+						out.Failed[pkg.ID] = err
+					}
 					if c.lib.pkg.Above && c.isRoot && !c.dep.Range.IsFloating() {
 						out.Warnings = append(out.Warnings, fmt.Sprintf("%s %s is not found; restore takes %s (NU1601)", c.lib.pkg.ID, c.dep.Range.Min.Normalized(), c.lib.pkg.Version.Normalized()))
 					}

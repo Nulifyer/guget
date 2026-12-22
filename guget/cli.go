@@ -966,9 +966,10 @@ type cliPackageRow struct {
 	// project has no current project.assets.json (dotnet package list
 	// gives no paths).
 	Paths []string `json:"paths,omitempty"`
-	// Approximate marks a transitive row from a graph Guget estimated (a
-	// Gradle project without gradle.lockfile): its version and paths are
-	// Guget's estimate. Left out otherwise.
+	// Approximate marks a row whose resolved version, and paths, come from
+	// a graph Guget resolved itself: the project's lockfile is missing or
+	// out of date, or the project is not restored. Only with
+	// --include-transitive; left out otherwise.
 	Approximate bool `json:"approximate,omitempty"`
 }
 
@@ -1050,11 +1051,12 @@ func restoreCommand(root, project string) string {
 // edited.
 const nugetTransitiveEditReason = "transitive packages are resolved, not directly editable"
 
-// nugetAssetsGraphs are the restored graphs of the snapshot's projects, by
-// project file, read from the project.assets.json files the last restore
-// wrote, as T and why read them, and for each project without one, why:
-// its assets file is missing or out of date (nuget.NotRestoredError).
-func nugetAssetsGraphs(ctx context.Context, snapshot *workspaceSnapshot) (map[string]ecosystem.Graph, map[string]error) {
+// nugetGraphs are the graphs of the snapshot's projects, by project file,
+// and for each project without one, why. They are the restored ones, from
+// the project.assets.json files the last restore wrote: a project whose
+// file is missing or out of date has none (nuget.NotRestoredError). With
+// resolve, guget resolves such a project's graph itself, as T and why do.
+func nugetGraphs(ctx context.Context, snapshot *workspaceSnapshot, resolve bool) (map[string]ecosystem.Graph, map[string]error) {
 	graphs := make(map[string]ecosystem.Graph)
 	failures := make(map[string]error)
 	if len(snapshot.ParsedProjects) == 0 {
@@ -1067,16 +1069,30 @@ func nugetAssetsGraphs(ctx context.Context, snapshot *workspaceSnapshot) (map[st
 		files[i] = project.FilePath
 	}
 	loaded, _ := loadAdapter(adapter, snapshot.ProjectDir, files)
+	read := adapter.RestoredGraph
+	if resolve {
+		read = adapter.Graph
+	}
+	var mu sync.Mutex
+	var wg sync.WaitGroup
 	for _, project := range loaded {
-		if project.Imported || ctx.Err() != nil {
+		if project.Imported {
 			continue
 		}
-		if g, err := adapter.Graph(ctx, project); err == nil {
-			graphs[project.Manifest] = g
-		} else {
-			failures[project.Manifest] = err
-		}
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			g, err := read(ctx, project)
+			mu.Lock()
+			defer mu.Unlock()
+			if err == nil {
+				graphs[project.Manifest] = g
+			} else {
+				failures[project.Manifest] = err
+			}
+		}()
 	}
+	wg.Wait()
 	return graphs, failures
 }
 
@@ -1106,6 +1122,7 @@ func nugetTransitiveRows(project *msbuild.ParsedProject, g ecosystem.Graph, matc
 			row := newPackageRow(project, node.Name, frameworks[i])
 			row.ResolvedVersion = stringPtr(node.Version)
 			row.EditReason = stringPtr(nugetTransitiveEditReason)
+			row.Approximate = g.Approximate
 			row.Paths, _ = graphPaths(view, n, transitivePathLimit)
 			if row.Paths == nil {
 				row.Paths = []string{}
@@ -1121,20 +1138,27 @@ func nugetTransitiveRows(project *msbuild.ParsedProject, g ecosystem.Graph, matc
 // each evaluation restore makes (msbuild.ParsedProject.Uses), with the
 // version each one resolved to in the project.assets.json the last restore
 // wrote. A project that was never restored, or whose restore is out of
-// date, has no resolved versions. It runs no process. partial reports that
+// date, has no resolved versions, or with includeTransitive those of the
+// graph guget resolves itself. It runs no process. partial reports that
 // some requested data could not be produced.
 func (r *cliRuntime) packageRows(ctx context.Context, snapshot *workspaceSnapshot, onlyPackage string, includeTransitive bool) (rows []cliPackageRow, warnings []string, partial bool) {
 	rows = make([]cliPackageRow, 0)
 	warnings = make([]string, 0)
 	paths := newPathDisplay(snapshot)
 	matches := func(id string) bool { return onlyPackage == "" || strings.EqualFold(id, onlyPackage) }
-	graphs, graphErrs := nugetAssetsGraphs(ctx, snapshot)
+	graphs, graphErrs := nugetGraphs(ctx, snapshot, includeTransitive)
+	var resolved []*ecoProject
+	var resolvedGraphs []ecosystem.Graph
 	for _, project := range snapshot.ParsedProjects {
 		if ctx.Err() != nil {
 			return rows, warnings, true
 		}
 		before := len(rows)
 		g, restored := graphs[project.FilePath]
+		estimated := g.Approximate
+		// Restore did not resolve the packages as an estimate or an
+		// outdated graph has them.
+		restored = restored && !estimated && g.Outdated == ""
 		frameworks := make([]string, 0, project.TargetFrameworks.Len())
 		for framework := range project.TargetFrameworks {
 			frameworks = append(frameworks, framework.String())
@@ -1185,9 +1209,10 @@ func (r *cliRuntime) packageRows(ctx context.Context, snapshot *workspaceSnapsho
 				row := newPackageRow(project, use.ID, framework)
 				row.RequestedExpression = stringPtr(use.Version)
 				resolved := ""
-				if restored {
+				if restored || estimated {
 					version, found := resolvedIn(use.ID, framework)
-					if !found && !use.Implicit {
+					row.Approximate = estimated && version != ""
+					if !found && !use.Implicit && restored {
 						partial = true
 						warnings = append(warnings, fmt.Sprintf("%s: resolved version for %s (%s) is missing; restore metadata is incomplete", project.FileName, use.ID, framework))
 					}
@@ -1235,12 +1260,20 @@ func (r *cliRuntime) packageRows(ctx context.Context, snapshot *workspaceSnapsho
 			}
 			warnings = append(warnings, warning)
 		}
-		if restored && includeTransitive {
+		if includeTransitive {
 			rows = append(rows, nugetTransitiveRows(project, g, matches)...)
+			owner := &ecoProject{project: ecosystem.Project{Ecosystem: ecosystem.NuGet, Name: project.FileName, Manifest: project.FilePath}}
+			if warning := graphWarning(owner, g); warning != "" && (len(rows) > before || onlyPackage == "") {
+				partial = true
+				warnings = append(warnings, warning)
+			}
+			if estimated && len(rows) > before {
+				resolved, resolvedGraphs = append(resolved, owner), append(resolvedGraphs, g)
+			}
 		}
 	}
 	sortPackageRows(rows)
-	return rows, warnings, partial
+	return rows, append(warnings, estimateNotes(resolved, resolvedGraphs)...), partial
 }
 
 // restoredOnlyReason says why a reference only the restore records cannot
