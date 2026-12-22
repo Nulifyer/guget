@@ -2,6 +2,7 @@ package nuget
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"encoding/xml"
 	"errors"
@@ -76,13 +77,16 @@ func cached[T any](m map[string]*future[T], key string) (*future[T], bool) {
 	return f, true
 }
 
-// lockCacheFor is the cache for these sources, their mapping and the
-// packages folder.
+// lockCacheFor is the cache for these sources, the scope's sources and
+// mapping, and the packages folder: keyed on their content, so a reload
+// that reads the same configuration shares it. Expired caches are dropped.
 func (a *Adapter) lockCacheFor(mapping *nugetconfig.PackageSourceMapping, scope int, folder string, services []*feed.NugetService) *lockCache {
-	key := fmt.Sprintf("%p|%d|%s", mapping, scope, folder)
+	h := sha256.New()
+	fmt.Fprintf(h, "%s\x01%s", mapping.ScopeKey(scope), folder)
 	for _, service := range services {
-		key += fmt.Sprintf("|%p", service)
+		fmt.Fprintf(h, "\x01%s", service.SourceKey())
 	}
+	key := string(h.Sum(nil))
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	if a.lockCaches == nil {
@@ -90,6 +94,11 @@ func (a *Adapter) lockCacheFor(mapping *nugetconfig.PackageSourceMapping, scope 
 	}
 	c, ok := a.lockCaches[key]
 	if !ok || time.Since(c.made) > lockCacheTTL {
+		for k, old := range a.lockCaches {
+			if time.Since(old.made) > lockCacheTTL {
+				delete(a.lockCaches, k)
+			}
+		}
 		c = newLockCache()
 		a.lockCaches[key] = c
 	}

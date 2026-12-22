@@ -79,6 +79,11 @@ func (s *NugetService) PackageContext(ctx context.Context, packageID, version st
 	id, v := strings.ToLower(packageID), strings.ToLower(version)
 	u := fmt.Sprintf("%s/%s/%s/%s.%s.nupkg", strings.TrimSuffix(ready.flatBase, "/"), id, v, id, v)
 	logging.Trace("[%s] GET %s", ready.sourceName, u)
+	release, err := ready.slot(ctx)
+	if err != nil {
+		return "", nil, err
+	}
+	defer release()
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u, nil)
 	if err != nil {
 		return "", nil, err

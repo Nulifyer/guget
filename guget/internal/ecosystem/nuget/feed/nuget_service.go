@@ -1332,6 +1332,11 @@ func (s *NugetService) getJSONContext(ctx context.Context, u string, dst any) er
 	run := runOf(ctx)
 	run.begin(s.sourceName)
 	defer run.end(ctx, s.sourceName)
+	release, err := s.slot(ctx)
+	if err != nil {
+		return err
+	}
+	defer release()
 	start := time.Now()
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u, nil)
 	if err != nil {
@@ -1343,12 +1348,16 @@ func (s *NugetService) getJSONContext(ctx context.Context, u string, dst any) er
 		logging.Trace("[%s] GET %s failed after %s: %v", s.sourceName, u, elapsed, err)
 		return err
 	}
-	// Retry once on transient HTTP errors.
+	// Retry once on transient HTTP errors, after the wait a 429 or 503
+	// asks for. The slot is kept, so a throttling source is asked less.
 	if isTransientHTTP(resp.StatusCode) {
 		resp.Body.Close()
-		jitter := 500 + rand.Intn(1000)
-		logging.Warn("[%s] GET %s → %d, retrying in %dms...", s.sourceName, u, resp.StatusCode, jitter)
-		timer := time.NewTimer(time.Duration(jitter) * time.Millisecond)
+		wait, asked := retryAfter(resp)
+		if !asked {
+			wait = time.Duration(500+rand.Intn(1000)) * time.Millisecond
+		}
+		logging.Warn("[%s] GET %s → %d, retrying in %dms...", s.sourceName, u, resp.StatusCode, wait.Milliseconds())
+		timer := time.NewTimer(wait)
 		select {
 		case <-ctx.Done():
 			timer.Stop()
@@ -1424,6 +1433,11 @@ func (s *NugetService) fetchNuspecErrContext(ctx context.Context, flatBase, pack
 	lower := strings.ToLower(packageID)
 	u := fmt.Sprintf("%s/%s/%s/%s.nuspec", flatBase, lower, version, lower)
 	logging.Trace("fetchNuspec: GET %s", u)
+	release, err := s.slot(ctx)
+	if err != nil {
+		return "", err
+	}
+	defer release()
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u, nil)
 	if err != nil {
 		return "", err

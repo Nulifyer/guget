@@ -206,3 +206,15 @@ func (r *Run) Waiting() []string {
 	}
 	return names
 }
+
+// SourceKey names the service's source with its credentials and proxy,
+// hashed: equal for services made for the same source.
+func (s *NugetService) SourceKey() string {
+	switch {
+	case s.key != "":
+		return s.key
+	case s.deferred != nil:
+		return sourceKey(s.deferred.source)
+	}
+	return s.sourceName + "\x00" + s.sourceURL
+}
