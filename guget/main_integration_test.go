@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"os"
 	"testing"
+
+	"github.com/nulifyer/guget/internal/ecosystem/npm"
 )
 
 // TestMain for integration builds isolates only guget's own settings. It
@@ -31,5 +33,7 @@ func runWithIsolatedSettings(m *testing.M) int {
 		fmt.Fprintln(os.Stderr, err)
 		return 1
 	}
+	// Plans name npm for package-lock.json whatever the host has on PATH.
+	npm.LookPath = func(name string) (string, error) { return name, nil }
 	return m.Run()
 }
