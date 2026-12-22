@@ -2,6 +2,7 @@ package pypi
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -35,6 +36,15 @@ func hostsDoer(t *testing.T, hosts map[string]http.Handler) ecosystem.HTTPDoer {
 		return srv.Client().Do(req)
 	})
 }
+
+// noAdvisories is OSV answering that it knows nothing of what is asked.
+var noAdvisories = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	var asked struct {
+		Queries []struct{} `json:"queries"`
+	}
+	json.NewDecoder(r.Body).Decode(&asked)
+	json.NewEncoder(w).Encode(map[string]any{"results": asked.Queries})
+})
 
 func TestPDMSources(t *testing.T) {
 	const pypi = DefaultIndex

@@ -105,8 +105,7 @@ func TestIndexesThatRefuseMissingProjects(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			torch := &jsonPages{pages: map[string]string{"torch": pageOf("torch", "2.5.1")}}
 			pypi := &jsonPages{pages: map[string]string{"torch": pageOf("torch", "9.9"), "requests": pageOf("requests", "2.32.0")}}
-			osvAPI := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.Write([]byte(`{"results":[{},{}]}`)) })
-			doer := hostsDoer(t, map[string]http.Handler{test.host: s3(torch), "pypi.org": pypi, "api.osv.dev": osvAPI})
+			doer := hostsDoer(t, map[string]http.Handler{test.host: s3(torch), "pypi.org": pypi, "api.osv.dev": noAdvisories})
 			dir := writeTree(t, map[string]string{test.file: test.manifest})
 			a := New(Options{HTTP: doer, OSV: osv.New(osv.Options{HTTP: doer}), Env: noEnv, Home: filepath.Join(dir, "home"), GOOS: "linux"})
 			projects, _ := a.Load(dir, []string{filepath.Join(dir, test.file)})

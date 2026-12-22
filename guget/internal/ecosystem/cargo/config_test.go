@@ -266,7 +266,7 @@ func TestMissingLockfileWarning(t *testing.T) {
 		t.Fatalf("warnings = %q", warnings)
 	}
 	for i, dir := range want {
-		if !strings.HasPrefix(warnings[i], dir+" has no Cargo.lock") || !strings.Contains(warnings[i], "vulnerabilities are not checked") {
+		if !strings.HasPrefix(warnings[i], dir+" has no Cargo.lock") {
 			t.Errorf("warning %d = %q", i, warnings[i])
 		}
 	}

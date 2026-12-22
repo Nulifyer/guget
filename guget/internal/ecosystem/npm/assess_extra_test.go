@@ -173,13 +173,13 @@ func TestUncheckedRowsSayWhy(t *testing.T) {
 	}, `{}`)
 	root := t.TempDir()
 	writeFiles(t, root, map[string]string{
-		// No lockfile: nothing pins a version to check.
+		// No lockfile: the newest version the range allows is checked.
 		"package.json": `{"name":"app","dependencies":{"left-pad":"^1.0.0","local":"file:../local"}}`,
 	})
 	a := New(Options{Home: t.TempDir(), Env: envMap(map[string]string{"npm_config_registry": srv.URL})})
 	p := loadDir(t, a, root)["package.json"]
 	results := ecosystem.AssessAll(context.Background(), a, []ecosystem.Project{p})[0]
-	if got := depResult(t, p, results, "left-pad"); got.AdvisoryErr != ecosystem.NotChecked+"no lockfile pins a version" || latestFor(got) != "1.3.0" {
+	if got := depResult(t, p, results, "left-pad"); got.AdvisoryErr != "" || got.AdvisoryVersion != "1.3.0" || latestFor(got) != "1.3.0" {
 		t.Errorf("unlocked left-pad = %+v", got)
 	}
 	if got := depResult(t, p, results, "local"); !ecosystem.Deliberate(got.AdvisoryErr) {

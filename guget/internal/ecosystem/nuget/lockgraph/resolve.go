@@ -77,8 +77,8 @@ type Request struct {
 	// lowercase name, with the highest version it leaves out.
 	Prune map[string]nugetversion.SemVer
 	// Estimate keeps a graph restore warns about or refuses: a chosen
-	// version outside a dependency's range, a cycle, or a package whose
-	// lookup failed (Result.Failed).
+	// version outside a dependency's range, a cycle, a package that
+	// depends on a project, or one whose lookup failed (Result.Failed).
 	Estimate bool
 }
 
@@ -235,7 +235,14 @@ func (r *resolver) item(q queued) (*lib, error) {
 		return l, nil
 	}
 	var l *lib
-	if q.dep.Kind == KindProject {
+	asProject := q.dep.Kind == KindProject
+	if q.dep.Kind == KindAny && r.req.Estimate {
+		// A package's dependency on a project of the same name is the
+		// project.
+		project, err := r.p.Project(q.dep.Name)
+		asProject = err == nil && project != nil
+	}
+	if asProject {
 		project, err := r.p.Project(q.dep.Name)
 		if err != nil {
 			return nil, err

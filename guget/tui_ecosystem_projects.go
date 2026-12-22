@@ -74,8 +74,21 @@ func (m *App) selectProjectByKey(key string) {
 
 // ecoProjectDescription is a project's second line: its tool, or its target
 // frameworks, and its number of packages. When width cannot hold the line,
-// frameworks come first: the count loses its noun, then goes.
+// frameworks come first: the count loses its noun, then goes. A lockfile
+// that no longer fits the project (Project.LockOutdated) shows as behind.
 func ecoProjectDescription(p *ecoProject, width int) string {
+	line := describeProject(p, width)
+	if p.project.LockOutdated == "" {
+		return line
+	}
+	const behind = "lockfile behind"
+	if with := line + " · " + behind; style.Width(with) <= width {
+		return with
+	}
+	return behind
+}
+
+func describeProject(p *ecoProject, width int) string {
 	listPlatforms := p.adapter.Info().ListPlatforms
 	if listPlatforms && !p.project.Imported && len(p.project.Platforms) > 0 {
 		// A package declared once per framework is one package.

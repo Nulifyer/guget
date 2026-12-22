@@ -375,6 +375,7 @@ func ecoListRowOf(r *model.Row, ref model.Ref, project string, assessed bool) ec
 			Severity: advisory.Severity, URL: advisory.URL, Range: stringPtr(advisory.Range), Fixed: stringPtr(advisory.Fixed),
 			Informational: stringPtr(advisory.Informational)})
 	}
+	row.AdvisoryVersion = a.AdvisoryVersion
 	if a.AdvisoryErr != "" && len(r.Advisories) == 0 {
 		row.AdvisoryError = stringPtr(logging.RedactCredentials(a.AdvisoryErr))
 	} else {
@@ -519,7 +520,7 @@ func unansweredWarning(name string, sources []ecosystem.SourceProblem) string {
 
 // vulnerabilitiesNotChecked is the warning list --vulnerable adds for the
 // rows, of every ecosystem, whose vulnerabilities were not checked, for any
-// reason: a deliberate skip (a private package, no lockfile) as well as a
+// reason: a deliberate skip (a private package) as well as a
 // failure. A listing that leaves them out is not a clean one, so it says
 // how many there are; each row's advisoryError or metadataError says why.
 // Empty when every package was checked. It does not change the exit code:

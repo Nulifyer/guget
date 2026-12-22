@@ -1,6 +1,7 @@
 package npm
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -494,6 +495,9 @@ func (a *Adapter) assessAll(ctx context.Context, projects []ecosystem.Project) [
 			if movable(project, dep) {
 				a.picks.Set(project, dep, updatePick(out[jb.i][jb.j].Versions, out[jb.i][jb.j].Recommended, dep.EffectiveSpec))
 			}
+			if dep.Resolved == "" && dep.Role != ecosystem.RoleTransitive {
+				out[jb.i][jb.j].AdvisoryVersion = installPick(out[jb.i][jb.j].Versions, doc.DistTags, dep.EffectiveSpec)
+			}
 		}(jb)
 	}
 	wg.Wait()
@@ -602,8 +606,21 @@ func gateFilter(doc *packument, name string, gate *releaseGate, now time.Time) f
 	}
 }
 
+// installPick is the version an install without a lockfile takes for spec:
+// a dist-tag's, or npm update's choice.
+func installPick(versions []ecosystem.PublishedVersion, tags map[string]string, spec string) string {
+	if spec == "" {
+		spec = "latest"
+	}
+	if tagged, ok := tags[spec]; ok {
+		return tagged
+	}
+	return updatePick(versions, tags["latest"], spec)
+}
+
 // assessAdvisories sends one bulk advisory request per registry for every
-// resolved version, then attaches each advisory whose range covers it.
+// resolved version, or a declaration's AdvisoryVersion where no lockfile
+// has one, then attaches each advisory whose range covers it.
 //
 // When a registry's bulk endpoint fails or does not exist (Verdaccio, GitHub
 // Packages, most private registries), only packages from npm's public
@@ -611,7 +628,7 @@ func gateFilter(doc *packument, name string, gate *releaseGate, now time.Time) f
 // information, and a private registry's names must not leave the network.
 // Every other package of that registry is left unchecked: with a NotChecked
 // AdvisoryErr when the registry has no such endpoint, a deliberate skip as
-// for dependencies with no registry or no locked version, and with the
+// for dependencies with no registry or no version, and with the
 // failure itself when the registry failed to answer, which leaves the
 // result incomplete.
 func (a *Adapter) assessAdvisories(ctx context.Context, projects []ecosystem.Project, out [][]ecosystem.Assessment) {
@@ -622,6 +639,7 @@ func (a *Adapter) assessAdvisories(ctx context.Context, projects []ecosystem.Pro
 	type ref struct{ i, j int }
 	batches := map[string]*registryBatch{}
 	shareable := map[ref]bool{}
+	version := func(i, j int) string { return cmp.Or(projects[i].Dependencies[j].Resolved, out[i][j].AdvisoryVersion) }
 	for i, project := range projects {
 		cfg := a.client.projectConfig(project)
 		for j, dep := range project.Dependencies {
@@ -629,8 +647,8 @@ func (a *Adapter) assessAdvisories(ctx context.Context, projects []ecosystem.Pro
 			case dep.Source == "":
 				out[i][j].AdvisoryErr = ecosystem.NotChecked + "not installed from a registry"
 				continue
-			case dep.Resolved == "":
-				out[i][j].AdvisoryErr = ecosystem.NotChecked + "no lockfile pins a version"
+			case version(i, j) == "":
+				out[i][j].AdvisoryErr = ecosystem.NoVersion
 				continue
 			}
 			shareable[ref{i, j}] = publicPackage(cfg, dep.Source, dep.Name)
@@ -639,8 +657,8 @@ func (a *Adapter) assessAdvisories(ctx context.Context, projects []ecosystem.Pro
 				b = &registryBatch{auth: cfg.authorization(dep.Source), versions: map[string][]string{}}
 				batches[dep.Source] = b
 			}
-			if !containsString(b.versions[dep.Name], dep.Resolved) {
-				b.versions[dep.Name] = append(b.versions[dep.Name], dep.Resolved)
+			if v := version(i, j); !containsString(b.versions[dep.Name], v) {
+				b.versions[dep.Name] = append(b.versions[dep.Name], v)
 			}
 		}
 	}
@@ -648,7 +666,7 @@ func (a *Adapter) assessAdvisories(ctx context.Context, projects []ecosystem.Pro
 		var refs []ref
 		for i, project := range projects {
 			for j, dep := range project.Dependencies {
-				if dep.Source == registry && dep.Resolved != "" {
+				if dep.Source == registry && version(i, j) != "" {
 					refs = append(refs, ref{i, j})
 				}
 			}
@@ -664,7 +682,7 @@ func (a *Adapter) assessAdvisories(ctx context.Context, projects []ecosystem.Pro
 			for _, r := range refs {
 				dep := projects[r.i].Dependencies[r.j]
 				auth := a.client.projectConfig(projects[r.i]).authFor(registry, dep.Name)
-				out[r.i][r.j].Advisories = matchAdvisories(found[dep.Name], dep.Resolved, a.client.cachedDoc(registry, auth, dep.Name))
+				out[r.i][r.j].Advisories = matchAdvisories(found[dep.Name], version(r.i, r.j), a.client.cachedDoc(registry, auth, dep.Name))
 			}
 			continue
 		}
@@ -680,7 +698,7 @@ func (a *Adapter) assessAdvisories(ctx context.Context, projects []ecosystem.Pro
 			}
 			dep := projects[r.i].Dependencies[r.j]
 			public = append(public, r)
-			queries = append(queries, osv.Query{Ecosystem: osv.EcosystemNPM, Name: dep.Name, Version: dep.Resolved})
+			queries = append(queries, osv.Query{Ecosystem: osv.EcosystemNPM, Name: dep.Name, Version: version(r.i, r.j)})
 		}
 		if len(queries) == 0 {
 			continue

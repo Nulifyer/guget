@@ -956,6 +956,10 @@ type cliPackageRow struct {
 	// warnings.
 	MetadataError *string `json:"metadataError"`
 	AdvisoryError *string `json:"advisoryError"`
+	// AdvisoryVersion is the version advisories and vulnerable are of when
+	// no lockfile has the package: the newest its declaration allows, as an
+	// install would take. Left out otherwise.
+	AdvisoryVersion string `json:"advisoryVersion,omitempty"`
 	// LockfileBehind says the lockfile resolves an older version than the
 	// manifest asks for. The assessment fields then describe the requested
 	// version, as the TUI's row does. Always false for NuGet.
@@ -1528,11 +1532,7 @@ func (r *cliRuntime) runList(ctx context.Context, inv *cliInvocation) ExitCode {
 		problems, ecoPartial := ecoAssessmentProblems(ecoProjects, listedRows(listed))
 		warnings = append(warnings, problems...)
 		partial = partial || ecoPartial
-		// A project without a lockfile has no version to check, as a
-		// NuGet project never restored has none.
-		if unlocked := noLockfileWarnings(doc.Workspace, listedRows(listed)); len(unlocked) > 0 {
-			warnings, partial = append(warnings, unlocked...), true
-		}
+		warnings = append(warnings, unlockedNotes(doc.Workspace, ecoProjects, listedRows(listed))...)
 		if filter.Vulnerable {
 			// A listing of vulnerable packages that left some unchecked
 			// is not a clean one: count them, filtered out or not.
@@ -1621,24 +1621,29 @@ func frameworkUnknownWarning(project *msbuild.ParsedProject) string {
 	return fmt.Sprintf("%s: framework unknown: %s; Guget cannot check which versions it can use", project.FileName, project.FrameworksUnknown)
 }
 
-// noLockfileAdvisory is the advisoryError of a package whose project has no
-// lockfile to pin the version vulnerabilities are checked for.
-const noLockfileAdvisory = ecosystem.NotChecked + "no lockfile pins a version"
-
-// noLockfileWarnings says, once per project, that the vulnerabilities of
-// rows were not checked because the project has no lockfile, and how to
-// make one.
-func noLockfileWarnings(root string, rows []cliPackageRow) []string {
-	var warnings []string
-	seen := map[string]bool{}
-	for _, row := range rows {
-		if row.AdvisoryError == nil || *row.AdvisoryError != noLockfileAdvisory || seen[row.ProjectPath] {
+// unlockedNotes say, once per project, which of its packages in rows no
+// lockfile has, so that their vulnerabilities are those of the newest
+// version each declaration allows (cliPackageRow.AdvisoryVersion), and the
+// command that locks them.
+func unlockedNotes(root string, projects []*ecoProject, rows []cliPackageRow) []string {
+	var notes []string
+	for _, p := range projects {
+		var names []string
+		for _, row := range rows {
+			if row.ProjectPath == p.project.Manifest && row.Ecosystem == string(p.project.Ecosystem) && row.AdvisoryVersion != "" && !slices.Contains(names, row.Package) {
+				names = append(names, row.Package)
+			}
+		}
+		if len(names) == 0 {
 			continue
 		}
-		seen[row.ProjectPath] = true
-		warnings = append(warnings, fmt.Sprintf("%s: vulnerabilities not checked: no lockfile. Restore it with: %s", row.Project, restoreCommand(root, row.ProjectPath)))
+		where := "no lockfile has "
+		if p.project.Lockfile != "" {
+			where = filepath.Base(p.project.Lockfile) + " lacks "
+		}
+		notes = append(notes, fmt.Sprintf("%s: %s%s; vulnerabilities are those of the newest version the project allows. Restore it with: %s", ecoProjectName(p), where, nameList(names), restoreCommand(root, p.project.Manifest)))
 	}
-	return warnings
+	return notes
 }
 
 // unreadableWarnings are the warnings about files an adapter could not

@@ -71,7 +71,7 @@ func TestRequiresPython(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			pypi := &jsonPages{pages: map[string]string{"lib": page}}
-			doer := hostsDoer(t, map[string]http.Handler{"pypi.org": pypi})
+			doer := hostsDoer(t, map[string]http.Handler{"pypi.org": pypi, "api.osv.dev": noAdvisories})
 			dir := writeTree(t, map[string]string{"pyproject.toml": tc.pyproject})
 			a := New(Options{HTTP: doer, OSV: osv.New(osv.Options{HTTP: doer}), Env: noEnv, Home: filepath.Join(dir, "home"), GOOS: "linux"})
 			projects, _ := a.Load(dir, []string{filepath.Join(dir, "pyproject.toml")})
@@ -120,7 +120,7 @@ func TestRequiresPython(t *testing.T) {
 }
 
 func TestRequiresPythonFromHTML(t *testing.T) {
-	doer := hostsDoer(t, map[string]http.Handler{"pypi.org": htmlPage(`<a href="lib-1.0-py3-none-any.whl" data-requires-python="&gt;=3.7">lib-1.0-py3-none-any.whl</a>
+	doer := hostsDoer(t, map[string]http.Handler{"api.osv.dev": noAdvisories, "pypi.org": htmlPage(`<a href="lib-1.0-py3-none-any.whl" data-requires-python="&gt;=3.7">lib-1.0-py3-none-any.whl</a>
 <a href="lib-2.0-py3-none-any.whl" data-requires-python="&gt;=3.12">lib-2.0-py3-none-any.whl</a>`)})
 	dir := writeTree(t, map[string]string{"pyproject.toml": "[project]\nname = \"p\"\nrequires-python = \">=3.9\"\ndependencies = [\"lib\"]\n"})
 	a := New(Options{HTTP: doer, OSV: osv.New(osv.Options{HTTP: doer}), Env: noEnv, Home: filepath.Join(dir, "home"), GOOS: "linux"})
@@ -186,7 +186,7 @@ func TestUploadLimits(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			pypi := &jsonPages{pages: map[string]string{"lib": page}}
-			doer := hostsDoer(t, map[string]http.Handler{"pypi.org": pypi})
+			doer := hostsDoer(t, map[string]http.Handler{"pypi.org": pypi, "api.osv.dev": noAdvisories})
 			dir := writeTree(t, tc.files)
 			a := New(Options{HTTP: doer, OSV: osv.New(osv.Options{HTTP: doer}), Env: func(k string) string { return tc.env[k] },
 				Home: filepath.Join(dir, "home"), SystemConfigDir: filepath.Join(dir, "etc"), GOOS: "linux"})

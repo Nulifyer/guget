@@ -268,6 +268,11 @@ type Assessment struct {
 	// range without an inclusive lower bound. It is the version the update
 	// policy starts from in place of Dependency.Resolved. Usually empty.
 	Resolved string `json:"resolved,omitempty"`
+	// AdvisoryVersion is the version Advisories are of when no lockfile
+	// says which one is installed: the newest the declaration allows, as an
+	// install would take. Empty when Advisories are of Dependency.Resolved
+	// or Resolved.
+	AdvisoryVersion string `json:"advisoryVersion,omitempty"`
 	// Deprecated is the deprecation message of the resolved version, or why
 	// it was yanked or retracted.
 	Deprecated string `json:"deprecated,omitempty"`
@@ -1940,6 +1945,10 @@ func NewestMatching(v Versioning, spec string, versions []PublishedVersion) stri
 	}
 	return ""
 }
+
+// NoVersion is the AdvisoryErr of a dependency without a locked version
+// whose declaration allows none guget knows, so there is none to check.
+const NoVersion = NotChecked + "no version to check"
 
 // PickMemo remembers, for each declaration an adapter's Assess saw, the
 // version the project's package manager would move it to on its own

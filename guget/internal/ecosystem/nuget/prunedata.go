@@ -3,9 +3,11 @@ package nuget
 import (
 	"bufio"
 	"bytes"
+	"cmp"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -291,6 +293,12 @@ func (s *dotnetSDK) packagesToPrune(tf framework.TargetFramework, refs []string)
 			}
 		}
 	}
+	return pruneLimits(found), ""
+}
+
+// pruneLimits are found's packages with the highest version restore
+// prunes: any patch of a stable one.
+func pruneLimits(found map[string]nugetversion.SemVer) map[string]nugetversion.SemVer {
 	out := make(map[string]nugetversion.SemVer, len(found))
 	for key, v := range found {
 		if !v.IsPreRelease() {
@@ -298,7 +306,65 @@ func (s *dotnetSDK) packagesToPrune(tf framework.TargetFramework, refs []string)
 		}
 		out[key] = v
 	}
-	return out, ""
+	return out
+}
+
+// nearestPrune is what restore would prune for tf with the shared
+// frameworks refs, going by the closest data the installed SDKs and
+// targeting packs have: tf's own, else the version below it, else the one
+// above, read as if its packages were tf's. It is empty without any.
+func nearestPrune(tf framework.TargetFramework, refs []string) map[string]nugetversion.SemVer {
+	root, err := dotnetRoot()
+	if err != nil {
+		return nil
+	}
+	want := [2]int{tf.Version[0], tf.Version[1]}
+	found := map[string]nugetversion.SemVer{}
+	for _, ref := range refs {
+		paths := map[[2]int]string{}
+		for _, pattern := range []string{
+			filepath.Join(root, "packs", ref+".Ref", "*", "data", "PackageOverrides.txt"),
+			filepath.Join(root, "sdk", "*", "PrunePackageData", "*", ref, "PackageOverrides.txt"),
+		} {
+			matches, _ := filepath.Glob(pattern)
+			for _, path := range matches {
+				if v := nugetversion.ParseSemVer(filepath.Base(filepath.Dir(filepath.Dir(path)))); v.IsValid() {
+					paths[[2]int{v.Major, v.Minor}] = path
+				}
+			}
+		}
+		at, ok := nearestVersion(slices.Collect(maps.Keys(paths)), want)
+		if !ok {
+			continue
+		}
+		data, err := os.ReadFile(paths[at])
+		if err != nil {
+			continue
+		}
+		for id, v := range parsePackageOverrides(data) {
+			if v.Major == at[0] && v.Minor == at[1] {
+				v = nugetversion.ParseSemVer(fmt.Sprintf("%d.%d.0", want[0], want[1]))
+			}
+			key := strings.ToLower(id)
+			if old, ok := found[key]; !ok || v.Compare(old) > 0 {
+				found[key] = v
+			}
+		}
+	}
+	return pruneLimits(found)
+}
+
+// nearestVersion is want when have holds it, else the highest below it,
+// else the lowest above it.
+func nearestVersion(have [][2]int, want [2]int) (best [2]int, ok bool) {
+	compare := func(a, b [2]int) int { return cmp.Or(cmp.Compare(a[0], b[0]), cmp.Compare(a[1], b[1])) }
+	for _, v := range have {
+		switch below := compare(v, want) <= 0; {
+		case !ok, below && compare(best, want) > 0, below && compare(v, best) > 0, !below && compare(best, want) > 0 && compare(v, best) < 0:
+			best, ok = v, true
+		}
+	}
+	return best, ok
 }
 
 // packOverrides reads the PackageOverrides.txt of the highest targeting

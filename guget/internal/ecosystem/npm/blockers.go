@@ -1,6 +1,7 @@
 package npm
 
 import (
+	"cmp"
 	"slices"
 
 	"github.com/nulifyer/guget/internal/ecosystem"
@@ -103,7 +104,8 @@ func (a *Adapter) peerBlockers(cfg *registryConfig, project ecosystem.Project, d
 	return out
 }
 
-// peerLimits are the declarations of project whose installed version caps
+// peerLimits are the declarations of project whose installed version, or
+// the version an install takes where no lockfile has one, caps
 // a move of its declaration dep to to: the installed version's peer range
 // for the package, which to does not match ("vitest": "^3.2.0" in
 // @vitest/ui 3.2.4 caps vitest at 3.x). npm refuses that tree too.
@@ -112,7 +114,7 @@ func (a *Adapter) peerBlockers(cfg *registryConfig, project ecosystem.Project, d
 // range to matches, as Minimum (">=4.0.18"), or with Limit, the peer
 // range, when no published version has one. The rules of Blockers apply:
 // an optional peer, a peer the configuration accepts, a declaration
-// without an installed version or a cached document, and one whose range
+// without a cached document, and one whose range
 // allows a published version that lifts the cap do not block.
 func (a *Adapter) peerLimits(cfg *registryConfig, project ecosystem.Project, dep int, to string) []ecosystem.Blocker {
 	name := project.Dependencies[dep].Name
@@ -134,20 +136,21 @@ func (a *Adapter) peerLimits(cfg *registryConfig, project ecosystem.Project, dep
 	var out []ecosystem.Blocker
 	seen := map[string]bool{name: true}
 	for i, other := range project.Dependencies {
-		if seen[other.Name] || other.Role == ecosystem.RolePeer || other.Source == "" || other.Resolved == "" {
+		if seen[other.Name] || other.Role == ecosystem.RolePeer || other.Source == "" {
 			continue
 		}
 		seen[other.Name] = true
-		installed, err := npmsemver.Parse(other.Resolved)
-		if err != nil {
-			continue
-		}
 		doc := a.cachedDocFor(cfg, other.Source, other.Name)
 		if doc == nil {
 			continue
 		}
-		manifest, ok := doc.Versions[other.Resolved]
-		if !ok || admits(other.Name, other.Resolved, manifest) {
+		at := cmp.Or(other.Resolved, newestIn(doc, other.EffectiveSpec))
+		installed, err := npmsemver.Parse(at)
+		if err != nil {
+			continue
+		}
+		manifest, ok := doc.Versions[at]
+		if !ok || admits(other.Name, at, manifest) {
 			continue
 		}
 		var lifts []npmsemver.Version
@@ -168,6 +171,14 @@ func (a *Adapter) peerLimits(cfg *registryConfig, project ecosystem.Project, dep
 		if allowed {
 			continue
 		}
+		if other.Resolved == "" && len(lifts) > 0 {
+			// Nothing is installed, so when the version that lifts the cap
+			// waits for this very move, this move comes first.
+			oldest := slices.MinFunc(lifts, npmsemver.Compare).String()
+			if slices.ContainsFunc(a.peerBlockers(cfg, project, other, oldest), func(b ecosystem.Blocker) bool { return b.Dep == dep }) {
+				continue
+			}
+		}
 		b := ecosystem.Blocker{Dep: i, Requested: other.Spec, Limit: name + " " + manifest.PeerDependencies.strings()[name]}
 		if len(lifts) > 0 {
 			b.Minimum, b.Limit = ">="+slices.MinFunc(lifts, npmsemver.Compare).String(), ""
@@ -175,6 +186,31 @@ func (a *Adapter) peerLimits(cfg *registryConfig, project ecosystem.Project, dep
 		out = append(out, b)
 	}
 	return out
+}
+
+// newestIn is the version of doc an install takes for spec: the latest
+// dist-tag when spec allows it, else the newest it allows.
+func newestIn(doc *packument, spec string) string {
+	r, err := npmsemver.ParseRangeLoose(spec)
+	if err != nil {
+		return doc.DistTags[spec]
+	}
+	fits := func(raw string) (npmsemver.Version, bool) {
+		v, err := npmsemver.Parse(raw)
+		return v, err == nil && r.Satisfies(v)
+	}
+	if latest := doc.DistTags["latest"]; latest != "" {
+		if _, ok := fits(latest); ok {
+			return latest
+		}
+	}
+	best, newest := "", npmsemver.Version{}
+	for raw := range doc.Versions {
+		if v, ok := fits(raw); ok && (best == "" || npmsemver.Compare(v, newest) > 0) {
+			best, newest = raw, v
+		}
+	}
+	return best
 }
 
 var _ ecosystem.UpdateBlockers = (*Adapter)(nil)

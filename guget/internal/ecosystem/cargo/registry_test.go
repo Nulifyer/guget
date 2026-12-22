@@ -213,7 +213,7 @@ func TestAssess(t *testing.T) {
 	check("app/dependencies/core", "", "", "", "")
 	check("app/dependencies/mygit", "", "", "", "")
 	check("skipped/dependencies/once_cell", "", "", "", "no crate named once_cell on 127.0.0.1")
-	if note := got["skipped/dependencies/once_cell"].AdvisoryErr; note != "not checked: no Cargo.lock pins a version" {
+	if note := got["skipped/dependencies/once_cell"].AdvisoryErr; note != ecosystem.NoVersion {
 		t.Errorf("unlocked once_cell AdvisoryErr = %q", note)
 	}
 	for _, key := range []string{"app/dependencies/regex", "app/dependencies/core", "app/dependencies/mygit"} {
@@ -341,13 +341,13 @@ func TestAssessNeverSendsPrivateCratesToOSV(t *testing.T) {
 		t.Errorf("OSV names = %q, want serde", osvNames)
 	}
 
-	// Without a lock nothing pins the version: the row says so and OSV is
-	// not asked about the requirement's floor.
+	// Without a lock, and with no version the requirement allows, the row
+	// says so and OSV is not asked about the requirement's floor.
 	osvNames = nil
 	root = writeTree(t, map[string]string{"Cargo.toml": manifest})
 	projects, _ = a.Load(root, []string{filepath.Join(root, "Cargo.toml")})
 	got := ecosystem.AssessAll(context.Background(), a, projects)[0][0]
-	if got.AdvisoryErr != "not checked: no Cargo.lock pins a version" || latestFor(got) != "9.9.9" {
+	if got.AdvisoryErr != ecosystem.NoVersion || latestFor(got) != "9.9.9" {
 		t.Errorf("unlocked row = %+v", got)
 	}
 	if len(osvNames) != 0 {

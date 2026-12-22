@@ -465,6 +465,13 @@ func (a *Adapter) assessAll(ctx context.Context, projects []ecosystem.Project) [
 		case !strings.Contains(dep.Name, ":"):
 			result.AdvisoryErr = ecosystem.NotChecked + "Gradle plugins are not in the advisory database"
 		case !isPlainVersion(dep.Resolved):
+			if dep.Resolved == "" && dep.Role != ecosystem.RoleTransitive {
+				if v := ecosystem.NewestMatching(Versioning{}, dep.EffectiveSpec, list); isPlainVersion(v) {
+					result.AdvisoryVersion = v
+					audit = append(audit, advisoryUse{u.i, u.j, dep.Name, v})
+					continue
+				}
+			}
 			result.AdvisoryErr = notChecked(dep.Edit.Reason, "no resolved version")
 		default:
 			audit = append(audit, advisoryUse{u.i, u.j, dep.Name, dep.Resolved})

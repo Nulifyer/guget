@@ -544,6 +544,8 @@ func detailAdvisories(e *ecoRow, w int) []string {
 	in := ""
 	if e.LockBehind && !e.Diverged {
 		in = " in " + e.Current // not the version the lockfile has
+	} else if a := e.Assessment; a != nil && a.AdvisoryVersion != "" {
+		in = " in " + a.AdvisoryVersion // no lockfile has the package
 	}
 	var severities []string
 	counts := map[string]int{}

@@ -239,10 +239,10 @@ reference = "corp"
 	if deps[0].Source != DefaultIndex || deps[1].Source != "https://corp.test/simple/" {
 		t.Errorf("sources %q %q", deps[0].Source, deps[1].Source)
 	}
-	if got := unchecked(deps[0], a.candidates(projects[0], deps[0])); got != "" {
+	if got := unchecked(deps[0], deps[0].Resolved, a.candidates(projects[0], deps[0])); got != "" {
 		t.Errorf("requests unchecked: %s", got)
 	}
-	if got := unchecked(deps[1], a.candidates(projects[0], deps[1])); got != "not checked: corp.test is not PyPI" {
+	if got := unchecked(deps[1], deps[1].Resolved, a.candidates(projects[0], deps[1])); got != "not checked: corp.test is not PyPI" {
 		t.Errorf("corp-utils: %s", got)
 	}
 }
@@ -254,13 +254,13 @@ func TestUncheckedReasons(t *testing.T) {
 		want string
 	}{
 		{ecosystem.Dependency{Name: "x", Resolved: "1.0"}, nil, "not checked: not installed from an index"},
-		{ecosystem.Dependency{Name: "x", Source: DefaultIndex}, []string{DefaultIndex}, "not checked: no lockfile pins a version"},
+		{ecosystem.Dependency{Name: "x", Source: DefaultIndex}, []string{DefaultIndex}, ecosystem.NoVersion},
 		{ecosystem.Dependency{Name: "x", Source: DefaultIndex, Resolved: "abc"}, []string{DefaultIndex}, `not checked: "abc" is not a PEP 440 version`},
 		{ecosystem.Dependency{Name: "x", Source: DefaultIndex, Resolved: "1.0"}, []string{DefaultIndex}, ""},
 		{ecosystem.Dependency{Name: "x", Source: "https://m.test/simple/", Resolved: "1.0"}, []string{"https://m.test/simple/", DefaultIndex}, "not checked: this project also installs from m.test"},
 	}
 	for _, tc := range cases {
-		if got := unchecked(tc.dep, tc.idx); got != tc.want {
+		if got := unchecked(tc.dep, tc.dep.Resolved, tc.idx); got != tc.want {
 			t.Errorf("unchecked(%+v) = %q, want %q", tc.dep, got, tc.want)
 		}
 	}

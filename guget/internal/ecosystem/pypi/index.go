@@ -1,6 +1,7 @@
 package pypi
 
 import (
+	"cmp"
 	"context"
 	"encoding/base64"
 	"encoding/json"
@@ -559,7 +560,7 @@ func (a *Adapter) assessAll(ctx context.Context, projects []ecosystem.Project) [
 	advisories.Add(1)
 	go func() {
 		defer advisories.Done()
-		a.assessAdvisories(ctx, projects, cands, out)
+		a.assessAdvisories(ctx, projects, cands, out, false)
 	}()
 
 	sem := make(chan struct{}, maxConcurrentFetches)
@@ -603,8 +604,12 @@ func (a *Adapter) assessAll(ctx context.Context, projects []ecosystem.Project) [
 			if pickedByTool(project, dep) {
 				a.picks.Set(project, dep, ecosystem.NewestMatching(Versioning{}, dep.EffectiveSpec, out[i][j].Versions))
 			}
+			if dep.Resolved == "" && dep.Role != ecosystem.RoleTransitive {
+				out[i][j].AdvisoryVersion = ecosystem.NewestMatching(Versioning{}, dep.EffectiveSpec, out[i][j].Versions)
+			}
 		}
 	}
+	a.assessAdvisories(ctx, projects, cands, out, true)
 	return out
 }
 
@@ -934,8 +939,8 @@ func publicMirror(index string) bool {
 // unchecked says why a dependency is not sent to OSV, or "" when it may be.
 // Only packages known to come from PyPI are: when a project can also
 // resolve from another index and the lockfile does not say PyPI served the
-// package, its name may be private.
-func unchecked(dep ecosystem.Dependency, indexes []string) string {
+// package, its name may be private. version is the one to ask about.
+func unchecked(dep ecosystem.Dependency, version string, indexes []string) string {
 	if dep.Source == "" {
 		return "not checked: not installed from an index"
 	}
@@ -948,29 +953,34 @@ func unchecked(dep ecosystem.Dependency, indexes []string) string {
 		}
 		return "not checked: this project also installs from " + displayIndex(idx)
 	}
-	if dep.Resolved == "" {
-		return "not checked: no lockfile pins a version"
+	if version == "" {
+		return ecosystem.NoVersion
 	}
-	if _, err := ParseVersion(dep.Resolved); err != nil {
-		return fmt.Sprintf("not checked: %q is not a PEP 440 version", dep.Resolved)
+	if _, err := ParseVersion(version); err != nil {
+		return fmt.Sprintf("not checked: %q is not a PEP 440 version", version)
 	}
 	return ""
 }
 
 // assessAdvisories asks OSV about the resolved version of every dependency
-// known to come from PyPI.
-func (a *Adapter) assessAdvisories(ctx context.Context, projects []ecosystem.Project, cands [][][]string, out [][]ecosystem.Assessment) {
+// known to come from PyPI, or with unlocked, about the AdvisoryVersion of
+// those without one.
+func (a *Adapter) assessAdvisories(ctx context.Context, projects []ecosystem.Project, cands [][][]string, out [][]ecosystem.Assessment, unlocked bool) {
 	type at struct{ i, j int }
 	index := map[osv.Query]int{}
 	var queries []osv.Query
 	var rows [][]at
 	for i, project := range projects {
 		for j, dep := range project.Dependencies {
-			if reason := unchecked(dep, cands[i][j]); reason != "" {
+			if (dep.Resolved == "") != unlocked {
+				continue
+			}
+			version := cmp.Or(dep.Resolved, out[i][j].AdvisoryVersion)
+			if reason := unchecked(dep, version, cands[i][j]); reason != "" {
 				out[i][j].AdvisoryErr = reason
 				continue
 			}
-			v, _ := ParseVersion(dep.Resolved)
+			v, _ := ParseVersion(version)
 			q := osv.Query{Ecosystem: osv.EcosystemPyPI, Name: normalize(dep.Name), Version: v.String()}
 			k, ok := index[q]
 			if !ok {

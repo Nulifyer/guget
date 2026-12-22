@@ -6,6 +6,7 @@ import (
 	"io/fs"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -51,17 +52,21 @@ func TestNotOfferedWhyNamesAnUnknownFramework(t *testing.T) {
 	}
 }
 
-func TestNoLockfileWarningsOncePerProject(t *testing.T) {
-	advisory := noLockfileAdvisory
-	other := ecosystem.NotChecked + "not installed from a registry"
-	rows := []cliPackageRow{
-		{Project: "web", ProjectPath: "/w/web/package.json", AdvisoryError: &advisory},
-		{Project: "web", ProjectPath: "/w/web/package.json", AdvisoryError: &advisory},
-		{Project: "lib", ProjectPath: "/w/lib/package.json", AdvisoryError: &other},
+func TestUnlockedNotesOncePerProject(t *testing.T) {
+	project := func(name, lockfile string) *ecoProject {
+		return &ecoProject{project: ecosystem.Project{Ecosystem: ecosystem.NPM, Name: name, Manifest: "/w/" + name + "/package.json", Lockfile: lockfile}}
 	}
-	got := noLockfileWarnings("/w", rows)
-	if len(got) != 1 || !strings.Contains(got[0], "web: vulnerabilities not checked: no lockfile") || !strings.Contains(got[0], "--file web/package.json") {
-		t.Fatalf("warnings = %q", got)
+	row := func(project, name, version string) cliPackageRow {
+		return cliPackageRow{Ecosystem: string(ecosystem.NPM), Project: project, ProjectPath: "/w/" + project + "/package.json", Package: name, AdvisoryVersion: version}
+	}
+	got := unlockedNotes("/w", []*ecoProject{project("web", ""), project("lib", "/w/lib/bun.lock"), project("api", "/w/api/bun.lock")},
+		[]cliPackageRow{row("web", "zod", "3.1.0"), row("web", "react", "18.0.0"), row("web", "zod", "3.1.0"), row("lib", "zod", "3.1.0"), row("api", "zod", "")})
+	want := []string{
+		"web: no lockfile has zod, react; vulnerabilities are those of the newest version the project allows. Restore it with: guget restore --project /w --file web/package.json",
+		"lib: bun.lock lacks zod; vulnerabilities are those of the newest version the project allows. Restore it with: guget restore --project /w --file lib/package.json",
+	}
+	if !slices.Equal(got, want) {
+		t.Errorf("notes = %q", got)
 	}
 }
 

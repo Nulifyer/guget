@@ -247,3 +247,61 @@ func TestEstimateGraphKeepsWhatResolves(t *testing.T) {
 		t.Errorf("incomplete %q", g.Incomplete)
 	}
 }
+
+// Where the SDK a project asks for is not installed, an estimate prunes by
+// the closest data an installed SDK has, read as the project's framework.
+func TestNearestPrune(t *testing.T) {
+	root := t.TempDir()
+	was := dotnetRoot
+	dotnetRoot = func() (string, error) { return root, nil }
+	t.Cleanup(func() { dotnetRoot = was })
+	for path, data := range map[string]string{
+		"packs/Microsoft.NETCore.App.Ref/11.0.1/data/PackageOverrides.txt":                 "System.Text.Json|11.0.1\nSystem.Memory|4.5.5\n",
+		"sdk/11.0.101/PrunePackageData/10.0/Microsoft.NETCore.App/PackageOverrides.txt":    "System.Text.Json|10.0.1\n",
+		"sdk/11.0.101/PrunePackageData/10.0/Microsoft.AspNetCore.App/PackageOverrides.txt": "Microsoft.Extensions.Http|10.0.1\n",
+	} {
+		file := filepath.Join(root, filepath.FromSlash(path))
+		if err := os.MkdirAll(filepath.Dir(file), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(file, []byte(data), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for name, want := range map[string]string{
+		"net11.0": "microsoft.extensions.http 11.0.32767, system.memory 4.5.32767, system.text.json 11.0.32767",
+		"net10.0": "microsoft.extensions.http 10.0.32767, system.text.json 10.0.32767",
+		"net8.0":  "microsoft.extensions.http 8.0.32767, system.text.json 8.0.32767",
+	} {
+		tf := framework.ParseTargetFramework(name)
+		var got []string
+		for id, v := range nearestPrune(tf, []string{"Microsoft.NETCore.App", "Microsoft.AspNetCore.App"}) {
+			got = append(got, id+" "+v.Normalized())
+		}
+		slices.Sort(got)
+		if strings.Join(got, ", ") != want {
+			t.Errorf("%s: %q, want %q", name, got, want)
+		}
+	}
+}
+
+// A package that depends on a package named like a project of the graph
+// gets the project.
+func TestEstimateGraphTakesAProjectForAPackageOfItsName(t *testing.T) {
+	isolate(t)
+	feed := serveFeed(t, []fakePackage{pkg("Top", "1.0.0", group("netstandard2.0", dep("lib", "1.0.0"))), pkg("Leaf", "1.0.0")})
+	dir := t.TempDir()
+	writeWorkspace(t, dir, lockScenario{files: map[string]string{
+		"app/app.csproj": project("net8.0", ref("Top", "1.0.0"), pref("../lib/lib.csproj")),
+		"lib/lib.csproj": project("net8.0", ref("Leaf", "1.0.0")),
+	}}, feed, false)
+	a := New(Options{})
+	g, err := a.Graph(context.Background(), loadedProject(t, a, dir, "app/app.csproj"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []string{"leaf 1.0.0", "lib", "lib > leaf", "top 1.0.0 direct", "top 1.0.0 direct > lib"}
+	if got := graphLines(g); !slices.Equal(got, want) || g.Incomplete != "" {
+		t.Errorf("graph %q, want %q; incomplete %q", got, want, g.Incomplete)
+	}
+}

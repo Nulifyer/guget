@@ -279,8 +279,21 @@ func pruneItems(inner *msbuild.Evaluation) string {
 var pruneSettings = []string{"PrunePackageDataRoot", "PrunePackageTargetingPackRoots", "NetCoreTargetingPackRoot", "NetCoreRoot", "AllowMissingPrunePackageData", "LoadPrunePackageDataFromNearestFramework", "NETCoreSdkVersion"}
 
 // packagesToPrune is what restore prunes for p's framework at, where
-// pruning is on, or why guget does not know.
+// pruning is on, or why guget does not know. An estimate then takes the
+// closest data an installed SDK has (nearestPrune).
 func (ev *lockEvaluator) packagesToPrune(p *lockProject, at int) (map[string]nugetversion.SemVer, string) {
+	prune, why := ev.exactPrune(p, at)
+	if tf := p.parsed[at]; why != "" && ev.estimate && strings.EqualFold(tf.Framework, ".NETCoreApp") {
+		refs, _ := sharedFrameworks(p.inner[at])
+		if len(refs) == 0 {
+			refs = []string{"Microsoft.NETCore.App"}
+		}
+		return nearestPrune(tf, refs), ""
+	}
+	return prune, why
+}
+
+func (ev *lockEvaluator) exactPrune(p *lockProject, at int) (map[string]nugetversion.SemVer, string) {
 	inner, tf := p.inner[at], p.parsed[at]
 	fail := func(why string) (map[string]nugetversion.SemVer, string) {
 		return nil, fmt.Sprintf("package pruning in %s: %s", tf.String(), why)

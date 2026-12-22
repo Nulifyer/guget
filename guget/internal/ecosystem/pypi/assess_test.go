@@ -205,10 +205,10 @@ func TestAssess(t *testing.T) {
 	if out[1][0].Advisories == nil || len(out[1][0].Advisories) != 0 {
 		t.Errorf("Requests>=2.31 advisories = %#v, want empty", out[1][0].Advisories)
 	}
-	// Resolved versions where known, otherwise the floor; names normalized.
+	// Names are normalized.
 	// Packages from the private index are never sent to OSV.
-	// Only pinned versions are checked: the others have no lockfile.
-	wantQueries := []string{"PyPI:requests@2.32.1"}
+	// A package no lockfile pins is checked at the newest version it allows.
+	wantQueries := []string{"PyPI:requests@2.32.1", "PyPI:old-api@1.1", "PyPI:archived-thing@1.0", "PyPI:flask@3.0.0"}
 	if !reflect.DeepEqual(osvFake.queries, wantQueries) {
 		t.Errorf("OSV queries = %v, want %v", osvFake.queries, wantQueries)
 	}

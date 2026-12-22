@@ -2,6 +2,7 @@ package cargo
 
 import (
 	"bufio"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -383,7 +384,7 @@ func (a *Adapter) assessAll(ctx context.Context, projects []ecosystem.Project) [
 
 	// OSV needs only the locked versions: ask it while the index answers.
 	var advisories sync.WaitGroup
-	advisories.Go(func() { a.assessAdvisories(ctx, projects, out) })
+	advisories.Go(func() { a.assessAdvisories(ctx, projects, out, false) })
 
 	type fetched struct {
 		versions []indexVersion
@@ -448,8 +449,12 @@ func (a *Adapter) assessAll(ctx context.Context, projects []ecosystem.Project) [
 					out[i][j].Deprecated += ": " + msg
 				}
 			}
+			if dep.Resolved == "" && dep.Role != ecosystem.RoleTransitive {
+				out[i][j].AdvisoryVersion = ecosystem.NewestMatching(Versioning{}, dep.EffectiveSpec, out[i][j].Versions)
+			}
 		}
 	}
+	a.assessAdvisories(ctx, projects, out, true)
 	return out
 }
 
@@ -562,11 +567,11 @@ func firstMisfit(need rustVersion, rust []rustVersion) (rustVersion, bool) {
 }
 
 // assessAdvisories asks OSV, in one batch, about the locked version of
-// every crates.io dependency. A row it does not check says why in
-// AdvisoryErr, so that no one reads it as clean: a crate from another
-// registry is private and never sent, and without a locked version there
-// is nothing to check (the requirement's floor is not what Cargo installs).
-func (a *Adapter) assessAdvisories(ctx context.Context, projects []ecosystem.Project, out [][]ecosystem.Assessment) {
+// every crates.io dependency, or with unlocked, the AdvisoryVersion of
+// those without one. A row it does not check says why in AdvisoryErr, so
+// that no one reads it as clean: a crate from another registry is private
+// and never sent.
+func (a *Adapter) assessAdvisories(ctx context.Context, projects []ecosystem.Project, out [][]ecosystem.Assessment, unlocked bool) {
 	type at struct{ i, j int }
 	var queries []osv.Query
 	index := map[osv.Query]int{}
@@ -577,13 +582,16 @@ func (a *Adapter) assessAdvisories(ctx context.Context, projects []ecosystem.Pro
 			if dep.Source == "" {
 				continue // path and git dependencies
 			}
+			if (dep.Resolved == "") != unlocked {
+				continue
+			}
 			if info := a.registryFor(dep.Source); !info.cratesIO {
 				out[i][j].AdvisoryErr = "not checked: crate comes from " + info.label
 				continue
 			}
-			v := dep.Resolved
+			v := cmp.Or(dep.Resolved, out[i][j].AdvisoryVersion)
 			if v == "" {
-				out[i][j].AdvisoryErr = "not checked: no Cargo.lock pins a version"
+				out[i][j].AdvisoryErr = ecosystem.NoVersion
 				continue
 			}
 			q := osv.Query{Ecosystem: osv.EcosystemCargo, Name: dep.Name, Version: v}
