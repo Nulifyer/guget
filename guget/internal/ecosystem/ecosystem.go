@@ -11,6 +11,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"net/http"
 	"path/filepath"
 	"slices"
@@ -59,6 +60,11 @@ type Project struct {
 	// Lockfile is the absolute path of the lockfile that resolved the project,
 	// or empty when it has none.
 	Lockfile string `json:"lockfile,omitempty"`
+	// LockOutdated says how Lockfile no longer fits what the project
+	// declares, as "bun.lock is out of date: it lacks zod": the next
+	// install resolves again. Empty when it fits, or when guget cannot
+	// tell. Graph then resolves the difference itself.
+	LockOutdated string `json:"lockOutdated,omitempty"`
 	// WorkspaceRoot is the manifest of the workspace the project belongs to,
 	// or empty for a standalone project or the root itself.
 	WorkspaceRoot string       `json:"workspaceRoot,omitempty"`
@@ -1521,11 +1527,36 @@ type Graph struct {
 	// From names where the graph came from: the lockfile, or the tool
 	// command guget ran, or what guget built it from ("go.mod files").
 	From string `json:"from"`
-	// Approximate is true when guget estimated the graph from what the
-	// build declares and the build itself decides it: a Gradle project
-	// without gradle.lockfile, whose build scripts and plugins can add,
-	// remove, or change packages that guget does not run.
+	// Approximate is true when guget resolved the graph itself, without
+	// an install having done so: the project has no lockfile, or one that
+	// no longer fits it (Project.LockOutdated), or is not restored. An
+	// install can decide otherwise.
 	Approximate bool `json:"approximate,omitempty"`
+	// Outdated says why the graph is not the project's any more: it was
+	// read from a lockfile that no longer fits (Project.LockOutdated), and
+	// guget could not resolve the difference. Empty for any other graph.
+	Outdated string `json:"outdated,omitempty"`
+	// Incomplete says what an Approximate graph lacks because a lookup
+	// failed: "zod: <the error>", and how many more. Those packages have
+	// no version, or none of what they require.
+	Incomplete string `json:"incomplete,omitempty"`
+}
+
+// Incompletion is a Graph.Incomplete for the lookups that failed, by
+// package.
+func Incompletion(failed map[string]error) string {
+	if len(failed) == 0 {
+		return ""
+	}
+	first := slices.Min(slices.Collect(maps.Keys(failed)))
+	why := failed[first].Error()
+	if !strings.HasPrefix(why, first) {
+		why = first + ": " + why
+	}
+	if more := len(failed) - 1; more > 0 {
+		why += fmt.Sprintf(" (and %d more)", more)
+	}
+	return why
 }
 
 // Frameworks are the target frameworks g's nodes name, sorted; nil for a
@@ -1549,7 +1580,7 @@ func (g Graph) Frameworks() []string {
 func (g Graph) ForFramework(framework string) Graph {
 	in := func(frameworks []string) bool { return len(frameworks) == 0 || slices.Contains(frameworks, framework) }
 	index := make([]int, len(g.Nodes))
-	out := Graph{From: g.From, Approximate: g.Approximate}
+	out := Graph{From: g.From, Approximate: g.Approximate, Outdated: g.Outdated, Incomplete: g.Incomplete}
 	for i, node := range g.Nodes {
 		index[i] = -1
 		if in(node.Frameworks) {

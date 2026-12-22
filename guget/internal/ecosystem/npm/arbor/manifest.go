@@ -216,3 +216,13 @@ func distOf(mani *Object) (resolved, integrity string, err error) {
 	}
 	return resolved, integrity, nil
 }
+
+// PickVersion is npm-pick-manifest's choice for rng, a version range or a
+// dist-tag, among doc's versions.
+func PickVersion(doc *Packument, rng string) (string, bool) {
+	kind := specTag
+	if _, err := looseRange(rng); err == nil {
+		kind = specRange
+	}
+	return pick(doc, parsedSpec{kind: kind, fetch: rng})
+}

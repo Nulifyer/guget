@@ -63,21 +63,38 @@ func readLockfile(path string) (lockfile, error) {
 // packageLock reads package-lock.json versions 2 and 3, whose packages map is
 // keyed by install path.
 type packageLock struct {
-	packages map[string]struct {
-		Version  string `json:"version"`
-		Resolved string `json:"resolved"`
-		Link     bool   `json:"link"`
+	packages map[string]packageLockEntry
+}
+
+type packageLockEntry struct {
+	Version  string `json:"version"`
+	Resolved string `json:"resolved"`
+	Link     bool   `json:"link"`
+	// The dependencies are read for a project's own entry alone (recorded).
+	Dependencies         lazyStrings `json:"dependencies"`
+	DevDependencies      lazyStrings `json:"devDependencies"`
+	OptionalDependencies lazyStrings `json:"optionalDependencies"`
+	PeerDependencies     lazyStrings `json:"peerDependencies"`
+}
+
+// recorded is what the lockfile says the project in dir declares; ok is
+// false when it does not list the project.
+func (l *packageLock) recorded(dir string) (out recordedDeps, ok bool) {
+	e, ok := l.packages[dir]
+	if !ok {
+		return nil, false
 	}
+	out = recordedDeps{}
+	for _, section := range []lazyStrings{e.Dependencies, e.DevDependencies, e.OptionalDependencies, e.PeerDependencies} {
+		out.add(section.strings())
+	}
+	return out, true
 }
 
 func parsePackageLock(data []byte) (*packageLock, error) {
 	var doc struct {
-		LockfileVersion int `json:"lockfileVersion"`
-		Packages        map[string]struct {
-			Version  string `json:"version"`
-			Resolved string `json:"resolved"`
-			Link     bool   `json:"link"`
-		} `json:"packages"`
+		LockfileVersion int                         `json:"lockfileVersion"`
+		Packages        map[string]packageLockEntry `json:"packages"`
 	}
 	if err := json.Unmarshal(data, &doc); err != nil {
 		return nil, err
@@ -115,17 +132,47 @@ func (l *packageLock) resolved(projectDir, _, name, _ string) string {
 // bunLock reads the text bun.lock. Its packages map is keyed by the package
 // name, or by "<dependent>/<name>" for a copy nested under one dependent.
 type bunLock struct {
-	packages map[string][]json.RawMessage
+	packages   map[string][]json.RawMessage
+	workspaces map[string]lockDeps
+	overrides  map[string]string
+	catalog    map[string]string
+	catalogs   map[string]map[string]string
+}
+
+// recorded is packageLock's, from the workspaces map.
+func (l *bunLock) recorded(dir string) (out recordedDeps, ok bool) {
+	ws, ok := l.workspaces[dir]
+	if !ok {
+		return nil, false
+	}
+	out = recordedDeps{}
+	for _, section := range []looseStrings{ws.Dependencies, ws.DevDependencies, ws.OptionalDependencies, ws.PeerDependencies} {
+		out.add(section)
+	}
+	return out, true
+}
+
+func (l *bunLock) catalogSpec(catalog, name string) (string, bool) {
+	from := l.catalogs[catalog]
+	if catalog == "" || catalog == "default" {
+		from = l.catalog
+	}
+	spec, ok := from[name]
+	return spec, ok
 }
 
 func parseBunLock(data []byte) (*bunLock, error) {
 	var doc struct {
-		Packages map[string][]json.RawMessage `json:"packages"`
+		Workspaces map[string]lockDeps          `json:"workspaces"`
+		Overrides  looseStrings                 `json:"overrides"`
+		Catalog    map[string]string            `json:"catalog"`
+		Catalogs   map[string]map[string]string `json:"catalogs"`
+		Packages   map[string][]json.RawMessage `json:"packages"`
 	}
 	if err := json.Unmarshal(stripJSONCTrailingCommas(data), &doc); err != nil {
 		return nil, err
 	}
-	return &bunLock{packages: doc.Packages}, nil
+	return &bunLock{packages: doc.Packages, workspaces: doc.Workspaces, overrides: doc.Overrides, catalog: doc.Catalog, catalogs: doc.Catalogs}, nil
 }
 
 func (l *bunLock) resolved(_, projectName, name, _ string) string {
@@ -198,11 +245,61 @@ func stripJSONCTrailingCommas(data []byte) []byte {
 // pnpmLock reads pnpm-lock.yaml version 6 and later, whose importers map
 // records each project's specifier and resolved version.
 type pnpmLock struct {
-	importers *yamlNode
+	doc, importers *yamlNode
 }
 
 func parsePnpmLock(data []byte) *pnpmLock {
-	return &pnpmLock{importers: parseYAMLite(data).get("importers")}
+	doc := parseYAMLite(data)
+	return &pnpmLock{doc: doc, importers: pnpmImporters(doc)}
+}
+
+// pnpmImporters is the importers map of a pnpm-lock.yaml. pnpm 8 writes
+// the one project of a lockfile without workspaces at the top level.
+func pnpmImporters(doc *yamlNode) *yamlNode {
+	if importers := doc.get("importers"); importers != nil || !strings.HasPrefix(doc.str("lockfileVersion"), "6") {
+		return importers
+	}
+	return &yamlNode{isMap: true, keys: []string{"."}, values: map[string]*yamlNode{".": doc}}
+}
+
+// recorded is packageLock's, from the project's importer.
+func (l *pnpmLock) recorded(dir string) (out recordedDeps, ok bool) {
+	if dir == "" {
+		dir = "."
+	}
+	importer := l.importers.get(dir)
+	if importer == nil {
+		return nil, false
+	}
+	out = recordedDeps{}
+	for _, section := range []string{"dependencies", "devDependencies", "optionalDependencies"} {
+		deps := importer.get(section)
+		if deps == nil || !deps.isMap {
+			continue
+		}
+		for _, name := range deps.keys {
+			out[name] = append(out[name], deps.values[name].str("specifier"))
+		}
+	}
+	return out, true
+}
+
+func (l *pnpmLock) overrides() map[string]string {
+	out := map[string]string{}
+	if n := l.doc.get("overrides"); n != nil && n.isMap {
+		for _, name := range n.keys {
+			out[name] = n.values[name].scalar
+		}
+	}
+	return out
+}
+
+func (l *pnpmLock) catalogSpec(catalog, name string) (string, bool) {
+	if catalog == "" {
+		catalog = "default"
+	}
+	spec := l.doc.str("catalogs", catalog, name, "specifier")
+	return spec, spec != ""
 }
 
 func (l *pnpmLock) resolved(projectDir, _, name, _ string) string {
@@ -233,11 +330,16 @@ func (l *pnpmLock) resolved(projectDir, _, name, _ string) string {
 // later. Entries are keyed by every "name@range" that resolved to them.
 type yarnLock struct {
 	byDescriptor map[string]string
+	// workspaces are what each project of a yarn 2+ lockfile declares, by
+	// its folder; nil for yarn 1, which records none.
+	workspaces map[string]recordedDeps
 }
 
 func parseYarnLock(data []byte) *yarnLock {
 	l := &yarnLock{byDescriptor: map[string]string{}}
 	var descriptors []string
+	var workspace recordedDeps // the entry's, when it is a project's
+	inDeps := false
 	for _, raw := range strings.Split(strings.ReplaceAll(string(data), "\r\n", "\n"), "\n") {
 		if raw == "" || strings.HasPrefix(raw, "#") {
 			continue
@@ -245,18 +347,38 @@ func parseYarnLock(data []byte) *yarnLock {
 		if raw[0] != ' ' {
 			header := strings.TrimSuffix(strings.TrimSpace(raw), ":")
 			descriptors = descriptors[:0]
+			workspace, inDeps = nil, false
+			if header == "__metadata" {
+				l.workspaces = map[string]recordedDeps{}
+			}
 			for _, part := range strings.Split(header, ",") {
 				part = strings.Trim(strings.TrimSpace(part), `"`)
 				if part != "" && part != "__metadata" {
 					descriptors = append(descriptors, part)
 				}
+				if _, dir, ok := strings.Cut(part, "@workspace:"); ok && l.workspaces != nil {
+					if workspace == nil {
+						workspace = recordedDeps{}
+					}
+					l.workspaces[strings.TrimPrefix(path.Clean(dir), ".")] = workspace
+				}
 			}
 			continue
 		}
 		line := strings.TrimSpace(raw)
-		if !strings.HasPrefix(raw, "  ") || strings.HasPrefix(raw, "    ") {
+		if strings.HasPrefix(raw, "    ") {
+			if workspace != nil && inDeps {
+				if name, spec, ok := strings.Cut(line, ": "); ok {
+					name = strings.Trim(name, `"`)
+					workspace[name] = append(workspace[name], strings.Trim(spec, `"`))
+				}
+			}
 			continue
 		}
+		if !strings.HasPrefix(raw, "  ") {
+			continue
+		}
+		inDeps = line == "dependencies:"
 		var version string
 		switch {
 		case strings.HasPrefix(line, "version: "):
@@ -290,23 +412,52 @@ func (l *yarnLock) resolved(_, _, name, spec string) string {
 // records what each "npm:name@range" resolved to.
 type denoLock struct {
 	specifiers map[string]string
+	version    string
+	// workspaces are the "npm:name@range" of each project's package.json,
+	// by its folder.
+	workspaces map[string][]string
 }
 
 func parseDenoLock(data []byte) (*denoLock, error) {
+	type declared struct {
+		PackageJSON struct {
+			Dependencies []string `json:"dependencies"`
+		} `json:"packageJson"`
+	}
 	var doc struct {
+		Version    string            `json:"version"`
 		Specifiers map[string]string `json:"specifiers"`
+		Workspace  struct {
+			declared
+			Members map[string]declared `json:"members"`
+		} `json:"workspace"`
 	}
 	if err := json.Unmarshal(data, &doc); err != nil {
 		return nil, err
 	}
-	return &denoLock{specifiers: doc.Specifiers}, nil
+	l := &denoLock{specifiers: doc.Specifiers, version: doc.Version, workspaces: map[string][]string{"": doc.Workspace.PackageJSON.Dependencies}}
+	for dir, m := range doc.Workspace.Members {
+		l.workspaces[path.Clean(dir)] = m.PackageJSON.Dependencies
+	}
+	return l, nil
 }
 
 func (l *denoLock) resolved(_, _, name, spec string) string {
-	version := l.specifiers["npm:"+name+"@"+spec]
-	// Versions with peer suffixes look like 1.2.3_peer@4.5.6.
-	if cut := strings.IndexByte(version, '_'); cut > 0 {
-		version = version[:cut]
+	return denoBase(l.locked(name, spec))
+}
+
+// locked is the version, with its peers, a dependency on spec of name has.
+// Deno writes a range in a form of its own, "^1.0.0" as "1".
+func (l *denoLock) locked(name, spec string) string {
+	s, ok := parseYarnSpec(name, spec)
+	if !ok {
+		return ""
 	}
-	return version
+	if v := l.specifiers["npm:"+s.name+"@"+s.rng]; v != "" {
+		return v
+	}
+	if rng, ok := denoRange(s.rng); ok {
+		return l.specifiers["npm:"+s.name+"@"+rng]
+	}
+	return ""
 }

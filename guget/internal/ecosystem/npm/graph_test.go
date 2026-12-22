@@ -2,6 +2,8 @@ package npm
 
 import (
 	"context"
+	"errors"
+	"net/http"
 	"os"
 	"path/filepath"
 	"sort"
@@ -104,23 +106,49 @@ func TestGraphFromEveryLockfile(t *testing.T) {
 	}
 }
 
-func TestGraphNeedsALockfile(t *testing.T) {
-	a := New(Options{Home: t.TempDir(), Env: func(string) string { return "" }})
-	_, err := a.Graph(context.Background(), ecosystem.Project{Name: "web", Manifest: "/x/package.json", Tool: "pnpm"})
-	if err == nil || !strings.Contains(err.Error(), "run pnpm install") {
-		t.Fatalf("err = %v", err)
+// Without the registry, what an outdated lockfile has stays and the rest
+// has no version; with nothing left to estimate, the lockfile's graph says
+// that it is outdated; and without a lockfile either there is none.
+func TestGraphOfflineSaysTheLockfileIsOutdated(t *testing.T) {
+	dir := t.TempDir()
+	writeFiles(t, dir, map[string]string{
+		"package.json": `{"name":"app","version":"1.0.0","dependencies":{"a":"^1.0.0","b":"^1.0.0"}}`,
+		"package-lock.json": `{"name":"app","version":"1.0.0","lockfileVersion":3,"packages":{
+			"":{"name":"app","version":"1.0.0","dependencies":{"a":"^1.0.0"}},
+			"node_modules/a":{"version":"1.0.0"}}}`,
+		"moved/package.json": `{"name":"moved","version":"1.0.0","dependencies":{"a":"^2.0.0"}}`,
+		"moved/package-lock.json": `{"name":"moved","version":"1.0.0","lockfileVersion":3,"packages":{
+			"":{"name":"moved","version":"1.0.0","dependencies":{"a":"^1.0.0"}},
+			"node_modules/a":{"version":"1.0.0"}}}`,
+		"bare/package.json": `{"name":"bare","dependencies":{"a":"^1.0.0"}}`,
+	})
+	a := New(Options{Home: t.TempDir(), Env: func(string) string { return "" }, HTTP: offline{}})
+	projects, _ := a.Load(dir, []string{filepath.Join(dir, "package.json"), filepath.Join(dir, "moved", "package.json"), filepath.Join(dir, "bare", "package.json")})
+	for _, p := range projects {
+		g, err := a.Graph(context.Background(), p)
+		switch p.Name {
+		case "app":
+			if p.LockOutdated != "package-lock.json is out of date: it lacks b" {
+				t.Errorf("LockOutdated = %q", p.LockOutdated)
+			}
+			if err != nil || !g.Approximate || g.Incomplete != "b: registry.npmjs.org: offline" || strings.Join(graphEdges(g), " ") != "* a@1.0.0 * b@" {
+				t.Errorf("graph %v, Approximate %v, Incomplete %q, err %v", graphEdges(g), g.Approximate, g.Incomplete, err)
+			}
+		case "moved":
+			if err != nil || g.Approximate || !strings.HasPrefix(g.Outdated, "package-lock.json is out of date: it has a ^1.0.0, not ^2.0.0") || strings.Join(graphEdges(g), " ") != "* a@1.0.0" {
+				t.Errorf("graph %v, Outdated %q, err %v", graphEdges(g), g.Outdated, err)
+			}
+		case "bare":
+			if err == nil {
+				t.Errorf("no lockfile and no registry gave %v", graphEdges(g))
+			}
+		}
 	}
 }
 
-func TestGraphReportsAProjectMissingFromTheLockfile(t *testing.T) {
-	_, projects := loadGraphFixture(t, "npm")
-	p := projects["app"]
-	p.Manifest = filepath.Join(filepath.Dir(p.Manifest), "..", "new", "package.json")
-	a := New(Options{Home: t.TempDir(), Env: func(string) string { return "" }})
-	if _, err := a.Graph(context.Background(), p); err == nil || !strings.Contains(err.Error(), "run npm install") {
-		t.Fatalf("err = %v", err)
-	}
-}
+type offline struct{}
+
+func (offline) Do(*http.Request) (*http.Response, error) { return nil, errors.New("offline") }
 
 func TestBunKeySegments(t *testing.T) {
 	for key, want := range map[string]string{
@@ -175,7 +203,7 @@ packages:
     resolution: {integrity: sha512-w}
 `,
 	})
-	g, err := pnpmGraph(mustRead(t, filepath.Join(dir, "pnpm-lock.yaml")), dir, "")
+	g, err := lockfileGraph(mustRead(t, filepath.Join(dir, "pnpm-lock.yaml")), ecosystem.Project{Manifest: filepath.Join(dir, "package.json"), Lockfile: filepath.Join(dir, "pnpm-lock.yaml")})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -200,14 +228,14 @@ func mustRead(t *testing.T, path string) []byte {
 
 // TestGraphEdgeSpecs checks the range each edge carries: the dependent's
 // declared range where the lockfile records it, and none where it records
-// only the resolved version (pnpm snapshots).
+// only the resolved version (pnpm snapshots, but for peers).
 func TestGraphEdgeSpecs(t *testing.T) {
 	for _, tc := range []struct {
 		tool string
 		want []string
 	}{
 		{"npm", []string{"dep-a@1.2.0 -> dep-b@2.1.0 ^2.1.0", "with-opt@1.0.0 -> mid@1.0.0 ^1.0.0", "with-peer@1.0.0 -> alpha@1.0.0 ^1.0.0"}},
-		{"pnpm", []string{"dep-a@1.2.0 -> dep-b@2.1.0 ", "with-opt@1.0.0 -> mid@1.0.0 ", "with-peer@1.0.0 -> alpha@1.0.0 "}},
+		{"pnpm", []string{"dep-a@1.2.0 -> dep-b@2.1.0 ", "with-opt@1.0.0 -> mid@1.0.0 ", "with-peer@1.0.0 -> alpha@1.0.0 ^1.0.0"}},
 		{"yarn", []string{"dep-a@1.2.0 -> dep-b@2.1.0 ^2.1.0", "with-opt@1.0.0 -> mid@1.0.0 ^1.0.0"}},
 		{"bun", []string{"dep-a@1.2.0 -> dep-b@2.1.0 ^2.1.0", "with-opt@1.0.0 -> mid@1.0.0 ^1.0.0", "with-peer@1.0.0 -> alpha@1.0.0 ^1.0.0"}},
 		{"berry", []string{"dep-a@1.2.0 -> dep-b@2.1.0 ^2.1.0", "with-opt@1.0.0 -> mid@1.0.0 ^1.0.0"}},

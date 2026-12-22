@@ -27,6 +27,7 @@ const (
 	flavorBun       = "bun"
 	flavorYarn      = "yarn"       // yarn 1.x
 	flavorYarnBerry = "yarn-berry" // yarn 2 and later
+	flavorDeno      = "deno"
 )
 
 // registryConfig is the registry configuration that applies to one project

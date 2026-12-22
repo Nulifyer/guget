@@ -154,10 +154,15 @@ func TestBunLockbIsReadWithoutBun(t *testing.T) {
 		if g.From != "bun.lockb" {
 			t.Errorf("From = %q", g.From)
 		}
-		want, err := yarnClassicGraph(parseYarnClassicEntries(bunPrint(t)), p)
+		want, err := yarnClassicGraph(parseYarnClassicEntries(bunPrint(t)), filepath.Dir(p.Lockfile), flavorBun)
 		if err != nil {
 			t.Fatal(err)
 		}
+		direct, err := want.roots(p)
+		if err != nil {
+			t.Fatal(err)
+		}
+		want.walk(direct)
 		if got, want := graphEdges(g), graphEdges(want.graph); strings.Join(got, "\n") != strings.Join(want, "\n") {
 			t.Errorf("%s graph:\n%s\nwant (from bun's print):\n%s", name, strings.Join(got, "\n"), strings.Join(want, "\n"))
 		}

@@ -24,8 +24,11 @@ type manifest struct {
 	Catalog        map[string]string            `json:"catalog"`
 	Catalogs       map[string]map[string]string `json:"catalogs"`
 	Engines        json.RawMessage              `json:"engines"`
-	sections       map[string]map[string]string
-	order          map[string][]string // section -> names in file order
+	PeerMeta       map[string]struct {
+		Optional bool `json:"optional"`
+	} `json:"peerDependenciesMeta"`
+	sections map[string]map[string]string
+	order    map[string][]string // section -> names in file order
 }
 
 // workspaceConfig is the workspaces field in either form: an array of globs,
@@ -34,6 +37,20 @@ type workspaceConfig struct {
 	Packages []string                     `json:"packages"`
 	Catalog  map[string]string            `json:"catalog"`
 	Catalogs map[string]map[string]string `json:"catalogs"`
+}
+
+// optionalPeers are the peers an install leaves to the consumer.
+func (m *manifest) optionalPeers() map[string]bool {
+	var out map[string]bool
+	for name, meta := range m.PeerMeta {
+		if meta.Optional {
+			if out == nil {
+				out = map[string]bool{}
+			}
+			out[name] = true
+		}
+	}
+	return out
 }
 
 func readManifest(path string) (*manifest, error) {

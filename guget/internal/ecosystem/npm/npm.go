@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"sync"
 
 	"github.com/nulifyer/guget/internal/ecosystem"
 	"github.com/nulifyer/guget/internal/ecosystem/npm/npmsemver"
@@ -23,6 +24,11 @@ type Adapter struct {
 	// picks are npm update's choices for the dependencies Assess saw that
 	// it could move in the lockfile alone (lockfileMove).
 	picks ecosystem.PickMemo
+
+	mu sync.Mutex
+	// members are the projects Load found, by the folder of their
+	// workspace's lockfile.
+	members map[string][]member
 }
 
 // Options configures an Adapter. The zero value uses the real registries.
@@ -170,8 +176,10 @@ func (a *Adapter) Load(root string, files []string) ([]ecosystem.Project, []stri
 	}
 
 	var projects []ecosystem.Project
+	members := map[string][]member{}
 	yarnrcs := map[string]*yamlNode{}             // .yarnrc.yml path -> document
 	overrides := map[string]map[string]override{} // root dir + tool -> overrides
+	rules := map[string][]depRule{}               // the same, as the lockfile checks read them
 	for _, path := range paths {
 		m := load(path)
 		if m == nil {
@@ -230,6 +238,7 @@ func (a *Adapter) Load(root string, files []string) ([]ecosystem.Project, []stri
 		// The tool's save-prefix decides whether a tilde is a hold; it is
 		// read once, when a spec needs it.
 		var savePrefix *string
+		linkedNames := map[string]bool{}
 		for _, section := range dependencySections {
 			for _, name := range m.order[section] {
 				spec := m.sections[section][name]
@@ -256,6 +265,9 @@ func (a *Adapter) Load(root string, files []string) ([]ecosystem.Project, []stri
 				// whether declared with workspace: or with a version range.
 				sibling := names[name]
 				linked := strings.HasPrefix(spec, "workspace:") || (sibling != nil && ws != nil && memberOf[sibling.path] == ws)
+				if linked {
+					linkedNames[name] = true
+				}
 				// yarn 1 applies no resolution to the dependencies of a
 				// root without workspaces: each keeps its own spec.
 				if !linked && !(ws == nil && a.client.projectFlavor(project) == flavorYarn) {
@@ -308,8 +320,26 @@ func (a *Adapter) Load(root string, files []string) ([]ecosystem.Project, []stri
 		}
 		project.Loads = projectCode(project.Tool, lockDir)
 		project.Inputs = a.projectInputs(project, dir, lockDir)
+		if lock != nil {
+			flavor := a.client.projectFlavor(project)
+			if _, ok := rules[overrideKey]; !ok {
+				var was map[string]string
+				if l, ok := lock.(*pnpmLock); ok {
+					was = l.overrides()
+				}
+				rules[overrideKey] = a.projectRules(project, lockDir, was)
+			}
+			if why := lockOutdated(project, lock, linkedNames, rules[overrideKey], rel); why != "" && !(flavor == flavorYarn && ws != nil && m.Version == "") {
+				// yarn 1 passes over a workspace without a version.
+				project.LockOutdated = lockIsOutdated(project.Lockfile, why)
+			}
+		}
+		members[lockDir] = append(members[lockDir], member{project, m.Version, m.optionalPeers()})
 		projects = append(projects, project)
 	}
+	a.mu.Lock()
+	a.members = members
+	a.mu.Unlock()
 	return projects, warnings
 }
 

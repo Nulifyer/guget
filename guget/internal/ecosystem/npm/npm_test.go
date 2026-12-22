@@ -247,8 +247,7 @@ func TestNpmrcScopesAndAuth(t *testing.T) {
 func TestDenoLockResolvesNpmSpecifiers(t *testing.T) {
 	dir := t.TempDir()
 	os.WriteFile(filepath.Join(dir, "package.json"), []byte(`{"name":"d","dependencies":{"markdown-it":"14.2.0","esbuild":"^0.28.1"}}`), 0o644)
-	// From a real deno.lock (version 5). esbuild ^0.28.1 is absent because
-	// that lockfile recorded ~0.28.1: guget reports it unresolved.
+	// From a real deno.lock (version 5), which writes ^0.28.1 as ~0.28.1.
 	os.WriteFile(filepath.Join(dir, "deno.lock"), []byte(`{"version":"5","specifiers":{"npm:markdown-it@14.2.0":"14.2.0","npm:esbuild@~0.28.1":"0.28.1","jsr:@std/path@1.1.2":"1.1.2"}}`), 0o644)
 	a := New(Options{Home: t.TempDir(), Env: func(string) string { return "" }})
 	projects, warnings := a.Load(dir, []string{filepath.Join(dir, "package.json")})
@@ -256,7 +255,7 @@ func TestDenoLockResolvesNpmSpecifiers(t *testing.T) {
 		t.Fatalf("projects %v warnings %v", projects, warnings)
 	}
 	p := projects[0]
-	if p.Tool != "deno" || p.Dependencies[0].Resolved != "14.2.0" || p.Dependencies[1].Resolved != "" {
+	if p.Tool != "deno" || p.Dependencies[0].Resolved != "14.2.0" || p.Dependencies[1].Resolved != "0.28.1" || p.LockOutdated != "" {
 		t.Errorf("project = %+v", p)
 	}
 }
