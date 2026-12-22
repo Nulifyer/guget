@@ -38,7 +38,7 @@ func TestEstimateMatchesCargo(t *testing.T) {
 				switch {
 				case diff != "" && why != "":
 					delete(unused, sc.name+"/"+name)
-					t.Skipf("%s:\n%s", why, diff)
+					t.Skipf("known difference: %s:\n%s", why, diff)
 				case diff != "":
 					t.Error(diff)
 				}

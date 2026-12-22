@@ -61,7 +61,7 @@ func TestEstimateMatchesTheTools(t *testing.T) {
 					for pattern, why := range estimateDiffers {
 						if ok, err := path.Match(pattern, name); err == nil && ok && diff != "" {
 							delete(unused, pattern)
-							t.Skipf("%s:\n%s", why, diff)
+							t.Skipf("known difference: %s:\n%s", why, diff)
 						}
 					}
 					if diff != "" {

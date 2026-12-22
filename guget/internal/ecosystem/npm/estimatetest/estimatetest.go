@@ -42,7 +42,7 @@ func Run(t *testing.T, recs []locktest.Recorded, differs map[string]string) {
 				}
 				if diff != "" {
 					delete(unused, pattern)
-					t.Skipf("%s:\n%s", why, diff)
+					t.Skipf("known difference: %s:\n%s", why, diff)
 				}
 			}
 			if diff != "" {

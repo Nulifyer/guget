@@ -27,10 +27,14 @@ var deliberate = []*regexp.Regexp{
 	regexp.MustCompile(`^left to the tool$`),
 	regexp.MustCompile(`^the scenario's own lockfile is not the tool's$`),
 	regexp.MustCompile(`^refused(:| anyway$)`),
+	// Estimates listed as different from the tool's; the test fails when a
+	// listed one matches after all.
+	regexp.MustCompile(`^known difference: `),
 }
 
-// reason is a line t.Skip logs: "    file_test.go:12: why".
-var reason = regexp.MustCompile(`(?m)^\s+\w+_test\.go:\d+: (.*)$`)
+// reason is a line t.Skip logs, from a test or a helper it calls:
+// "    file_test.go:12: why".
+var reason = regexp.MustCompile(`(?m)^\s+\w+\.go:\d+: (.*)$`)
 
 type event struct {
 	Action  string

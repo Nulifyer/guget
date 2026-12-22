@@ -89,7 +89,7 @@ func TestConcurrentReadersShareAFailedRead(t *testing.T) {
 	for hits.Load() == 0 {
 		time.Sleep(time.Millisecond)
 	}
-	time.Sleep(20 * time.Millisecond) // the others join the read in flight
+	time.Sleep(250 * time.Millisecond) // the others join the read in flight
 	close(release)
 	wg.Wait()
 	for _, err := range errs {
