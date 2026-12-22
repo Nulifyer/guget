@@ -18,6 +18,21 @@ func setLockIncludes(projects []ecosystem.Project, locks []*lockfile, load func(
 	for i, p := range projects {
 		at[p.Manifest] = i
 	}
+	// The members of a workspace walk the same manifests.
+	type walked struct {
+		path    string
+		outside bool
+	}
+	deps := map[walked][]string{}
+	pathDepsOf := func(m *manifest, path string, outside bool) []string {
+		key := walked{path, outside}
+		out, ok := deps[key]
+		if !ok {
+			out = pathDeps(m, memberOf, outside)
+			deps[key] = out
+		}
+		return out
+	}
 	for i := range projects {
 		p := &projects[i]
 		if p.Lockfile == "" || locks[i] == nil {
@@ -42,7 +57,7 @@ func setLockIncludes(projects []ecosystem.Project, locks []*lockfile, load func(
 			if m == nil || !m.hasPackage {
 				continue
 			}
-			for _, target := range pathDeps(m, memberOf, !member(current)) {
+			for _, target := range pathDepsOf(m, current, !member(current)) {
 				if seen[target] {
 					continue
 				}

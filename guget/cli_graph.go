@@ -125,10 +125,10 @@ func (r *cliRuntime) runGraph(ctx context.Context, inv *cliInvocation) ExitCode 
 		if err != nil {
 			gps[i].unread, partial = true, true
 			warnings = append(warnings, fmt.Sprintf("%s: no graph: %v", ecoProjectName(projects[i]), err))
-		} else if warning := graphWarning(projects[i], graphs[i]); warning != "" {
-			partial = true
-			warnings = append(warnings, warning)
 		}
+	}
+	if problems := graphWarnings(projects, graphs); len(problems) > 0 {
+		warnings, partial = append(warnings, problems...), true
 	}
 	warnings = append(warnings, estimateNotes(projects, graphs)...)
 

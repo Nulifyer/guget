@@ -53,4 +53,9 @@ func TestGraphNotes(t *testing.T) {
 			t.Errorf("warning %q, want %q", got, tc.warning)
 		}
 	}
+	lacks := ecosystem.Graph{Approximate: true, Incomplete: "zod: no answer"}
+	if got := graphWarnings(projects, []ecosystem.Graph{lacks, {}, {Outdated: "old"}, lacks}); len(got) != 2 ||
+		got[0] != "a, d: the graph is incomplete: zod: no answer" || got[1] != "c: old. Restore it with: guget restore --project /w/c --file package.json" {
+		t.Errorf("warnings %q", got)
+	}
 }

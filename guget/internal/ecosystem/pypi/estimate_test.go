@@ -114,3 +114,28 @@ func TestGraphEstimateConflictsAndLateDrops(t *testing.T) {
 		}
 	}
 }
+
+// When every version a package may have disagrees with the project, the
+// package asking for it moves back as far as that takes, not one step: to
+// a version that asks for one that agrees, or that does not ask at all.
+func TestGraphEstimateMovesTheRequirerBack(t *testing.T) {
+	index := map[string][]release{
+		"crypto": {{version: "1.0"}, {version: "2.0"}},
+		"tools":  {{version: "1.0", requires: []string{"crypto"}}, {version: "2.0", requires: []string{"crypto>=2"}}, {version: "2.1", requires: []string{"crypto>=2"}}, {version: "2.2", requires: []string{"crypto>=2"}}},
+		"ble": {{version: "1.0", requires: []string{"tools>=1"}}, {version: "2.0", requires: []string{"tools>=2"}},
+			{version: "2.1", requires: []string{"tools>=2.1"}}, {version: "2.2", requires: []string{"tools>=2.2"}}},
+		"jose": {{version: "1.0", requires: []string{"crypto>=2"}}, {version: "1.1", requires: []string{"crypto>=2"}}},
+		"auth": {{version: "1.0"}, {version: "1.1", requires: []string{"jose>=1"}}, {version: "1.2", requires: []string{"jose>=1.1"}}},
+	}
+	a, p, _ := assessed(t, context.Background(), newWheelIndex(t, index), http.NotFoundHandler(), map[string]string{
+		"requirements.txt": "crypto==1.0\nble\nauth\n",
+	}, "requirements.txt")
+	g, err := a.Graph(context.Background(), p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	nodes, _ := flatGraph(g)
+	if want := []string{"*auth 1.0", "*ble 1.0", "*crypto 1.0", "tools 1.0"}; !reflect.DeepEqual(nodes, want) || g.Incomplete != "" {
+		t.Errorf("nodes %q (incomplete %q), want %q", nodes, g.Incomplete, want)
+	}
+}

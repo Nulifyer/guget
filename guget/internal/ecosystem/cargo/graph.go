@@ -1,6 +1,7 @@
 package cargo
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"os"
@@ -169,18 +170,24 @@ func (a *Adapter) graphOf(dir string, crates crateGraph, roots []int, keepRoots 
 		if c, ok := (Versioning{}).Compare(p.Version, q.Version); ok && c != 0 {
 			return c < 0
 		}
-		return p.Source < q.Source
+		return cmp.Or(strings.Compare(p.Version, q.Version), strings.Compare(p.Source, q.Source), order[x]-order[y]) < 0
 	})
 	at := make(map[int]int, len(order))
 	for n, i := range order {
 		at[i] = n
 	}
 	g := ecosystem.Graph{Nodes: make([]ecosystem.GraphNode, len(order))}
+	sources := map[string]string{} // by Cargo.lock source: each reads the configuration
 	for n, i := range order {
 		p := crates.pkgs[i]
+		source, ok := sources[p.Source]
+		if !ok {
+			source = a.lockSource(dir, p.Source)
+			sources[p.Source] = source
+		}
 		// A crate without a source is a path crate: a workspace member
 		// or a local folder, not a registry package.
-		node := ecosystem.GraphNode{Name: p.Name, Version: p.Version, Direct: direct[i], Local: p.Source == "", Source: a.lockSource(dir, p.Source)}
+		node := ecosystem.GraphNode{Name: p.Name, Version: p.Version, Direct: direct[i], Local: p.Source == "", Source: source}
 		for _, j := range crates.edges[i] {
 			if k, ok := at[j]; ok {
 				// Cargo.lock lists dependencies by name and version only,

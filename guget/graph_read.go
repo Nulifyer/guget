@@ -51,8 +51,32 @@ func graphProblem(g ecosystem.Graph) string {
 	return ""
 }
 
-// graphWarning is graphProblem as the CLI warns of it in p's graph, with
-// the command that brings an outdated lockfile or restore up to date.
+// graphWarnings are graphProblems as the CLI warns of them, one line for
+// the projects with the same one, with the command that brings an outdated
+// lockfile or restore up to date.
+func graphWarnings(projects []*ecoProject, graphs []ecosystem.Graph) []string {
+	names := map[string][]string{} // by problem
+	var warnings []string
+	for i, p := range projects {
+		switch problem := graphProblem(graphs[i]); {
+		case graphs[i].Outdated != "":
+			warnings = append(warnings, graphWarning(p, graphs[i]))
+		case problem != "":
+			if names[problem] == nil {
+				warnings = append(warnings, problem)
+			}
+			names[problem] = append(names[problem], ecoProjectName(p))
+		}
+	}
+	for i, warning := range warnings {
+		if who := names[warning]; who != nil {
+			warnings[i] = nameList(who) + ": " + warning
+		}
+	}
+	return warnings
+}
+
+// graphWarning is graphWarnings for one project; empty without a problem.
 func graphWarning(p *ecoProject, g ecosystem.Graph) string {
 	problem := graphProblem(g)
 	if problem == "" {

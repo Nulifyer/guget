@@ -27,6 +27,8 @@ func ecoTransitiveSets(ctx context.Context, projects []*ecoProject, onlyPackage 
 		keep = func(id ecosystem.ID, name string) bool { return samePackage(id, name, onlyPackage) }
 	}
 	all, errs := readTransitiveSets(ctx, projects, keep)
+	var owners []*ecoProject
+	var graphs []ecosystem.Graph
 	for i, p := range projects {
 		if errs[i] != nil {
 			if onlyPackage == "" || slices.ContainsFunc(p.project.Dependencies, func(d ecosystem.Dependency) bool { return samePackage(p.project.Ecosystem, d.Name, onlyPackage) }) {
@@ -36,9 +38,10 @@ func ecoTransitiveSets(ctx context.Context, projects []*ecoProject, onlyPackage 
 			continue
 		}
 		sets = append(sets, all[i])
-		if warning := graphWarning(p, all[i].graph); warning != "" {
-			warnings, partial = append(warnings, warning), true
-		}
+		owners, graphs = append(owners, p), append(graphs, all[i].graph)
+	}
+	if problems := graphWarnings(owners, graphs); len(problems) > 0 {
+		warnings, partial = append(warnings, problems...), true
 	}
 	return sets, append(warnings, setNotes(sets)...), partial
 }

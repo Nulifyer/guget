@@ -766,19 +766,25 @@ func pythonCompat(page *projectPage, python Version) func(Version) ecosystem.Com
 		all, unyanked judged
 	}
 	byVersion := map[string]*verdict{}
+	read := map[string]judged{} // by Requires-Python, which most files share
 	for _, f := range page.files {
 		v := byVersion[f.version]
 		if v == nil {
 			v = &verdict{}
 			byVersion[f.version] = v
 		}
-		ok, stated := true, false
-		if f.requiresPython != "" {
-			if c, err := parseConstraint(f.requiresPython); err == nil {
-				ok = c.allows(python)
-				stated = ok
+		j, seen := read[f.requiresPython]
+		if !seen {
+			j.ok = true
+			if f.requiresPython != "" {
+				if c, err := parseConstraint(f.requiresPython); err == nil {
+					j.ok = c.allows(python)
+					j.stated = j.ok
+				}
 			}
+			read[f.requiresPython] = j
 		}
+		ok, stated := j.ok, j.stated
 		v.files = true
 		v.all.ok, v.all.stated = v.all.ok || ok, v.all.stated || stated
 		if !f.yanked {

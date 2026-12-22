@@ -376,6 +376,15 @@ func TestMarkerHolds(t *testing.T) {
 		{`python_full_version >= "3.10.2"`, "3.10", maybe},
 		{`python_full_version < "3.10.2"`, "3.10.4", no},
 		{`"3.8" <= python_version`, "3.10", yes},
+		{`"3.9" == python_version`, "3.10", no},
+		{`python_full_version == "3.8.*"`, "3.12", no},
+		{`python_full_version != "3.8.*"`, "3.12", yes},
+		{`python_full_version == "3.8.*"`, "3.8.5", maybe},
+		{`python_full_version == "3.8.*"`, "=3.8", yes},
+		{`python_full_version == "3.8.*"`, "=3.8.5", yes},
+		{`python_full_version != "3.8.*"`, "=3.8.5", no},
+		{`python_full_version == "3.8.*"`, "=3.12", no},
+		{`python_full_version == "3.8.1"`, "=3.8", maybe},
 		{`python_version >= "3.8"`, "", maybe},
 		{`sys_platform == "win32"`, "3.10", maybe},
 		{`python_version < "3.10" and sys_platform == "win32"`, "3.10", no},
@@ -387,10 +396,11 @@ func TestMarkerHolds(t *testing.T) {
 	}
 	for _, tt := range tests {
 		var python *Version
-		if v, err := ParseVersion(tt.python); err == nil {
+		at, exact := strings.CutPrefix(tt.python, "=")
+		if v, err := ParseVersion(at); err == nil {
 			python = &v
 		}
-		if got := holds(tt.marker, python); got != tt.want {
+		if got := (environment{python: python, exact: exact}).holds(tt.marker); got != tt.want {
 			t.Errorf("holds(%q, %s) = %v, want %v", tt.marker, tt.python, got, tt.want)
 		}
 	}

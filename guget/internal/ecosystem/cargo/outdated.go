@@ -2,6 +2,7 @@ package cargo
 
 import (
 	"path/filepath"
+	"slices"
 	"strings"
 )
 
@@ -19,15 +20,28 @@ type lockCheck struct {
 	anySource bool
 
 	byName map[string][]*lockPackage
-	own    map[string]string // by manifest path
+	own    map[string]checked   // by manifest path
+	shared map[string]*depEntry // [workspace.dependencies] of root, by key
+}
+
+// checked is what the lockfile lacks of one manifest, and the manifests of
+// its path dependencies.
+type checked struct {
+	why  string
+	next []string
 }
 
 func newLockCheck(lock *lockfile, root *manifest, anySource bool, member func(string) bool, load func(string) *manifest) *lockCheck {
 	c := &lockCheck{lock: lock, root: root, member: member, load: load, anySource: anySource || root != nil && root.patched,
-		byName: map[string][]*lockPackage{}, own: map[string]string{}}
+		byName: map[string][]*lockPackage{}, own: map[string]checked{}, shared: map[string]*depEntry{}}
 	for i := range lock.Package {
 		p := &lock.Package[i]
 		c.byName[p.Name] = append(c.byName[p.Name], p)
+	}
+	if root != nil {
+		for _, w := range slices.Backward(root.wsDeps) {
+			c.shared[w.key] = w
+		}
 	}
 	return c
 }
@@ -45,25 +59,31 @@ func (c *lockCheck) outdated(paths ...string) string {
 			continue
 		}
 		seen[path] = true
-		m := c.load(path)
-		if m == nil || !m.hasPackage {
-			continue
-		}
-		why, ok := c.own[path]
+		own, ok := c.own[path]
 		if !ok {
-			why = c.compare(m)
-			c.own[path] = why
+			own = c.check(path)
+			c.own[path] = own
 		}
-		if why != "" {
-			return why
+		if own.why != "" {
+			return own.why
 		}
-		for _, d := range m.deps {
-			if at, d := c.declared(m, d); d != nil && d.path != "" && c.locks(m, d) {
-				paths = append(paths, filepath.Join(filepath.Dir(at.path), filepath.FromSlash(d.path), "Cargo.toml"))
-			}
-		}
+		paths = append(paths, own.next...)
 	}
 	return ""
+}
+
+func (c *lockCheck) check(path string) checked {
+	m := c.load(path)
+	if m == nil || !m.hasPackage {
+		return checked{}
+	}
+	out := checked{why: c.compare(m)}
+	for _, d := range m.deps {
+		if at, d := c.declared(m, d); d != nil && d.path != "" && c.locks(m, d) {
+			out.next = append(out.next, filepath.Join(filepath.Dir(at.path), filepath.FromSlash(d.path), "Cargo.toml"))
+		}
+	}
+	return out
 }
 
 // declared is d with what it inherits, and the manifest that says so; nil
@@ -81,14 +101,19 @@ func (c *lockCheck) declared(m *manifest, d *depEntry) (*manifest, *depEntry) {
 	if root == nil {
 		return nil, nil
 	}
-	for _, w := range root.wsDeps {
-		if w.key == d.key {
-			full := *w
-			full.kind, full.optional = d.kind, d.optional
-			return root, &full
+	w := c.shared[d.key]
+	if root != c.root {
+		w = nil
+		if i := slices.IndexFunc(root.wsDeps, func(w *depEntry) bool { return w.key == d.key }); i >= 0 {
+			w = root.wsDeps[i]
 		}
 	}
-	return nil, nil
+	if w == nil {
+		return nil, nil
+	}
+	full := *w
+	full.kind, full.optional = d.kind, d.optional
+	return root, &full
 }
 
 // locks reports whether the lockfile is to have m's dependency d: of a

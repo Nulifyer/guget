@@ -73,10 +73,26 @@ type solver struct {
 	// not say.
 	reads  map[int]read
 	parsed map[string]constraint
+	// installable is each page as one Python can install it, and floors
+	// what its versions say about Python.
+	installable map[pageOn]*projectPage
+	floors      map[*projectPage][]pythonFloor
 	// at are the places the project can run in, and where the ones each
 	// marker holds in.
 	at    []environment
 	where map[string]places
+}
+
+type pageOn struct {
+	page   *projectPage
+	python string
+}
+
+// pythonFloor is the lowest Python a version's Requires-Python admits.
+type pythonFloor struct {
+	version  Version
+	requires string
+	python   *Version // nil without a lower bound
 }
 
 // places is a set of the environments in solver.at.
@@ -140,7 +156,8 @@ func (a *Adapter) estimateGraph(ctx context.Context, project ecosystem.Project, 
 		reader:  newRequirementReader(a),
 		members: map[string]*member{}, elsewhere: map[string]bool{}, picks: map[string]*pick{},
 		banned: map[string]map[string]bool{}, stuck: map[string]bool{}, firm: map[string]bool{}, pages: map[string]lookupResult{},
-		reads: map[int]read{}, parsed: map[string]constraint{}, where: map[string]places{}}
+		reads: map[int]read{}, parsed: map[string]constraint{}, where: map[string]places{},
+		installable: map[pageOn]*projectPage{}, floors: map[*projectPage][]pythonFloor{}}
 	from := filepath.Base(project.Manifest) + " and package metadata"
 	if t == nil {
 		s.tree = newLockTree("")
@@ -914,7 +931,52 @@ func (s *solver) on(page *projectPage, python *Version) *projectPage {
 	if python == nil {
 		return page
 	}
-	return page.within(supportsPython(page, *python))
+	at := pageOn{page, python.String()}
+	s.mu.Lock()
+	out, ok := s.installable[at]
+	s.mu.Unlock()
+	if !ok {
+		out = page.within(supportsPython(page, *python))
+		s.mu.Lock()
+		s.installable[at] = out
+		s.mu.Unlock()
+	}
+	return out
+}
+
+// floorsOf are the Pythons page's final releases ask for, each version and
+// Requires-Python once.
+func (s *solver) floorsOf(page *projectPage) []pythonFloor {
+	s.mu.Lock()
+	out, ok := s.floors[page]
+	s.mu.Unlock()
+	if ok {
+		return out
+	}
+	type stated struct{ version, requires string }
+	seen := map[stated]bool{}
+	for _, f := range page.files {
+		if f.requiresPython == "" || f.yanked || seen[stated{f.version, f.requiresPython}] {
+			continue
+		}
+		seen[stated{f.version, f.requiresPython}] = true
+		if v, err := ParseVersion(f.version); err == nil && !v.IsPrerelease() {
+			out = append(out, pythonFloor{version: v, requires: f.requiresPython})
+		}
+	}
+	low := map[string]*Version{}
+	for i, f := range out {
+		at, ok := low[f.requires]
+		if !ok {
+			at = lowerBound(f.requires)
+			low[f.requires] = at
+		}
+		out[i].python = at
+	}
+	s.mu.Lock()
+	s.floors[page] = out
+	s.mu.Unlock()
+	return out
 }
 
 func bothMarkers(a, b string) string {
@@ -959,18 +1021,12 @@ func (s *solver) markerPythons(asks []ask) []Version {
 func (s *solver) newerPythons(page *projectPage, specs []string, v Version) []Version {
 	seen := map[string]bool{}
 	var out []Version
-	for _, f := range page.files {
-		if f.requiresPython == "" || f.yanked || seen[f.requiresPython] {
+	for _, f := range s.floorsOf(page) {
+		if f.python == nil || seen[f.requires] || CompareVersions(f.version, v) <= 0 || !s.allows(specs, f.version) {
 			continue
 		}
-		at, err := ParseVersion(f.version)
-		if err != nil || at.IsPrerelease() || CompareVersions(at, v) <= 0 || !s.allows(specs, at) {
-			continue
-		}
-		seen[f.requiresPython] = true
-		if low := lowerBound(f.requiresPython); low != nil {
-			out = append(out, *low)
-		}
+		seen[f.requires] = true
+		out = append(out, *f.python)
 	}
 	return s.runsOn(out)
 }
@@ -996,7 +1052,10 @@ func (s *solver) newest(page *projectPage, specs []string, banned map[string]boo
 	var top, topPre Version
 	found, foundPre, passed := false, false, false
 	for _, v := range page.versions {
-		if _, yanked := page.yanked[v.String()]; yanked || !s.allows(specs, v) {
+		if !s.allows(specs, v) {
+			continue
+		}
+		if _, yanked := page.yanked[v.String()]; yanked {
 			continue
 		}
 		if banned[v.String()] {
@@ -1061,7 +1120,7 @@ func (s *solver) learn(w *walk, key string) bool {
 		if last == nil {
 			return false
 		}
-		if s.retreat(w, last, key, keep, env) || s.pass(w, last, key) {
+		if s.retreat(w, last, key, keep, env) || s.pass(w, last, key, keep, env) {
 			return true
 		}
 		if s.attempt != nil && slices.Contains(s.attempt.chain, normalize(last.name)) {
@@ -1072,9 +1131,10 @@ func (s *solver) learn(w *walk, key string) bool {
 	return false
 }
 
-// pass bans every version of v that the packages asking for v allow, so
-// that those have to move.
-func (s *solver) pass(w *walk, v *vertex, key string) bool {
+// pass bans every version of v that the packages asking for v allow, and
+// those newer than the newest whose requirement on key agrees with asks,
+// so that the packages asking for v have to move to where it does.
+func (s *solver) pass(w *walk, v *vertex, key string, asks []ask, env environment) bool {
 	name := normalize(v.name)
 	if v.member != nil || v.pick == nil || s.stuck[name] || s.firm[name] || s.attempt != nil && slices.Contains(s.attempt.chain, name) || slices.ContainsFunc(w.asks[name], func(a ask) bool { return a.from == nil }) {
 		return false
@@ -1094,9 +1154,11 @@ func (s *solver) pass(w *walk, v *vertex, key string) bool {
 	if s.banned[name] == nil {
 		s.banned[name] = map[string]bool{}
 	}
+	all := s.candidates(s.on(page, env.python), name, nil)
+	good := s.agreeing(w, v, key, all, asks, env)
 	specs := s.specsOn(name, w.asks[name])
 	for _, o := range page.versions {
-		if s.allows(specs, o) {
+		if good < 0 || CompareVersions(o, all[good]) > 0 || s.allows(specs, o) {
 			s.banned[name][o.String()] = true
 		}
 	}
@@ -1104,10 +1166,26 @@ func (s *solver) pass(w *walk, v *vertex, key string) bool {
 	return true
 }
 
+// candidates are the versions of page that specs allow and that name may
+// still have, newest first.
+func (s *solver) candidates(page *projectPage, name string, specs []string) []Version {
+	pre := slices.ContainsFunc(specs, func(spec string) bool { return s.constraintOf(spec).explicitPrerelease() })
+	var out []Version
+	for _, v := range page.versions {
+		if !s.allows(specs, v) || v.IsPrerelease() && !pre {
+			continue
+		}
+		if _, yanked := page.yanked[v.String()]; !yanked && !s.banned[name][v.String()] {
+			out = append(out, v)
+		}
+	}
+	slices.SortFunc(out, func(a, b Version) int { return CompareVersions(b, a) })
+	return out
+}
+
 // retreat bans the versions of v newer than the newest one whose
-// requirement on key agrees with asks. Requirements loosen or tighten over
-// time, so it looks further and further back, then between. It reports
-// whether there is such a version.
+// requirement on key agrees with asks. It reports whether there is such a
+// version.
 func (s *solver) retreat(w *walk, v *vertex, key string, asks []ask, env environment) bool {
 	name := normalize(v.name)
 	if v.member != nil || s.stuck[name] || len(s.banned[name]) > estimateTries || v.locked >= 0 && s.tree.pkgs[v.locked].elsewhere != "" {
@@ -1119,18 +1197,30 @@ func (s *solver) retreat(w *walk, v *vertex, key string, asks []ask, env environ
 		return false
 	}
 	page := s.on(limited(found.page, name, s.rules), env.python)
-	specs := s.specsOn(name, s.applying(env, w.asks[name]))
-	pre := slices.ContainsFunc(specs, func(spec string) bool { return s.constraintOf(spec).explicitPrerelease() })
-	var older []Version
-	for _, o := range page.versions {
-		if _, yanked := page.yanked[o.String()]; !yanked && !s.banned[name][o.String()] && s.allows(specs, o) && (pre || !o.IsPrerelease()) && o.String() != v.version {
-			older = append(older, o)
-		}
+	older := s.candidates(page, name, s.specsOn(name, s.applying(env, w.asks[name])))
+	older = slices.DeleteFunc(older, func(o Version) bool { return o.String() == v.version })
+	good := s.agreeing(w, v, key, older, asks, env)
+	if good < 0 {
+		return false
 	}
-	slices.SortFunc(older, func(a, b Version) int { return CompareVersions(b, a) })
+	if s.banned[name] == nil {
+		s.banned[name] = map[string]bool{}
+	}
+	s.banned[name][v.version] = true
+	for _, o := range older[:good] {
+		s.banned[name][o.String()] = true
+	}
+	return true
+}
+
+// agreeing is where the newest of versions, newest first, of v is whose
+// requirement on key agrees with asks, or -1. Requirements loosen or
+// tighten over time, so it looks further and further back, then between.
+func (s *solver) agreeing(w *walk, v *vertex, key string, versions []Version, asks []ask, env environment) int {
+	indexes := s.a.indexesFor(s.project, v.name)
 	on := s.on(s.pages[key].page, env.python)
 	agrees := func(i int) bool {
-		requires, err := s.reader.read(s.ctx, s.project, v.name, older[i].raw, indexes)
+		requires, err := s.reader.read(s.ctx, s.project, v.name, versions[i].raw, indexes)
 		if err != nil {
 			return false
 		}
@@ -1142,11 +1232,14 @@ func (s *solver) retreat(w *walk, v *vertex, key string, asks []ask, env environ
 				}
 			}
 		}
-		_, ok := s.newest(on, s.specsOn(key, append(s.applying(env, with), asks...)), s.banned[key])
+		if with = s.applying(env, with); len(with) == 0 {
+			return true // it does not ask for key
+		}
+		_, ok := s.newest(on, s.specsOn(key, append(with, asks...)), s.banned[key])
 		return ok
 	}
 	last, good := -1, -1
-	for i := 0; i < len(older); i = 2*i + 1 {
+	for i := 0; last < len(versions)-1; i = min(2*i+1, len(versions)-1) {
 		if agrees(i) {
 			good = i
 			break
@@ -1154,7 +1247,7 @@ func (s *solver) retreat(w *walk, v *vertex, key string, asks []ask, env environ
 		last = i
 	}
 	if good < 0 {
-		return false
+		return -1
 	}
 	for good-last > 1 {
 		if mid := (last + good) / 2; agrees(mid) {
@@ -1163,12 +1256,5 @@ func (s *solver) retreat(w *walk, v *vertex, key string, asks []ask, env environ
 			last = mid
 		}
 	}
-	if s.banned[name] == nil {
-		s.banned[name] = map[string]bool{}
-	}
-	s.banned[name][v.version] = true
-	for _, o := range older[:good] {
-		s.banned[name][o.String()] = true
-	}
-	return true
+	return good
 }

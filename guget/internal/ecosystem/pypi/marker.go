@@ -282,11 +282,19 @@ func (n *markerNode) holds(e environment) truth {
 	case n.lhs == "python_version" || n.lhs == "python_full_version":
 	case n.rhs == "python_version" || n.rhs == "python_full_version":
 		value, short = n.lhs, n.rhs == "python_version"
-		op = map[string]string{"<": ">", "<=": ">=", ">": "<", ">=": "<="}[op]
+		if turned := map[string]string{"<": ">", "<=": ">=", ">": "<", ">=": "<="}[op]; turned != "" {
+			op = turned
+		}
 	default:
 		return n.onPlatform(e.goos)
 	}
-	bound, err := ParseVersion(value)
+	// "3.8.*" is every 3.8.
+	bare, series := strings.CutSuffix(value, ".*")
+	series = series && (op == "==" || op == "!=")
+	if !series {
+		bare = value
+	}
+	bound, err := ParseVersion(bare)
 	if e.python == nil || err != nil {
 		return maybe
 	}
@@ -298,12 +306,15 @@ func (n *markerNode) holds(e environment) truth {
 	}
 	// Without a patch version, exact is any of 3.12's, and only a marker
 	// about another one of those is left open.
-	sure := short || len(lowest.release) > 2 || !sameMinor(lowest, bound)
+	sure := short || len(lowest.release) > 2 || !sameMinor(lowest, bound) || series && len(bound.release) <= 2
 	if c, err := parseConstraint(op + value); e.exact && sure && err == nil {
 		if c.allows(lowest) {
 			return yes
 		}
 		return no
+	}
+	if n := len(bound.release); series && len(lowest.release) > n {
+		lowest = Version{epoch: lowest.epoch, release: lowest.release[:n]}
 	}
 	c := CompareVersions(lowest, bound)
 	switch {
