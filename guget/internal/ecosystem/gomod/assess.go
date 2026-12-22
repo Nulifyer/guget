@@ -69,6 +69,19 @@ func (a *Adapter) assessAll(ctx context.Context, projects []ecosystem.Project) [
 		}
 	}
 
+	// When no answer can change which modules may be named to OSV, the
+	// query goes out while the proxies are asked.
+	var advisories func()
+	early := true
+	for _, project := range projects {
+		for _, dep := range project.Dependencies {
+			early = early && a.advisoryReasonKnown(dep)
+		}
+	}
+	if early {
+		advisories = a.assessAdvisories(ctx, projects, out, nil)
+	}
+
 	settings := a.modSettings(projects)
 	lists := &versionLists{lists: map[*moduleInfo][]ecosystem.PublishedVersion{}}
 	sem := make(chan struct{}, maxConcurrentFetches)
@@ -148,7 +161,10 @@ func (a *Adapter) assessAll(ctx context.Context, projects []ecosystem.Project) [
 		}()
 	}
 	wg.Wait()
-	a.assessAdvisories(ctx, projects, out, served)
+	if !early {
+		advisories = a.assessAdvisories(ctx, projects, out, served)
+	}
+	advisories()
 	return out
 }
 
@@ -622,17 +638,22 @@ func retraction(current string, info *moduleInfo) string {
 }
 
 // assessAdvisories asks OSV about every public module version, in one
-// batch. Other module paths stay on this machine, and their rows say they
-// were not checked. served[i][j] is the proxy that answered for the
-// dependency, or "".
-func (a *Adapter) assessAdvisories(ctx context.Context, projects []ecosystem.Project, out [][]ecosystem.Assessment, served [][]string) {
+// batch, and returns a func that waits for the answer and fills it in.
+// Other module paths stay on this machine, and their rows say they were
+// not checked. served[i][j] is the proxy that answered for the dependency,
+// or "" (and nil when none has yet).
+func (a *Adapter) assessAdvisories(ctx context.Context, projects []ecosystem.Project, out [][]ecosystem.Assessment, served [][]string) func() {
 	type ref struct{ i, j int }
 	index := map[osv.Query]int{}
 	var queries []osv.Query
 	var refs [][]ref
 	for i, project := range projects {
 		for j, dep := range project.Dependencies {
-			if why := a.uncheckedReason(dep, served[i][j]); why != "" {
+			servedBy := ""
+			if served != nil {
+				servedBy = served[i][j]
+			}
+			if why := a.uncheckedReason(dep, servedBy); why != "" {
 				out[i][j].AdvisoryErr = why
 				continue
 			}
@@ -651,23 +672,32 @@ func (a *Adapter) assessAdvisories(ctx context.Context, projects []ecosystem.Pro
 		}
 	}
 	if len(queries) == 0 {
-		return
+		return func() {}
 	}
-	found, err := a.osv.Advisories(ctx, queries, compareOSV)
-	for at, rs := range refs {
-		for _, r := range rs {
-			if err != nil {
-				out[r.i][r.j].AdvisoryErr = err.Error()
-				continue
-			}
-			advisories := make([]ecosystem.Advisory, len(found[at]))
-			for k, adv := range found[at] {
-				if adv.Fixed != "" && !strings.HasPrefix(adv.Fixed, "v") {
-					adv.Fixed = "v" + adv.Fixed
+	var found [][]ecosystem.Advisory
+	var err error
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		found, err = a.osv.Advisories(ctx, queries, compareOSV)
+	}()
+	return func() {
+		<-done
+		for at, rs := range refs {
+			for _, r := range rs {
+				if err != nil {
+					out[r.i][r.j].AdvisoryErr = err.Error()
+					continue
 				}
-				advisories[k] = adv
+				advisories := make([]ecosystem.Advisory, len(found[at]))
+				for k, adv := range found[at] {
+					if adv.Fixed != "" && !strings.HasPrefix(adv.Fixed, "v") {
+						adv.Fixed = "v" + adv.Fixed
+					}
+					advisories[k] = adv
+				}
+				out[r.i][r.j].Advisories = advisories
 			}
-			out[r.i][r.j].Advisories = advisories
 		}
 	}
 }
@@ -695,6 +725,18 @@ func (a *Adapter) uncheckedReason(dep ecosystem.Dependency, servedBy string) str
 		return ecosystem.NotChecked + "no version"
 	}
 	return ""
+}
+
+// advisoryReasonKnown reports whether uncheckedReason(dep, servedBy) is the
+// same whichever proxy of its route answers for dep, or none does.
+func (a *Adapter) advisoryReasonKnown(dep ecosystem.Dependency) bool {
+	why := a.uncheckedReason(dep, "")
+	for _, spec := range a.env.route(dep.Name).proxies {
+		if spec.isProxy() && a.uncheckedReason(dep, spec.url) != why {
+			return false
+		}
+	}
+	return true
 }
 
 // isPublicProxy reports whether proxy is the Go team's public module mirror,

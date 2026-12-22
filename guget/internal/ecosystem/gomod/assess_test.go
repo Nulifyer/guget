@@ -12,7 +12,9 @@ import (
 	"reflect"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"golang.org/x/mod/modfile"
 
@@ -715,5 +717,62 @@ func TestIsPublicProxy(t *testing.T) {
 		if got := isPublicProxy(proxy); got != want {
 			t.Errorf("isPublicProxy(%q) = %v", proxy, got)
 		}
+	}
+}
+
+// TestAdvisoriesGoOutWithTheLookups checks that the OSV query does not wait
+// for the proxies when no answer can change which modules it names, and
+// does when one can: a corporate proxy first, with the public one after
+// it, serves a module one way or the other.
+func TestAdvisoriesGoOutWithTheLookups(t *testing.T) {
+	modules := map[string]fakeModule{"github.com/acme/lib": {list: []string{"v1.0.0"}}}
+	mod := "module m\n\nrequire github.com/acme/lib v1.0.0\n"
+	for _, tt := range []struct {
+		name            string
+		env             map[string]string
+		fallback, early bool
+	}{
+		{"public mirror", nil, false, true},
+		{"GOSUMDB sum.golang.org", map[string]string{"GOSUMDB": "sum.golang.org", "GOPROXY": "https://corp.example"}, false, true},
+		{"corporate proxy, then the public one", map[string]string{"GOPROXY": "https://corp.example|https://proxy.golang.org"}, true, false},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			_, srv := newFakeProxy(t, modules)
+			asked := make(chan struct{})
+			var once sync.Once
+			var seen []string
+			osvSrv := fakeOSV(t, nil, nil, &seen)
+			osvDoer := doerFunc(func(r *http.Request) (*http.Response, error) {
+				once.Do(func() { close(asked) })
+				return osvSrv.Client().Do(r)
+			})
+			target, _ := url.Parse(srv.URL)
+			var early atomic.Bool
+			doer := doerFunc(func(r *http.Request) (*http.Response, error) {
+				if r.URL.Host == "corp.example" && tt.fallback {
+					return &http.Response{StatusCode: http.StatusNotFound, Body: http.NoBody, Request: r}, nil
+				}
+				if strings.HasSuffix(r.URL.Path, "/@v/list") {
+					select {
+					case <-asked:
+						early.Store(true)
+					case <-time.After(200 * time.Millisecond):
+					}
+				}
+				r = r.Clone(r.Context())
+				r.URL.Scheme, r.URL.Host = target.Scheme, target.Host
+				return srv.Client().Do(r)
+			})
+			a := New(Options{HTTP: doer, Env: envOf(tt.env), OSV: osv.New(osv.Options{HTTP: osvDoer, API: osvSrv.URL})})
+			dir := writeTree(t, map[string]string{"go.mod": mod})
+			projects, _ := a.Load(dir, []string{filepath.Join(dir, "go.mod")})
+			res := ecosystem.AssessAll(context.Background(), a, projects)
+			if r := res[0][0]; r.Err != "" || r.AdvisoryErr != "" || len(seen) == 0 {
+				t.Errorf("got %+v, OSV asked %v", r, seen)
+			}
+			if early.Load() != tt.early {
+				t.Errorf("OSV asked before the proxy answered: %v, want %v", early.Load(), tt.early)
+			}
+		})
 	}
 }
