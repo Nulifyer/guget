@@ -2,6 +2,7 @@ package pypi
 
 import (
 	"fmt"
+	"regexp"
 	"strings"
 
 	"github.com/nulifyer/guget/internal/toml"
@@ -16,11 +17,15 @@ type decl struct {
 	// reason is why the version cannot be edited regardless of the spec:
 	// a direct reference, a path, or a hash-pinned line.
 	reason string
+	// dir is where a Poetry path dependency is.
+	dir string
 	// local is set for path and workspace dependencies, which come from no
 	// index.
 	local bool
 	// source names the index a Poetry source or uv index entry pins it to.
 	source string
+	// extras are the extras asked of it.
+	extras []string
 	// at maps a byte offset in spec to its offset in the file; nil when the
 	// spec cannot be located byte for byte.
 	at func(int) int
@@ -66,6 +71,9 @@ type namedIndex struct {
 type uvSource struct {
 	kind  string // workspace, path, git, url, or index
 	index string
+	path  string // of a path source
+	// several is set when the source depends on the platform.
+	several bool
 }
 
 // pyproject is what guget reads from a pyproject.toml.
@@ -95,6 +103,26 @@ type pyproject struct {
 	dynamicOptional map[string][]string // extra -> requirements files
 	decls           []decl
 	warnings        []string
+	// dynamic is set when a build backend adds dependencies.
+	dynamic bool
+	// unmanaged is [tool.uv] managed = false: uv.lock leaves it out.
+	unmanaged bool
+	// groupPythons are the markers of the dependency groups uv installs on
+	// some Pythons only, by group.
+	groupPythons map[string]string
+	// limits are specifiers that narrow a package without requiring it
+	// (uv's constraint-dependencies), and overrides those that replace
+	// every requirement on one (uv's override-dependencies, PDM's
+	// resolution.overrides), by normalized name.
+	limits    map[string][]string
+	overrides map[string]override
+}
+
+// override replaces every requirement on a package: with spec, or, when
+// gone is set, with none.
+type override struct {
+	spec string
+	gone bool
 }
 
 func (p *pyproject) isWorkspaceRoot() bool { return p.members != nil }
@@ -114,13 +142,16 @@ func parsePyproject(path string, data []byte) (*pyproject, error) {
 	if err != nil {
 		return nil, err
 	}
-	p := &pyproject{path: path, uvSources: map[string]uvSource{}, dynamicOptional: map[string][]string{}}
+	p := &pyproject{path: path, uvSources: map[string]uvSource{}, dynamicOptional: map[string][]string{}, limits: map[string][]string{}, overrides: map[string]override{}}
 	project, hasProject := doc["project"].(map[string]any)
 	p.hasProject = hasProject
 	p.name, _ = project["name"].(string)
 	p.version, _ = project["version"].(string)
 	p.requiresPython, _ = project["requires-python"].(string)
 	_, p.hasProjectDeps = project["dependencies"]
+	for _, d := range stringsOf(project["dynamic"]) {
+		p.dynamic = p.dynamic || d == "dependencies" || d == "optional-dependencies"
+	}
 	tool, _ := doc["tool"].(map[string]any)
 
 	if uv, ok := tool["uv"].(map[string]any); ok {
@@ -133,6 +164,28 @@ func parsePyproject(path string, data []byte) (*pyproject, error) {
 			for name, value := range sources {
 				p.uvSources[normalize(name)] = parseUVSource(value)
 			}
+		}
+		p.unmanaged = uv["managed"] == false
+		if groups, ok := uv["dependency-groups"].(map[string]any); ok {
+			p.groupPythons = map[string]string{}
+			for name, value := range groups {
+				group, _ := value.(map[string]any)
+				spec, _ := group["requires-python"].(string)
+				p.groupPythons[normalize(name)] = pythonMarker(spec)
+			}
+		}
+		for _, s := range stringsOf(uv["constraint-dependencies"]) {
+			if r, err := parseRequirement(s); err == nil && r.spec != "" && r.marker == "" {
+				p.limits[normalize(r.name)] = append(p.limits[normalize(r.name)], r.spec)
+			}
+		}
+		for _, s := range stringsOf(uv["override-dependencies"]) {
+			if r, err := parseRequirement(s); err == nil {
+				p.overrides[normalize(r.name)] = override{r.spec, holds(r.marker, nil) == no}
+			}
+		}
+		for _, name := range stringsOf(uv["exclude-dependencies"]) {
+			p.overrides[normalize(name)] = override{gone: true}
 		}
 		p.uv = uvConfigFrom(uv)
 		p.uv.from = path
@@ -175,6 +228,14 @@ func parsePyproject(path string, data []byte) (*pyproject, error) {
 		}
 		if res, ok := pdm["resolution"].(map[string]any); ok {
 			p.pdmRespectOrder, _ = res["respect-source-order"].(bool)
+			overrides, _ := res["overrides"].(map[string]any)
+			for name, v := range overrides {
+				spec, _ := v.(string)
+				if _, err := ParseVersion(spec); err == nil {
+					spec = "==" + spec
+				}
+				p.overrides[normalize(name)] = override{spec: spec}
+			}
 		}
 	}
 	if st, ok := tool["setuptools"].(map[string]any); ok {
@@ -237,20 +298,22 @@ func parseUVSource(v any) uvSource {
 	// Several entries select a source by platform marker; the first
 	// describes the dependency well enough to decide whether it is local.
 	t := tables[0]
+	src := uvSource{several: len(tables) > 1}
 	switch {
 	case t["workspace"] == true:
-		return uvSource{kind: "workspace"}
+		src.kind = "workspace"
 	case t["path"] != nil:
-		return uvSource{kind: "path"}
+		src.kind = "path"
+		src.path, _ = t["path"].(string)
 	case t["git"] != nil:
-		return uvSource{kind: "git"}
+		src.kind = "git"
 	case t["url"] != nil:
-		return uvSource{kind: "url"}
+		src.kind = "url"
 	case t["index"] != nil:
-		name, _ := t["index"].(string)
-		return uvSource{kind: "index", index: name}
+		src.kind = "index"
+		src.index, _ = t["index"].(string)
 	}
-	return uvSource{}
+	return src
 }
 
 // pyprojectDecls lists the dependency declarations of a pyproject.toml in
@@ -353,6 +416,11 @@ func pyprojectDecls(scalars []toml.Value, hasProjectDeps bool) ([]decl, []string
 				if len(rest) == 2 && rest[1] == "version" {
 					alternatives = append(alternatives, s.Text)
 				}
+				if len(rest) == 3 && rest[1] == "extras" {
+					d.extras = append(d.extras, s.Text)
+				}
+			case len(rest) == 2 && rest[0] == "extras":
+				d.extras = append(d.extras, s.Text)
 			case len(rest) == 1 && rest[0] == "version":
 				version = &e.scalars[i]
 			case len(rest) == 1:
@@ -384,7 +452,7 @@ func pyprojectDecls(scalars []toml.Value, hasProjectDeps bool) ([]decl, []string
 			d.spec, d.at = strings.Join(alternatives, " || "), nil
 			d.reason = "declared with several constraints"
 		case keys["path"] != "":
-			d.reason, d.local = "path dependency", true
+			d.reason, d.local, d.dir = "path dependency", true, keys["path"]
 		case keys["git"] != "":
 			d.reason, d.local = "git dependency", true
 		case keys["url"] != "":
@@ -397,11 +465,12 @@ func pyprojectDecls(scalars []toml.Value, hasProjectDeps bool) ([]decl, []string
 			if idx := projectDeps[normalize(e.name)]; len(idx) > 0 {
 				for _, i := range idx {
 					out[i].refines = append(out[i].refines, e.loc)
+					out[i].extras = append(out[i].extras, d.extras...)
 					if d.source != "" {
 						out[i].source = d.source
 					}
 					if d.local && out[i].reason == "" {
-						out[i].reason, out[i].local = d.reason, true
+						out[i].reason, out[i].local, out[i].dir = d.reason, true, d.dir
 					}
 				}
 				skip[e.at] = true
@@ -435,7 +504,7 @@ func pyprojectDecls(scalars []toml.Value, hasProjectDeps bool) ([]decl, []string
 // offset body, or -1 when it cannot be located.
 func pep508Decl(text, kind string, body int) (decl, error) {
 	r, err := parseRequirement(text)
-	d := decl{name: r.name, kind: kind, spec: r.spec, url: r.url, marker: r.marker}
+	d := decl{name: r.name, kind: kind, spec: r.spec, url: r.url, marker: r.marker, extras: r.extras}
 	if err != nil {
 		d.reason = fmt.Sprintf("%q is not a requirement guget understands", text)
 		return d, err
@@ -461,4 +530,20 @@ func directReferenceReason(url string) (string, bool) {
 		return "path dependency", true
 	}
 	return "URL dependency", true
+}
+
+var pythonClause = regexp.MustCompile(`^(~=|===?|!=|<=?|>=?)\s*([\w.*]+)$`)
+
+// pythonMarker is a requires-python specifier as an environment marker, or
+// "" when it has a clause that has none.
+func pythonMarker(spec string) string {
+	var out string
+	for _, clause := range strings.Split(spec, ",") {
+		m := pythonClause.FindStringSubmatch(strings.TrimSpace(clause))
+		if m == nil {
+			return ""
+		}
+		out = bothMarkers(out, "python_full_version "+m[1]+" '"+m[2]+"'")
+	}
+	return out
 }

@@ -1,0 +1,182 @@
+package pypi
+
+import (
+	"context"
+	"maps"
+	"os"
+	"path"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/nulifyer/guget/internal/ecosystem"
+)
+
+// estimateDiffers are the comparisons where guget knowingly shows
+// something else than the tool resolved, and why, by path.Match pattern.
+var estimateDiffers = map[string]string{
+	"poetry-*/a-wheel-for-a-version-locked-from-its-sdist/outdated": "the index's files of a locked version changed, which only an install reads",
+	"poetry-1.1.15/add-a-leaf-dependency/outdated":                  "Poetry 1.1 takes yanked versions",
+}
+
+// TestEstimateMatchesTheTools compares the graph guget resolves in memory
+// with the one uv, Poetry, PDM and pip-compile wrote, over the recorded
+// lockfile scenarios: for the project without a lockfile, and for the one
+// edited since. The tool's own lockfile must not be called outdated, and
+// resolved again must stay as it is.
+func TestEstimateMatchesTheTools(t *testing.T) {
+	type set struct {
+		tool, lock string
+		scenarios  []lockScenario
+	}
+	sets := []set{{"uv", "uv.lock", uvScenarios()}, {"poetry", "poetry.lock", poetryScenarios()}, {"pdm", "pdm.lock", pdmScenarios()},
+		{"pip-tools", "", append(pipScenarios(), pyprojectScenarios()...)}}
+	for _, v := range poetry1Versions {
+		sets = append(sets, set{"poetry-" + v.poetry, "poetry.lock", poetry1Scenarios(v.poetry)})
+	}
+	var groups []lockScenario
+	for _, sc := range pdmGroupScenarios() {
+		groups = append(groups, sc.lockScenario)
+	}
+	sets = append(sets, set{"pdm", "pdm.lock", groups})
+	unused := maps.Clone(estimateDiffers)
+	for _, set := range sets {
+		for _, sc := range set.scenarios {
+			lock0, err := os.ReadFile(filepath.Join(lockGolden(set.tool, sc.name), "lock0"))
+			if err != nil {
+				continue
+			}
+			lock1, _ := os.ReadFile(filepath.Join(lockGolden(set.tool, sc.name), "lock1"))
+			lockName := set.lock
+			if lockName == "" {
+				if lockName = sc.output; lockName == "" {
+					lockName = "requirements.txt"
+				}
+			}
+			check := func(name string, stage int, manifest string, lock, want []byte) {
+				name = set.tool + "/" + strings.ReplaceAll(sc.name, " ", "-") + "/" + name
+				t.Run(name, func(t *testing.T) {
+					diff := compareEstimate(t, set.tool, lockName, sc, stage, manifest, lock, want)
+					for pattern, why := range estimateDiffers {
+						if ok, err := path.Match(pattern, name); err == nil && ok && diff != "" {
+							delete(unused, pattern)
+							t.Skipf("%s:\n%s", why, diff)
+						}
+					}
+					if diff != "" {
+						t.Error(diff)
+					}
+				})
+			}
+			var none []byte
+			if set.tool == "pip-tools" {
+				// The header says for which Python, and with which extras.
+				none = lock0[:max(0, strings.Index(string(lock0), "\n\n")+1)]
+				if len(none) == 0 {
+					none = lock0[:strings.LastIndex(string(lock0), "#\n")+2]
+				}
+			}
+			partial := strings.HasPrefix(sc.name, "prod lock") || strings.HasPrefix(sc.name, "one dev group") || strings.HasPrefix(sc.name, "locked group") || strings.HasPrefix(sc.name, "extras not locked")
+			if !partial {
+				// A lock of some groups is not what the project resolves to.
+				check("no-lockfile", 0, sc.manifest, none, lock0)
+			}
+			refresh := slices.ContainsFunc(sc.moves, func(m ecosystem.LockMove) bool { return m.Refresh })
+			if len(lock1) > 0 && sc.after != "" && !refresh {
+				check("outdated", len(sc.stages)-1, sc.after, lock0, lock1)
+			}
+		}
+	}
+	for name := range unused {
+		t.Errorf("%s is listed as different, but is not", name)
+	}
+}
+
+func compareEstimate(t *testing.T, tool, lockName string, sc lockScenario, stage int, manifest string, lock, want []byte) string {
+	x := &lockIndex{stages: sc.stages[stage : stage+1]}
+	client := lockClient(t, x)
+	index := fixedIndexURL + "simple/"
+	if tool == "uv" {
+		index = indexPlaceholder + "simple/"
+	}
+	graph := func(lock []byte, again bool) (ecosystem.Graph, string) {
+		dir := filepath.Join(t.TempDir(), "demo")
+		input := sc.input
+		if input == "" {
+			input = "pyproject.toml"
+		}
+		manifestPath := filepath.Join(dir, input)
+		putFile(t, manifestPath, manifest)
+		if lock != nil {
+			putFile(t, filepath.Join(dir, lockName), string(lock))
+		}
+		a := New(Options{HTTP: client, Index: index, Env: func(string) string { return "" },
+			Home: filepath.Join(dir, "..", "home"), SystemConfigDir: filepath.Join(dir, "..", "etc"), GOOS: "linux"})
+		projects, warnings := a.Load(dir, []string{manifestPath})
+		if len(warnings) > 0 || len(projects) != 1 {
+			t.Fatalf("load: %v %d", warnings, len(projects))
+		}
+		p := projects[0]
+		if tool == "uv" {
+			p.Tool = "uv"
+		}
+		outdated := p.LockOutdated
+		if again {
+			p.LockOutdated = "again"
+		}
+		g, err := a.Graph(context.Background(), p)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if g.Outdated != "" {
+			t.Errorf("outdated %q", g.Outdated)
+		}
+		if g.Incomplete != "" && !strings.Contains(g.Incomplete, "does not download whole distributions") {
+			t.Errorf("incomplete %q", g.Incomplete)
+		}
+		return g, outdated
+	}
+	var out []string
+	expected, outdated := graph(want, false)
+	if outdated != "" {
+		out = append(out, "guget calls the tool's own lockfile outdated: "+outdated)
+	}
+	again, _ := graph(want, true)
+	if diff := graphDiff(expected, again); diff != "" {
+		out = append(out, "resolved again:\n"+diff)
+	}
+	got, outdated := graph(lock, false)
+	if diff := graphDiff(expected, got); diff != "" {
+		out = append(out, outdated+"\n"+diff)
+	}
+	return strings.Join(out, "\n")
+}
+
+// graphDiff is the packages and dependencies only one graph has.
+func graphDiff(want, got ecosystem.Graph) string {
+	lines := func(g ecosystem.Graph) map[string]bool {
+		out := map[string]bool{}
+		id := func(n ecosystem.GraphNode) string { return normalize(n.Name) + " " + n.Version }
+		for _, n := range g.Nodes {
+			out[id(n)+map[bool]string{true: " (direct)"}[n.Direct]] = true
+			for _, e := range n.Requires {
+				out[id(n)+" > "+id(g.Nodes[e.Node])] = true
+			}
+		}
+		return out
+	}
+	w, g := lines(want), lines(got)
+	var out []string
+	for _, l := range slices.Sorted(maps.Keys(w)) {
+		if !g[l] {
+			out = append(out, "- "+l)
+		}
+	}
+	for _, l := range slices.Sorted(maps.Keys(g)) {
+		if !w[l] {
+			out = append(out, "+ "+l)
+		}
+	}
+	return strings.Join(out, "\n")
+}

@@ -209,6 +209,7 @@ func (a *Adapter) Load(root string, files []string) ([]ecosystem.Project, []stri
 		return p
 	}
 	locks := map[string]lock{}
+	trees := map[string]*lockTree{}
 	readLock := func(path string) lock {
 		if l, ok := locks[path]; ok {
 			return l
@@ -219,13 +220,13 @@ func (a *Adapter) Load(root string, files []string) ([]ecosystem.Project, []stri
 			warn("%s", ecosystem.UnreadableWarning(path, err))
 			return nil
 		}
-		l, err := parseTOMLLock(path, data)
+		t, err := readLockTree(path, data)
 		if err != nil {
 			warn("%s", ecosystem.UnreadableWarning(path, err))
 			return nil
 		}
-		locks[path] = l
-		return l
+		locks[path], trees[path] = t.lock(), t
+		return locks[path]
 	}
 
 	machine := a.readSettings(warn)
@@ -300,6 +301,53 @@ func (a *Adapter) Load(root string, files []string) ([]ecosystem.Project, []stri
 				memberNames[ws] = map[string]*pyproject{}
 			}
 			memberNames[ws][normalize(p.name)] = p
+		}
+	}
+
+	// outdated is Project.LockOutdated for the project of p.
+	checks := map[*pyproject]*lockCheck{}
+	outdated := func(p, root *pyproject, lockfile string) string {
+		t := trees[lockfile]
+		if t == nil {
+			return ""
+		}
+		if t.kind != "uv.lock" {
+			data, err := os.ReadFile(p.path)
+			if err != nil {
+				return ""
+			}
+			return t.outdatedNamed(p, data)
+		}
+		if root == nil {
+			root = p
+		}
+		c := checks[root]
+		if c == nil {
+			c = &lockCheck{tree: t, root: root, dir: root.dir, own: map[string]string{}}
+			c.load = func(path string) *pyproject {
+				if path == root.path || workspaces[root.path] != nil && memberOf[path] == workspaces[root.path] {
+					return readPyproject(path)
+				}
+				return nil
+			}
+			checks[root] = c
+		}
+		return c.outdatedUV(p)
+	}
+	outdatedCompiled := func(in inputs, lockfile string, names ...string) string {
+		data, err := os.ReadFile(lockfile)
+		if err != nil {
+			return ""
+		}
+		known := map[string]bool{}
+		for _, name := range names {
+			known[filepath.Base(name)] = true
+		}
+		return compiledTree(data).outdatedCompiled(in, data, known)
+	}
+	setOutdated := func(project *ecosystem.Project, why string) {
+		if why != "" {
+			project.LockOutdated = filepath.Base(project.Lockfile) + " is out of date: " + why
 		}
 	}
 
@@ -433,6 +481,14 @@ func (a *Adapter) Load(root string, files []string) ([]ecosystem.Project, []stri
 		if project.Dependencies == nil {
 			project.Dependencies = []ecosystem.Dependency{}
 		}
+		switch {
+		case project.Lockfile == "":
+		case project.Tool == "pip-tools":
+			run, ok := compiledRun(project.Lockfile)
+			setOutdated(&project, outdatedCompiled(compiledInputs(projectInputs(p, wsRoot, project.Tool), run, ok), project.Lockfile, path))
+		default:
+			setOutdated(&project, outdated(p, wsRoot, project.Lockfile))
+		}
 		inputs := []string{path}
 		for _, cfg := range []*pyproject{p, wsRoot} {
 			if cfg == nil {
@@ -499,6 +555,7 @@ func (a *Adapter) Load(root string, files []string) ([]ecosystem.Project, []stri
 				} else {
 					out := parseRequirements(compiled, a.env)
 					project.Lockfile, project.Tool = txt, "pip-tools"
+					setOutdated(&project, outdatedCompiled(treeInputs(tree), txt, tree.inputs...))
 					if len(out.compile) > 0 && out.compile[0] == "uv" {
 						project.Tool = "uv"
 					}
@@ -574,6 +631,9 @@ func (a *Adapter) Load(root string, files []string) ([]ecosystem.Project, []stri
 		}
 		if out, ok := compiledAlone[path]; ok {
 			project.Lockfile, project.LockIncludes = path, []string{out.pyproject}
+			if p := readPyproject(out.pyproject); p != nil {
+				setOutdated(&project, outdatedCompiled(compiledInputs(projectInputs(p, nil, "pip-tools"), out.run, true), path, out.pyproject))
+			}
 			if out.pip() {
 				project.Tool = "pip-tools"
 			}

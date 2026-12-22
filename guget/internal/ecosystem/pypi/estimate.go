@@ -1,15 +1,14 @@
 package pypi
 
 import (
-	"bufio"
-	"bytes"
+	"cmp"
 	"context"
+	"errors"
 	"fmt"
 	"maps"
-	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
-	"sort"
 	"strings"
 	"sync"
 
@@ -17,373 +16,1159 @@ import (
 )
 
 const (
-	// estimateRounds bounds how often the estimate chooses again after a
-	// new requirement ruled out a choice.
-	estimateRounds = 40
-	// estimateFetches is how many lookups the estimate runs at once.
-	estimateFetches = 8
+	// estimateRounds bounds how often the estimate walks again after it
+	// chose a version.
+	estimateRounds = 300
+	// estimateFetches is how many packages the estimate looks up at once.
+	estimateFetches = 16
+	// estimateTries is how many versions of one package it passes over
+	// because they conflict with others.
+	estimateTries = 300
 )
 
-// estimateGraph resolves a project without a lockfile the way pip would,
-// in outline, without running pip: each package gets the newest version
-// that every requirement on it, the constraints files, the project's
-// lowest Python, and its release-age limit allow, and that version's
-// requirements are followed in turn. A requirement whose marker depends on
+// solver resolves what a project installs without running its tool: each
+// package gets its locked version when every requirement on it allows
+// that, else the newest version that every requirement on it, the
+// constraints, the project's lowest Python, and its release-age limit
+// allow. What a locked version requires comes from the lockfile, so only
+// what changed since is looked up. A requirement whose marker depends on
 // the platform is followed, so the graph covers every platform, as a
-// lockfile's does; an extra is followed only when something asks for it.
-// pip backtracks where this does not, and a machine's Python and platform
-// can change what it installs, so the graph is Approximate.
+// lockfile's does.
+type solver struct {
+	a       *Adapter
+	ctx     context.Context
+	project ecosystem.Project
+	rules   projectRules
+	env     environment
+	reader  *requirementReader
+
+	// tree is the lockfile, or an empty one, and self the project's own
+	// package in it, or -1.
+	tree       *lockTree
+	self       int
+	selfMember *member
+	members    map[string]*member // by normalized name
+	limits     map[string][]string
+	overrides  map[string]override
+	// forks is set for uv, which locks a package at several versions when
+	// newer Pythons can have a newer one.
+	forks bool
+	// elsewhere are the packages a declaration takes from git, a path, or
+	// a URL.
+	elsewhere map[string]bool
+
+	settling bool
+	picks    map[string]*pick
+	// banned are versions passed over because of a conflict, and stuck the
+	// packages that must live with one.
+	banned map[string]map[string]bool
+	stuck  map[string]bool
+	// attempt is how a conflict is being settled further up, and firm the
+	// packages such an attempt has failed for.
+	attempt *attempt
+	firm    map[string]bool
+	mu      sync.Mutex
+	pages   map[string]lookupResult
+	// reads are what locked versions require, for what the lockfile does
+	// not say.
+	reads  map[int]read
+	parsed map[string]constraint
+	// at are the places the project can run in, and where the ones each
+	// marker holds in.
+	at    []environment
+	where map[string]places
+}
+
+// places is a set of the environments in solver.at.
+type places uint64
+
+// member is a project of the uv workspace.
+type member struct {
+	manifest, name, version string
+	in                      inputs
+	env                     environment
+	// locked is where the lockfile has it, or -1.
+	locked int
+}
+
+// pick is the version chosen for a package, or why there is none. uv,
+// Poetry and PDM can install several, each on some Pythons or platforms.
+type pick struct {
+	versions []pickedVersion
+	// err is the failed lookup, or the conflict that version is chosen in
+	// spite of.
+	err error
+	// sig is what it was chosen for.
+	sig string
+	// back is set when the locked version fits after all, and conflict
+	// when no version does.
+	back, conflict bool
+}
+
+type pickedVersion struct {
+	version  Version
+	requires []requirement
+	// marker is where it is the one installed, or "" for everywhere.
+	marker string
+}
+
+// attempt is one try at settling a conflict by ruling out every version of
+// a package, so that what asks for it moves instead.
+type attempt struct {
+	of     string
+	chain  []string                   // the packages it reached, in order
+	banned map[string]map[string]bool // before it
+}
+
+// read is what a version of a package requires.
+type read struct {
+	requires []requirement
+	err      error
+}
+
+// estimateGraph is guget's own resolution of project, seeded with what its
+// lockfile t says when it has one. pip can choose otherwise, and a
+// machine's Python and platform can change what it installs, so the graph
+// is Approximate.
 //
 // A package that cannot be looked up stays in the graph without a version
-// or requirements; when no declared package can be, the graph is refused
-// with the first error.
-func (a *Adapter) estimateGraph(ctx context.Context, project ecosystem.Project) (ecosystem.Graph, error) {
-	rules := a.rulesFor(project)
-	extras, constraints := a.declaredRequirementExtras(project)
-	var (
-		names    = map[string]string{}            // normalized → as first written
-		specs    = map[string]map[string]string{} // package → requirer ("" for the project) → spec
-		wanted   = map[string]map[string]bool{}   // package → extras asked for
-		chosen   = map[string]Version{}
-		requires = map[string][]requirement{} // of the chosen version
-		failed   = map[string]error{}
-		direct   = map[string]bool{}
-	)
-	ask := func(from, name, s string, ex []string) {
-		key := normalize(name)
-		if _, ok := names[key]; !ok {
-			names[key] = name
+// or requirements (Graph.Incomplete); when no declared package has either
+// a locked version or an answer, the graph is refused with the first
+// error.
+func (a *Adapter) estimateGraph(ctx context.Context, project ecosystem.Project, t *lockTree) (ecosystem.Graph, error) {
+	s := &solver{a: a, ctx: ctx, project: project, rules: a.rulesFor(project), tree: t, self: -1,
+		reader:  newRequirementReader(a),
+		members: map[string]*member{}, elsewhere: map[string]bool{}, picks: map[string]*pick{},
+		banned: map[string]map[string]bool{}, stuck: map[string]bool{}, firm: map[string]bool{}, pages: map[string]lookupResult{},
+		reads: map[int]read{}, parsed: map[string]constraint{}, where: map[string]places{}}
+	from := filepath.Base(project.Manifest) + " and package metadata"
+	if t == nil {
+		s.tree = newLockTree("")
+	} else {
+		from = filepath.Base(project.Manifest) + ", " + filepath.Base(project.Lockfile) + ", and package metadata"
+	}
+	s.env = environment{python: s.rules.python}
+	if t != nil && t.kind == "" {
+		// A compiled file is for the Python it was compiled with, and,
+		// unless uv was asked for every platform, for one platform.
+		if t.python != nil {
+			s.rules.python = t.python
+			s.env = environment{python: t.python, exact: true}
 		}
-		if specs[key] == nil {
-			specs[key] = map[string]string{}
-		}
-		specs[key][from] = s
-		if wanted[key] == nil {
-			wanted[key] = map[string]bool{}
-		}
-		for _, e := range ex {
-			wanted[key][normalize(e)] = true
+		if !t.universal {
+			s.env.goos = a.goos
 		}
 	}
-	for _, dep := range project.Dependencies {
-		key := normalize(dep.Name)
-		if key == "python" || dep.Source == "" {
-			// A URL, path, or workspace requirement comes from no index,
-			// so nothing is asked about it.
-			continue
-		}
-		if holds(dep.Condition, rules.python) == no {
-			continue
-		}
-		direct[key] = true
-		// Several declarations of one package (one per marker or group)
-		// each narrow its choice.
-		s := dep.EffectiveSpec
-		if prev, ok := specs[key][""]; ok && prev != "" && s != "" && prev != s {
-			s = prev + "," + s
-		}
-		ask("", dep.Name, s, extras[key])
-	}
-	if len(direct) == 0 {
-		return ecosystem.Graph{Nodes: []ecosystem.GraphNode{}, From: estimateFrom(project), Approximate: true}, nil
-	}
-
-	pages := map[string]lookupResult{}
-	var mu sync.Mutex
-	parallel := func(keys []string, work func(key string)) {
-		sem := make(chan struct{}, estimateFetches)
-		var wg sync.WaitGroup
-		for _, key := range keys {
-			wg.Add(1)
-			sem <- struct{}{}
-			go func() {
-				defer wg.Done()
-				defer func() { <-sem }()
-				work(key)
-			}()
-		}
-		wg.Wait()
-	}
-	reader := &requirementReader{a: a, seen: map[string]func() []requirement{}, locks: map[string]func() ([]lockedPackage, error){}}
-	pending := slices.Sorted(func(yield func(string) bool) {
-		for k := range specs {
-			if !yield(k) {
-				return
+	s.forks = toolOf(project) == "uv" && s.env.goos == "" && !s.env.exact
+	s.at = s.env.places(project.Platforms, s.allows)
+	own := s.addMembers()
+	s.limits, s.overrides = own.in.limits, own.in.overrides
+	workspace := maps.Clone(s.members) // without the path dependencies found from here on
+	roots := s.demandsOf(own, true)
+	all := roots
+	if t != nil && t.kind == "uv.lock" {
+		// uv resolves a workspace together: another member's requirements
+		// hold here too.
+		for _, name := range sortedKeys(workspace) {
+			if m := workspace[name]; m != own {
+				all = append(all, s.demandsOf(m, true)...)
 			}
-		}
-	})
-	for round := 0; round < estimateRounds && len(pending) > 0; round++ {
-		if ctx.Err() != nil {
-			return ecosystem.Graph{}, ctx.Err()
-		}
-		var lookups []string
-		for _, key := range pending {
-			if _, ok := pages[key]; !ok {
-				lookups = append(lookups, key)
-			}
-		}
-		parallel(lookups, func(key string) {
-			r := a.lookup(ctx, key, a.indexesFor(project, names[key]), rules.merge)
-			mu.Lock()
-			pages[key] = r
-			mu.Unlock()
-		})
-		// Choose, then read what the new choices require.
-		var changed []string
-		for _, key := range pending {
-			r := pages[key]
-			if r.err != nil {
-				failed[key] = r.err
-				continue
-			}
-			v, ok := estimateChoice(r.page, key, specs[key], constraints[key], rules)
-			if !ok {
-				failed[key] = fmt.Errorf("no version of %s on %s fits every requirement on it", names[key], displayIndex(r.from))
-				continue
-			}
-			delete(failed, key)
-			if old, had := chosen[key]; !had || CompareVersions(old, v) != 0 || old.raw != v.raw {
-				chosen[key] = v
-				changed = append(changed, key)
-			}
-		}
-		read := map[string][]requirement{}
-		parallel(changed, func(key string) {
-			reqs := reader.of(ctx, project, names[key], chosen[key].raw, a.indexesFor(project, names[key]))
-			mu.Lock()
-			read[key] = reqs
-			mu.Unlock()
-		})
-		next := map[string]bool{}
-		for _, key := range changed {
-			requires[key] = read[key]
-		}
-		// Every chosen package's requirements, with the extras asked of it
-		// now, decide what each package must satisfy.
-		before := map[string]map[string]string{}
-		extrasBefore := map[string]int{}
-		for target := range specs {
-			before[target] = maps.Clone(specs[target])
-			extrasBefore[target] = len(wanted[target])
-			for from := range specs[target] {
-				if from != "" {
-					delete(specs[target], from)
-				}
-			}
-		}
-		for key := range chosen {
-			if failed[key] != nil {
-				continue
-			}
-			for _, r := range applicable(requires[key], wanted[key], rules.python) {
-				ask(key, r.name, r.spec, r.extras)
-			}
-		}
-		for key := range specs {
-			c, ok := chosen[key]
-			switch {
-			case !maps.Equal(before[key], specs[key]) || len(wanted[key]) != extrasBefore[key]:
-				next[key] = true
-			case ok && !estimateAllows(specs[key], constraints[key], c):
-				next[key] = true
-			case !ok && failed[key] == nil:
-				next[key] = true
-			}
-		}
-		// A package that lost every requirer is no longer installed, nor
-		// is what only it required.
-		for removed := true; removed; {
-			removed = false
-			for key := range specs {
-				if direct[key] || len(specs[key]) > 0 {
-					continue
-				}
-				delete(specs, key)
-				delete(chosen, key)
-				delete(requires, key)
-				delete(failed, key)
-				delete(next, key)
-				for target := range specs {
-					if _, had := specs[target][key]; had {
-						delete(specs[target], key)
-						next[target] = true
-					}
-				}
-				removed = true
-			}
-		}
-		pending = slices.Sorted(func(yield func(string) bool) {
-			for k := range next {
-				if !yield(k) {
-					return
-				}
-			}
-		})
-	}
-
-	allFailed := true
-	for key := range direct {
-		if failed[key] == nil {
-			allFailed = false
 		}
 	}
-	if allFailed {
-		for _, dep := range project.Dependencies {
-			if err := failed[normalize(dep.Name)]; err != nil {
-				return ecosystem.Graph{}, fmt.Errorf("couldn't estimate the dependency tree: %w", err)
-			}
+	for i, p := range s.tree.pkgs {
+		// What another input file of the same compile brought in stays.
+		if s.tree.kind == "" && slices.ContainsFunc(p.inputs, func(in string) bool { return !s.inputNames()[filepath.Base(filepath.FromSlash(in))] }) {
+			d := demand{name: p.name, to: []int{i}}
+			roots, all = append(roots, d), append(all, d)
+		}
+	}
+	for _, d := range all {
+		if d.elsewhere != "" {
+			s.elsewhere[normalize(d.name)] = true
+		}
+	}
+	if err := s.settle(all); err != nil {
+		return ecosystem.Graph{}, err
+	}
+	w := s.walk(roots)
+	w.drop(func(v *vertex) bool { return v.locked < 0 && !w.installs(v) })
+	declares := map[string]bool{}
+	for _, d := range own.in.decls {
+		declares[normalize(d.name)] = d.kind != "build-system" || declares[normalize(d.name)]
+	}
+	for _, v := range w.order {
+		if declares[normalize(v.name)] {
+			w.nodes[v.node].Direct = true // also one only a group the lockfile leaves out declares
 		}
 	}
 
-	keys := make([]string, 0, len(specs))
-	for key := range specs {
-		keys = append(keys, key)
+	failed := map[string]error{}
+	for _, v := range w.order {
+		switch {
+		case v.pick != nil && v.pick.err != nil:
+			failed[v.name] = v.pick.err
+		case v.pick == nil && v.member == nil && v.locked < 0:
+			failed[v.name] = errors.New("not from an index, so not read")
+		}
 	}
-	sort.Strings(keys)
-	at := map[string]int{}
-	g := ecosystem.Graph{Nodes: make([]ecosystem.GraphNode, len(keys)), From: estimateFrom(project), Approximate: true}
-	for i, key := range keys {
-		at[key] = i
-		n := ecosystem.GraphNode{Name: names[key], Direct: direct[key]}
-		if v, ok := chosen[key]; ok && failed[key] == nil {
-			n.Version = v.String()
+	for i, r := range s.reads {
+		if r.err != nil && w.vertices[lockedID(i)] != nil {
+			failed[s.tree.pkgs[i].name] = r.err
 		}
-		g.Nodes[i] = n
 	}
-	for _, key := range keys {
-		if _, ok := chosen[key]; !ok || failed[key] != nil {
-			continue
+	var first error
+	answered := len(roots) == 0
+	for _, d := range roots {
+		if p := s.picks[normalize(d.name)]; p == nil || len(p.versions) > 0 {
+			answered = true
+		} else if first == nil {
+			first = p.err
 		}
-		from := at[key]
-		for _, r := range applicable(requires[key], wanted[key], rules.python) {
-			if to, ok := at[normalize(r.name)]; ok && to != from {
-				g.Nodes[from].Requires = append(g.Nodes[from].Requires, ecosystem.Edge{Node: to, Spec: r.spec})
-			}
-		}
-		ecosystem.SortEdges(g.Nodes[from].Requires)
-		g.Nodes[from].Requires = slices.CompactFunc(g.Nodes[from].Requires, func(x, y ecosystem.Edge) bool { return x.Node == y.Node })
+	}
+	if !answered {
+		return ecosystem.Graph{}, fmt.Errorf("couldn't estimate the dependency tree: %w", first)
+	}
+	g := ecosystem.Graph{Nodes: w.nodes, From: from, Approximate: true, Incomplete: ecosystem.Incompletion(failed)}
+	for i := range g.Nodes {
+		ecosystem.SortEdges(g.Nodes[i].Requires)
 	}
 	a.graphSources(project, g.Nodes)
 	return g, nil
 }
 
-// estimateFrom is what an estimated graph is built from.
-func estimateFrom(project ecosystem.Project) string {
-	return filepath.Base(project.Manifest) + " and package metadata"
+// addMembers finds the projects of project's uv workspace that Load
+// found, and returns the one for project itself.
+func (s *solver) addMembers() *member {
+	p := s.project
+	own := &member{manifest: p.Manifest, name: p.Name, in: s.a.inputsOf(p), env: s.env, locked: -1}
+	s.selfMember = own
+	if toolOf(p) != "uv" || filepath.Base(p.Manifest) != "pyproject.toml" {
+		if own.in.name != "" {
+			s.members[normalize(own.in.name)] = own
+		}
+		return own
+	}
+	root := cmp.Or(p.WorkspaceRoot, p.Manifest)
+	s.a.mu.Lock()
+	var others []ecosystem.Project
+	for _, q := range s.a.loaded {
+		if q.Manifest != p.Manifest && cmp.Or(q.WorkspaceRoot, q.Manifest) == root {
+			others = append(others, q)
+		}
+	}
+	s.a.mu.Unlock()
+	for _, q := range others {
+		m := &member{manifest: q.Manifest, name: q.Name, in: s.a.inputsOf(q), env: environment{python: s.a.rulesFor(q).python}}
+		m.version = m.in.version
+		m.locked = s.tree.at(lockDir(p.Lockfile, q.Manifest))
+		if m.locked >= 0 {
+			m.name, m.version = s.tree.pkgs[m.locked].name, s.tree.pkgs[m.locked].version
+		}
+		s.members[normalize(q.Name)] = m
+	}
+	own.locked = s.tree.at(lockDir(p.Lockfile, p.Manifest))
+	s.self = own.locked
+	s.members[normalize(p.Name)] = own
+	return own
 }
 
-// applicable are the requirements that apply with the extras asked for:
-// one without an extra, or for an extra in extras, whose marker may hold
-// for the project's Python.
-func applicable(requires []requirement, extras map[string]bool, python *Version) []requirement {
-	var out []requirement
-	for _, r := range requires {
-		if r.url != "" {
+// inputNames are the names of the files project's requirements are in.
+func (s *solver) inputNames() map[string]bool {
+	names := map[string]bool{filepath.Base(s.project.Manifest): true, "setup.py": true, "setup.cfg": true, "pyproject.toml": true}
+	for _, f := range s.project.Inputs {
+		names[filepath.Base(f)] = true
+	}
+	return names
+}
+
+// demandsOf are m's requirements: all of them, or without those only its
+// extras and dependency groups have.
+func (s *solver) demandsOf(m *member, all bool) []demand {
+	var out []demand
+	for _, d := range m.in.decls {
+		if d.kind == "build-system" || !all && d.kind != "dependencies" || !s.tree.locksGroup(d) {
 			continue
 		}
-		ex, condition := splitExtras(r.marker)
-		if len(ex) > 0 {
-			on := false
-			for _, e := range ex {
-				on = on || extras[normalize(e)]
-			}
-			if !on {
-				continue
-			}
+		if q, ok := s.demandOf(m, d); ok {
+			out = append(out, q)
 		}
-		if holds(condition, python) == no {
-			continue
-		}
-		out = append(out, r)
 	}
 	return out
 }
 
-// estimateChoice is the newest version of page that every spec allows,
-// leaving out yanked versions, those the project's Python cannot install,
-// and those its release-age limit leaves out. When no version fits every
-// spec, the project's own requirement decides, as pip's would win; a
-// package the project does not require then has none.
-//
-// limits are the constraints files' specifiers on the package, which
-// narrow every choice.
-func estimateChoice(page *projectPage, name string, specs map[string]string, limits []string, rules projectRules) (Version, bool) {
-	page = limited(page, name, rules)
-	if rules.python != nil {
-		page = page.within(supportsPython(page, *rules.python))
+func (s *solver) demandOf(m *member, d declared) (demand, bool) {
+	key := normalize(d.name)
+	if key == normalize(m.name) || m.env.holds(d.marker) == no {
+		return demand{}, false
 	}
-	var versions []Version
-	for _, v := range page.versions {
-		if _, yanked := page.yanked[v.String()]; !yanked {
-			versions = append(versions, v)
-		}
+	q := demand{name: d.name, spec: d.spec, known: true, declared: true, marker: d.marker, extras: d.extras, elsewhere: d.elsewhere, member: d.member}
+	if d.dir != "" && s.local(key, d.dir) {
+		q.member, q.elsewhere = true, ""
 	}
-	try := func(keep func(from string) bool) (Version, bool) {
-		all := slices.Clone(limits)
-		for from, s := range specs {
-			if keep(from) && strings.TrimSpace(s) != "" {
-				all = append(all, s)
-			}
-		}
-		c, err := parseConstraint(strings.Join(all, ","))
-		if err != nil {
-			return Version{}, false
-		}
-		return best(versions, c)
+	if m.locked >= 0 {
+		q.to = edgesTo(&s.tree.pkgs[m.locked], key, s.tree)
 	}
-	if v, ok := try(func(string) bool { return true }); ok {
-		return v, true
-	}
-	if _, own := specs[""]; !own {
-		return Version{}, false
-	}
-	return try(func(from string) bool { return from == "" })
+	return q, true
 }
 
-// estimateAllows reports whether v fits every spec and limit.
-func estimateAllows(specs map[string]string, limits []string, v Version) bool {
-	for _, s := range append(slices.Collect(maps.Values(specs)), limits...) {
-		if strings.TrimSpace(s) == "" {
+// local makes a member of the path dependency in dir, unless the lockfile
+// has it and cannot say whether it changed. It reports whether there is
+// one.
+func (s *solver) local(key, dir string) bool {
+	if m := s.members[key]; m != nil {
+		return filepath.Dir(m.manifest) == dir
+	}
+	at := -1
+	if s.tree.kind == "uv.lock" {
+		at = s.tree.at(lockDir(s.project.Lockfile, filepath.Join(dir, "pyproject.toml")))
+	} else if len(s.tree.byName[key]) > 0 {
+		return false
+	}
+	p := readPyprojectAt(filepath.Join(dir, "pyproject.toml"))
+	if p == nil || normalize(p.name) != key || p.dynamic {
+		return false
+	}
+	m := &member{manifest: p.path, name: p.name, version: p.version, in: projectInputs(p, nil, s.project.Tool), env: environment{python: lowerBound(p.requiresPython)}, locked: at}
+	if at >= 0 {
+		m.name, m.version = s.tree.pkgs[at].name, s.tree.pkgs[at].version
+	}
+	s.members[key] = m
+	return true
+}
+
+// requirementsOf are what v requires for extra, or for "" on its own.
+func (s *solver) requirementsOf(w *walk, v *vertex, extra string) []demand {
+	switch {
+	case v.member != nil:
+		if extra == "" {
+			return s.demandsOf(v.member, false)
+		}
+		var out []demand
+		for _, d := range v.member.in.decls {
+			if d.kind == "optional" && d.extra == extra {
+				if normalize(d.name) == normalize(v.member.name) {
+					// "all = [demo[a,b]]" asks for more of its own.
+					w.hops[part{v, extra}] = append(w.hops[part{v, extra}], hop{v, d.extras, s.placesOf(d.marker)})
+					w.queue = append(w.queue, visited{v, d.extras})
+				} else if q, ok := s.demandOf(v.member, d); ok {
+					out = append(out, q)
+				}
+			}
+		}
+		return out
+	case v.pick != nil:
+		out := s.demandsFor(v.requires, extra)
+		for i := range out {
+			out[i].marker = bothMarkers(out[i].marker, v.marker)
+		}
+		return out
+	case v.locked < 0:
+		return nil
+	}
+	pkg := &s.tree.pkgs[v.locked]
+	if s.a != nil && pkg.elsewhere == "" && !s.tree.knows(v.locked, extra) {
+		r, ok := s.reads[v.locked]
+		if !ok {
+			w.reads[v.locked] = true
+		}
+		return s.demandsFor(r.requires, extra)
+	}
+	var out []demand
+	for _, e := range pkg.edges {
+		if !e.group && normalize(e.extra) == extra {
+			out = append(out, e.demand())
+		}
+	}
+	return out
+}
+
+// knows reports whether the lockfile has what the package at i requires
+// for extra, or for "" on its own.
+func (t *lockTree) knows(i int, extra string) bool {
+	switch t.kind {
+	case "":
+		// A compiled file does not say which extra of a package brings a
+		// requirement in.
+		return !t.bare && extra == "" && len(t.pkgs[i].extras) == 0
+	case "poetry.lock":
+		// It lists every extra, but locks only what one asked for needs.
+		for _, e := range t.pkgs[i].edges {
+			if normalize(e.extra) == extra && extra != "" && len(t.byName[normalize(e.name)]) == 0 {
+				return false
+			}
+		}
+		return true
+	}
+	if extra == "" {
+		return true
+	}
+	if t.extras == nil {
+		t.extras = map[int]map[string]bool{}
+		mark := func(at int, extras ...string) {
+			if t.extras[at] == nil {
+				t.extras[at] = map[string]bool{}
+			}
+			for _, e := range extras {
+				t.extras[at][normalize(e)] = true
+			}
+		}
+		for at, p := range t.pkgs {
+			mark(at, p.extras...)
+			for _, e := range p.edges {
+				if e.extra != "" {
+					mark(at, e.extra)
+				}
+				if e.to >= 0 {
+					mark(e.to, e.extras...)
+					continue
+				}
+				for _, to := range t.byName[normalize(e.name)] {
+					mark(to, e.extras...)
+				}
+			}
+		}
+	}
+	return t.extras[i][extra]
+}
+
+// demandsFor are the requirements that apply for extra, or without one
+// for "", whose marker may hold where the project runs.
+func (s *solver) demandsFor(requires []requirement, extra string) []demand {
+	var out []demand
+	for _, r := range requires {
+		if r.url != "" {
 			continue
 		}
-		if c, err := parseConstraint(s); err == nil && !c.allows(v) {
+		extras, condition := splitExtras(r.marker)
+		if (extra == "") != (len(extras) == 0) || extra != "" && !slices.ContainsFunc(extras, func(e string) bool { return normalize(e) == extra }) {
+			continue
+		}
+		if s.env.holds(condition) != no {
+			out = append(out, demand{name: r.name, spec: r.spec, known: true, extras: r.extras, marker: condition})
+		}
+	}
+	return out
+}
+
+func lockedID(i int) string { return fmt.Sprintf("#%d", i) }
+
+// targets are the packages d leads to. settled is false when there is none
+// yet that d allows.
+func (s *solver) targets(key string, d demand) (out []vertex, settled bool) {
+	if m := s.members[key]; m != nil {
+		// A project of the workspace is what everything there uses, however
+		// a package asks for it.
+		if d.member || !d.locked || slices.Contains(d.to, m.locked) {
+			return []vertex{{id: "@" + key, name: m.name, version: m.version, locked: m.locked, member: m}}, true
+		}
+	}
+	if p := s.picks[key]; p != nil {
+		if len(p.versions) == 0 {
+			return []vertex{{id: key, name: d.name, locked: -1, pick: p}}, true
+		}
+		add := func(fits func(Version) bool) {
+			for _, c := range p.versions {
+				if fits(c.version) {
+					v := c.version.String()
+					out = append(out, vertex{id: key + "@" + v, name: d.name, version: v, locked: -1, pick: p, requires: c.requires, marker: c.marker})
+				}
+			}
+		}
+		if len(p.versions) > 1 {
+			add(func(v Version) bool { return s.allows([]string{d.spec}, v) })
+		}
+		if len(out) == 0 {
+			add(func(Version) bool { return true })
+		}
+		return out, true
+	}
+	at := d.to
+	if at == nil {
+		at = s.tree.byName[key]
+	}
+	keep := func(fits func(i int) bool) {
+		for _, i := range at {
+			if fits(i) {
+				p := &s.tree.pkgs[i]
+				out = append(out, vertex{id: lockedID(i), name: p.name, version: p.version, locked: i})
+			}
+		}
+	}
+	if s.a == nil {
+		keep(func(int) bool { return true })
+		return out, true
+	}
+	switch {
+	case d.elsewhere != "":
+		keep(func(i int) bool { return s.tree.pkgs[i].elsewhere != "" })
+		if len(out) == 0 {
+			return []vertex{{id: key, name: d.name, locked: -1}}, true
+		}
+		return out, true
+	case s.elsewhere[key]:
+		// Another declaration takes it from git or a path, and so does
+		// this one.
+		keep(func(i int) bool { return s.tree.pkgs[i].elsewhere != "" })
+		if len(out) == 0 {
+			return []vertex{{id: key, name: d.name, locked: -1}}, true
+		}
+		return out, true
+	}
+	if s.overrides[key].gone && !d.locked {
+		return nil, true
+	}
+	if len(at) == 0 && (d.locked || s.tree.leavesOut[key]) {
+		// The lockfile left it out: for a Python the project does not run
+		// on, or because pip-compile does.
+		return nil, true
+	}
+	keep(func(i int) bool { return s.allowed(key, i, d) })
+	return out, len(out) > 0
+}
+
+// allowed reports whether the locked package at i may stay for d.
+func (s *solver) allowed(key string, i int, d demand) bool {
+	p := &s.tree.pkgs[i]
+	if s.banned[key][p.version] {
+		return false
+	}
+	if d.locked {
+		return true
+	}
+	if p.elsewhere != "" {
+		// A declaration that names no source wants an index's version.
+		return !d.declared
+	}
+	v, err := ParseVersion(p.version)
+	if err != nil {
+		return true
+	}
+	specs := s.limits[key]
+	if over, ok := s.overrides[key]; ok {
+		specs = append(slices.Clone(specs), over.spec)
+	} else if d.known {
+		specs = append(slices.Clone(specs), d.spec)
+	}
+	return s.allows(specs, v)
+}
+
+// constraintOf is spec parsed; one guget does not read allows anything.
+func (s *solver) constraintOf(spec string) constraint {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	c, ok := s.parsed[spec]
+	if !ok {
+		var err error
+		if c, err = parseConstraint(spec); err != nil {
+			c, _ = parseConstraint("")
+		}
+		s.parsed[spec] = c
+	}
+	return c
+}
+
+func (s *solver) allows(specs []string, v Version) bool {
+	for _, spec := range specs {
+		if strings.TrimSpace(spec) != "" && !s.constraintOf(spec).allows(v) {
 			return false
 		}
 	}
 	return true
 }
 
-// declaredRequirementExtras are the extras the project asks of each
-// declared package, by normalized name: "requests[socks]" in a
-// requirements file or pyproject.toml.
-func (a *Adapter) declaredRequirementExtras(project ecosystem.Project) (map[string][]string, map[string][]string) {
-	if filepath.Base(project.Manifest) == "pyproject.toml" {
-		return declaredExtras(project.Manifest), nil
+// settle walks from roots and chooses versions until every requirement is
+// met, or known not to be.
+func (s *solver) settle(roots []demand) error {
+	s.settling = true
+	defer func() { s.settling = false }()
+	var conflicts []string
+	for range estimateRounds {
+		if err := s.ctx.Err(); err != nil {
+			return err
+		}
+		w := s.walk(roots)
+		for key := range s.picks {
+			if len(w.asks[key]) > 0 {
+				w.todo[key] = true // its requirements may have changed
+			}
+		}
+		keys := slices.Sorted(maps.Keys(w.todo))
+		chosen := make([]*pick, len(keys))
+		jobs := make([]func(), 0, len(keys)+len(w.reads))
+		for i, key := range keys {
+			jobs = append(jobs, func() { chosen[i] = s.choose(key, w.asks[key]) })
+		}
+		missing := slices.Sorted(maps.Keys(w.reads))
+		reads := make([]read, len(missing))
+		for i, at := range missing {
+			jobs = append(jobs, func() {
+				p := &s.tree.pkgs[at]
+				reads[i].requires, reads[i].err = s.reader.read(s.ctx, s.project, p.name, p.version, s.a.indexesFor(s.project, p.name))
+			})
+		}
+		s.parallel(jobs)
+		changed := len(missing) > 0
+		for i, at := range missing {
+			s.reads[at] = reads[i]
+		}
+		conflicts = nil
+		for i, key := range keys {
+			p := chosen[i]
+			switch {
+			case p == nil: // nothing about it changed
+			case p.back:
+				delete(s.picks, key)
+				changed = true
+			case p.conflict:
+				conflicts = append(conflicts, key)
+			default:
+				s.picks[key] = p
+				changed = true
+			}
+		}
+		// One conflict at a time: settling it can settle others.
+		if !changed && len(conflicts) > 0 {
+			key := conflicts[0]
+			if s.attempt != nil {
+				open := slices.DeleteFunc(slices.Clone(s.attempt.chain), func(k string) bool { return !slices.Contains(conflicts, k) })
+				if len(open) > 0 {
+					key = open[len(open)-1]
+				} else {
+					s.attempt = nil // it worked
+				}
+			}
+			if !s.learn(w, key) {
+				if s.attempt != nil {
+					s.banned, s.firm[s.attempt.of], s.attempt = s.attempt.banned, true, nil
+				} else {
+					s.stuck[key] = true
+					delete(s.banned, key)
+				}
+			}
+			changed = true
+		}
+		if !changed {
+			return nil
+		}
 	}
-	data, err := os.ReadFile(project.Manifest)
+	for _, key := range conflicts {
+		s.picks[key] = &pick{err: fmt.Errorf("no version of %s that fits every requirement on it was found", key)}
+	}
+	return nil
+}
+
+func (s *solver) parallel(jobs []func()) {
+	sem := make(chan struct{}, estimateFetches)
+	var wg sync.WaitGroup
+	for _, job := range jobs {
+		wg.Add(1)
+		sem <- struct{}{}
+		go func() {
+			defer wg.Done()
+			defer func() { <-sem }()
+			job()
+		}()
+	}
+	wg.Wait()
+}
+
+// specsOn are the specifiers asks put on key.
+func (s *solver) specsOn(key string, asks []ask) []string {
+	specs := slices.Clone(s.limits[key])
+	if over, ok := s.overrides[key]; ok {
+		return append(specs, over.spec)
+	}
+	for _, a := range asks {
+		if spec := s.specOf(key, a); spec != "" && !slices.Contains(specs, spec) {
+			specs = append(specs, spec)
+		}
+	}
+	slices.Sort(specs)
+	return specs
+}
+
+// specOf is what a asks of key. uv.lock and a compiled file do not say
+// what a locked package asks for, so the index is asked.
+func (s *solver) specOf(key string, a ask) string {
+	if a.known || a.from == nil || a.from.locked < 0 {
+		return a.spec
+	}
+	p := &s.tree.pkgs[a.from.locked]
+	if p.elsewhere != "" {
+		return ""
+	}
+	requires, err := s.reader.read(s.ctx, s.project, p.name, p.version, s.a.indexesFor(s.project, p.name))
 	if err != nil {
-		return nil, nil
+		return ""
 	}
-	tree := a.readRequirementsTree(project.Manifest, data)
-	out := map[string][]string{}
-	for _, file := range append([]string{project.Manifest}, tree.inputs...) {
-		body, err := os.ReadFile(file)
-		if err != nil {
+	return onlySpec(requires, key, s.rules.python)
+}
+
+// choose picks key's version for asks: its locked version again when that
+// fits after all, else the newest that does. It is nil when the answer is
+// the one there is.
+func (s *solver) choose(key string, asks []ask) *pick {
+	specs := s.specsOn(key, asks)
+	banned := s.banned[key]
+	markers := make([]string, len(asks))
+	for i, a := range asks {
+		markers[i] = fmt.Sprintf("%s;%s;%x", a.spec, a.marker, a.where)
+	}
+	slices.Sort(markers)
+	sig := fmt.Sprintf("%q %q %q %v", specs, slices.Compact(markers), slices.Sorted(maps.Keys(banned)), s.stuck[key])
+	old := s.picks[key]
+	if old != nil && old.sig == sig {
+		return nil
+	}
+	if old != nil && !slices.ContainsFunc(asks, func(a ask) bool { return a.elsewhere != "" }) {
+		for _, i := range s.tree.byName[key] {
+			p := &s.tree.pkgs[i]
+			if v, err := ParseVersion(p.version); err == nil && p.elsewhere == "" && !banned[p.version] && s.allows(specs, v) {
+				return &pick{back: true}
+			}
+		}
+	}
+	name := asks[0].name
+	indexes := s.a.indexesFor(s.project, name)
+	s.mu.Lock()
+	found, ok := s.pages[key]
+	s.mu.Unlock()
+	if !ok {
+		found = s.a.lookup(s.ctx, key, indexes, s.rules.merge)
+		if found.err == nil {
+			found.page = limited(found.page, key, s.rules)
+		}
+		s.mu.Lock()
+		s.pages[key] = found
+		s.mu.Unlock()
+	}
+	if found.err != nil {
+		return &pick{sig: sig, err: found.err}
+	}
+	p := &pick{sig: sig}
+	versions, _ := s.newestEach(key, found.page, asks)
+	if len(versions) == 0 {
+		if !s.stuck[key] {
+			return &pick{conflict: true}
+		}
+		p.err = fmt.Errorf("no version of %s on %s fits every requirement on it", name, displayIndex(found.from))
+		// The project's own requirement decides, as it would once the
+		// others are dealt with.
+		own := slices.DeleteFunc(slices.Clone(asks), func(a ask) bool { return a.from != nil })
+		if len(own) == 0 {
+			return p
+		}
+		versions, _ = s.newestEach(key, found.page, own)
+	}
+	for _, v := range versions {
+		requires, err := s.reader.read(s.ctx, s.project, name, v.version.raw, indexes)
+		v.requires = requires
+		p.versions = append(p.versions, v)
+		if p.err == nil {
+			p.err = err
+		}
+	}
+	return p
+}
+
+// newestEach is the newest version of page that asks allow, or, for a tool
+// that installs one version per environment, one for each: uv takes the
+// newest each Python can have, and uv, Poetry and PDM follow requirements
+// that hold on other Pythons or platforms apart when no version fits them
+// all. When some environment has none, it is empty and lacking is that
+// environment.
+func (s *solver) newestEach(key string, page *projectPage, asks []ask) (out []pickedVersion, lacking environment) {
+	specs := s.specsOn(key, asks)
+	banned := s.banned[key]
+	if s.stuck[key] {
+		banned = nil
+	}
+	applying := func(e environment) []ask { return s.applying(e, asks) }
+	python := s.env.python
+	marked := s.markerPythons(asks)
+	if python != nil && !s.env.exact {
+		// Nothing asks for it before a later Python.
+		for _, p := range append([]Version{*python}, marked...) {
+			if len(applying(environment{python: &p, exact: true})) > 0 {
+				python = &p
+				break
+			}
+		}
+	}
+	v, ok := s.newest(s.on(page, python), specs, banned)
+	if ok {
+		out = append(out, pickedVersion{version: v})
+	}
+	if s.env.goos != "" {
+		return out, s.env
+	}
+	var pythons []Version
+	if !ok {
+		pythons = marked
+	} else if s.forks {
+		pythons = s.newerPythons(page, specs, v)
+	}
+	if ok && len(pythons) == 0 {
+		return out, lacking
+	}
+	envs := []environment{{python: python}}
+	for _, p := range pythons {
+		if python == nil || CompareVersions(p, *python) > 0 {
+			envs = append(envs, environment{python: &p})
+		}
+	}
+	out = nil
+	add := func(v Version, marker string) {
+		for i := range out {
+			if CompareVersions(out[i].version, v) == 0 {
+				if marker != "" {
+					marker = "(" + out[i].marker + ") or (" + marker + ")"
+				}
+				out[i].marker = marker
+				return
+			}
+		}
+		out = append(out, pickedVersion{version: v, marker: marker})
+	}
+	for i, e := range envs {
+		where := ""
+		if i > 0 {
+			where = "python_full_version >= '" + e.python.String() + "'"
+		}
+		if i+1 < len(envs) {
+			where = bothMarkers(where, "python_full_version < '"+envs[i+1].python.String()+"'")
+		}
+		e.exact = e.python != nil
+		at := s.on(page, e.python)
+		here := applying(e)
+		if len(here) == 0 {
 			continue
 		}
-		sc := bufio.NewScanner(bytes.NewReader(body))
-		for sc.Scan() {
-			line := strings.TrimSpace(sc.Text())
-			if i := strings.Index(line, " #"); i >= 0 {
-				line = strings.TrimSpace(line[:i])
-			}
-			if line == "" || strings.HasPrefix(line, "#") || strings.HasPrefix(line, "-") {
+		if v, ok := s.newest(at, s.specsOn(key, here), banned); ok {
+			add(v, where)
+			continue
+		}
+		for _, goos := range []string{"linux", "darwin", "windows"} {
+			e.goos = goos
+			if here = applying(e); len(here) == 0 {
 				continue
 			}
-			if r, err := parseRequirement(line); err == nil && len(r.extras) > 0 {
-				out[normalize(r.name)] = append(out[normalize(r.name)], r.extras...)
+			v, ok := s.newest(at, s.specsOn(key, here), banned)
+			if !ok {
+				return nil, e
+			}
+			add(v, bothMarkers(where, "sys_platform == '"+platformMarkers[goos]["sys_platform"]+"'"))
+		}
+	}
+	if len(out) == 1 {
+		out[0].marker = ""
+	}
+	return out, lacking
+}
+
+// applying are the asks that may hold in e.
+func (s *solver) applying(e environment, asks []ask) []ask {
+	at := s.placesIn(e)
+	return slices.DeleteFunc(slices.Clone(asks), func(a ask) bool { return a.where&at == 0 || e.holds(a.marker) == no })
+}
+
+func (s *solver) everywhere() places { return 1<<len(s.at) - 1 }
+
+// placesOf are the places marker may hold in.
+func (s *solver) placesOf(marker string) places {
+	if marker == "" {
+		return s.everywhere()
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	out, ok := s.where[marker]
+	if !ok {
+		out = s.placesWhere(func(e environment) bool { return e.holds(marker) != no })
+		s.where[marker] = out
+	}
+	return out
+}
+
+// placesIn are the places that are part of e.
+func (s *solver) placesIn(e environment) places {
+	return s.placesWhere(func(at environment) bool {
+		if e.goos != "" && at.goos != e.goos {
+			return false
+		}
+		return e.python == nil || at.python == nil || sameMinor(*at.python, *e.python) || !e.exact && CompareVersions(*at.python, *e.python) > 0
+	})
+}
+
+func (s *solver) placesWhere(is func(environment) bool) places {
+	var out places
+	for i, e := range s.at {
+		if is(e) {
+			out |= 1 << i
+		}
+	}
+	return out
+}
+
+// on is page's versions that install on python.
+func (s *solver) on(page *projectPage, python *Version) *projectPage {
+	if python == nil {
+		return page
+	}
+	return page.within(supportsPython(page, *python))
+}
+
+func bothMarkers(a, b string) string {
+	switch {
+	case a == "":
+		return b
+	case b == "":
+		return a
+	}
+	return "(" + a + ") and (" + b + ")"
+}
+
+var markerPython = regexp.MustCompile(`\b3\.\d+(\.\d+)?`)
+
+// markerPythons are the Python versions past the project's lowest at which
+// a requirement of asks can start or stop to hold.
+func (s *solver) markerPythons(asks []ask) []Version {
+	var out []Version
+	for _, a := range asks {
+		for i, before := 0, false; i < len(s.at) && !s.env.exact; i++ {
+			at := s.at[i].python
+			if i > 0 && at == s.at[i-1].python {
+				continue
+			}
+			here := a.where&s.placesIn(environment{python: at, exact: true}) != 0
+			if here != before {
+				out = append(out, *at)
+			}
+			before = here
+		}
+		for _, m := range markerPython.FindAllString(a.marker, -1) {
+			if v, err := ParseVersion(m); err == nil {
+				out = append(out, v, bump(v, len(v.release)-1))
 			}
 		}
 	}
-	return out, tree.constraints
+	return s.runsOn(out)
+}
+
+// newerPythons are the Python versions past the project's lowest from
+// which a version newer than v installs.
+func (s *solver) newerPythons(page *projectPage, specs []string, v Version) []Version {
+	seen := map[string]bool{}
+	var out []Version
+	for _, f := range page.files {
+		if f.requiresPython == "" || f.yanked || seen[f.requiresPython] {
+			continue
+		}
+		at, err := ParseVersion(f.version)
+		if err != nil || at.IsPrerelease() || CompareVersions(at, v) <= 0 || !s.allows(specs, at) {
+			continue
+		}
+		seen[f.requiresPython] = true
+		if low := lowerBound(f.requiresPython); low != nil {
+			out = append(out, *low)
+		}
+	}
+	return s.runsOn(out)
+}
+
+// runsOn are those of versions, in order, that the project runs on and
+// that are not its lowest.
+func (s *solver) runsOn(versions []Version) []Version {
+	out := slices.DeleteFunc(versions, func(v Version) bool {
+		return s.env.python != nil && CompareVersions(v, *s.env.python) <= 0 || !s.allows(s.project.Platforms, v)
+	})
+	slices.SortFunc(out, CompareVersions)
+	return slices.CompactFunc(out, func(a, b Version) bool { return CompareVersions(a, b) == 0 })
+}
+
+// newest is the newest version of page that specs allow.
+// Pre-releases count only when a specifier names one or no final release
+// fits, as pip selects.
+func (s *solver) newest(page *projectPage, specs []string, banned map[string]bool) (Version, bool) {
+	pre := false
+	for _, spec := range specs {
+		pre = pre || s.constraintOf(spec).explicitPrerelease()
+	}
+	var top, topPre Version
+	found, foundPre, passed := false, false, false
+	for _, v := range page.versions {
+		if _, yanked := page.yanked[v.String()]; yanked || !s.allows(specs, v) {
+			continue
+		}
+		if banned[v.String()] {
+			passed = passed || !v.IsPrerelease()
+			continue
+		}
+		if v.IsPrerelease() && !pre {
+			if !foundPre || CompareVersions(v, topPre) > 0 {
+				topPre, foundPre = v, true
+			}
+			continue
+		}
+		if !found || CompareVersions(v, top) > 0 {
+			top, found = v, true
+		}
+	}
+	if found {
+		return top, true
+	}
+	return topPre, foundPre && !passed
+}
+
+// learn settles that no version of key fits, by passing over versions of
+// a package that asks for one. What was met first is kept, starting with
+// the project's own requirements; of the packages that do not agree with
+// that, the one met last moves to its newest version that does. It reports
+// whether one could.
+func (s *solver) learn(w *walk, key string) bool {
+	page := s.pages[key].page
+	if page == nil {
+		return false
+	}
+	_, env := s.newestEach(key, page, w.asks[key])
+	page = s.on(page, env.python)
+	at := map[*vertex]int{nil: -1}
+	for i, v := range w.order {
+		at[v] = i
+	}
+	asks := s.applying(env, w.asks[key])
+	fixed := map[*vertex]bool{nil: true}
+	for range asks {
+		slices.SortStableFunc(asks, func(a, b ask) int {
+			if fixed[a.from] != fixed[b.from] {
+				if fixed[a.from] {
+					return -1
+				}
+				return 1
+			}
+			return cmp.Compare(at[a.from], at[b.from])
+		})
+		var keep []ask
+		var last *vertex
+		for _, a := range asks {
+			if _, ok := s.newest(page, s.specsOn(key, append(slices.Clone(keep), a)), s.banned[key]); ok {
+				keep = append(keep, a)
+			} else if fixed[a.from] {
+				return false
+			} else {
+				last = a.from
+			}
+		}
+		if last == nil {
+			return false
+		}
+		if s.retreat(w, last, key, keep, env) || s.pass(w, last, key) {
+			return true
+		}
+		if s.attempt != nil && slices.Contains(s.attempt.chain, normalize(last.name)) {
+			return false // it moved, and still does not agree
+		}
+		fixed[last] = true
+	}
+	return false
+}
+
+// pass bans every version of v that the packages asking for v allow, so
+// that those have to move.
+func (s *solver) pass(w *walk, v *vertex, key string) bool {
+	name := normalize(v.name)
+	if v.member != nil || v.pick == nil || s.stuck[name] || s.firm[name] || s.attempt != nil && slices.Contains(s.attempt.chain, name) || slices.ContainsFunc(w.asks[name], func(a ask) bool { return a.from == nil }) {
+		return false
+	}
+	page := s.pages[name].page
+	if page == nil {
+		return false
+	}
+	if s.attempt == nil {
+		before := map[string]map[string]bool{}
+		for name, versions := range s.banned {
+			before[name] = maps.Clone(versions)
+		}
+		s.attempt = &attempt{of: name, chain: []string{key}, banned: before}
+	}
+	s.attempt.chain = append(s.attempt.chain, name)
+	if s.banned[name] == nil {
+		s.banned[name] = map[string]bool{}
+	}
+	specs := s.specsOn(name, w.asks[name])
+	for _, o := range page.versions {
+		if s.allows(specs, o) {
+			s.banned[name][o.String()] = true
+		}
+	}
+	s.banned[name][v.version] = true
+	return true
+}
+
+// retreat bans the versions of v newer than the newest one whose
+// requirement on key agrees with asks. Requirements loosen or tighten over
+// time, so it looks further and further back, then between. It reports
+// whether there is such a version.
+func (s *solver) retreat(w *walk, v *vertex, key string, asks []ask, env environment) bool {
+	name := normalize(v.name)
+	if v.member != nil || s.stuck[name] || len(s.banned[name]) > estimateTries || v.locked >= 0 && s.tree.pkgs[v.locked].elsewhere != "" {
+		return false
+	}
+	indexes := s.a.indexesFor(s.project, v.name)
+	found := s.a.lookup(s.ctx, name, indexes, s.rules.merge)
+	if found.err != nil {
+		return false
+	}
+	page := s.on(limited(found.page, name, s.rules), env.python)
+	specs := s.specsOn(name, s.applying(env, w.asks[name]))
+	pre := slices.ContainsFunc(specs, func(spec string) bool { return s.constraintOf(spec).explicitPrerelease() })
+	var older []Version
+	for _, o := range page.versions {
+		if _, yanked := page.yanked[o.String()]; !yanked && !s.banned[name][o.String()] && s.allows(specs, o) && (pre || !o.IsPrerelease()) && o.String() != v.version {
+			older = append(older, o)
+		}
+	}
+	slices.SortFunc(older, func(a, b Version) int { return CompareVersions(b, a) })
+	on := s.on(s.pages[key].page, env.python)
+	agrees := func(i int) bool {
+		requires, err := s.reader.read(s.ctx, s.project, v.name, older[i].raw, indexes)
+		if err != nil {
+			return false
+		}
+		var with []ask
+		for extra := range v.done {
+			for _, d := range s.demandsFor(requires, extra) {
+				if normalize(d.name) == key {
+					with = append(with, ask{v, extra, d, s.placesOf(d.marker) & w.reach[part{v, extra}]})
+				}
+			}
+		}
+		_, ok := s.newest(on, s.specsOn(key, append(s.applying(env, with), asks...)), s.banned[key])
+		return ok
+	}
+	last, good := -1, -1
+	for i := 0; i < len(older); i = 2*i + 1 {
+		if agrees(i) {
+			good = i
+			break
+		}
+		last = i
+	}
+	if good < 0 {
+		return false
+	}
+	for good-last > 1 {
+		if mid := (last + good) / 2; agrees(mid) {
+			good = mid
+		} else {
+			last = mid
+		}
+	}
+	if s.banned[name] == nil {
+		s.banned[name] = map[string]bool{}
+	}
+	s.banned[name][v.version] = true
+	for _, o := range older[:good] {
+		s.banned[name][o.String()] = true
+	}
+	return true
 }

@@ -159,7 +159,7 @@ func parseRequirements(data []byte, env func(string) string) reqFile {
 			}
 			continue
 		}
-		d := decl{name: r.name, kind: "dependencies", spec: r.spec, url: r.url, marker: r.marker, lineStart: l.start, lineEnd: l.end}
+		d := decl{name: r.name, kind: "dependencies", spec: r.spec, url: r.url, marker: r.marker, extras: r.extras, lineStart: l.start, lineEnd: l.end}
 		if r.url != "" {
 			d.reason, d.local = directReferenceReason(r.url)
 		}

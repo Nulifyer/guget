@@ -5,7 +5,6 @@ import (
 	"path/filepath"
 	"reflect"
 	"sort"
-	"strings"
 	"testing"
 
 	"github.com/nulifyer/guget/internal/ecosystem"
@@ -307,10 +306,11 @@ werkzeug==3.0.1
 	}
 }
 
-// A lockfile that does not list the project is refused.
-func TestGraphRefusesAStaleLockfile(t *testing.T) {
-	_, err := loadGraph(t, map[string]string{"pyproject.toml": "[project]\nname = \"p\"\n", "uv.lock": "version = 1\n"}, "pyproject.toml")
-	if err == nil || !strings.Contains(err.Error(), "run uv lock to bring it up to date") {
-		t.Errorf("stale uv.lock: %v", err)
+// A lockfile that does not list the project is out of date, and guget
+// resolves the project itself.
+func TestGraphOfAStaleLockfile(t *testing.T) {
+	g, err := loadGraph(t, map[string]string{"pyproject.toml": "[project]\nname = \"p\"\n", "uv.lock": "version = 1\n"}, "pyproject.toml")
+	if err != nil || !g.Approximate || len(g.Nodes) != 0 {
+		t.Errorf("stale uv.lock: %+v, %v", g, err)
 	}
 }

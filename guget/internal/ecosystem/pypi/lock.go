@@ -3,10 +3,7 @@ package pypi
 import (
 	"bufio"
 	"bytes"
-	"path/filepath"
 	"regexp"
-
-	"github.com/nulifyer/guget/internal/toml"
 )
 
 // lockEntry is one locked version of a project.
@@ -24,47 +21,14 @@ type lockEntry struct {
 // different platforms.
 type lock map[string][]lockEntry
 
-// parseTOMLLock reads the [[package]] entries that uv.lock, poetry.lock, and
-// pdm.lock share, with the source uv and Poetry record. Poetry records a
-// source only for packages that did not come from PyPI.
+// parseTOMLLock reads the packages of a uv.lock, poetry.lock, or pdm.lock,
+// with the source uv and Poetry record.
 func parseTOMLLock(path string, data []byte) (lock, error) {
-	var doc struct {
-		Package []struct {
-			Name    string         `toml:"name"`
-			Version string         `toml:"version"`
-			Source  map[string]any `toml:"source"`
-		} `toml:"package"`
-	}
-	if err := toml.Decode(data, &doc); err != nil {
+	t, err := readLockTree(path, data)
+	if err != nil {
 		return nil, err
 	}
-	kind := filepath.Base(path)
-	l := lock{}
-	for _, p := range doc.Package {
-		if p.Name == "" || p.Version == "" {
-			continue
-		}
-		e := lockEntry{version: p.Version}
-		switch kind {
-		case "uv.lock":
-			if p.Source != nil {
-				e.known = true
-				e.registry, _ = p.Source["registry"].(string)
-			}
-		case "poetry.lock":
-			e.known = true
-			sourceType, _ := p.Source["type"].(string)
-			switch {
-			case p.Source == nil:
-				e.registry = DefaultIndex
-			case sourceType == "legacy":
-				e.registry, _ = p.Source["url"].(string)
-			}
-		}
-		key := normalize(p.Name)
-		l[key] = append(l[key], e)
-	}
-	return l, nil
+	return t.lock(), nil
 }
 
 // resolved is the locked entry of name: the only one, or the highest the

@@ -230,11 +230,23 @@ const (
 	no
 )
 
+// environment is what is known of where a project runs.
+type environment struct {
+	// python is the lowest Python it supports, or the only one when exact;
+	// nil when it states none.
+	python *Version
+	exact  bool
+	// goos is the one platform it runs on, or "" for any.
+	goos string
+}
+
 // holds reports whether marker holds in every environment of a project
 // whose lowest supported Python is python (nil when it states none). Only
 // comparisons of the Python version are judged; any other may go either
 // way. An empty marker always holds.
-func holds(marker string, python *Version) truth {
+func holds(marker string, python *Version) truth { return environment{python: python}.holds(marker) }
+
+func (e environment) holds(marker string) truth {
 	marker = strings.TrimSpace(marker)
 	if marker == "" {
 		return yes
@@ -244,10 +256,10 @@ func holds(marker string, python *Version) truth {
 	if p.skip(); !ok || p.i != len(p.s) {
 		return maybe
 	}
-	return node.holds(python)
+	return node.holds(e)
 }
 
-func (n *markerNode) holds(python *Version) truth {
+func (n *markerNode) holds(e environment) truth {
 	switch n.op {
 	case "and", "or":
 		// One no settles an "and", one yes an "or".
@@ -256,7 +268,7 @@ func (n *markerNode) holds(python *Version) truth {
 			settles, result = yes, no
 		}
 		for _, c := range n.children {
-			switch t := c.holds(python); t {
+			switch t := c.holds(e); t {
 			case settles:
 				return settles
 			case maybe:
@@ -272,17 +284,26 @@ func (n *markerNode) holds(python *Version) truth {
 		value, short = n.lhs, n.rhs == "python_version"
 		op = map[string]string{"<": ">", "<=": ">=", ">": "<", ">=": "<="}[op]
 	default:
-		return maybe
+		return n.onPlatform(e.goos)
 	}
 	bound, err := ParseVersion(value)
-	if python == nil || err != nil {
+	if e.python == nil || err != nil {
 		return maybe
 	}
-	lowest := *python
+	lowest := *e.python
 	if short {
 		// python_version is the major and minor version alone.
 		release := append(append([]int{}, lowest.release...), 0)[:2]
 		lowest, _ = ParseVersion(strconv.Itoa(release[0]) + "." + strconv.Itoa(release[1]))
+	}
+	// Without a patch version, exact is any of 3.12's, and only a marker
+	// about another one of those is left open.
+	sure := short || len(lowest.release) > 2 || !sameMinor(lowest, bound)
+	if c, err := parseConstraint(op + value); e.exact && sure && err == nil {
+		if c.allows(lowest) {
+			return yes
+		}
+		return no
 	}
 	c := CompareVersions(lowest, bound)
 	switch {
@@ -292,4 +313,82 @@ func (n *markerNode) holds(python *Version) truth {
 		return no
 	}
 	return maybe
+}
+
+// places are the environments e covers, one for each minor version of
+// Python it can be and each kind of operating system.
+func (e environment) places(pythons []string, allows func([]string, Version) bool) []environment {
+	versions := []*Version{e.python}
+	if !e.exact {
+		first := 6
+		versions = []*Version{{release: []int{2, 7}}}
+		if e.python != nil && len(e.python.release) > 1 && e.python.release[0] == 3 {
+			first, versions = e.python.release[1], nil
+		}
+		for minor := first; minor <= max(first, newestMinor); minor++ {
+			if v := (Version{release: []int{3, minor}}); minor == first || allows(pythons, v) {
+				versions = append(versions, &v)
+			}
+		}
+	}
+	systems := []string{e.goos}
+	if e.goos == "" {
+		systems = []string{"linux", "darwin", "windows", otherSystem}
+	}
+	var out []environment
+	for _, v := range versions {
+		for _, goos := range systems {
+			out = append(out, environment{python: v, exact: v != nil, goos: goos})
+		}
+	}
+	return out
+}
+
+const (
+	// newestMinor is the last Python 3 version told apart from later ones.
+	newestMinor = 16
+	// otherSystem stands for every system not in platformMarkers.
+	otherSystem = "other"
+)
+
+// platformMarkers are what markers read on each operating system.
+var platformMarkers = map[string]map[string]string{
+	"linux":   {"sys_platform": "linux", "platform_system": "Linux", "os_name": "posix", "platform_python_implementation": "CPython", "implementation_name": "cpython"},
+	"darwin":  {"sys_platform": "darwin", "platform_system": "Darwin", "os_name": "posix", "platform_python_implementation": "CPython", "implementation_name": "cpython"},
+	"windows": {"sys_platform": "win32", "platform_system": "Windows", "os_name": "nt", "platform_python_implementation": "CPython", "implementation_name": "cpython"},
+}
+
+// platforms are the values sys_platform can have.
+var platforms = map[string]bool{"linux": true, "linux2": true, "darwin": true, "win32": true, "cygwin": true, "msys": true, "emscripten": true,
+	"wasi": true, "android": true, "ios": true, "tvos": true, "watchos": true, "java": true, "aix": true, "sunos5": true,
+	"freebsd": true, "openbsd": true, "netbsd": true, "dragonfly": true, "haiku": true}
+
+// onPlatform judges a comparison with what goos and CPython say of
+// themselves.
+func (n *markerNode) onPlatform(goos string) truth {
+	if goos == otherSystem {
+		for _, values := range platformMarkers {
+			if v := values["sys_platform"]; n.cmp == "==" && (n.lhs == "sys_platform" && n.rhs == v || n.rhs == "sys_platform" && n.lhs == v) {
+				return no
+			}
+		}
+		return maybe
+	}
+	is, ok := platformMarkers[goos][n.lhs]
+	want := n.rhs
+	if !ok {
+		is, ok = platformMarkers[goos][n.rhs]
+		want = n.lhs
+	}
+	if goos == "" && (n.lhs == "sys_platform" && !platforms[n.rhs] || n.rhs == "sys_platform" && !platforms[n.lhs]) {
+		// "sys_platform == 'never'" is how a package is left out.
+		is, want, ok = "", "never", true
+	}
+	if !ok || n.cmp != "==" && n.cmp != "!=" {
+		return maybe
+	}
+	if (is == want) == (n.cmp == "==") {
+		return yes
+	}
+	return no
 }

@@ -8,7 +8,8 @@ import (
 
 // parseSimpleHTML reads a PEP 503 project page: one anchor per file, with
 // PEP 592 data-yanked, PEP 658/714 data-core-metadata (or the older
-// data-dist-info-metadata), and PEP 792's pypi:project-status meta tags.
+// data-dist-info-metadata), PEP 792's pypi:project-status meta tags, and
+// the data-upload-time that uv and download.pytorch.org know.
 // It reads the anchors' attributes without building a document tree, as
 // pip's own parser does.
 func parseSimpleHTML(body []byte) simpleDoc {
@@ -34,7 +35,7 @@ func parseSimpleHTML(body []byte) simpleDoc {
 			if close := strings.Index(lower[end:], "</a"); close >= 0 {
 				text = strings.TrimSpace(html.UnescapeString(s[end : end+close]))
 			}
-			f := simpleFile{Filename: text, URL: href, RequiresPython: attrs["data-requires-python"]}
+			f := simpleFile{Filename: text, URL: href, RequiresPython: attrs["data-requires-python"], UploadTime: attrs["data-upload-time"]}
 			if _, frag, ok := strings.Cut(href, "#"); ok {
 				if algo, digest, ok := strings.Cut(frag, "="); ok && algo != "" && digest != "" {
 					f.Hashes = map[string]string{strings.ToLower(algo): digest}

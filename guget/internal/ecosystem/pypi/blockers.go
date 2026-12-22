@@ -336,7 +336,7 @@ func (l *projectLimits) touches(project ecosystem.Project, d ecosystem.Dependenc
 // hold them. A failed request limits nothing. What it learns replaces what
 // was known about each project.
 func (a *Adapter) learnLimits(ctx context.Context, projects []ecosystem.Project, assessments [][]ecosystem.Assessment) {
-	read := &requirementReader{a: a, seen: map[string]func() []requirement{}, locks: map[string]func() ([]lockedPackage, error){}}
+	read := newRequirementReader(a)
 	var wg sync.WaitGroup
 	for i, project := range projects {
 		if i >= len(assessments) {
@@ -635,8 +635,12 @@ func newerVersions(d ecosystem.Dependency, list []ecosystem.PublishedVersion) []
 type requirementReader struct {
 	a     *Adapter
 	mu    sync.Mutex
-	seen  map[string]func() []requirement
+	seen  map[string]func() ([]requirement, error)
 	locks map[string]func() ([]lockedPackage, error)
+}
+
+func newRequirementReader(a *Adapter) *requirementReader {
+	return &requirementReader{a: a, seen: map[string]func() ([]requirement, error){}, locks: map[string]func() ([]lockedPackage, error){}}
 }
 
 // lockedPackage is a package in a lockfile that is no project of the
@@ -664,7 +668,7 @@ func (r *requirementReader) locked(ctx context.Context, project ecosystem.Projec
 		r.mu.Unlock()
 		return once()
 	}
-	graph, err := r.a.Graph(ctx, project)
+	graph, _, err := r.a.lockGraph(project)
 	if err != nil {
 		return nil, err
 	}
@@ -719,27 +723,33 @@ func (a *Adapter) uvLocked(path string) ([]lockedPackage, error) {
 // of is what version of name requires, or nil when that is unknown.
 // indexes are where the project takes name from, in order.
 func (r *requirementReader) of(ctx context.Context, project ecosystem.Project, name, version string, indexes []string) []requirement {
+	requires, _ := r.read(ctx, project, name, version, indexes)
+	return requires
+}
+
+// read is of, with why it is unknown.
+func (r *requirementReader) read(ctx context.Context, project ecosystem.Project, name, version string, indexes []string) ([]requirement, error) {
 	if len(indexes) == 0 {
-		return nil
+		return nil, nil
 	}
 	key := strings.Join(append([]string{normalize(name), version}, indexes...), "\x00")
 	r.mu.Lock()
 	once := r.seen[key]
 	if once == nil {
-		once = sync.OnceValue(func() []requirement {
+		once = sync.OnceValues(func() ([]requirement, error) {
 			v, err := ParseVersion(version)
 			if err != nil {
-				return nil
+				return nil, err
 			}
 			found := r.a.lookup(ctx, normalize(name), indexes, r.a.rulesFor(project).merge)
 			if found.err != nil {
-				return nil
+				return nil, found.err
 			}
 			lines, err := r.a.requiresOf(ctx, found, name, v)
 			if err != nil {
-				return nil
+				return nil, err
 			}
-			return requirementLines(lines)
+			return requirementLines(lines), nil
 		})
 		r.seen[key] = once
 	}
