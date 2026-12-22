@@ -323,14 +323,29 @@ func (b *builder) lookahead(ws *walkState, kids []child, reaches []reach) {
 			b.aheadKept(ws, c.depPath)
 			continue
 		}
-		b.ahead.Go(func() {
+		b.aheadGo(func() {
 			m, err := b.manifest(name, version)
 			if err != nil || freshProblem(c.depPath, m) != nil {
 				return
 			}
-			b.prefetch(freshNames(m))
+			for _, n := range freshNames(m) {
+				b.aheadGo(func() { b.packument(n) })
+			}
 		})
 	}
+}
+
+// maxAhead bounds the lookahead fetches running at once; 16, as arbor,
+// costs pnpm-workspace/update about 2%.
+const maxAhead = 32
+
+// aheadGo runs a lookahead fetch in the background, maxAhead at a time.
+func (b *builder) aheadGo(f func()) {
+	b.ahead.Go(func() {
+		b.aheadSem <- struct{}{}
+		defer func() { <-b.aheadSem }()
+		f()
+	})
 }
 
 // aheadKept is lookahead for the kept package at depPath and the kept
@@ -347,7 +362,7 @@ func (b *builder) aheadKept(ws *walkState, depPath string) {
 	}
 	if b.rereads(ws, old) {
 		name, version, _ := splitDepPath(depPath)
-		b.ahead.Go(func() { b.manifest(name, version) })
+		b.aheadGo(func() { b.manifest(name, version) })
 	}
 	for _, sec := range []string{"dependencies", "optionalDependencies"} {
 		deps := old.Get(sec)
@@ -357,7 +372,7 @@ func (b *builder) aheadKept(ws *walkState, depPath string) {
 			}
 			if b.isUpdated(ws, alias) {
 				// keptChildren picks its version again.
-				b.ahead.Go(func() { b.packument(alias) })
+				b.aheadGo(func() { b.packument(alias) })
 				continue
 			}
 			if dp := refDepPath(deps.Vals[i].S, alias); dp != "" {

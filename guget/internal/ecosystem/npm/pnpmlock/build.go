@@ -190,6 +190,7 @@ type builder struct {
 
 	mu         sync.Mutex
 	ahead      sync.WaitGroup // lookahead fetches still running
+	aheadSem   chan struct{}  // bounds them at maxAhead
 	packuments map[string]*packumentResult
 	deprecated map[string]*deprecationsResult
 	manifests  map[string]*manifestResult
@@ -317,7 +318,7 @@ func build(ctx context.Context, reg Registry, in Input) (*Result, error) {
 		ctx: ctx, reg: reg, in: in, lf: unpeered, peers: peers,
 		snap: unpeered.Get("snapshots"), pkgs: unpeered.Get("packages"),
 		packuments: map[string]*packumentResult{}, manifests: map[string]*manifestResult{},
-		deprecated: map[string]*deprecationsResult{},
+		deprecated: map[string]*deprecationsResult{}, aheadSem: make(chan struct{}, maxAhead),
 	}
 	if b.snap == nil {
 		b.snap = NewMap()
@@ -592,27 +593,26 @@ func (b *builder) manifest(name, version string) (*Manifest, error) {
 	return r.m, r.err
 }
 
-// prefetch asks the registry for the documents of names at once.
+// prefetch asks the registry for the documents of names, 16 at a time,
+// as arbor does.
 func (b *builder) prefetch(names []string) {
-	var wg sync.WaitGroup
-	for _, n := range names {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			b.packument(n)
-		}()
-	}
-	wg.Wait()
+	fanOut(names, func(n string) { b.packument(n) })
 }
 
 func (b *builder) prefetchManifests(ids [][2]string) {
+	fanOut(ids, func(id [2]string) { b.manifest(id[0], id[1]) })
+}
+
+// fanOut runs f on each of items, 16 at a time, and waits.
+func fanOut[T any](items []T, f func(T)) {
+	sem := make(chan struct{}, 16)
 	var wg sync.WaitGroup
-	for _, id := range ids {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			b.manifest(id[0], id[1])
-		}()
+	for _, it := range items {
+		wg.Go(func() {
+			sem <- struct{}{}
+			defer func() { <-sem }()
+			f(it)
+		})
 	}
 	wg.Wait()
 }

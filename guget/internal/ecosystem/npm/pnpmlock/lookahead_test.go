@@ -2,6 +2,7 @@ package pnpmlock
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"maps"
@@ -138,5 +139,63 @@ func TestLookaheadAsksForSiblingsAtOnce(t *testing.T) {
 	}
 	if string(res.Lockfile) != string(want.Lockfile) {
 		t.Errorf("lookahead changes the lockfile:\n%s", firstDiff(string(want.Lockfile), string(res.Lockfile)))
+	}
+}
+
+// busyRegistry holds each request a moment and records the most at once.
+type busyRegistry struct {
+	Registry
+	mu        sync.Mutex
+	now, most int
+}
+
+func (r *busyRegistry) hold() func() {
+	r.mu.Lock()
+	r.now++
+	r.most = max(r.most, r.now)
+	r.mu.Unlock()
+	time.Sleep(2 * time.Millisecond)
+	return func() {
+		r.mu.Lock()
+		r.now--
+		r.mu.Unlock()
+	}
+}
+
+func (r *busyRegistry) Packument(ctx context.Context, name string) (*Packument, error) {
+	defer r.hold()()
+	return r.Registry.Packument(ctx, name)
+}
+
+func (r *busyRegistry) Manifest(ctx context.Context, name, version string) (*Manifest, error) {
+	defer r.hold()()
+	return r.Registry.Manifest(ctx, name, version)
+}
+
+// A wide tree starts no more fetches at once than the bounds allow: the
+// walk's own prefetch (16), the lookahead (maxAhead) and the walk's own read.
+func TestLookaheadIsBounded(t *testing.T) {
+	pkgs := []fakePackage{{name: "x", versions: []fakeVersion{{v: "1.0.0"}}}}
+	hub := map[string]string{}
+	root := map[string]string{"hub": "^1.0.0"}
+	for i := range 60 {
+		name := fmt.Sprintf("p%02d", i)
+		hub[name] = "^1.0.0"
+		root[fmt.Sprintf("r%02d", i)] = "^1.0.0"
+		pkgs = append(pkgs,
+			fakePackage{name: name, versions: []fakeVersion{{v: "1.0.0", deps: map[string]string{"x": "^1.0.0", "q" + name: "^1.0.0"}}}},
+			fakePackage{name: "q" + name, versions: []fakeVersion{{v: "1.0.0"}}},
+			fakePackage{name: fmt.Sprintf("r%02d", i), versions: []fakeVersion{{v: "1.0.0"}}})
+	}
+	pkgs = append(pkgs, fakePackage{name: "hub", versions: []fakeVersion{{v: "1.0.0", deps: hub}}})
+	deps, _ := json.Marshal(root)
+	lock := []byte("lockfileVersion: '9.0'\n\nsettings:\n  autoInstallPeers: true\n  excludeLinksFromLockfile: false\n\nimporters:\n\n  .: {}\n")
+	files := map[string]string{"package.json": `{"name":"root","version":"1.0.0","dependencies":` + string(deps) + `}`}
+	reg := &busyRegistry{Registry: newFakeRegistry("http://registry.test/", pkgs...)}
+	if _, err := Build(context.Background(), reg, input(t, lock, files, nil, 10, oracleVersions[10])); err != nil {
+		t.Fatal(err)
+	}
+	if limit := 16 + maxAhead + 1; reg.most > limit {
+		t.Errorf("%d requests at once, want at most %d", reg.most, limit)
 	}
 }
