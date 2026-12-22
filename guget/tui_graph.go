@@ -66,8 +66,9 @@ type graphView struct {
 	requiredBy []int
 	requires   []int
 	stack      []graphFocus
-	cursor     int
-	version    int
+	// cursor is the selected node, or -1 until the user selects one.
+	cursor  int
+	version int
 
 	lay    *graphdraw.Layout
 	layKey graphLayoutKey
@@ -129,9 +130,9 @@ type graphFix struct {
 	finding ecoTransitiveFinding
 }
 
-// newGraphView prepares src for T with the cursor on start, and lays out
-// its first view: the whole graph, or a focus on the cursor when the graph
-// is very large. It runs off the event loop, while T loads.
+// newGraphView prepares src for T with the cursor on start, or on nothing
+// when that is -1, and lays out its first view: the whole graph, or a
+// focus on start, or on src.start, when the graph is very large. It runs off the event loop, while T loads.
 func newGraphView(src graphModel, start int) *graphView {
 	gv := &graphView{src: &src.draw, nodes: src.nodes, projects: src.projects, follow: true}
 	gv.requiredBy, gv.requires = gv.src.Degrees()
@@ -144,14 +145,14 @@ func newGraphView(src graphModel, start int) *graphView {
 			gv.vulnerable++
 		}
 	}
-	if start < 0 || start >= len(src.nodes) {
-		start = src.start()
-	}
-	gv.cursor = start
 	gv.stack = []graphFocus{{node: -1}}
-	if len(src.nodes) > graphWholeMax && start >= 0 {
+	if len(src.nodes) > graphWholeMax {
+		if start < 0 {
+			start = src.start()
+		}
 		gv.stack = []graphFocus{{node: start, hops: graphDefaultHops}}
 	}
+	gv.cursor = start
 	gv.layout()
 	return gv
 }
@@ -278,7 +279,11 @@ func (gv *graphView) nextVulnerable(back bool) bool {
 	if back {
 		step = n - 1
 	}
-	for i, at := 0, gv.cursor; i < n; i++ {
+	at := gv.cursor
+	if at < 0 && back {
+		at = 0 // so that the last one comes first
+	}
+	for range n {
 		at = (at + step + n) % n
 		if gv.src.Nodes[at].Alert {
 			gv.goTo(at)
@@ -408,9 +413,14 @@ func (gv *graphView) move(dx, dy int) {
 	v := gv.lay.View()
 	at := v.Index(gv.cursor)
 	if at < 0 {
-		return
+		// The first key selects what is at the top left of the window.
+		if at = gv.lay.First(gv.x0, gv.y0, gv.areaW, gv.areaH); at < 0 {
+			return
+		}
+		gv.cursor = v.Orig[at]
+	} else {
+		gv.cursor = v.Orig[gv.lay.Move(at, dx, dy)]
 	}
-	gv.cursor = v.Orig[gv.lay.Move(at, dx, dy)]
 	gv.follow = true
 }
 

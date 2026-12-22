@@ -1078,8 +1078,18 @@ func (m *App) openEcoDeps(row packageRow) ui.Effect {
 	}
 }
 
+// graphPackage is the package T opens on: the package list's, unless the
+// keys are in the Projects panel, where its cursor is only where it was
+// left.
+func (m *App) graphPackage() (packageRow, bool) {
+	if m.focus == focusProjects {
+		return packageRow{}, false
+	}
+	return m.selectedPackageRow()
+}
+
 // openEcoGraph shows the selected project's resolved graph (T), with the
-// cursor on the package under the list's cursor when the graph has it.
+// cursor on graphPackage when the graph has it, else on nothing.
 // Once the graph is shown, its transitive packages are assessed in the
 // background: the vulnerable ones are marked, and the cursor's fix plan
 // shows under the drawing.
@@ -1095,7 +1105,7 @@ func (m *App) openEcoGraph(p *ecoProject) ui.Effect {
 	m.depTree.target = m.workspacePath(p.project.Manifest)
 	requestID, ctx := m.depTree.requestID, m.startGraphAction("dependency graph "+ecoProjectName(p))
 	selected := ""
-	if row, ok := m.selectedPackageRow(); ok && row.eco.project() == p {
+	if row, ok := m.graphPackage(); ok && row.eco.project() == p {
 		selected = row.eco.Dep.Name
 	}
 	file := filepath.ToSlash(m.relativePath(p.project.Manifest))
@@ -1138,8 +1148,8 @@ func (m *App) openEcoGraph(p *ecoProject) ui.Effect {
 // openWorkspaceGraph shows the graph of every project in the Projects
 // panel (T on All Projects): the projects are its roots, each requiring
 // the packages it declares, and a package at one version is one node, so
-// a package several projects share shows which. The cursor starts on the
-// package under the list's cursor. The projects' transitive packages are
+// a package several projects share shows which. The cursor starts on
+// graphPackage, or on nothing. The projects' transitive packages are
 // then assessed, one project after another.
 func (m *App) openWorkspaceGraph() ui.Effect {
 	var projects []*ecoProject
@@ -1157,7 +1167,7 @@ func (m *App) openWorkspaceGraph() ui.Effect {
 	m.depTree = newDepTreeOverlay(m, "All Projects", true)
 	requestID, ctx := m.depTree.requestID, m.startGraphAction("dependency graph All Projects")
 	selProject, selected := -1, ""
-	if row, ok := m.selectedPackageRow(); ok {
+	if row, ok := m.graphPackage(); ok {
 		selProject, selected = slices.Index(projects, row.eco.project()), row.eco.Dep.Name
 	}
 	files := make([]string, len(projects))

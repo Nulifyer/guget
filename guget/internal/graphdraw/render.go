@@ -448,6 +448,27 @@ func (l *Layout) Rect(i int) (x, y, w int) {
 	return l.X[k], l.cy[i], l.colw[k]
 }
 
+// First is the top package of the leftmost column in the window at
+// (x0, y0), w by h cells; of the whole drawing when the window has none,
+// and -1 when there is none at all.
+func (l *Layout) First(x0, y0, w, h int) int {
+	first := -1
+	for k, col := range l.layers {
+		for _, a := range col {
+			if l.isDummy(a) {
+				continue
+			}
+			if first < 0 {
+				first = a
+			}
+			if y := l.cy[a]; l.X[k] >= x0 && l.X[k] < x0+w && y >= y0 && y < y0+h {
+				return a
+			}
+		}
+	}
+	return first
+}
+
 // HeadX is the first cell of column k's heading, or -1 when the column is
 // not drawn.
 func (l *Layout) HeadX(k int) int {

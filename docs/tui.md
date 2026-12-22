@@ -677,13 +677,14 @@ node. With projects of several ecosystems, each ecosystem is drawn in a band
 of its own under a rule with its name, and the line under the drawing names
 the cursor's ecosystem.
 
-The graph opens whole, with the cursor on the selected package. One of more
-than 1,500 packages opens on the selected package with what is two steps
-from it each way: what requires it on the left and what it requires on the
-right. The cursor's lines are heavy. On All Projects, a
+The graph opens whole. From the package list, the cursor is on the selected
+package. From the Projects panel nothing is selected, and the first arrow key
+or a click selects. A graph of more than 1,500 packages opens on one package
+with what is two steps from it each way: what requires it on the left and what
+it requires on the right. The cursor's lines are heavy. On All Projects, a
 project under the cursor also lights everything further on that it brings in,
-with thin lines. The line under the drawing names the
-package and counts what requires it and what it requires. A package that a
+with thin lines. The line under the drawing names the package and counts what
+requires it and what it requires. A package that a
 multi-targeting project resolves in only some of its target frameworks is
 marked with them, such as `net8.0 only`. Names are drawn whole; pan to see
 what is off the screen.

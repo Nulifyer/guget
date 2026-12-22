@@ -56,8 +56,11 @@ func TestGraphViewOpensWhole(t *testing.T) {
 	if f := gv.top(); f.node != -1 {
 		t.Fatalf("opened %+v, want the whole graph", f)
 	}
-	if gv.name(gv.cursor) != "app" {
-		t.Errorf("cursor on %s, want the direct package", gv.name(gv.cursor))
+	if gv.cursor != -1 {
+		t.Errorf("cursor on %s, want nothing selected", gv.name(gv.cursor))
+	}
+	if caption := text.Strip(gv.caption(80, "")); caption != "" {
+		t.Errorf("caption %q with nothing selected", caption)
 	}
 	// Wider than any screen, it still opens whole: the drawing pans.
 	if gv := projectGraphView(chainGraph(60), "lib-10"); gv.top().node != -1 || gv.layout().W < 300 {
@@ -89,6 +92,16 @@ func TestGraphViewKeys(t *testing.T) {
 			t.Fatalf("%q not used", key)
 		}
 		gv.layout()
+	}
+	for _, key := range []string{"enter", "+", "-", "c"} {
+		press(key) // nothing to act on yet
+	}
+	if gv.cursor != -1 || len(gv.stack) != 1 {
+		t.Fatalf("cursor %d, stack %+v before anything is selected", gv.cursor, gv.stack)
+	}
+	press("l")
+	if gv.cursor < 0 || gv.name(gv.cursor) != "app" {
+		t.Fatalf("the first arrow selected node %d, want app", gv.cursor)
 	}
 	press("l")
 	if gv.name(gv.cursor) != "lib-0" {
@@ -289,8 +302,11 @@ func TestGraphNextVulnerableShowsItsPlan(t *testing.T) {
 	gv.layout()
 	finding := ecoTransitiveFinding{name: "shared", version: "2.0.0", severity: "high", paths: []string{"app 1.0.0 > lib-0 1.0.0 > shared 2.0.0"}}
 	gv.setVulnerable(map[int]bool{4: true}, map[int][]graphFix{4: {{file: "app/app.csproj", finding: finding}}})
-	if !gv.handleKey("n", ui.Key{Code: 'n', Text: "n"}) || gv.cursor != 4 {
-		t.Fatalf("n went to %d", gv.cursor)
+	for _, key := range []string{"N", "n"} {
+		gv.cursor = -1
+		if !gv.handleKey(key, ui.Key{}) || gv.cursor != 4 {
+			t.Fatalf("%s went to %d", key, gv.cursor)
+		}
 	}
 	lines := text.Strip(strings.Join(gv.fixLines(gv.cursor, 120), "\n"))
 	for _, want := range []string{"shared 2.0.0 high", "via app 1.0.0 > lib-0 1.0.0 > shared 2.0.0"} {
@@ -503,5 +519,28 @@ func TestGraphOfAnImportedFileIsRefused(t *testing.T) {
 	m.openEcoGraph(&ecoProject{project: ecosystem.Project{Name: "Directory.Packages.props", Imported: true}})
 	if m.depTree.active || !strings.Contains(m.ctx.StatusLine, "No graph") {
 		t.Errorf("overlay open %v, status %q", m.depTree.active, m.ctx.StatusLine)
+	}
+}
+
+// T from the Projects panel opens with nothing selected; from the package
+// list, on its package.
+func TestGraphOpensOnThePackageListsPackageOnly(t *testing.T) {
+	initTheme("auto-dark", false)
+	noDotnet(t)
+	root, _ := nugetFixWorkspace(t, nugetFixFeed(t).indexURL(), false, false)
+	for _, project := range []string{"All Projects", "App.csproj"} {
+		g := newGoldenApp(t, root, 140, 40)
+		g.selectProject(project)
+		g.m.focus = focusProjects
+		g.press("T")
+		if gv := g.m.depTree.gv; gv == nil || gv.cursor != -1 {
+			t.Errorf("%s: from the Projects panel: something is selected", project)
+		}
+		g.press("esc")
+		g.m.focus = focusPackages
+		g.press("T")
+		if gv := g.m.depTree.gv; gv == nil || gv.cursor < 0 || gv.name(gv.cursor) != "Top" {
+			t.Errorf("%s: from the package list: not on Top", project)
+		}
 	}
 }
