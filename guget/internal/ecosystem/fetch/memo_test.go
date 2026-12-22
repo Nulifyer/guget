@@ -1,6 +1,7 @@
 package fetch
 
 import (
+	"archive/zip"
 	"bytes"
 	"context"
 	"errors"
@@ -435,4 +436,99 @@ func (d *blockingRefuser) Do(req *http.Request) (*http.Response, error) {
 	d.calls.Add(1)
 	<-d.release
 	return nil, &url.Error{Op: "Get", URL: req.URL.String(), Err: &net.OpError{Op: "dial", Net: "tcp", Err: &os.SyscallError{Syscall: "connect", Err: syscall.ECONNREFUSED}}}
+}
+
+// When the request others wait for fails with an answer not kept, the
+// others ask at the same time, as they would without a Memo, by a Client
+// or a MemoTransport.
+func TestMemoWaitersAskTogetherAfterAFailure(t *testing.T) {
+	var hits, active, peak atomic.Int32
+	release := make(chan struct{})
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if hits.Add(1) == 1 {
+			<-release
+		} else {
+			n := active.Add(1)
+			for p := peak.Load(); n > p && !peak.CompareAndSwap(p, n); p = peak.Load() {
+			}
+			time.Sleep(50 * time.Millisecond)
+			active.Add(-1)
+		}
+		w.WriteHeader(http.StatusServiceUnavailable)
+	}))
+	defer srv.Close()
+	const waiters = 4
+	for _, viaTransport := range []bool{false, true} {
+		hits.Store(0)
+		peak.Store(0)
+		release = make(chan struct{})
+		ctx := WithMemo(context.Background(), NewMemo())
+		c := New(Options{HTTP: srv.Client(), MaxAttempts: 1})
+		hc := &http.Client{Transport: MemoTransport(srv.Client().Transport)}
+		var wg sync.WaitGroup
+		for range waiters + 1 {
+			wg.Go(func() {
+				if !viaTransport {
+					c.Do(ctx, Request{URL: srv.URL + "/x"})
+					return
+				}
+				req, _ := http.NewRequestWithContext(ctx, http.MethodGet, srv.URL+"/x", nil)
+				if resp, err := hc.Do(req); err == nil {
+					resp.Body.Close()
+				}
+			})
+		}
+		for hits.Load() == 0 {
+			time.Sleep(time.Millisecond)
+		}
+		time.Sleep(20 * time.Millisecond)
+		close(release)
+		wg.Wait()
+		if hits.Load() != waiters+1 || peak.Load() != waiters {
+			t.Errorf("transport %v: %d requests, %d at once; want %d, %d at once", viaTransport, hits.Load(), peak.Load(), waiters+1, waiters)
+		}
+	}
+}
+
+// An archive, such as a .nupkg, is kept as received: deflate would not
+// make it smaller.
+func TestMemoKeepsAnArchiveWithoutDeflating(t *testing.T) {
+	var buf bytes.Buffer
+	zw := zip.NewWriter(&buf)
+	f, _ := zw.CreateHeader(&zip.FileHeader{Name: "lib/a.dll", Method: zip.Store})
+	f.Write(bytes.Repeat([]byte("x"), 64<<10))
+	zw.Close()
+	body := buf.Bytes()
+	var hits atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hits.Add(1)
+		w.Write(body)
+	}))
+	defer srv.Close()
+	ctx := WithMemo(context.Background(), NewMemo())
+	transport := &http.Client{Transport: MemoTransport(http.DefaultTransport)}
+	for range 2 {
+		req, _ := http.NewRequestWithContext(ctx, http.MethodGet, srv.URL+"/a.1.0.0.nupkg", nil)
+		resp, err := transport.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		got, _ := io.ReadAll(resp.Body)
+		resp.Body.Close()
+		if !bytes.Equal(got, body) {
+			t.Fatalf("%d bytes, want %d", len(got), len(body))
+		}
+	}
+	m := MemoFrom(ctx)
+	m.packs.Wait()
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for _, e := range m.entries {
+		if e.packed {
+			t.Fatal("archive deflated")
+		}
+	}
+	if hits.Load() != 1 || m.size != int64(len(body)) {
+		t.Fatalf("%d requests, %d bytes kept; want 1, %d", hits.Load(), m.size, len(body))
+	}
 }

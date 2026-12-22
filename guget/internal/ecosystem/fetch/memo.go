@@ -82,6 +82,12 @@ func (e *memoEntry) pack() {
 	e.body = bytes.Clone(e.body)
 }
 
+// compressed reports whether body is a zip or gzip archive, such as a
+// .nupkg, .jar or .crate, which deflate would not make smaller.
+func compressed(body []byte) bool {
+	return bytes.HasPrefix(body, []byte("PK\x03\x04")) || bytes.HasPrefix(body, []byte{0x1f, 0x8b})
+}
+
 // packSlots bounds the entries deflated at once.
 var packSlots = make(chan struct{}, 2)
 
@@ -120,8 +126,9 @@ func (e memoEntry) data() []byte {
 }
 
 const (
-	// memoBudget bounds the bytes a Memo keeps, deflated; past it,
-	// answers are no longer kept and requests go to the network as before.
+	// memoBudget bounds the bytes a Memo keeps: each body counts as
+	// received, and as deflated once packed. Past it, answers are no
+	// longer kept and requests go to the network as before.
 	memoBudget = 128 << 20
 	// memoEntryLimit is the largest body a Memo keeps, as received.
 	memoEntryLimit = 32 << 20
@@ -221,45 +228,61 @@ func MemoFrom(ctx context.Context) *Memo {
 // lookup is the answer kept for key, once a request in flight for it is
 // done. Without one, the caller asks: it owns key until it calls finish,
 // with the answer to keep or nil, and requests for key wait until then.
+// When the owner's answer is not kept, those waiting all ask at once, as
+// they would without a Memo; finish then keeps the first answer kept.
 func (m *Memo) lookup(ctx context.Context, key [sha256.Size]byte) (e memoEntry, ok bool, finish func(*memoEntry)) {
-	for {
-		m.mu.Lock()
-		if e, ok := m.entries[key]; ok {
-			m.mu.Unlock()
-			return e, true, nil
-		}
-		wait, busy := m.inflight[key]
-		if !busy {
-			done := make(chan struct{})
-			m.inflight[key] = done
-			m.mu.Unlock()
-			return memoEntry{}, false, func(e *memoEntry) {
-				var kept *memoEntry
-				m.mu.Lock()
-				if e != nil && len(e.body) <= memoEntryLimit && m.size+int64(len(e.body)) <= memoBudget {
-					// Kept as received at once; deflated later, off the
-					// path of the request and of those waiting for it.
-					entry := memoEntry{status: e.status, header: e.header, err: e.err, body: bytes.Clone(e.body), size: len(e.body)}
-					m.entries[key] = entry
-					m.size += int64(len(entry.body))
-					kept = &entry
-				}
+	m.mu.Lock()
+	if e, ok := m.entries[key]; ok {
+		m.mu.Unlock()
+		return e, true, nil
+	}
+	wait, busy := m.inflight[key]
+	if !busy {
+		done := make(chan struct{})
+		m.inflight[key] = done
+		m.mu.Unlock()
+		return memoEntry{}, false, func(e *memoEntry) {
+			m.keep(key, e, func() {
 				delete(m.inflight, key)
 				close(done)
-				m.mu.Unlock()
-				if kept != nil && len(kept.body) >= 1<<10 {
-					m.packs.Add(1)
-					go m.packLater(key, *kept)
-				}
-			}
+			})
 		}
-		m.mu.Unlock()
-		select {
-		case <-wait:
-			// Kept, or failed: then this request asks itself.
-		case <-ctx.Done():
-			return memoEntry{}, false, func(*memoEntry) {}
-		}
+	}
+	m.mu.Unlock()
+	select {
+	case <-wait:
+	case <-ctx.Done():
+		return memoEntry{}, false, func(*memoEntry) {}
+	}
+	m.mu.Lock()
+	e, ok = m.entries[key]
+	m.mu.Unlock()
+	if ok {
+		return e, true, nil
+	}
+	return memoEntry{}, false, func(e *memoEntry) { m.keep(key, e, nil) }
+}
+
+// keep stores e under key when it is not nil, fits the limit and budget,
+// and no answer is kept yet. locked, if not nil, runs before it unlocks.
+func (m *Memo) keep(key [sha256.Size]byte, e *memoEntry, locked func()) {
+	var kept *memoEntry
+	m.mu.Lock()
+	if _, have := m.entries[key]; !have && e != nil && len(e.body) <= memoEntryLimit && m.size+int64(len(e.body)) <= memoBudget {
+		// Kept as received at once; deflated later, off the path of the
+		// request and of those waiting for it.
+		entry := memoEntry{status: e.status, header: e.header, err: e.err, body: bytes.Clone(e.body), size: len(e.body)}
+		m.entries[key] = entry
+		m.size += int64(len(entry.body))
+		kept = &entry
+	}
+	if locked != nil {
+		locked()
+	}
+	m.mu.Unlock()
+	if kept != nil && len(kept.body) >= 1<<10 && !compressed(kept.body) {
+		m.packs.Add(1)
+		go m.packLater(key, *kept)
 	}
 }
 
