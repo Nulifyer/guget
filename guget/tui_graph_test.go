@@ -163,10 +163,12 @@ func TestGraphMouseDragsClicksAndScrolls(t *testing.T) {
 	x, y, _ := lay.Rect(target)
 	gv.x0, gv.y0 = 0, 0
 	gv.originX, gv.originY = 0, 0
-	s.graphMouse(ui.MouseClick(ui.Mouse{X: x + 2, Y: y, Button: ui.MouseLeft}))
-	s.graphMouse(ui.MouseRelease(ui.Mouse{X: x + 2, Y: y, Button: ui.MouseLeft}))
-	if gv.cursor != v.Orig[target] {
-		t.Errorf("click selected %s, want %s", gv.name(gv.cursor), gv.name(v.Orig[target]))
+	for click := 1; click <= 2; click++ { // again on it changes nothing
+		s.graphMouse(ui.MouseClick(ui.Mouse{X: x + 2, Y: y, Button: ui.MouseLeft}))
+		s.graphMouse(ui.MouseRelease(ui.Mouse{X: x + 2, Y: y, Button: ui.MouseLeft}))
+		if gv.cursor != v.Orig[target] || len(gv.stack) != 1 {
+			t.Errorf("click %d selected %s, views %+v; want %s in the same view", click, gv.name(gv.cursor), gv.stack, gv.name(v.Orig[target]))
+		}
 	}
 	// Shift and the wheel scroll sideways; the wheel alone scrolls down.
 	gv.x0, gv.y0 = 10, 10

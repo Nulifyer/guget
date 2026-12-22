@@ -707,7 +707,7 @@ A jump with `/` or `n` to a package outside the view opens a focus on it,
 which the next jump replaces, so one `Esc` goes back past all of them.
 
 With the mouse, drag to pan, the way a map pans. Click a package to select
-it, and click it again to focus on it. The wheel scrolls up and down;
+it; `Enter` then focuses on it. The wheel scrolls up and down;
 `Shift`, `Ctrl` or `Alt`+wheel, or a sideways wheel, scrolls left and right.
 Some terminals keep `Shift`+wheel for themselves.
 

@@ -769,8 +769,8 @@ func (gv *graphView) handleKey(key string, k ui.Key) bool {
 }
 
 // graphMouse is the pointer over the drawing: drag pans it as a map,
-// a click selects a package and a click on the cursor focuses it, and the
-// wheel scrolls (sideways with shift, or a sideways wheel).
+// a click selects a package, and the wheel scrolls (sideways with shift,
+// or a sideways wheel).
 func (s *depTreeOverlay) graphMouse(event ui.MouseEvent) ui.Effect {
 	gv := s.gv
 	if !s.active || gv == nil || gv.lay == nil {
@@ -796,12 +796,7 @@ func (s *depTreeOverlay) graphMouse(event ui.MouseEvent) ui.Effect {
 		if gv.drag.active && !gv.drag.moved {
 			at := gv.lay.NodeAt(m.X-gv.originX+gv.x0, m.Y-gv.originY+gv.y0)
 			if at >= 0 {
-				node := gv.lay.View().Orig[at]
-				if node == gv.cursor {
-					gv.handleKey("enter", ui.Key{Code: ui.KeyEnter})
-				} else {
-					gv.cursor = node
-				}
+				gv.cursor = gv.lay.View().Orig[at]
 			}
 		}
 		gv.drag.active = false
