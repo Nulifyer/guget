@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -25,6 +26,8 @@ import (
 type lockFeed struct {
 	*httptest.Server
 	versions []string
+	// nupkgs counts the .nupkg downloads.
+	nupkgs atomic.Int32
 }
 
 func newLockFeed(t *testing.T) *lockFeed {
@@ -70,6 +73,7 @@ func (f *lockFeed) serve(w http.ResponseWriter, r *http.Request) {
 		if len(parts) == 2 {
 			switch parts[1] {
 			case "acme.a." + parts[0] + ".nupkg":
+				f.nupkgs.Add(1)
 				w.Write(f.nupkg(parts[0]))
 				return
 			case "acme.a.nuspec":
@@ -268,6 +272,10 @@ func TestCLINuGetUpdateAllWritesTheLockFilesOnce(t *testing.T) {
 		if n := strings.Count(stderr, "changed "+lock); n != 1 {
 			t.Errorf("%s written %d times:\n%s", lock, n, stderr)
 		}
+	}
+	// Both lock files need Acme.A 1.5.0's hash: one download serves them.
+	if n := feed.nupkgs.Load(); n != 1 {
+		t.Errorf("%d .nupkg downloads, want 1", n)
 	}
 }
 
