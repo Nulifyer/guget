@@ -15,8 +15,13 @@ package timing
 //
 // An answer is keyed by method, URL without credentials, Accept, Range and
 // a digest of the body. DIR keeps no request header and no credential:
-// the URL is stored redacted, and Set-Cookie and authentication headers of
-// the answer are dropped. While replaying, a connection that a request
+// the URL is stored redacted, Set-Cookie and authentication headers of the
+// answer are dropped, and URLs in the others, such as a redirect's
+// Location, are redacted too. DIR does keep answers' bodies as they came,
+// so a request that carries a credential (an Authorization or other secret
+// header, userinfo, or a secret query value) is sent but not saved, and
+// counted (stats net.record.refused): record against public registries.
+// While replaying, a connection that a request
 // not going through Doer or Transport tries to open fails, so a replay
 // never reaches the network.
 
@@ -58,6 +63,7 @@ var netState struct {
 	hits    atomic.Int64
 	misses  atomic.Int64
 	stored  atomic.Int64
+	refused atomic.Int64
 	blocked atomic.Int64
 }
 
@@ -84,6 +90,9 @@ func setupNet(spec string) (stop func()) {
 		return func() {}
 	}
 	return func() {
+		if n := netState.refused.Load(); n > 0 {
+			fmt.Fprintf(os.Stderr, "timing: record: %d requests carried credentials and were not saved\n", n)
+		}
 		if n := netState.misses.Load() + netState.blocked.Load(); n > 0 {
 			fmt.Fprintf(os.Stderr, "timing: replay: %d requests had no recording\n", n)
 		}
@@ -94,6 +103,7 @@ func netStats() map[string]int64 {
 	return map[string]int64{
 		"net.replay.hit": netState.hits.Load(), "net.replay.miss": netState.misses.Load(),
 		"net.replay.blocked": netState.blocked.Load(), "net.record.stored": netState.stored.Load(),
+		"net.record.refused": netState.refused.Load(),
 	}
 }
 
@@ -345,9 +355,42 @@ func keptHeader(name string) bool {
 	return lower != "set-cookie" && !strings.Contains(lower, "auth") && !strings.Contains(lower, "token") && !strings.Contains(lower, "cookie")
 }
 
+// keptValue is an answer header's value as stored: a URL redacted as
+// request URLs are, so a replayed redirect leads to the hop's own key, and
+// any other value with its credentials hidden.
+func keptValue(name, v string) string {
+	if strings.EqualFold(name, "Location") || strings.EqualFold(name, "Content-Location") {
+		if u, err := url.Parse(v); err == nil {
+			return redactedURL(u)
+		}
+	}
+	return logging.RedactCredentials(v)
+}
+
+// credentialed reports whether req carries a credential: a header named
+// like one, userinfo, or a secret query value.
+func credentialed(req *http.Request) bool {
+	for name := range req.Header {
+		if logging.SensitiveParam(name) || strings.Contains(strings.ToLower(name), "cookie") {
+			return true
+		}
+	}
+	if req.URL.User != nil {
+		return true
+	}
+	raw := req.URL.String()
+	return logging.RedactURL(raw) != raw
+}
+
 // record sends req and saves the answer. It reads the body first, so it
-// returns when the headers came too.
+// returns when the headers came too. An answer to a request with a
+// credential is not saved.
 func record(req *http.Request, next func(*http.Request) (*http.Response, error), start time.Time) (*http.Response, time.Duration, error) {
+	if credentialed(req) {
+		netState.refused.Add(1)
+		resp, err := next(req)
+		return resp, time.Since(start), err
+	}
 	key, err := storeKey(req)
 	if err != nil {
 		return nil, 0, err
@@ -372,7 +415,11 @@ func record(req *http.Request, next func(*http.Request) (*http.Response, error),
 	entry.Header = http.Header{}
 	for name, values := range resp.Header {
 		if keptHeader(name) {
-			entry.Header[name] = values
+			kept := make([]string, len(values))
+			for i, v := range values {
+				kept[i] = keptValue(name, v)
+			}
+			entry.Header[name] = kept
 		}
 	}
 	// A conditional request's 304 does not replace the answer it confirms.

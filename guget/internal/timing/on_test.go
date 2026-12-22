@@ -119,6 +119,11 @@ func registry(t *testing.T) (*httptest.Server, *int) {
 			http.NotFound(w, r)
 			return
 		}
+		if r.URL.Path == "/moved" {
+			w.Header().Set("Link", "<"+r.Host+"/left-pad?sig="+secret+">; rel=alternate")
+			http.Redirect(w, r, "/left-pad?sig="+secret, http.StatusFound)
+			return
+		}
 		w.Header().Set("ETag", `"v1"`)
 		w.Header().Set("Set-Cookie", "session="+secret)
 		time.Sleep(20 * time.Millisecond)
@@ -148,6 +153,7 @@ func resetNet() {
 	netState.hits.Store(0)
 	netState.misses.Store(0)
 	netState.stored.Store(0)
+	netState.refused.Store(0)
 	netState.blocked.Store(0)
 }
 
@@ -155,14 +161,13 @@ func TestRecordThenReplay(t *testing.T) {
 	defer resetNet()
 	srv, hits := registry(t)
 	store := t.TempDir()
-	auth := http.Header{"Authorization": {"Bearer " + secret}}
-	url := strings.Replace(srv.URL, "http://", "http://user:"+secret+"@", 1) + "/left-pad?token=" + secret
+	url := srv.URL + "/left-pad"
 
 	t.Setenv("GUGET_PROFILE_DIR", "")
 	t.Setenv("GUGET_TIMING_NET", "record:"+store)
 	stop := Setup()
 	d := Doer(srv.Client())
-	status, body, err := get(t, d, url, auth)
+	status, body, err := get(t, d, url, nil)
 	if err != nil || status != 200 || !strings.Contains(body, "left-pad") {
 		t.Fatalf("recording: %d %q %v", status, body, err)
 	}
@@ -228,6 +233,61 @@ func TestRecordThenReplay(t *testing.T) {
 	}
 	if httpSpans != 4 {
 		t.Errorf("%d http spans, want 4", httpSpans)
+	}
+}
+
+// A request with a credential is sent, not saved, and counted; a saved
+// redirect keeps its Location redacted.
+func TestRecordRefusesCredentials(t *testing.T) {
+	defer resetNet()
+	srv, hits := registry(t)
+	store := t.TempDir()
+	dir := t.TempDir()
+	t.Setenv("GUGET_PROFILE_DIR", dir)
+	t.Setenv("GUGET_TIMING_NET", "record:"+store)
+	stop := Setup()
+	d := Doer(srv.Client())
+	withUser := strings.Replace(srv.URL, "http://", "http://user:"+secret+"@", 1) + "/left-pad"
+	for _, c := range []struct {
+		url    string
+		header http.Header
+	}{
+		{srv.URL + "/left-pad", http.Header{"Authorization": {"Bearer " + secret}}},
+		{srv.URL + "/left-pad", http.Header{"Private-Token": {secret}}},
+		{srv.URL + "/left-pad", http.Header{"Cookie": {"s=" + secret}}},
+		{withUser, nil},
+		{srv.URL + "/left-pad?token=" + secret, nil},
+	} {
+		if status, _, err := get(t, d, c.url, c.header); err != nil || status != 200 {
+			t.Fatalf("%v: %d %v", c.header, status, err)
+		}
+	}
+	// The redirect is saved; the hop to the signed URL is not.
+	follow := &http.Client{Transport: Transport(srv.Client().Transport)}
+	if status, _, err := get(t, follow, srv.URL+"/moved", nil); err != nil || status != 200 {
+		t.Fatalf("redirect: %d %v", status, err)
+	}
+	stop()
+	if *hits != 7 {
+		t.Fatalf("server saw %d requests, want 7", *hits)
+	}
+	entries, _ := os.ReadDir(store)
+	var metas []string
+	for _, e := range entries {
+		data, _ := os.ReadFile(filepath.Join(store, e.Name()))
+		if strings.Contains(string(data), secret) {
+			t.Errorf("%s keeps the credential:\n%s", e.Name(), data)
+		}
+		if strings.HasSuffix(e.Name(), ".json") {
+			metas = append(metas, string(data))
+		}
+	}
+	if len(metas) != 1 || !strings.Contains(metas[0], `"/left-pad?sig=***"`) {
+		t.Fatalf("saved %v, want the redirect alone, its Location redacted", metas)
+	}
+	stats := readLines(t, filepath.Join(dir, "spans.jsonl"))[0]["stats"].(map[string]any)
+	if stats["net.record.refused"] != 6.0 || stats["net.record.stored"] != 1.0 {
+		t.Errorf("stats = %v", stats)
 	}
 }
 
