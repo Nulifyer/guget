@@ -1,0 +1,321 @@
+package nuget
+
+import (
+	"cmp"
+	"slices"
+	"strings"
+	"sync"
+
+	"github.com/nulifyer/guget/internal/ecosystem"
+	nugetconfig "github.com/nulifyer/guget/internal/ecosystem/nuget/config"
+	"github.com/nulifyer/guget/internal/ecosystem/nuget/feed"
+	"github.com/nulifyer/guget/internal/ecosystem/nuget/framework"
+	"github.com/nulifyer/guget/internal/ecosystem/nuget/msbuild"
+	nugetversion "github.com/nulifyer/guget/internal/ecosystem/nuget/version"
+)
+
+// Indirect finds the references an update needs newer through packages the
+// project does not declare: EntityFrameworkCore.Sqlite 11 needs Sqlite.Core
+// 11, which needs Relational 11, and restore refuses a project that keeps
+// Relational 9 (NU1605). Needs reads only the first of those steps.
+//
+// It follows only what the update changes. A dependency the version in use
+// asks for just as high is in today's restore already, so what is under it
+// needs nothing new. It is safe for concurrent use.
+type Indirect struct {
+	mu sync.Mutex
+	packageReader
+}
+
+// NewIndirect reads packages with infoFor, which gives a package's metadata
+// from a project's own sources, or nil when it is not known.
+func NewIndirect(infoFor func(*msbuild.ParsedProject, string) *feed.PackageInfo) *Indirect {
+	return &Indirect{packageReader: newPackageReader(infoFor)}
+}
+
+// Name is id, a lower-cased ID Unread gives, as the dependency groups that
+// name it write it.
+func (x *Indirect) Name(id string) string {
+	x.mu.Lock()
+	defer x.mu.Unlock()
+	return cmp.Or(x.names[id], id)
+}
+
+// Needs are the references of p, and its central pins, that moving
+// packageID to to needs newer, as the package function Needs gives them,
+// directly or through packages whose metadata is known.
+func (x *Indirect) Needs(p *msbuild.ParsedProject, packageID string, to nugetversion.SemVer) []Need {
+	x.mu.Lock()
+	defer x.mu.Unlock()
+	w := x.follow(p, packageID, to)
+	if w == nil {
+		return nil
+	}
+	var out []Need
+	for _, m := range w.found.needs {
+		have := w.declared[m.id]
+		if have.known && m.at.IsNewerThan(have.at) {
+			out = append(out, Need{Name: have.name, Requested: have.requested, Minimum: ">=" + m.at.String(), Project: have.pinnedIn})
+		}
+	}
+	return out
+}
+
+// Unread are the packages whose metadata is not known and that Needs would
+// read, by lower-cased ID. planned are the versions the same run writes in
+// p, by lower-cased ID. There are none when no reference of p can turn out
+// too old: each is at its newest version then, so reading would only
+// confirm it.
+func (x *Indirect) Unread(p *msbuild.ParsedProject, packageID string, to nugetversion.SemVer, planned map[string]nugetversion.SemVer) []string {
+	x.mu.Lock()
+	defer x.mu.Unlock()
+	w := x.follow(p, packageID, to)
+	if w == nil || len(w.found.unread) == 0 {
+		return nil
+	}
+	self := strings.ToLower(packageID)
+	for id, have := range w.declared {
+		if id == self || !have.known {
+			continue
+		}
+		at := have.at
+		if moved, ok := planned[id]; ok {
+			at = moved
+		}
+		if x.hasNewer(p, id, at, to.IsPreRelease()) {
+			return w.found.unread
+		}
+	}
+	return nil
+}
+
+// hasNewer reports whether a version of id above at is published, or that
+// is not known. A final release is not published needing a prerelease, so
+// those count only when asked for.
+func (x *Indirect) hasNewer(p *msbuild.ParsedProject, id string, at nugetversion.SemVer, prereleases bool) bool {
+	info := x.info(p, id)
+	if info == nil {
+		return true
+	}
+	for i := range info.Versions {
+		v := info.Versions[i].SemVer
+		if !v.IsNewerThan(at) {
+			return false // newest first
+		}
+		if prereleases || !v.IsPreRelease() {
+			return true
+		}
+	}
+	return false
+}
+
+// indirectWalk is one update followed through one project's restore.
+type indirectWalk struct {
+	reader   *packageReader
+	project  *msbuild.ParsedProject
+	declared map[string]declared
+	seen     map[indirectStep]bool
+	found    reach
+}
+
+// indirectStep is a package that moves from the version at index was, or -1
+// when the restore gets it only now, to the one at index at.
+type indirectStep struct {
+	target  framework.TargetFramework
+	id      string
+	at, was int
+}
+
+func (x *Indirect) follow(p *msbuild.ParsedProject, packageID string, to nugetversion.SemVer) *indirectWalk {
+	self := strings.ToLower(packageID)
+	info := x.info(p, self)
+	if info == nil || !to.IsValid() {
+		return nil
+	}
+	at := info.IndexOf(to)
+	if at < 0 {
+		return nil
+	}
+	references := map[string][]msbuild.PackageReference{}
+	was := -1
+	for ref := range p.Packages {
+		id := strings.ToLower(ref.Name)
+		references[id] = append(references[id], ref)
+		// The oldest of several: what it asks for, all of them do or more.
+		if id == self && ref.Version.IsValid() {
+			was = max(was, info.IndexOf(ref.Version))
+		}
+	}
+	w := &indirectWalk{reader: &x.packageReader, project: p, declared: map[string]declared{}, seen: map[indirectStep]bool{}}
+	for id, refs := range references {
+		w.declared[id], _ = declaredFor(p, id, refs)
+	}
+	if p.CentralTransitivePinning {
+		for id := range p.CentralVersions {
+			if len(references[id]) == 0 {
+				if pin, ok := declaredFor(p, id, nil); ok {
+					w.declared[id] = pin
+				}
+			}
+		}
+	}
+	for _, target := range sortedFrameworks(p) {
+		w.step(indirectStep{target, self, at, was}, info)
+	}
+	w.found.needs = slices.DeleteFunc(w.found.needs, func(m minimum) bool { return m.id == self })
+	slices.Sort(w.found.unread)
+	return w
+}
+
+// step follows what one package's new version asks for and the version it
+// had did not: up to a declared package, which restore takes at the
+// declared version, and through any other at the lowest version asked for.
+func (w *indirectWalk) step(s indirectStep, info *feed.PackageInfo) {
+	if w.seen[s] {
+		return
+	}
+	w.seen[s] = true
+	before := map[string]nugetversion.SemVer{}
+	if s.was >= 0 {
+		for _, m := range w.reader.minimumsOf(info.Versions[s.was].DependencyGroups, s.target) {
+			before[m.id] = m.at
+		}
+	}
+	for _, dependency := range w.reader.minimumsOf(info.Versions[s.at].DependencyGroups, s.target) {
+		have, isDeclared := w.declared[dependency.id]
+		if isDeclared {
+			w.found.need(dependency)
+			if have.pinnedIn == "" {
+				continue // its own update answers for what it needs
+			}
+		}
+		old, had := before[dependency.id]
+		if had && !dependency.at.IsNewerThan(old) {
+			continue
+		}
+		if isDeclared && have.known && !dependency.at.IsNewerThan(have.at) {
+			if had {
+				continue // the pin sets it before and after
+			}
+			dependency.at = have.at
+		}
+		next := w.reader.info(w.project, dependency.id)
+		if next == nil {
+			w.found.skip(dependency.id)
+			continue
+		}
+		at, was := lowestFrom(next, dependency.at), -1
+		if had {
+			was = lowestFrom(next, old)
+		}
+		if at >= 0 && at != was {
+			w.step(indirectStep{s.target, dependency.id, at, was}, next)
+		}
+	}
+}
+
+// MergeNeeds is needs with more, each package once, at the higher minimum.
+func MergeNeeds(needs, more []Need) []Need {
+	out := slices.Clone(needs)
+	for _, need := range more {
+		at := slices.IndexFunc(out, func(n Need) bool { return strings.EqualFold(n.Name, need.Name) && n.Project == need.Project })
+		if at < 0 {
+			out = append(out, need)
+			continue
+		}
+		if needMinimum(need).IsNewerThan(needMinimum(out[at])) {
+			out[at].Minimum = need.Minimum
+		}
+	}
+	return out
+}
+
+func needMinimum(need Need) nugetversion.SemVer {
+	return nugetversion.ParseSemVer(strings.TrimLeft(need.Minimum, ">="))
+}
+
+// indirectNeeds is Indirect.Needs over the metadata already read,
+// remembered while graph and the metadata generation gen stay current.
+func (a *Adapter) indirectNeeds(graph *ProjectGraph, gen uint64, sources nugetconfig.Workspace, p *msbuild.ParsedProject, packageID string, to nugetversion.SemVer) []Need {
+	key := [3]string{restoreKey(p), strings.ToLower(packageID), to.String()}
+	a.limitMu.Lock()
+	memo := a.limitMemoLocked(graph, gen)
+	out, known := memo.indirectNeeds[key]
+	x := a.indirectLocked(memo, sources)
+	a.limitMu.Unlock()
+	if known {
+		return out
+	}
+	out = x.Needs(p, packageID, to)
+	a.limitMu.Lock()
+	memo.indirectNeeds[key] = out
+	a.limitMu.Unlock()
+	return out
+}
+
+// indirectLocked is memo.indirect. The caller holds limitMu.
+func (a *Adapter) indirectLocked(memo *limitMemo, sources nugetconfig.Workspace) *Indirect {
+	if memo.indirect == nil {
+		memo.indirect = NewIndirect(a.cachedInfo(sources))
+	}
+	return memo.indirect
+}
+
+// PlannedVersions are the versions moves write, by OwnerKey of each project
+// and lower-cased package ID (Indirect.Unread).
+type PlannedVersions map[string]map[string]nugetversion.SemVer
+
+// Add notes that project's packageID moves to to.
+func (v PlannedVersions) Add(project *msbuild.ParsedProject, packageID string, to nugetversion.SemVer) {
+	key := OwnerKey(project.FilePath)
+	if v[key] == nil {
+		v[key] = map[string]nugetversion.SemVer{}
+	}
+	id := strings.ToLower(packageID)
+	if known, ok := v[key][id]; !ok || known.IsNewerThan(to) {
+		v[key][id] = to
+	}
+}
+
+// Of are the versions project's packages move to.
+func (v PlannedVersions) Of(project *msbuild.ParsedProject) map[string]nugetversion.SemVer {
+	return v[OwnerKey(project.FilePath)]
+}
+
+// unreadIndirect adds to out the packages to read for what moves need
+// through packages no project declares, and has not been asked for.
+func (a *Adapter) unreadIndirect(out []dependencyRequest, moves []ecosystem.PlannedMove) []dependencyRequest {
+	a.mu.Lock()
+	parsed, workspace, graph, sources, err, gen := a.parsed, a.workspace, a.graph, a.sources, a.sourcesErr, a.metadataGen
+	a.mu.Unlock()
+	if graph == nil || err != nil {
+		return out
+	}
+	a.limitMu.Lock()
+	x := a.indirectLocked(a.limitMemoLocked(graph, gen), sources)
+	a.limitMu.Unlock()
+	type step struct {
+		project *msbuild.ParsedProject
+		name    string
+		to      nugetversion.SemVer
+	}
+	var steps []step
+	planned := PlannedVersions{}
+	for _, move := range moves {
+		p := parsed[move.Project.Manifest]
+		if p == nil || move.Dep < 0 || move.Dep >= len(move.Project.Dependencies) {
+			continue
+		}
+		d, to := move.Project.Dependencies[move.Dep], nugetversion.ParseSemVer(move.To)
+		for _, sharer := range a.sharers(graph, workspace, p, move.Project, d) {
+			planned.Add(sharer, d.Name, to)
+			steps = append(steps, step{sharer, d.Name, to})
+		}
+	}
+	for _, s := range steps {
+		for _, id := range x.Unread(s.project, s.name, s.to, planned.Of(s.project)) {
+			out = a.addRequest(out, sources, id, x.Name(id), s.project)
+		}
+	}
+	return out
+}

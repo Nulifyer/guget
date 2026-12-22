@@ -239,11 +239,11 @@ func TestDependenciesAreReadOnlyForAnUpdate(t *testing.T) {
 		t.Errorf("the dry run does not say %q:\n%s", want, stderr)
 	}
 	before := feed.registrationReadsOf("B")
-	_, _, stderr = runHermetic(t, "update", "A", "--all", "--project", root)
+	_, _, stderr = runHermetic(t, "update", "A", "--all", "--include-needed", "--project", root)
 	if feed.registrationReadsOf("B") != before+1 || !strings.Contains(stderr, "kept at 10.0.0") {
 		t.Errorf("update A read B %d times:\n%s", feed.registrationReadsOf("B")-before, stderr)
 	}
-	if got := writtenVersions(t, root, map[string]string{"app.csproj": ""}); got != "app: A 10.0.0, C 9.0.0" {
+	if got := writtenVersions(t, root, map[string]string{"app.csproj": ""}); got != "app: A 10.0.0, C 10.0.0" {
 		t.Errorf("update A wrote %s", got)
 	}
 
@@ -271,8 +271,12 @@ func TestUpdateKeyChecksDependenciesFirst(t *testing.T) {
 		t.Fatalf("u does not check first: %q", footer)
 	}
 	executeActionCmd(t, m, effect)
+	if got := askedNeeded(m); got != "C 9.0.0 → 10.0.0" {
+		t.Errorf("u asks for %q", got)
+	}
+	executeActionCmd(t, m, m.HandleEvent(ui.KeyPress(ui.Key{Code: 'y', Text: "y"})))
 	finishActionReload(t, m, messages)
-	if got := writtenVersions(t, root, files); got != "app: A 10.0.0, C 9.0.0" {
+	if got := writtenVersions(t, root, files); got != "app: A 10.0.0, C 10.0.0" {
 		t.Errorf("u wrote %s", got)
 	}
 

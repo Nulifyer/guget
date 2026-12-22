@@ -14,11 +14,12 @@ import (
 )
 
 // u and Ctrl+U write the versions the list shows, which are chosen from
-// the packages the workspace references. Where u holds one of those back
-// (NuGet versions that dropped the project's framework), a version about to
-// be written may still need the held package through dependencies nothing
-// has read yet. Those are read first, off the event loop, and the action
-// then chooses again: it may write a lower version, or none.
+// the packages the workspace references. A version about to be written may
+// need one of those newer through dependencies nothing has read yet (NuGet
+// packages no project declares). Those are read first, off the event loop,
+// and the action then chooses again: u asks about what must move too, and
+// where that package is one u holds back, it may write a lower version, or
+// none.
 
 // updateReadLimit bounds the read; past it the update goes ahead with what
 // is known, and restore reports what it finds.
@@ -50,10 +51,10 @@ func (m *App) readForUpdate(ups []ecoUpdate, again queuedAction) (ui.Effect, boo
 	for _, up := range ups {
 		for i, ref := range up.edited {
 			reader, ok := ref.project.adapter.(ecosystem.UpdateReader)
-			policy := ref.project.updateTarget
-			if !ok || !policy.ChecksCompatibility() {
+			if !ok {
 				continue
 			}
+			policy := ref.project.updateTarget
 			var r *read
 			for _, known := range reads {
 				if known.reader == reader && known.prereleases == policy.AlwaysPrerelease() {

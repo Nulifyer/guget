@@ -550,6 +550,7 @@ func needsWarnings(snapshot *workspaceSnapshot, metadata cliMetadata, packageID 
 		}
 	}
 	var warnings []string
+	indirect := metadata.indirect()
 	for _, project := range snapshot.ParsedProjects {
 		to, ok := written[nuget.OwnerKey(outputPathIdentity(project.SourceFileForPackage(packageID)))]
 		info := metadata.forProject(packageID, project.FilePath).Info
@@ -560,7 +561,7 @@ func needsWarnings(snapshot *workspaceSnapshot, metadata cliMetadata, packageID 
 			if !version.SemVer.Equal(to) {
 				continue
 			}
-			for _, need := range nuget.Needs(project, packageID, version.DependencyGroups) {
+			for _, need := range nuget.MergeNeeds(nuget.Needs(project, packageID, version.DependencyGroups), indirect.Needs(project, packageID, to)) {
 				warning := fmt.Sprintf("%s %s needs %s %s, and %s has %s; restore fails until it moves too",
 					packageID, to.String(), need.Name, need.Minimum, filepath.Base(cmp.Or(need.Project, project.FilePath)), need.Requested)
 				if !slices.Contains(warnings, warning) {

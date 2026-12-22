@@ -313,45 +313,57 @@ func (r *cliRuntime) withCompanions(ctx context.Context, snapshot *workspaceSnap
 	if !policy.ChecksCompatibility() || r.limitMetadata != nil {
 		return metadata // a nested update writes what its run settled
 	}
-	if r.companionsAsked == nil {
-		r.companionsAsked = map[[2]string]bool{}
-	}
-	for ctx.Err() == nil {
+	return r.readDependencies(ctx, snapshot, metadata, func(metadata cliMetadata) (map[string][]string, func(string) string) {
 		reader := newCapReader(snapshot, metadata)
 		if reader == nil || !reader.ceilingsFor(policy).Any() {
-			return metadata
+			return nil, nil
 		}
-		requests := map[string]*metadataRequest{}
+		ceilings := reader.ceilingsFor(policy)
+		unread := map[string][]string{}
 		for _, move := range planned(metadata) {
 			for _, consumer := range versionConsumers(snapshot, move.project, move.id) {
-				for id, roots := range reader.ceilingsFor(policy).Unread(consumer, move.id, nugetversion.ParseSemVer(move.to)) {
+				for id, roots := range ceilings.Unread(consumer, move.id, nugetversion.ParseSemVer(move.to)) {
 					for _, root := range roots {
-						key := [2]string{id, root.FilePath}
-						if r.companionsAsked[key] {
-							continue
-						}
-						r.companionsAsked[key] = true
-						if requests[id] == nil {
-							requests[id] = &metadataRequest{ID: id, Unaudited: true}
-						}
-						requests[id].Projects = append(requests[id].Projects, root.FilePath)
+						unread[id] = append(unread[id], root.FilePath)
 					}
 				}
 			}
 		}
+		return unread, ceilings.Name
+	})
+}
+
+// readDependencies is metadata with the packages unread names, asked again
+// after each level until it names nothing new: lower-cased IDs, each with
+// the projects that restore it, and how to write an ID.
+func (r *cliRuntime) readDependencies(ctx context.Context, snapshot *workspaceSnapshot, metadata cliMetadata, unread func(cliMetadata) (map[string][]string, func(string) string)) cliMetadata {
+	if r.companionsAsked == nil {
+		r.companionsAsked = map[[2]string]bool{}
+	}
+	for ctx.Err() == nil {
+		byID, name := unread(metadata)
+		var requests []metadataRequest
+		for _, id := range slices.Sorted(maps.Keys(byID)) {
+			request := metadataRequest{ID: id, Unaudited: true}
+			for _, path := range byID[id] {
+				if key := [2]string{id, path}; !r.companionsAsked[key] {
+					r.companionsAsked[key] = true
+					request.Projects = append(request.Projects, path)
+				}
+			}
+			if len(request.Projects) > 0 {
+				requests = append(requests, request)
+			}
+		}
 		if len(requests) == 0 {
 			return metadata
-		}
-		var sorted []metadataRequest
-		for _, id := range slices.Sorted(maps.Keys(requests)) {
-			sorted = append(sorted, *requests[id])
 		}
 		limits := metadata
 		if metadata.limits != nil {
 			limits = *metadata.limits
 		}
 		limits.packages = maps.Clone(limits.packages)
-		fetched := r.fetchCLIMetadata(ctx, snapshot, sorted)
+		fetched := r.fetchCLIMetadata(ctx, snapshot, requests)
 		for id, byScope := range fetched.packages {
 			merged := maps.Clone(byScope)
 			maps.Copy(merged, limits.packages[id])
@@ -363,16 +375,82 @@ func (r *cliRuntime) withCompanions(ctx context.Context, snapshot *workspaceSnap
 		}
 		// The update goes ahead without what no source supplied, so
 		// say so, and the run is not complete.
-		for _, request := range sorted {
-			if err := unreadError(fetched.packages[strings.ToLower(request.ID)]); err != nil {
-				name := newCapReader(snapshot, metadata).ceilingsFor(policy).Name(request.ID)
-				warning := fmt.Sprintf("could not read %s to check what the versions to write need: %v; restore may fail (NU1605)", name, err)
+		for _, request := range requests {
+			if err := unreadError(fetched.packages[request.ID]); err != nil {
+				warning := fmt.Sprintf("could not read %s to check what the versions to write need: %v; restore may fail (NU1605)", name(request.ID), err)
 				metadata.warnings = append(metadata.warnings, warning)
 				metadata.incomplete = true
 			}
 		}
 	}
 	return metadata
+}
+
+// withIndirect is metadata with what it takes to follow the dependencies of
+// moves, the versions about to be written, to the references they need
+// newer through packages no project declares (nuget.Indirect).
+func (r *cliRuntime) withIndirect(ctx context.Context, snapshot *workspaceSnapshot, metadata cliMetadata, moves []nugetBulkMove) cliMetadata {
+	if metadata.packages == nil {
+		return metadata
+	}
+	planned := nuget.PlannedVersions{}
+	for _, move := range moves {
+		for _, consumer := range move.consumers(snapshot.ParsedProjects) {
+			planned.Add(consumer, move.name, nugetversion.ParseSemVer(move.to))
+		}
+	}
+	return r.readDependencies(ctx, snapshot, metadata, func(metadata cliMetadata) (map[string][]string, func(string) string) {
+		indirect := metadata.indirect()
+		unread := map[string][]string{}
+		for _, move := range moves {
+			for _, consumer := range move.consumers(snapshot.ParsedProjects) {
+				for _, id := range indirect.Unread(consumer, move.name, nugetversion.ParseSemVer(move.to), planned.Of(consumer)) {
+					if !slices.Contains(unread[id], consumer.FilePath) {
+						unread[id] = append(unread[id], consumer.FilePath)
+					}
+				}
+			}
+		}
+		return unread, indirect.Name
+	})
+}
+
+// readIndirect is withIndirect within the command's time limit.
+func (r *cliRuntime) readIndirect(ctx context.Context, inv *cliInvocation, snapshot *workspaceSnapshot, metadata cliMetadata, moves []nugetBulkMove) (cliMetadata, ExitCode) {
+	metaCtx, cancel := metadataContext(ctx, inv)
+	defer cancel()
+	metadata = r.withIndirect(metaCtx, snapshot, metadata, moves)
+	switch {
+	case ctx.Err() != nil:
+		return metadata, ExitInterrupted
+	case metadataTimedOut(ctx, metaCtx):
+		return metadata, metadataTimeout(inv, metaCtx)
+	}
+	return metadata, ExitSuccess
+}
+
+// indirect follows dependencies through the packages read so far.
+func (m cliMetadata) indirect() *nuget.Indirect {
+	limits := m
+	if m.limits != nil {
+		limits = *m.limits
+	}
+	return nuget.NewIndirect(func(project *msbuild.ParsedProject, id string) *feed.PackageInfo {
+		return limits.forProject(id, project.FilePath).Info
+	})
+}
+
+// consumers are the projects of projects whose version of the package the
+// move sets: its own, as the frameworks the move is for see it, and those
+// sharing its version entry.
+func (move nugetBulkMove) consumers(projects []*msbuild.ParsedProject) []*msbuild.ParsedProject {
+	consumers := []*msbuild.ParsedProject{cmp.Or(move.view, move.project)}
+	for _, other := range nuget.AffectedProjects(projects, []*msbuild.ParsedProject{move.project}, move.name) {
+		if other != move.project && !sameOwnerFile(other.FilePath, move.project.FilePath) && !slices.Contains(consumers, other) {
+			consumers = append(consumers, other)
+		}
+	}
+	return consumers
 }
 
 // unreadError is why no source supplied a package read for its

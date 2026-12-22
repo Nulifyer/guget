@@ -289,6 +289,25 @@ func (r *cliRuntime) planNuGetNeeded(ctx context.Context, inv *cliInvocation, sn
 	}
 	metaCtx, cancel := metadataContext(ctx, inv)
 	assessCLIEcoProjects(metaCtx, projects, nil)
+	if adapter, ok := projects[0].adapter.(*nuget.Adapter); ok && metadata.limits != nil {
+		adapter.UseDependencies(metadata.limits.packages)
+	}
+	all, stop, waiting := withNeeded(up, projects)
+	// The versions the others move to may need more in turn, through
+	// packages not read yet.
+	prereleases := cliUpdateTarget(inv.args).AlwaysPrerelease()
+	reader, _ := projects[0].adapter.(ecosystem.UpdateReader)
+	for reader != nil && stop == nil && waiting == "" && metaCtx.Err() == nil {
+		moves := plannedMoves(all)
+		if !reader.Unread(moves, prereleases) {
+			break
+		}
+		failures := reader.ReadForUpdate(metaCtx, moves, prereleases)
+		all, stop, waiting = withNeeded(up, projects)
+		if len(failures) > 0 {
+			break // the same would fail again; what is known goes ahead
+		}
+	}
 	timedOut := metadataTimedOut(ctx, metaCtx)
 	cancel()
 	if ctx.Err() != nil {
@@ -297,7 +316,6 @@ func (r *cliRuntime) planNuGetNeeded(ctx context.Context, inv *cliInvocation, sn
 	if timedOut {
 		return nugetNeeded{}, false, metadataTimeout(inv, metaCtx, ecoWaiting(projects)...)
 	}
-	all, stop, waiting := withNeeded(up, projects)
 	if stop != nil || waiting != "" {
 		return nugetNeeded{}, false, neededRefusal(inv, projects, packageID, stop, waiting)
 	}
@@ -338,23 +356,30 @@ func (r *cliRuntime) planNuGetNeeded(ctx context.Context, inv *cliInvocation, sn
 	return needed, true, ExitSuccess
 }
 
+// plannedMoves are the edits of up as an UpdateReader takes them.
+func plannedMoves(up ecoUpdate) []ecosystem.PlannedMove {
+	moves := make([]ecosystem.PlannedMove, len(up.edited))
+	for i, ref := range up.edited {
+		moves[i] = ecosystem.PlannedMove{Project: ref.project.project, Dep: ref.index, To: up.versions[i]}
+	}
+	return moves
+}
+
 // nugetMoveNeeds reports whether the version of any move in written asks
-// for a newer version of another package than its projects have.
+// for a newer version of another package than its projects have, itself or
+// through packages no project declares.
 func nugetMoveNeeds(snapshot *workspaceSnapshot, metadata cliMetadata, written []nugetBulkMove) bool {
+	indirect := metadata.indirect()
 	for _, move := range written {
 		want := nugetversion.ParseSemVer(move.to)
-		consumers := versionConsumers(snapshot, move.project, move.name)
-		if move.view != nil {
-			consumers[0] = move.view
-		}
-		for _, consumer := range consumers {
+		for _, consumer := range move.consumers(snapshot.ParsedProjects) {
 			info := metadata.forProject(move.name, consumer.FilePath).Info
 			if info == nil {
 				continue
 			}
 			for _, version := range info.Versions {
 				if version.SemVer.Equal(want) {
-					if len(nuget.Needs(consumer, move.name, version.DependencyGroups)) > 0 {
+					if len(nuget.Needs(consumer, move.name, version.DependencyGroups)) > 0 || len(indirect.Needs(consumer, move.name, want)) > 0 {
 						return true
 					}
 					break

@@ -100,11 +100,11 @@ type dependencyRequest struct {
 }
 
 func (a *Adapter) unread(moves []ecosystem.PlannedMove, prereleases bool) []dependencyRequest {
+	out := a.unreadIndirect(nil, moves)
 	s, ok := a.companionState(prereleases)
 	if !ok || !s.ceilings.Any() {
-		return nil
+		return out
 	}
-	var out []dependencyRequest
 	for _, move := range moves {
 		p := s.parsed[move.Project.Manifest]
 		if p == nil || move.Dep < 0 || move.Dep >= len(move.Project.Dependencies) {
@@ -123,19 +123,26 @@ func (a *Adapter) unread(moves []ecosystem.PlannedMove, prereleases bool) []depe
 func (a *Adapter) addUnread(out []dependencyRequest, s companionState, p *msbuild.ParsedProject, packageID string, to nugetversion.SemVer) []dependencyRequest {
 	for id, roots := range s.ceilings.Unread(p, packageID, to) {
 		for _, root := range roots {
-			for _, scope := range s.sources.Mapping.ScopesForPaths(root.FilePath) {
-				if a.dependencyAsked(s.sources.Mapping, id, scope) {
-					continue
-				}
-				at := slices.IndexFunc(out, func(r dependencyRequest) bool { return r.id == id })
-				if at < 0 {
-					at = len(out)
-					out = append(out, dependencyRequest{id: id, name: s.ceilings.Name(id)})
-				}
-				if !slices.Contains(out[at].scopes, scope) {
-					out[at].scopes = append(out[at].scopes, scope)
-				}
-			}
+			out = a.addRequest(out, s.sources, id, s.ceilings.Name(id), root)
+		}
+	}
+	return out
+}
+
+// addRequest adds to out the package id, written name, for the sources
+// root may use, unless it has been asked for.
+func (a *Adapter) addRequest(out []dependencyRequest, sources nugetconfig.Workspace, id, name string, root *msbuild.ParsedProject) []dependencyRequest {
+	for _, scope := range sources.Mapping.ScopesForPaths(root.FilePath) {
+		if a.dependencyAsked(sources.Mapping, id, scope) {
+			continue
+		}
+		at := slices.IndexFunc(out, func(r dependencyRequest) bool { return r.id == id })
+		if at < 0 {
+			at = len(out)
+			out = append(out, dependencyRequest{id: id, name: name})
+		}
+		if !slices.Contains(out[at].scopes, scope) {
+			out[at].scopes = append(out[at].scopes, scope)
 		}
 	}
 	return out
@@ -148,7 +155,8 @@ func (a *Adapter) dependencyAsked(mapping *nugetconfig.PackageSourceMapping, id 
 }
 
 // Unread reports whether following the dependencies of moves needs
-// packages not read yet, in a restore with a reference u holds back.
+// packages not read yet: in a restore with a reference u holds back, or
+// with one a move may need newer (Indirect).
 func (a *Adapter) Unread(moves []ecosystem.PlannedMove, prereleases bool) bool {
 	return len(a.unread(moves, prereleases)) > 0
 }
@@ -222,6 +230,28 @@ func (a *Adapter) readDependencies(ctx context.Context, unread func() []dependen
 		a.mu.Unlock()
 	}
 	return failures
+}
+
+// UseDependencies adds packages read elsewhere, by lower-cased ID and scope
+// of the workspace's source mapping, to those ReadForUpdate has read, so
+// it does not ask for them again. Assess comes first, as it may drop what
+// was read from other sources.
+func (a *Adapter) UseDependencies(packages map[string]map[int]feed.PackageMetadata) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.dependencies == nil {
+		a.dependencies, a.dependenciesAsked = map[string]feed.PackageMetadata{}, map[string]bool{}
+	}
+	for id, byScope := range packages {
+		for scope, metadata := range byScope {
+			if metadata.Info == nil {
+				continue
+			}
+			key := metadataKey(a.sources.Mapping, id, scope)
+			a.dependencies[key], a.dependenciesAsked[key] = metadata, true
+		}
+	}
+	a.metadataGen++
 }
 
 var errNoSourceAnswered = errors.New("no source supplied it")

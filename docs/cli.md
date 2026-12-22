@@ -648,10 +648,11 @@ exits 4. A package whose declared range already allows a version that fits is
 not listed: only the lockfile moves. When a needed package has no version
 that fits, the update exits 4 and names it.
 
-For .NET projects Guget checks the packages the new version depends on
-itself, not what those need in turn: `Microsoft.EntityFrameworkCore.Sqlite`
-reaches `Microsoft.EntityFrameworkCore.Relational` through another package,
-so restore reports that one (NU1605).
+For .NET projects this includes packages needed through ones the project does
+not declare: `Microsoft.EntityFrameworkCore.Sqlite` reaches
+`Microsoft.EntityFrameworkCore.Relational` through another package. Guget
+reads those packages only for an update it is about to write. If a source does
+not supply one, the update goes ahead, warns, and exits 7.
 
 Guget asks only when stdin and stderr are a terminal, and never with
 `--format json` or `jsonl`. A script, a pipeline, or an agent gets exit 4 at

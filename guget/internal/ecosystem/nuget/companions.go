@@ -23,9 +23,7 @@ import (
 // its own ceiling. They are safe for concurrent use.
 type Ceilings struct {
 	graph *ProjectGraph
-	// infoFor gives a package's metadata from a project's own sources, or
-	// nil when it is not known.
-	infoFor func(*msbuild.ParsedProject, string) *feed.PackageInfo
+	packageReader
 	// prereleases lets every reference move to a prerelease (the
 	// compatible policy).
 	prereleases bool
@@ -34,16 +32,10 @@ type Ceilings struct {
 	// their restores can need one above its ceiling.
 	heldIn map[string]bool
 
-	// mu guards what is remembered while the questions are answered:
-	// restores by project, infos by project file and lower-cased ID, and
-	// minimums by the groups' first entry.
+	// mu guards what is remembered while the questions are answered: the
+	// reader, and restores by project.
 	mu       sync.Mutex
 	restores map[*msbuild.ParsedProject]*restore
-	infos    map[[2]string]*feed.PackageInfo
-	minimums map[minimumsKey][]minimum
-	// names are the packages' IDs as the dependency groups write them,
-	// by lower-cased ID.
-	names map[string]string
 }
 
 // Name is id, a lower-cased ID Unread gives, as the dependency groups
@@ -52,6 +44,25 @@ func (c *Ceilings) Name(id string) string {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	return cmp.Or(c.names[id], id)
+}
+
+// packageReader remembers what following dependencies reads of packages.
+// It is not safe for concurrent use.
+type packageReader struct {
+	// infoFor gives a package's metadata from a project's own sources, or
+	// nil when it is not known.
+	infoFor func(*msbuild.ParsedProject, string) *feed.PackageInfo
+	// infos are its answers by project file and lower-cased ID, and
+	// minimums those of minimumsOf by the groups' first entry.
+	infos    map[[2]string]*feed.PackageInfo
+	minimums map[minimumsKey][]minimum
+	// names are the packages' IDs as the dependency groups write them,
+	// by lower-cased ID.
+	names map[string]string
+}
+
+func newPackageReader(infoFor func(*msbuild.ParsedProject, string) *feed.PackageInfo) packageReader {
+	return packageReader{infoFor: infoFor, infos: map[[2]string]*feed.PackageInfo{}, minimums: map[minimumsKey][]minimum{}, names: map[string]string{}}
 }
 
 // restore is a project whose restore reads a reference being moved.
@@ -181,7 +192,7 @@ func ceilingKeyOf(p *msbuild.ParsedProject, name string) ceilingKey {
 // and cycles settle: a ceiling only moves down, to the version in use at
 // the lowest.
 func (g *ProjectGraph) Ceilings(prereleases bool, infoFor func(*msbuild.ParsedProject, string) *feed.PackageInfo) *Ceilings {
-	c := &Ceilings{graph: g, infoFor: infoFor, prereleases: prereleases, nodes: map[ceilingKey]*ceiling{}, heldIn: map[string]bool{}, restores: map[*msbuild.ParsedProject]*restore{}, infos: map[[2]string]*feed.PackageInfo{}, minimums: map[minimumsKey][]minimum{}, names: map[string]string{}}
+	c := &Ceilings{graph: g, packageReader: newPackageReader(infoFor), prereleases: prereleases, nodes: map[ceilingKey]*ceiling{}, heldIn: map[string]bool{}, restores: map[*msbuild.ParsedProject]*restore{}}
 	for _, p := range g.byKey {
 		for ref := range p.Packages {
 			if !ref.Version.IsValid() {
@@ -326,7 +337,7 @@ func (c *Ceilings) blocks(n *ceiling) bool {
 func (c *Ceilings) Any() bool { return c != nil && len(c.heldIn) > 0 }
 
 // info is infoFor, asked once.
-func (c *Ceilings) info(p *msbuild.ParsedProject, id string) *feed.PackageInfo {
+func (c *packageReader) info(p *msbuild.ParsedProject, id string) *feed.PackageInfo {
 	key := [2]string{p.FilePath, id}
 	info, ok := c.infos[key]
 	if !ok {
@@ -525,7 +536,7 @@ func lowestFrom(info *feed.PackageInfo, minimum nugetversion.SemVer) int {
 // target, by ID. NuGet's nearest-framework choice is not guessed: when
 // several groups apply, only what every one of them asks for counts, at
 // the lowest of their versions.
-func (c *Ceilings) minimumsOf(groups []feed.DependencyGroup, target framework.TargetFramework) []minimum {
+func (c *packageReader) minimumsOf(groups []feed.DependencyGroup, target framework.TargetFramework) []minimum {
 	if len(groups) == 0 {
 		return nil
 	}

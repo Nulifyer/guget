@@ -20,8 +20,12 @@ import (
 // directly than the project asks for. Restore would raise that reference
 // (NU1605 downgrade), so guget's update refuses until it is updated.
 //
+// Packages the project does not declare are followed to the references
+// they need in turn (Indirect), as far as their metadata has been read:
+// ReadForUpdate reads the rest before an update.
+//
 // Only known direct-version downgrades count. It reads the dependency
-// groups Assess fetched, from memory: a version whose metadata is not
+// groups already fetched, from memory: a version whose metadata is not
 // cached has no blockers. It does no file or network access.
 //
 // The framework rule: a group for exactly the project's framework wins;
@@ -59,7 +63,11 @@ func (a *Adapter) Blockers(project ecosystem.Project, dep int, to ecosystem.Publ
 	}
 	var out []ecosystem.Blocker
 	if candidate != nil && len(candidate.DependencyGroups) > 0 {
-		out = blockersFor(workspace, project, p, d.Name, candidate.DependencyGroups)
+		needs := Needs(p, d.Name, candidate.DependencyGroups)
+		if graph != nil {
+			needs = MergeNeeds(needs, a.indirectNeeds(graph, gen, sources, p, d.Name, want))
+		}
+		out = blockersFor(workspace, project, needs)
 	}
 	return append(out, a.limitBlockers(project, d.Name, want, sharers, graph, gen, sources)...)
 }
@@ -162,6 +170,10 @@ type limitMemo struct {
 	// until read; companions is each answer of Companions.
 	ceilings   [2]*Ceilings
 	companions map[companionAsked][]ecosystem.Blocker
+	// indirect follows the dependencies of new versions, nil until asked,
+	// and indirectNeeds is each answer, by project, package and version.
+	indirect      *Indirect
+	indirectNeeds map[[3]string][]Need
 }
 
 // sharerMemo remembers sharersOf for one graph's workspace: it reads only
@@ -301,7 +313,7 @@ var pastEveryBound = nugetversion.ParseSemVer("2147483647.0.0")
 // started afresh when either changed. The caller holds limitMu.
 func (a *Adapter) limitMemoLocked(graph *ProjectGraph, gen uint64) *limitMemo {
 	if a.limits == nil || a.limits.graph != graph || a.limits.gen != gen {
-		a.limits = &limitMemo{graph: graph, gen: gen, bounded: map[[2]string]bool{}, needs: map[[3]string][]Need{}, companions: map[companionAsked][]ecosystem.Blocker{}}
+		a.limits = &limitMemo{graph: graph, gen: gen, bounded: map[[2]string]bool{}, needs: map[[3]string][]Need{}, companions: map[companionAsked][]ecosystem.Blocker{}, indirectNeeds: map[[3]string][]Need{}}
 	}
 	return a.limits
 }
@@ -595,12 +607,12 @@ func groupUpperLimit(group feed.DependencyGroup, packageID string, to nugetversi
 	return nugetversion.VersionRange{}, false
 }
 
-// blockersFor applies Blockers' rule to p, whose declarations project
-// lists, for an update of packageID to a version with groups. workspace
-// are the projects that may share a central pin with p.
-func blockersFor(workspace []*msbuild.ParsedProject, project ecosystem.Project, p *msbuild.ParsedProject, packageID string, groups []feed.DependencyGroup) []ecosystem.Blocker {
+// blockersFor are needs, of the project file project was read from, as
+// blockers of project. workspace are the projects that may share a central
+// pin with it.
+func blockersFor(workspace []*msbuild.ParsedProject, project ecosystem.Project, needs []Need) []ecosystem.Blocker {
 	var out []ecosystem.Blocker
-	for _, need := range Needs(p, packageID, groups) {
+	for _, need := range needs {
 		if need.Project != "" {
 			// A central pin: no declaration of project's.
 			out = append(out, ecosystem.Blocker{Dep: -1, Project: PinnedIn(workspace, need), Name: need.Name, Requested: need.Requested, Minimum: need.Minimum})
@@ -681,23 +693,11 @@ func Needs(p *msbuild.ParsedProject, packageID string, groups []feed.DependencyG
 	slices.Sort(sorted)
 	var out []Need
 	for _, id := range sorted {
-		refs := references[id]
-		var name, requested, pinnedIn string
-		switch pin, ok := p.CentralVersions[id]; {
-		case len(refs) == 1:
-			name, requested = refs[0].Name, refs[0].Requested
-			if requested == "" {
-				requested = refs[0].Version.String()
-			}
-		case len(refs) == 0 && p.CentralTransitivePinning && ok && pin.VersionKnown && !pin.Conditional && !pin.Global:
-			name, requested, pinnedIn = pin.ID, pin.Version, pin.Owner
-		default:
+		have, ok := declaredFor(p, id, references[id])
+		if !ok || !have.known {
 			continue
 		}
-		current, known := literalDependencyRequest(requested)
-		if !known {
-			continue
-		}
+		name, current := have.name, have.at
 		for _, target := range frameworks {
 			targetGroups, cached := groupsByTarget[target]
 			if !cached {
@@ -729,11 +729,45 @@ func Needs(p *msbuild.ParsedProject, packageID string, groups []feed.DependencyG
 			if !requiredInclusive {
 				operator = ">"
 			}
-			out = append(out, Need{Name: name, Requested: requested, Minimum: operator + required.String(), Project: pinnedIn})
+			out = append(out, Need{Name: name, Requested: have.requested, Minimum: operator + required.String(), Project: have.pinnedIn})
 			break // one blocker per dependency, whichever framework found it
 		}
 	}
 	return out
+}
+
+// declared is the version a project's restore takes of a package because
+// a file says so.
+type declared struct {
+	name, requested string
+	// at is requested when it names one version, and known whether it does.
+	at    nugetversion.SemVer
+	known bool
+	// pinnedIn is the central file of a PackageVersion that pins a package
+	// the project only gets transitively; empty for a reference.
+	pinnedIn string
+}
+
+// declaredFor is what p, whose references to the package with the
+// lower-cased id are refs, declares of it: one reference, or a central pin
+// with CentralPackageTransitivePinningEnabled. ok is false without either;
+// several references, such as one per framework, name no one version.
+func declaredFor(p *msbuild.ParsedProject, id string, refs []msbuild.PackageReference) (d declared, ok bool) {
+	switch pin, pinned := p.CentralVersions[id]; {
+	case len(refs) == 1:
+		d.name, d.requested = refs[0].Name, refs[0].Requested
+		if d.requested == "" {
+			d.requested = refs[0].Version.String()
+		}
+	case len(refs) > 1:
+		return declared{name: refs[0].Name}, true
+	case p.CentralTransitivePinning && pinned && pin.VersionKnown && !pin.Conditional && !pin.Global:
+		d.name, d.requested, d.pinnedIn = pin.ID, pin.Version, pin.Owner
+	default:
+		return declared{}, false
+	}
+	d.at, d.known = literalDependencyRequest(d.requested)
+	return d, true
 }
 
 // preflightDependencyGroups are the groups of a version that apply to

@@ -614,6 +614,18 @@ func (r *cliRuntime) planNuGetMutation(ctx context.Context, verb string, inv *cl
 	// neededRows are the rows of the other packages the update moves too.
 	needsKnown := false
 	neededRows := map[string][]nuget.PlanRow{}
+	if latest && r.collectMoves == nil && r.definitionVersions == nil {
+		// What the versions about to be written need in turn.
+		code, known := ExitSuccess, len(metadata.warnings)
+		if metadata, code = r.readIndirect(ctx, inv, snapshot, metadata, writtenMoves(written, rows)); code != ExitSuccess {
+			return mutationPlan{}, code
+		}
+		if notes := metadata.warnings[known:]; len(notes) > 0 {
+			doc.Warnings = append(doc.Warnings, redactAll(notes)...)
+			r.emitWarnings(notes)
+		}
+		partialMetadata = partialMetadata || metadata.incomplete
+	}
 	if latest && !args.bools["latest-stable"] && r.collectMoves == nil && r.definitionVersions == nil {
 		needed, known, code := r.planNuGetNeeded(ctx, inv, snapshot, metadata, packageID, writtenMoves(written, rows))
 		if code != ExitSuccess {

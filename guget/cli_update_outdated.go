@@ -422,6 +422,12 @@ func (r *cliRuntime) runUpdateOutdated(ctx context.Context, inv *cliInvocation, 
 	if !args.bools["latest-stable"] {
 		// As Ctrl+U: a move that needs another package of its project
 		// first goes ahead only when the run moves that one far enough.
+		code, known := ExitSuccess, len(metadata.warnings)
+		if metadata, code = r.readIndirect(ctx, inv, snapshot, metadata, nugetMoves); code != ExitSuccess {
+			return code
+		}
+		warnings = append(warnings, metadata.warnings[known:]...)
+		partial = partial || metadata.incomplete
 		warnings = append(warnings, settleNuGetBulk(snapshot.ParsedProjects, metadata, nugetMoves)...)
 	}
 	// A move that stops below a limit says what it passed over, as the
@@ -942,13 +948,15 @@ type nugetBulkMove struct {
 // project at a version the run does not write, as Ctrl+U and Ctrl+A settle
 // theirs (model.SettleBulk): each move sets its project and every project
 // sharing its version entry, and needs what the version's dependency groups
-// ask of each of them (nuget.Needs). A move held back also holds back the
+// ask of each of them (nuget.Needs), itself or through packages no project
+// declares, as far as withIndirect read those. A move held back also holds back the
 // moves of its package in the projects its project builds against, where
 // they would end newer (NU1605). It returns a warning for each move held
 // back.
 func settleNuGetBulk(projects []*msbuild.ParsedProject, metadata cliMetadata, moves []nugetBulkMove) []string {
 	bulk := make([]model.BulkMove, len(moves))
 	graph := nuget.NewProjectGraph(projects, nil)
+	indirect := metadata.indirect()
 	infoFor := func(project *msbuild.ParsedProject, id string) *feed.PackageInfo {
 		return metadata.forProject(id, project.FilePath).Info
 	}
@@ -1012,7 +1020,7 @@ func settleNuGetBulk(projects []*msbuild.ParsedProject, metadata cliMetadata, mo
 				if !version.SemVer.Equal(want) {
 					continue
 				}
-				for _, need := range nuget.Needs(consumer, move.name, version.DependencyGroups) {
+				for _, need := range nuget.MergeNeeds(nuget.Needs(consumer, move.name, version.DependencyGroups), indirect.Needs(consumer, move.name, want)) {
 					at := consumer.FilePath
 					if need.Project != "" {
 						at = nuget.PinnedIn(projects, need)

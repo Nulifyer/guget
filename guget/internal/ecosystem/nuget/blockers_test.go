@@ -65,7 +65,7 @@ func TestBlockersDependencyGroups(t *testing.T) {
 				},
 			}
 			project := ecosystem.Project{Manifest: p.FilePath, Dependencies: []ecosystem.Dependency{{Name: "A"}, {Name: "B"}}}
-			got := blockersFor(nil, project, p, "A", tt.groups)
+			got := blockersFor(nil, project, Needs(p, "A", tt.groups))
 			if (len(got) > 0) != tt.conflict {
 				t.Fatalf("blockers=%+v, want conflict=%v", got, tt.conflict)
 			}
@@ -90,7 +90,7 @@ func TestBlockersIgnoreAmbiguousDirectDeclarations(t *testing.T) {
 	}
 	project := ecosystem.Project{Manifest: p.FilePath, Dependencies: []ecosystem.Dependency{{Name: "A"}, {Name: "B"}, {Name: "b"}}}
 	groups := []feed.DependencyGroup{{TargetFramework: "net8.0", Dependencies: []feed.PackageDependency{{ID: "B", Range: "[2.0.0,)"}}}}
-	if got := blockersFor(nil, project, p, "A", groups); len(got) != 0 {
+	if got := blockersFor(nil, project, Needs(p, "A", groups)); len(got) != 0 {
 		t.Fatalf("ambiguous declarations treated as known: %+v", got)
 	}
 }
