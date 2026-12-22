@@ -17,9 +17,10 @@ import (
 )
 
 const (
-	// maxInFlight bounds simultaneous requests to each repository host;
-	// Maven Central rate-limits aggressive clients.
-	maxInFlight     = 4
+	// maxInFlight bounds simultaneous requests to each repository host,
+	// as Maven's own five download threads do; Maven Central rate-limits
+	// aggressive clients.
+	maxInFlight     = 5
 	maxMetadataSize = 16 << 20
 	// metadataTTL is how long a repository's answer is reused.
 	metadataTTL = 20 * time.Minute
