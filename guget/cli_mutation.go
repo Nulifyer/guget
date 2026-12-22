@@ -1,9 +1,11 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -54,6 +56,10 @@ type planDocument struct {
 	// Notes say how the update chose its versions where that is not
 	// plain: "Npgsql: linked projects share 8.0.9". Left out when none.
 	Notes []string `json:"notes,omitempty"`
+	// AlsoUpdates are the declarations of other packages that update
+	// PACKAGE must move too: planned, made, or, when the command was
+	// refused, what --include-needed makes. Left out when none.
+	AlsoUpdates []alsoUpdateRow `json:"alsoUpdates,omitempty"`
 	// LockfilesBehind are the projects whose lockfiles the command left
 	// behind, with the moves inside declared specs that did not run.
 	LockfilesBehind []lockfileBehindRow `json:"lockfilesBehind"`
@@ -605,6 +611,34 @@ func (r *cliRuntime) planNuGetMutation(ctx context.Context, verb string, inv *cl
 			return mutationPlan{}, inv.fail(ExitRefused, "edit refused: %v", err)
 		}
 	}
+	// neededRows are the rows of the other packages the update moves too.
+	needsKnown := false
+	neededRows := map[string][]nuget.PlanRow{}
+	if latest && !args.bools["latest-stable"] && r.collectMoves == nil && r.definitionVersions == nil {
+		needed, known, code := r.planNuGetNeeded(ctx, inv, snapshot, metadata, packageID, writtenMoves(written, rows))
+		if code != ExitSuccess {
+			return mutationPlan{}, code
+		}
+		needsKnown = known
+		if len(needed.rows) > 0 {
+			var versions []string
+			for _, move := range writtenMoves(written, rows) {
+				versions = append(versions, move.to)
+			}
+			doc.AlsoUpdates = needed.rows
+			if code := r.confirmNeeded(ctx, inv, doc, updateNamed(packageID, versions)); code != ExitSuccess {
+				return mutationPlan{}, code
+			}
+			merged, conflicts := edit.Merge(append(plan.Changes(), needed.changes...))
+			if len(conflicts) > 0 {
+				return mutationPlan{}, inv.fail(ExitRefused, "edit refused: %s and a package it needs share a version Guget cannot write together", packageID)
+			}
+			if plan, err = edit.NewPlan(merged...); err != nil {
+				return mutationPlan{}, inv.fail(ExitRefused, "edit refused: %v", err)
+			}
+			neededRows = needed.planRows
+		}
+	}
 	if len(sharedWarnings) > 0 {
 		doc.Warnings = append(doc.Warnings, redactAll(sharedWarnings)...)
 		r.emitWarnings(sharedWarnings)
@@ -617,7 +651,7 @@ func (r *cliRuntime) planNuGetMutation(ctx context.Context, verb string, inv *cl
 			r.emitWarnings([]string{warning})
 		}
 	}
-	if verb == "update" && r.collectMoves == nil {
+	if verb == "update" && r.collectMoves == nil && !needsKnown {
 		if needs := needsWarnings(snapshot, metadata, packageID, rows); len(needs) > 0 {
 			doc.Warnings = append(doc.Warnings, redactAll(needs)...)
 			r.emitWarnings(needs)
@@ -636,6 +670,9 @@ func (r *cliRuntime) planNuGetMutation(ctx context.Context, verb string, inv *cl
 		// Without --restore the lock files of the projects the write
 		// touches stay behind, as other ecosystems' lockfiles do.
 		behind := nugetLockfilesBehind(doc.Workspace, snapshot.ParsedProjects, rows, packageID)
+		for _, name := range slices.Sorted(maps.Keys(neededRows)) {
+			behind = mergeLockfilesBehind(behind, nugetLockfilesBehind(doc.Workspace, snapshot.ParsedProjects, neededRows[name], name))
+		}
 		if r.deferLocks != nil {
 			// An update without PACKAGE writes them once at the end.
 			r.deferLocks.planned(plan.Changes())
@@ -672,6 +709,9 @@ func (r *cliRuntime) planNuGetMutation(ctx context.Context, verb string, inv *cl
 			}
 		}
 	}
+	for _, name := range slices.Sorted(maps.Keys(neededRows)) {
+		rows = append(rows, neededRows[name]...)
+	}
 	paths := r.pathDisplay(snapshot)
 	for i := range rows {
 		rows[i].Path = paths.show(rows[i].Path)
@@ -686,6 +726,20 @@ func (r *cliRuntime) planNuGetMutation(ctx context.Context, verb string, inv *cl
 			return r.runRestorePlan(ctx, planNuGetRestore(snapshot, targets, changed), interactive)
 		},
 	}, ExitSuccess
+}
+
+// writtenMoves are the moves of written whose file rows says the plan
+// writes: a pin the plan skips is none.
+func writtenMoves(written []nugetBulkMove, rows []nuget.PlanRow) []nugetBulkMove {
+	files := map[string]bool{}
+	for _, row := range rows {
+		if row.Operation == "update version" || row.Operation == "update property" {
+			files[nuget.OwnerKey(outputPathIdentity(row.Path))] = true
+		}
+	}
+	return slices.DeleteFunc(slices.Clone(written), func(move nugetBulkMove) bool {
+		return !files[nuget.OwnerKey(outputPathIdentity(cmp.Or(move.view, move.project).SourceFileForPackage(move.name)))]
+	})
 }
 
 // referencesPackage reports whether the project declares packageID.

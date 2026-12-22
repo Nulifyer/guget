@@ -4,7 +4,6 @@ import (
 	"cmp"
 	"context"
 	"fmt"
-	"maps"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -57,23 +56,34 @@ func (r *cliRuntime) planEcoUpdateCommand(ctx context.Context, inv *cliInvocatio
 	}
 
 	partial := false
+	// needScope are the projects read in full, whose other packages may
+	// have to move too (withNeeded).
+	var needScope []*ecoProject
 	if latest {
 		policy := cliUpdateTarget(args)
 		doc.UpdateTarget = stringPtr(string(policy))
-		for _, p := range ecoProjectsIn(refs) {
+		metaCtx, cancel := metadataContext(ctx, inv)
+		assessed := ecoProjectsIn(refs)
+		keep := func(id ecosystem.ID, dep ecosystem.Dependency) bool {
+			return samePackage(id, dep.Name, packageID)
+		}
+		if !useStable && r.collectMoves == nil {
+			// Every package that may have to move with it is read too.
+			if scope := neededScope(refs, projects); len(scope) > 0 {
+				assessed, needScope, keep = scope, scope, nil
+			}
+		}
+		for _, p := range assessed {
 			p.updateTarget = policy
 		}
-		metaCtx, cancel := metadataContext(ctx, inv)
-		assessCLIEcoProjects(metaCtx, ecoProjectsIn(refs), func(id ecosystem.ID, dep ecosystem.Dependency) bool {
-			return samePackage(id, dep.Name, packageID)
-		})
+		assessCLIEcoProjects(metaCtx, assessed, keep)
 		timedOut := metadataTimedOut(ctx, metaCtx)
 		cancel()
 		if ctx.Err() != nil {
 			return mutationPlan{}, ExitInterrupted
 		}
 		if timedOut {
-			return mutationPlan{}, metadataTimeout(inv, metaCtx, ecoWaiting(ecoProjectsIn(refs))...)
+			return mutationPlan{}, metadataTimeout(inv, metaCtx, ecoWaiting(assessed)...)
 		}
 		failed, reason := 0, ""
 		for _, ref := range refs {
@@ -132,14 +142,24 @@ func (r *cliRuntime) planEcoUpdateCommand(ctx context.Context, inv *cliInvocatio
 	if refusal := up.holdRefusal(rel); refusal != "" {
 		return mutationPlan{}, inv.fail(ExitRefused, "edit refused: %s", refusal)
 	}
-	if latest && !useStable && r.collectMoves == nil {
-		// A run of several updates has settled this (settleEcoBulk).
-		moving, projectOf := modelRefs(up.edited)
-		ws := &model.Workspace{Projects: slices.Collect(maps.Keys(projectOf))}
-		for _, need := range model.SettleBulk(model.BulkMovesOf(ws, moving, up.versions)) {
-			if need != nil {
-				return mutationPlan{}, inv.fail(ExitRefused, "edit refused: %s; or pass --version to write the version anyway", blockerConflict(*need))
-			}
+	if len(needScope) > 0 && len(up.edited) > 0 {
+		// As u: every other package that must move is asked about once. A
+		// run of several updates has settled this (settleEcoBulk).
+		what := updateNamed(packageID, up.versions)
+		all, stop, waiting := withNeeded(up, projects)
+		if stop != nil || waiting != "" {
+			return mutationPlan{}, neededRefusal(inv, needScope, packageID, stop, waiting)
+		}
+		up = all
+		if refusal := up.holdRefusal(rel); refusal != "" {
+			return mutationPlan{}, inv.fail(ExitRefused, "edit refused: %s", refusal)
+		}
+		doc.AlsoUpdates = alsoUpdateRows(up, nil)
+		if code := r.confirmNeeded(ctx, inv, doc, what); code != ExitSuccess {
+			return mutationPlan{}, code
+		}
+		if unchecked := uncheckedWarning(needScope, packageID); unchecked != "" {
+			warnings = append(warnings, unchecked)
 		}
 	}
 	if !latest {
@@ -196,6 +216,9 @@ func (r *cliRuntime) planEcoUpdateCommand(ctx context.Context, inv *cliInvocatio
 	for i, change := range up.changes {
 		dep := up.changeRefs[i].project.project.Dependencies[up.changeRefs[i].index]
 		row := nuget.PlanRow{Operation: "update version", Package: dep.Name, Version: up.changeVersions[i], Path: change.Path}
+		if slices.Contains(up.with, up.changeRefs[i]) {
+			row.RaisedBy = packageID
+		}
 		// Two lines of one file moving to one version are one row.
 		if !slices.Contains(doc.Changes, row) {
 			doc.Changes = append(doc.Changes, row)

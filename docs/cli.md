@@ -569,11 +569,13 @@ its own (NU1605). Without PACKAGE, one warning covers every package:
 `S6.csproj is linked and stays lower for Db and Log; update --all updates it
 too`.
 
-An update of a package you name goes ahead even when its new version needs
-another package of the project newer, with a warning: `Design 2.0.0 needs
-Relational >=2.0.0, and Directory.Packages.props has 1.0.0; restore fails
-until it moves too`. With `--version`, Guget reads no metadata and cannot
-tell.
+When the new version needs another package of the project newer, `update`
+asks to move that one too; see
+[packages that must move too](#packages-that-must-move-too). With
+`--latest-stable` the update goes ahead alone, with a warning: `Design 2.0.0
+needs Relational >=2.0.0, and Directory.Packages.props has 1.0.0; restore
+fails until it moves too`. With `--version`, Guget reads no metadata and
+cannot tell.
 
 An installed package can allow only some versions of another, such as
 `Auto 1.0.0 allows Sub < 2.0.0 only`. Restore checks that range in every
@@ -624,6 +626,53 @@ versions to write need: …; restore may fail (NU1605)`, and exits 7. A
 reference that a limit keeps from moving at all says so too: `Polly stays at
 8.5.0 in App.csproj, not 8.6.0: it needs Polly.Core >=8.6.0, kept at 8.5.0
 (App.csproj)`.
+
+### Packages that must move too
+
+Some packages only move together: `@vitest/ui` 5.1.2 needs `vitest` 5.1.2,
+and the other way round. When the version `update PACKAGE` chooses needs
+other packages that your project declares at a newer version, it asks once,
+listing every one:
+
+```text
+$ guget update vitest --all
+vitest 5.1.2 also updates:
+  @vitest/browser      4.1.12 -> 5.1.2
+  @vitest/coverage-v8  4.1.12 -> 5.1.2
+  @vitest/ui           4.1.12 -> 5.1.2
+Update all 4? [y/N]
+```
+
+`y` writes all of them as one edit. Any other answer writes nothing and
+exits 4. A package whose declared range already allows a version that fits is
+not listed: only the lockfile moves. When a needed package has no version
+that fits, the update exits 4 and names it.
+
+For .NET projects Guget checks the packages the new version depends on
+itself, not what those need in turn: `Microsoft.EntityFrameworkCore.Sqlite`
+reaches `Microsoft.EntityFrameworkCore.Relational` through another package,
+so restore reports that one (NU1605).
+
+Guget asks only when stdin and stderr are a terminal, and never with
+`--format json` or `jsonl`. A script, a pipeline, or an agent gets exit 4 at
+once instead, with every package in the error and in the document's
+`alsoUpdates`, and nothing is written. Preview, then answer in advance with
+`--include-needed`:
+
+```bash
+guget update vitest --project ./src --all --dry-run --format json | jq '.alsoUpdates'
+guget update vitest --project ./src --all --include-needed --format json
+```
+
+Each `alsoUpdates` entry has `package`, `from`, `to`, `pinned`, and `path`,
+the file it is declared in. The dry run plans them in `changes` too, with
+`raisedBy` set to the package you named, and `notes` gives the flags the
+edit takes. A pinned package (`pinned: true`) also takes `--include-pinned`;
+on a terminal, the question marks it and `y` covers it.
+
+`--version` and `--latest-stable` write the package you name alone.
+`update` without a package moves packages together where every one of them is
+outdated, and asks nothing.
 
 ### Update every outdated package
 
@@ -893,7 +942,7 @@ Plan rows, in `changes`, have these fields:
 | `path` | File the operation edits: for `update lockfile`, the lockfile. |
 | `property` | For `update property`, the property that holds the version. Left out otherwise. |
 | `sharedWith` | For `update property`, the other packages of the project whose version that property also sets, separated by commas. Left out otherwise. |
-| `raisedBy` | For an `update version` or `add reference` row that the edit of another package makes too, that package: Go raises and adds the requirements a new version needs, as `go get` does. Left out otherwise. |
+| `raisedBy` | For an `update version` or `add reference` row that the edit of another package makes too, that package: Go raises and adds the requirements a new version needs, as `go get` does, and other ecosystems move the [packages that must move too](#packages-that-must-move-too). Left out otherwise. |
 
 The document also has `lockfilesBehind`, the projects whose lockfiles the
 command leaves behind; see
@@ -1651,7 +1700,7 @@ The rows sit under a key named for the command:
 | `graph` | `nodes` | `workspace`, `package`, `hops`, `warnings` |
 | `sources` | `sources` | `workspace`, `warnings` |
 | `search` | `results` | `workspace`, `query`, `warnings` |
-| `add`, `update`, `remove` | `changes` | `workspace`, `dryRun`, `updateTarget`, `skipped`, `changed`, `restore`, `rolledBack`, `conflicting`, `unrecovered`, `warnings`, `lockfilesBehind`, `notes` (when there is one), `fixes` (for a [transitive fix](#fix-a-vulnerable-transitive-package)) |
+| `add`, `update`, `remove` | `changes` | `workspace`, `dryRun`, `updateTarget`, `skipped`, `changed`, `restore`, `rolledBack`, `conflicting`, `unrecovered`, `warnings`, `lockfilesBehind`, `notes` (when there is one), `alsoUpdates` (for [packages that must move too](#packages-that-must-move-too)), `fixes` (for a [transitive fix](#fix-a-vulnerable-transitive-package)) |
 | `restore` | `projects` | `workspace`, `warnings` |
 | `detect` | `projects` | `workspace`, `ecosystems`, `manifestNames`, `manifestPatterns`, `elapsedMs`, `warnings` |
 | `config show` | `settings` | `path`, `warnings` |
@@ -1749,7 +1798,7 @@ guget update Example --project ./src --file App/App.csproj --version 2.0.0 --for
 | `1` | Usage or invalid input: unknown flag, conflicting flags, invalid version string or template, unknown `--source` name, or a `--file` that is not a discovered project. |
 | `2` | Workspace failure: bad `--project`, no projects, or a project file Guget cannot read. |
 | `3` | Source, authentication, or metadata failure. |
-| `4` | Refused: an edit refused by ownership, pin, or version-selection policy; a package that more than one ecosystem declares, without `--ecosystem`; nothing to restore; or a command or `--ecosystem` that the [`ecosystems` setting](settings.md#ecosystems) turns off. |
+| `4` | Refused: an edit refused by ownership, pin, or version-selection policy; a package that more than one ecosystem declares, without `--ecosystem`; an update that needs other packages moved, without a yes or `--include-needed`; nothing to restore; or a command or `--ecosystem` that the [`ecosystems` setting](settings.md#ecosystems) turns off. |
 | `5` | File write or rollback failure, or an unusable `--output`. Inspect changed files before retrying. |
 | `6` | Restore failure. An edit may already be present. |
 | `7` | Partial result: some requested data could not be produced. Inspect warnings before using it. |
@@ -1834,6 +1883,10 @@ guget update Newtonsoft.Json --version 13.0.4 --project ./src --all --dry-run --
 jq -r '.changes[] | "\(.operation)\t\(.path)"' plan.json
 guget update Newtonsoft.Json --version 13.0.4 --project ./src --all --format json
 ```
+
+Guget never waits for an answer here: an update that needs other packages
+moved exits 4 and lists them in `alsoUpdates`, and `--include-needed` moves
+them too. See [packages that must move too](#packages-that-must-move-too).
 
 List references whose restored version is unknown:
 

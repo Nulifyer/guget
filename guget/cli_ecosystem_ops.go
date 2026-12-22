@@ -158,6 +158,12 @@ func loadCLIEcoProjectsWith(all []ecosystem.Adapter, load adapterLoader, snapsho
 // own. The adapter runs nothing: it reads each project's
 // project.assets.json.
 func (r *cliRuntime) loadCLINuGetProjects(snapshot *workspaceSnapshot, policy UpdateTarget) []*ecoProject {
+	return slices.DeleteFunc(r.loadCLINuGetFiles(snapshot, policy), func(p *ecoProject) bool { return p.project.Imported })
+}
+
+// loadCLINuGetFiles is loadCLINuGetProjects with the files that projects
+// import, such as Directory.Packages.props.
+func (r *cliRuntime) loadCLINuGetFiles(snapshot *workspaceSnapshot, policy UpdateTarget) []*ecoProject {
 	if len(snapshot.ParsedProjects) == 0 || !ecosystemEnabled(ecosystem.NuGet) {
 		return nil
 	}
@@ -170,9 +176,7 @@ func (r *cliRuntime) loadCLINuGetProjects(snapshot *workspaceSnapshot, policy Up
 	loaded, _ := loadAdapter(adapter, snapshot.ProjectDir, files)
 	var projects []*ecoProject
 	for _, project := range loaded {
-		if !project.Imported {
-			projects = append(projects, &ecoProject{adapter: adapter, project: project, updateTarget: policy})
-		}
+		projects = append(projects, &ecoProject{adapter: adapter, project: project, updateTarget: policy})
 	}
 	return projects
 }

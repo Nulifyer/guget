@@ -127,15 +127,20 @@ func TestLimitsHoldWithALockfileBehind(t *testing.T) {
 	}
 }
 
-// An update that needs another one first names it, and writes nothing
-// unless the version is given. An update of everything moves both.
+// An update that needs another one names it, and writes nothing unless
+// --include-needed takes both or the version is given. An update of
+// everything moves both.
 func TestUpdateOfOnePackageThatNeedsAnotherFirst(t *testing.T) {
 	root := flaskProject(t, "==8.0.4")
 	code, _, stderr := runHermetic(t, "update", "flask", "--project", root, "--file", "pyproject.toml")
-	if code != ExitRefused || !strings.Contains(stderr, "click") || !strings.Contains(stderr, ">=8.1.3") || !strings.Contains(stderr, "--version") {
+	if code != ExitRefused || !strings.Contains(stderr, "click 8.0.4 -> 8.1.7") || !strings.Contains(stderr, "--include-needed") {
 		t.Errorf("code %d: %s", code, stderr)
 	}
-	code, stdout, stderr := runHermetic(t, "update", "flask", "--version", "3.0.3", "--project", root, "--file", "pyproject.toml", "--dry-run", "--format", "json")
+	code, stdout, stderr := runHermetic(t, "update", "flask", "--include-needed", "--project", root, "--file", "pyproject.toml", "--dry-run", "--format", "json")
+	if doc := decodePlan(t, stdout); code != ExitSuccess || changeOf(doc, root, "", "flask") != "update version 3.0.3" || changeOf(doc, root, "", "click") != "update version 8.1.7" {
+		t.Errorf("code %d, changes %+v: %s", code, doc.Changes, stderr)
+	}
+	code, stdout, stderr = runHermetic(t, "update", "flask", "--version", "3.0.3", "--project", root, "--file", "pyproject.toml", "--dry-run", "--format", "json")
 	if doc := decodePlan(t, stdout); code != ExitSuccess || changeOf(doc, root, "", "flask") != "update version 3.0.3" {
 		t.Errorf("code %d, changes %+v: %s", code, doc.Changes, stderr)
 	}

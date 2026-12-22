@@ -71,7 +71,7 @@ func TestUpdateMindsCentralTransitivePins(t *testing.T) {
 		{"bulk", "true", false, []string{"--all"}, "Design 1.0.0, Relational 1.0.0", "Update Relational first: 1.0.0 -> >=2.0.0 (Directory.Packages.props)"},
 		{"bulk moves the pin", "true", true, []string{"--all"}, "Design 2.0.0, Relational 2.0.0", ""},
 		{"pinning off", "false", false, []string{"--all"}, "Design 2.0.0, Relational 1.0.0", ""},
-		{"named", "true", false, []string{"Design", "--all"}, "Design 2.0.0, Relational 1.0.0", "Design 2.0.0 needs Relational >=2.0.0, and Directory.Packages.props has 1.0.0"},
+		{"named", "true", false, []string{"Design", "--all", "--latest-stable"}, "Design 2.0.0, Relational 1.0.0", "Design 2.0.0 needs Relational >=2.0.0, and Directory.Packages.props has 1.0.0"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			root := linkedCLIRoot(t, centralPinFiles(tc.pinning, tc.other), centralPinFeed())

@@ -242,6 +242,9 @@ func mutationVerbSpec(verb string, order int) cliVerbSpec {
 		spec.Topics = append(spec.Topics,
 			helpTopic{"The version written", "--latest does the same as no selector, as in earlier releases. --latest-stable moves each declaration to the latest stable version, as a does in the TUI, even when the project's frameworks or platform cannot use it.\n" +
 				"Other ecosystems keep the declaration's style: ^1.2.3 updated to 2.0.0 becomes ^2.0.0."},
+			helpTopic{"Packages that must move too", "When the new version needs another declared package newer, as @vitest packages need vitest, update asks once, listing every one, and writes them all in one edit or none.\n" +
+				"It asks only on a terminal and never with --format json or jsonl: there it exits 4 and lists them in alsoUpdates. --include-needed says yes in advance, with --include-pinned when one is pinned. --dry-run lists them without asking.\n" +
+				"--version and --latest-stable write PACKAGE alone."},
 			helpTopic{"Scope", "--all covers only projects that reference PACKAGE. When more than one ecosystem declares PACKAGE, choose one with --ecosystem."},
 			helpTopic{"Without PACKAGE", "update moves every outdated direct package of the targets (--file) or of the workspace (--all) to its update target, or with --latest-stable to the latest stable version: the packages guget list --outdated --direct reports.\n" +
 				"Exact pins are skipped, and a pinned range moves only inside itself and is skipped when nothing newer is inside it, unless --include-pinned is given.\n" +
@@ -273,7 +276,8 @@ func mutationVerbSpec(verb string, order int) cliVerbSpec {
 			exitTimeout("fetching package metadata"),
 		}
 		scope = append(scope, cliFlagSpec{Name: "all", Description: "every discovered project that references PACKAGE; without PACKAGE, every project"})
-		extra = append(extra, flagEcosystem, cliFlagSpec{Name: "include-pinned", Description: "also update exact pins, such as NuGet [x.y.z], Cargo =x.y.z, or Python ===x.y.z, and move pinned ranges, such as npm ~x.y.z or Python ~=x.y, past themselves"})
+		extra = append(extra, flagEcosystem, cliFlagSpec{Name: "include-pinned", Description: "also update exact pins, such as NuGet [x.y.z], Cargo =x.y.z, or Python ===x.y.z, and move pinned ranges, such as npm ~x.y.z or Python ~=x.y, past themselves"},
+			cliFlagSpec{Name: includeNeededFlag, Description: "also update the other packages the new version of PACKAGE needs newer, without asking"})
 	case "remove":
 		spec.Summary = "remove a package from --file targets or --all"
 		spec.Description = "Remove PACKAGE from each target, in whichever ecosystem declares it: the reference in a .NET project, or the declaration in another ecosystem's manifest. A shared central version, catalog entry, or version property that other declarations still use stays in place. When more than one ecosystem declares PACKAGE, choose one with --ecosystem."
@@ -350,6 +354,14 @@ func validateMutation(verb string, inv *cliInvocation) error {
 	}
 	if len(args.positionals) == 0 && args.value("version", "") != "" {
 		return errors.New("--version needs a PACKAGE; without one, update moves every outdated package to its update target or, with --latest-stable, to the latest stable version")
+	}
+	if args.bools[includeNeededFlag] {
+		if len(args.positionals) == 0 {
+			return errors.New("--include-needed needs a PACKAGE; without one, update moves every outdated package that can move")
+		}
+		if args.value("version", "") != "" || args.bools["latest-stable"] {
+			return errors.New("--include-needed goes with the update target; --version and --latest-stable write PACKAGE alone")
+		}
 	}
 	// Other ecosystems write their own version syntax (^1.2.3 is not a
 	// NuGet version); the version is checked once the ecosystem is known.

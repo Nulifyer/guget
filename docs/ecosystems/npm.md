@@ -452,7 +452,9 @@ have no setting that accepts a mismatched peer. Guget does not read pnpm
 `overrides` with a `:peer` suffix, yarn `packageExtensions`, or
 `.pnpmfile.cjs` when it checks peers.
 
-The CLI's `guget update --all` without a package does the same as `Ctrl+U`: it leaves a
+The CLI's `guget update vitest` asks once for all of them, as `u` does; see
+[packages that must move too](../cli.md#packages-that-must-move-too).
+`guget update --all` without a package does the same as `Ctrl+U`: it leaves a
 package unchanged, with a warning, when the run does not move its peer far
 enough.
 

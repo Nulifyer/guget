@@ -310,7 +310,7 @@ var flagGroups = map[string]string{
 	"project": groupWorkspace, includeIgnoredFlag: groupWorkspace, "ecosystem": groupWorkspace,
 	"file": groupTarget, "all": groupTarget, "kind": groupTarget,
 	"version": groupVersion, "latest": groupVersion, "latest-stable": groupVersion, "latest-compatible": groupVersion,
-	"update-target": groupVersion, "include-pinned": groupVersion,
+	"update-target": groupVersion, "include-pinned": groupVersion, includeNeededFlag: groupVersion,
 	"framework": groupFilter, "direct": groupFilter, "include-transitive": groupFilter, "outdated": groupFilter,
 	"vulnerable": groupFilter, "deprecated": groupFilter, "metadata": groupFilter, "versions": groupFilter,
 	"source": groupFilter, "prerelease": groupFilter,

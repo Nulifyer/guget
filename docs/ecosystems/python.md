@@ -436,7 +436,8 @@ before it offers it:
 flask (pypi) left unchanged in app: click >=8.0,<8.1 allows flask <2.3.3 only (pyproject.toml)
 ```
 
-`guget update flask` alone exits 4 and names the package to update first.
+`guget update flask` asks to update that package too, as `u` does; see
+[packages that must move too](../cli.md#packages-that-must-move-too).
 `a`, `--latest-stable`, and `--version` write the version anyway.
 
 Guget leaves out only what is certain. A requirement for some platforms or
