@@ -279,7 +279,7 @@ func TestLockfileResultSurvivesTheReloadAndTheWatcher(t *testing.T) {
 	g.handleKey("R")
 	g.pumpUntil("the lockfile update", 15*time.Second, func() bool { return g.m.refreshJob == nil })
 	g.settle()
-	if g.m.ctx.StatusLine != "✓ Restored golden-npm" {
+	if untimed(g.m.ctx.StatusLine) != "✓ Restored golden-npm" {
 		t.Fatalf("status %q after the reload", g.m.ctx.StatusLine)
 	}
 	lockfile := filepath.Join(root, "package-lock.json")

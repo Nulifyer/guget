@@ -84,7 +84,7 @@ func TestRInstallsAnNPMProject(t *testing.T) {
 	if runs := runsIn(t, calls); strings.Join(runs, "\n") != "web: npm install --no-audit --no-fund" {
 		t.Fatalf("npm ran %q", runs)
 	}
-	if status := g.m.ctx.StatusLine; status != "✓ Restored web" {
+	if status := untimed(g.m.ctx.StatusLine); status != "✓ Restored web" {
 		t.Errorf("status %q", status)
 	}
 	if got := g.m.workspaceGeneration - reloads; got != 1 {
@@ -109,7 +109,7 @@ func TestRSyncsAUvProject(t *testing.T) {
 	if runs := runsIn(t, calls); strings.Join(runs, "\n") != "py: uv sync" {
 		t.Fatalf("uv ran %q", runs)
 	}
-	if status := g.m.ctx.StatusLine; status != "✓ Restored svc" {
+	if status := untimed(g.m.ctx.StatusLine); status != "✓ Restored svc" {
 		t.Errorf("status %q", status)
 	}
 }
@@ -135,7 +135,7 @@ func TestUpdateOfAnNPMRangeRunsNoTool(t *testing.T) {
 	if got := g.m.workspaceGeneration - reloads; got != 1 {
 		t.Errorf("%d reloads, want 1", got)
 	}
-	if status := g.m.ctx.StatusLine; status != "✓ Updated alpha to 2.0.0 (2 files); r restores" {
+	if status := untimed(g.m.ctx.StatusLine); status != "✓ Updated alpha to 2.0.0 (2 files); r restores" {
 		t.Errorf("status %q", status)
 	}
 	lock := readFile(t, filepath.Join(g.root, "web", "package-lock.json"))
@@ -171,7 +171,7 @@ func TestCtrlURunsNoToolAndWritesTheLockfiles(t *testing.T) {
 			t.Errorf("%s/package.json:\n%s", dir, manifest)
 		}
 	}
-	if status := g.m.ctx.StatusLine; status != "✓ Updated 1 package (npm 1); r restores" {
+	if status := untimed(g.m.ctx.StatusLine); status != "✓ Updated 1 package (npm 1); r restores" {
 		t.Errorf("status %q", status)
 	}
 	for _, dir := range []string{"web", "api"} {
@@ -385,7 +385,7 @@ func TestRSaysNPMOverrodeAPeerDependency(t *testing.T) {
 		if runs := runsIn(t, calls); len(runs) != 1 || runs[0] != "web: npm install --no-audit --no-fund" {
 			t.Fatalf("npm ran %q", runs)
 		}
-		return g, g.m.ctx.StatusLine
+		return g, untimed(g.m.ctx.StatusLine)
 	}
 	g, status := update("npm-11.21.3-overriding.txt")
 	if !strings.HasPrefix(status, "✓ Restored web") || !strings.Contains(status, "npm warns: @tanstack/react-query needs peer react@^18.0.0 (+1 more)") {
@@ -414,7 +414,7 @@ func TestRSaysWhichInstallScriptsNPMSkipped(t *testing.T) {
 	g.handleKey("r")
 	g.pumpUntil("the restore", 15*time.Second, func() bool { return g.m.refreshJob == nil })
 	g.settle()
-	if status, want := g.m.ctx.StatusLine, "✓ Restored web · npm skipped esbuild's install script (allowScripts); l for logs"; status != want {
+	if status, want := untimed(g.m.ctx.StatusLine), "✓ Restored web · npm skipped esbuild's install script (allowScripts); l for logs"; status != want {
 		t.Errorf("status %q, want %q", status, want)
 	}
 	if log := g.logged(); !strings.Contains(log, "web: npm skipped esbuild's install script (allowScripts); npm install-scripts ls reviews them") {
@@ -427,7 +427,7 @@ func TestRSaysWhichInstallScriptsNPMSkipped(t *testing.T) {
 	g2.handleKey("r")
 	g2.pumpUntil("the restore", 15*time.Second, func() bool { return g2.m.refreshJob == nil })
 	g2.settle()
-	if status := g2.m.ctx.StatusLine; status != "✓ Restored web" {
+	if status := untimed(g2.m.ctx.StatusLine); status != "✓ Restored web" {
 		t.Errorf("npm 11: status %q", status)
 	}
 }

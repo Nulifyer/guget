@@ -92,7 +92,7 @@ func TestCtrlUUpdatesEveryOutdatedPackageShown(t *testing.T) {
 	if !strings.Contains(cargo, `regex = "1.5.0"`) || !strings.Contains(cargo, `serde = "=1.0.0"`) {
 		t.Errorf("Cargo.toml:\n%s", cargo)
 	}
-	status := m.ctx.StatusLine
+	status := untimed(m.ctx.StatusLine)
 	if !strings.HasPrefix(status, "✓ Updated 3 packages (npm 2 · Cargo 1) · skipped 1 pinned") || strings.Contains(status, " in ") || m.ctx.StatusIsErr {
 		t.Fatalf("status %q", status)
 	}

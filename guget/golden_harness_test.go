@@ -569,3 +569,10 @@ func goldenSortedKeys[V any](m map[string]V) []string {
 	slices.Sort(keys)
 	return keys
 }
+
+var tookText = regexp.MustCompile(` in (\d+m)?(\d+[ms])\b`)
+
+// untimed is a status without how long the action took, which it says from
+// one second on: a test that expects the exact text may run on a slow
+// machine.
+func untimed(status string) string { return tookText.ReplaceAllString(status, "") }

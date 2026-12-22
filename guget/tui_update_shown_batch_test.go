@@ -110,7 +110,7 @@ func TestCtrlARunsNoToolAndRMovesEachProjectInOneRun(t *testing.T) {
 	if api := readFile(t, filepath.Join(g.root, "api", "package.json")); !strings.Contains(api, `"echo": "1.3.0"`) {
 		t.Errorf("api/package.json:\n%s", api)
 	}
-	if status := g.m.ctx.StatusLine; status != "✓ Updated 6 packages (npm 6) · 4 wait for r · 2 lockfiles behind; r restores" {
+	if status := untimed(g.m.ctx.StatusLine); status != "✓ Updated 6 packages (npm 6) · 4 wait for r · 2 lockfiles behind; r restores" {
 		t.Errorf("status %q", status)
 	}
 	if len(g.m.eco.moves) != 4 {
