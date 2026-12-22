@@ -17,6 +17,7 @@ import (
 
 	"github.com/nulifyer/guget/internal/atomicfile"
 	"github.com/nulifyer/guget/internal/ecosystem"
+	"github.com/nulifyer/guget/internal/ecosystem/fetch"
 	"github.com/nulifyer/guget/internal/ecosystem/nuget"
 	nugetconfig "github.com/nulifyer/guget/internal/ecosystem/nuget/config"
 	"github.com/nulifyer/guget/internal/ecosystem/nuget/feed"
@@ -477,6 +478,11 @@ func (r *cliRuntime) dispatch(ctx context.Context, argv []string) ExitCode {
 	}
 	ctx, sp := timing.Start(ctx, timing.Command, spec.Name, "")
 	defer sp.End()
+	if fetch.MemoFrom(ctx) == nil {
+		// What the registries answered, and the hosts that could not be
+		// reached, stay for the command.
+		ctx = fetch.WithMemo(ctx, fetch.NewMemo())
+	}
 	if wantsHelp(argv[1:]) {
 		r.writeVerbHelp(spec, argsDisableColor(argv[1:]))
 		return ExitSuccess

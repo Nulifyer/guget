@@ -39,6 +39,7 @@ import (
 	"strconv"
 	"strings"
 	"sync/atomic"
+	"syscall"
 	"time"
 
 	"github.com/nulifyer/guget/internal/logging"
@@ -449,6 +450,43 @@ type replayError struct{ msg string }
 
 func (e replayError) Error() string { return e.msg }
 
+// replayedError is a recorded failure as the transport returned it, with
+// the same text: a name that did not resolve, or a refused connection, is
+// a *net.OpError again, so that a caller that tells failures to connect
+// apart sees one.
+func replayedError(msg string) error {
+	rest, ok := strings.CutPrefix(msg, "dial tcp")
+	if !ok {
+		return replayError{msg}
+	}
+	op := &net.OpError{Op: "dial", Net: "tcp"}
+	if addr, after, ok := strings.Cut(strings.TrimPrefix(rest, " "), ": "); ok && strings.HasPrefix(rest, " ") {
+		op.Addr, rest = replayAddr(addr), after
+	} else if after, ok := strings.CutPrefix(rest, ": "); ok {
+		rest = after
+	} else {
+		return replayError{msg}
+	}
+	if lookup, ok := strings.CutPrefix(rest, "lookup "); ok && strings.HasSuffix(lookup, ": no such host") {
+		name, server, _ := strings.Cut(strings.TrimSuffix(lookup, ": no such host"), " on ")
+		op.Err = &net.DNSError{Err: "no such host", Name: name, Server: server, IsNotFound: true}
+	} else if rest == "connect: connection refused" {
+		op.Err = os.NewSyscallError("connect", syscall.ECONNREFUSED)
+	} else {
+		return replayError{msg}
+	}
+	if op.Error() != msg {
+		return replayError{msg}
+	}
+	return op
+}
+
+// replayAddr is the address a recorded failure names.
+type replayAddr string
+
+func (a replayAddr) Network() string { return "tcp" }
+func (a replayAddr) String() string  { return string(a) }
+
 func replay(req *http.Request) (*http.Response, error) {
 	key, err := storeKey(req)
 	if err != nil {
@@ -466,7 +504,7 @@ func replay(req *http.Request) (*http.Response, error) {
 		}
 	}
 	if entry.Err != "" {
-		return nil, replayError{entry.Err}
+		return nil, replayedError(entry.Err)
 	}
 	status := entry.Status
 	header := entry.Header.Clone()
