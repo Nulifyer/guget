@@ -34,6 +34,7 @@ type walkState struct {
 	picked   map[string]bool // names this round picked a version for
 	keyNames []string        // last round's picked names, which tell scopes apart
 	seen     map[string]bool
+	ahead    map[string]bool // kept packages lookahead has been through
 }
 
 // round walks every project's tree once. updated are the names pnpm
@@ -41,7 +42,7 @@ type walkState struct {
 // keyNames the names whose preferred versions tell scopes apart.
 func (b *builder) round(projects []*project, updated map[string]bool, keyNames []string) ([][]directDep, map[string]bool, map[string]bool, error) {
 	ws := &walkState{projects: projects, updated: updated, next: map[string]bool{}, picked: map[string]bool{},
-		keyNames: keyNames, seen: map[string]bool{}}
+		keyNames: keyNames, seen: map[string]bool{}, ahead: map[string]bool{}}
 	b.direct = make([]map[string]bool, len(projects))
 	all := make([][]directDep, len(projects))
 	// Every project's own dependencies first, as pnpm resolves them all
@@ -319,10 +320,7 @@ func (b *builder) lookahead(ws *walkState, kids []child, reaches []reach) {
 	for i, c := range kids {
 		name, version, _ := splitDepPath(c.depPath)
 		if reaches[i] == reachKept {
-			if old := b.snap.Get(c.depPath); old == nil || !b.rereads(ws, old) {
-				continue
-			}
-			b.ahead.Go(func() { b.manifest(name, version) })
+			b.aheadKept(ws, c.depPath)
 			continue
 		}
 		b.ahead.Go(func() {
@@ -332,6 +330,40 @@ func (b *builder) lookahead(ws *walkState, kids []child, reaches []reach) {
 			}
 			b.prefetch(freshNames(m))
 		})
+	}
+}
+
+// aheadKept is lookahead for the kept package at depPath and the kept
+// packages under it, which the snapshot names: each one's manifest and
+// the documents it picks from when it resolves a dependency again.
+func (b *builder) aheadKept(ws *walkState, depPath string) {
+	if ws.ahead[depPath] {
+		return
+	}
+	ws.ahead[depPath] = true
+	old := b.snap.Get(depPath)
+	if old == nil {
+		return
+	}
+	if b.rereads(ws, old) {
+		name, version, _ := splitDepPath(depPath)
+		b.ahead.Go(func() { b.manifest(name, version) })
+	}
+	for _, sec := range []string{"dependencies", "optionalDependencies"} {
+		deps := old.Get(sec)
+		for i, alias := range deps.KeyList() {
+			if b.changedOverrides[alias] {
+				continue
+			}
+			if b.isUpdated(ws, alias) {
+				// keptChildren picks its version again.
+				b.ahead.Go(func() { b.packument(alias) })
+				continue
+			}
+			if dp := refDepPath(deps.Vals[i].S, alias); dp != "" {
+				b.aheadKept(ws, dp)
+			}
+		}
 	}
 }
 
