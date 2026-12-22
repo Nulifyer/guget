@@ -140,9 +140,9 @@ type goldenApp struct {
 	inFlight atomic.Int32
 	// settledWhen overrides the default settle condition.
 	settledWhen func(*App) bool
-	// stalled is set once a save took longer than instantLimit on Windows
-	// (pumpInstant).
-	stalled bool
+	// stalled counts from the first save that took longer than instantLimit
+	// (pumpInstant): that one, and the save after it.
+	stalled int
 }
 
 func newGoldenApp(t *testing.T, root string, width, height int) *goldenApp {

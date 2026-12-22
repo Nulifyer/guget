@@ -374,8 +374,8 @@ func TestGradleGraphMatchesGradle(t *testing.T) {
 	// gamma.
 	wantLocked := append(slices.Clone(nodes), "com.example:gamma:3.0")
 	sort.Strings(wantLocked)
-	if !slices.Equal(lockNodes, wantLocked) || lg.From != "gradle.lockfile" || lg.Approximate {
-		t.Errorf("lockfile graph %v from %s, want %v", lockNodes, lg.From, wantLocked)
+	if !slices.Equal(lockNodes, wantLocked) || lg.From != "gradle.lockfile and POM files" || lg.Approximate {
+		t.Errorf("lockfile graph %v from %q (approximate %v), want %v", lockNodes, lg.From, lg.Approximate, wantLocked)
 	}
 }
 

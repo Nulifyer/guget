@@ -546,14 +546,18 @@ func (r *resolver) takeHoisted(roots []*resolved) {
 // walk before did not know.
 func (r *resolver) spreadRules() bool {
 	was := r.under
-	r.under = underRules(r.rules, r.order, func(n *resolved) (string, string, []*resolved) {
+	// Lookups ahead of the walk (ahead) may still read the last one.
+	under := underRules(r.rules, r.order, func(n *resolved) (string, string, []*resolved) {
 		kids := make([]*resolved, len(n.deps))
 		for i, d := range n.deps {
 			kids[i] = d.to
 		}
 		return n.name, n.version, kids
 	})
-	return !maps.EqualFunc(was, r.under, maps.Equal[map[string]bool])
+	r.mu.Lock()
+	r.under = under
+	r.mu.Unlock()
+	return !maps.EqualFunc(was, under, maps.Equal[map[string]bool])
 }
 
 // declaredRange is the range n's own manifest has for the package to, or
@@ -765,7 +769,10 @@ func (r *resolver) ruled(w want) string {
 			return spec
 		}
 	}
-	if to, ok := ruleFor(r.rules, w.from.name, w.from.version, w.name, spec, r.under[w.from.name+"@"+w.from.version]); ok {
+	r.mu.Lock()
+	under := r.under[w.from.name+"@"+w.from.version]
+	r.mu.Unlock()
+	if to, ok := ruleFor(r.rules, w.from.name, w.from.version, w.name, spec, under); ok {
 		return patched(to)
 	}
 	return spec

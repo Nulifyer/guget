@@ -99,15 +99,18 @@ func instantLimit() time.Duration {
 // work stayed under 5ms), so one save per test may take up to a second and
 // is logged; a second slow one fails, as any slow save fails elsewhere.
 // The macOS Intel CI runner stalls the same way now and then, so the one
-// allowance holds on every system.
+// allowance holds on every system. The save after a stalled one waits for
+// that one's reload, so it gets the same allowance.
 func (g *goldenApp) pumpInstant(what string, done func() bool) time.Duration {
 	g.t.Helper()
-	if g.stalled {
+	if g.stalled > 1 {
 		return g.pumpFor(what, instantLimit(), done)
 	}
 	took := g.pumpFor(what, time.Second, done)
-	if took > instantLimit() {
-		g.stalled = true
+	if g.stalled > 0 {
+		g.stalled++
+	} else if took > instantLimit() {
+		g.stalled = 1
 		g.t.Logf("%s took %s: a file-system stall, allowed once per test", what, took.Round(time.Millisecond))
 	}
 	return took

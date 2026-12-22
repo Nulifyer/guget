@@ -1,6 +1,7 @@
 package main
 
 import (
+	"path/filepath"
 	"testing"
 
 	"github.com/nulifyer/guget/internal/ecosystem"
@@ -44,7 +45,7 @@ func TestGraphNotes(t *testing.T) {
 		{ecosystem.Graph{}, "", ""},
 		{ecosystem.Graph{Approximate: true}, " · approximate", ""},
 		{ecosystem.Graph{Approximate: true, Incomplete: "zod: no answer"}, " · approximate · incomplete", "a: the graph is incomplete: zod: no answer"},
-		{ecosystem.Graph{Outdated: behind + "; guget cannot resolve it: no answer"}, " · out of date", "a: " + behind + "; guget cannot resolve it: no answer. Restore it with: guget restore --project /w/a --file package.json"},
+		{ecosystem.Graph{Outdated: behind + "; guget cannot resolve it: no answer"}, " · out of date", "a: " + behind + "; guget cannot resolve it: no answer. Restore it with: guget restore --project " + filepath.FromSlash("/w/a") + " --file package.json"},
 	} {
 		if got := graphQuality(tc.graph); got != tc.quality {
 			t.Errorf("quality %q, want %q", got, tc.quality)
@@ -55,7 +56,7 @@ func TestGraphNotes(t *testing.T) {
 	}
 	lacks := ecosystem.Graph{Approximate: true, Incomplete: "zod: no answer"}
 	if got := graphWarnings(projects, []ecosystem.Graph{lacks, {}, {Outdated: "old"}, lacks}); len(got) != 2 ||
-		got[0] != "a, d: the graph is incomplete: zod: no answer" || got[1] != "c: old. Restore it with: guget restore --project /w/c --file package.json" {
+		got[0] != "a, d: the graph is incomplete: zod: no answer" || got[1] != "c: old. Restore it with: guget restore --project "+filepath.FromSlash("/w/c")+" --file package.json" {
 		t.Errorf("warnings %q", got)
 	}
 }
