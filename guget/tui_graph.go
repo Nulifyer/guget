@@ -509,7 +509,7 @@ func graphStyle(c graphdraw.Class) style.Style {
 		return styleBorder
 	case graphdraw.ClassLine, graphdraw.ClassDim:
 		return styleMuted
-	case graphdraw.ClassLineOut:
+	case graphdraw.ClassLineOut, graphdraw.ClassLineFar:
 		return styleCyan
 	case graphdraw.ClassLineIn, graphdraw.ClassCursorVersion:
 		return styleAccent

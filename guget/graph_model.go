@@ -230,7 +230,7 @@ func workspaceGraphModel(projects []graphProject) (graphModel, [][]int) {
 
 func (src *graphModel) add(n graphModelNode, bold bool) int {
 	src.nodes = append(src.nodes, n)
-	src.draw.Nodes = append(src.draw.Nodes, graphdraw.Node{Name: n.name, Version: n.version, Direct: bold})
+	src.draw.Nodes = append(src.draw.Nodes, graphdraw.Node{Name: n.name, Version: n.version, Direct: bold, Root: n.kind == graphKindProject})
 	return len(src.nodes) - 1
 }
 

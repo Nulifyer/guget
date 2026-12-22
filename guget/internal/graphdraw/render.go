@@ -13,6 +13,8 @@ const (
 	ClassLine
 	// ClassLineOut is a line from the cursor to what it requires.
 	ClassLineOut
+	// ClassLineFar is a line further on from a Node.Root cursor.
+	ClassLineFar
 	// ClassLineIn is a line from a requirer to the cursor.
 	ClassLineIn
 	// ClassCursor is the cursor's marker and name; ClassCursorVersion its
@@ -63,11 +65,12 @@ const (
 const (
 	prioDim  = 1
 	prioNorm = 2
-	prioOut  = 3
-	prioIn   = 4
+	prioFar  = 3
+	prioOut  = 4 // from here on, lines are heavy
+	prioIn   = 5
 )
 
-var lineClass = map[int]Class{prioDim: ClassLineDim, prioNorm: ClassLine, prioOut: ClassLineOut, prioIn: ClassLineIn}
+var lineClass = map[int]Class{prioDim: ClassLineDim, prioNorm: ClassLine, prioFar: ClassLineFar, prioOut: ClassLineOut, prioIn: ClassLineIn}
 
 var roundGlyphs = map[int]rune{
 	up | down: '│', leftBit | rightBit: '─', down | rightBit: '╭', down | leftBit: '╮', up | rightBit: '╰', up | leftBit: '╯',
@@ -159,6 +162,22 @@ func (l *Layout) Neighbours(cursor int) (requirers, requirements []int) {
 	return l.pred[cursor], l.succ[cursor]
 }
 
+// reach is everything a leads to by drawn edges, a itself included.
+func (l *Layout) reach(a int) map[int]bool {
+	out := map[int]bool{a: true}
+	for todo := []int{a}; len(todo) > 0; {
+		n := todo[len(todo)-1]
+		todo = todo[:len(todo)-1]
+		for _, b := range l.succ[n] {
+			if !out[b] {
+				out[b] = true
+				todo = append(todo, b)
+			}
+		}
+	}
+	return out
+}
+
 // Render draws the window of the drawing whose top-left cell is (x0, y0),
 // w by h cells, with cursor (a view index, or -1) and its lines lit.
 func (l *Layout) Render(x0, y0, w, h, cursor int, glyphs Glyphs) [][]Cell {
@@ -199,6 +218,10 @@ func (l *Layout) Render(x0, y0, w, h, cursor int, glyphs Glyphs) [][]Cell {
 	lit := cursor >= 0 && cursor < l.n
 	state := map[int]int{}
 	segPrio := map[[2]int]int{}
+	var reach map[int]bool
+	if lit && l.view.nodes[cursor].Root {
+		reach = l.reach(cursor)
+	}
 	for _, e := range l.edges {
 		p := prioNorm
 		if lit {
@@ -209,6 +232,9 @@ func (l *Layout) Render(x0, y0, w, h, cursor int, glyphs Glyphs) [][]Cell {
 			case e[0] == cursor:
 				p = prioOut
 				state[e[1]] = prioOut
+			case reach[e[0]]:
+				p = prioFar
+				state[e[1]] = max(state[e[1]], prioFar)
 			default:
 				p = prioDim
 			}

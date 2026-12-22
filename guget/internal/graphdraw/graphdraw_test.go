@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"math/rand"
 	"os"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -358,4 +359,42 @@ func TestGroupsAreDrawnInBandsOfTheirOwn(t *testing.T) {
 		t.Errorf("one group drew bands: %+v", one.Bands)
 	}
 	t.Log("\n" + drawn)
+}
+
+// With the cursor on a Root, everything it leads to is lit: heavy lines to
+// what it requires, light ones further on. What only another root leads to
+// stays dim, and so does what is further on from any other node.
+func TestRootLightsAllItLeadsTo(t *testing.T) {
+	g := &Graph{Nodes: []Node{
+		{Name: "api", Root: true}, {Name: "web", Root: true},
+		{Name: "hosting"}, {Name: "options"}, {Name: "primitives"}, {Name: "redis"}, {Name: "pipelines"},
+	}, Edges: [][2]int{{0, 2}, {2, 3}, {3, 4}, {1, 5}, {5, 6}, {5, 4}}}
+	v := Whole(g)
+	l := New(v, Options{})
+	drawn := func(cursor int) (names map[string]Class, lines map[Class]int) {
+		grid := l.Render(0, 0, l.W, l.H, v.Index(cursor), DefaultGlyphs)
+		names, lines = map[string]Class{}, map[Class]int{}
+		for i, n := range g.Nodes {
+			x, y, _ := l.Rect(v.Index(i))
+			names[n.Name] = grid[y][x+2].Class
+		}
+		for _, row := range grid {
+			for _, c := range row {
+				lines[c.Class]++
+			}
+		}
+		return names, lines
+	}
+	names, lines := drawn(0)
+	want := map[string]Class{"api": ClassCursor, "hosting": ClassName, "options": ClassName, "primitives": ClassName, "web": ClassDim, "redis": ClassDim, "pipelines": ClassDim}
+	if !reflect.DeepEqual(names, want) {
+		t.Errorf("names %v, want %v", names, want)
+	}
+	if lines[ClassLineOut] == 0 || lines[ClassLineFar] == 0 || lines[ClassLineDim] == 0 {
+		t.Errorf("lines %v, want near, far and dim ones", lines)
+	}
+	names, lines = drawn(2)
+	if names["primitives"] != ClassDim || lines[ClassLineFar] != 0 {
+		t.Errorf("on a package: primitives %v, %d far cells", names["primitives"], lines[ClassLineFar])
+	}
 }

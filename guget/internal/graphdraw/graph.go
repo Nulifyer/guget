@@ -21,6 +21,9 @@ type Node struct {
 	// Alert marks a package the caller wants to stand out, such as a
 	// vulnerable one: its name is drawn in ClassAlert, with a ▲ after it.
 	Alert bool
+	// Root is a node such as a project: with the cursor on it, everything
+	// it leads to is lit, not only what it requires itself.
+	Root bool
 	// Group is the node's index in Graph.Groups.
 	Group int
 }
