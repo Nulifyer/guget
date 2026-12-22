@@ -123,15 +123,31 @@ type future[T any] struct {
 	done  chan struct{}
 	value T
 	err   error
+	// ctx is the context run runs under: the lock write that started it.
+	ctx context.Context
 }
 
-func start[T any](run func() (T, error)) *future[T] {
-	f := &future[T]{done: make(chan struct{})}
+func start[T any](ctx context.Context, run func() (T, error)) *future[T] {
+	f := &future[T]{done: make(chan struct{}), ctx: ctx}
 	go func() {
 		defer close(f.done)
 		f.value, f.err = run()
 	}()
 	return f
+}
+
+// awaitShared waits under ctx for the future get returns from a cache other
+// lock writes share. When the write that started it ended first and so
+// cancelled it, it asks again under ctx.
+func awaitShared[T any](ctx context.Context, get func() *future[T]) (T, error) {
+	for range 3 {
+		f := get()
+		v, err := f.wait(ctx)
+		if err == nil || ctx.Err() != nil || f.ctx == nil || f.ctx.Err() == nil {
+			return v, err
+		}
+	}
+	return get().wait(ctx)
 }
 
 func (f *future[T]) wait(ctx context.Context) (T, error) {
@@ -246,7 +262,7 @@ func (s *lockSource) versionsOf(id string) *future[[]versionAt] {
 	if f, ok := cached(c.versions, key); ok {
 		return f
 	}
-	f := start(func() ([]versionAt, error) {
+	f := start(s.ctx, func() ([]versionAt, error) {
 		services := s.eligible(id)
 		lists := make([][]string, len(services))
 		errs := make([]error, len(services))
@@ -301,7 +317,7 @@ func (s *lockSource) pick(ctx context.Context, id string, rng nugetversion.Versi
 	if rng.HasMin && rng.IncludeMin && !rng.IsFloating() && s.local(id, rng.Min) {
 		return versionAt{version: rng.Min}, true, nil
 	}
-	versions, err := s.versionsOf(id).wait(ctx)
+	versions, err := awaitShared(ctx, func() *future[[]versionAt] { return s.versionsOf(id) })
 	if err != nil {
 		return versionAt{}, false, err
 	}
@@ -332,7 +348,7 @@ func (s *lockSource) nuspecOf(id string, at versionAt) *future[*nuspec] {
 	if f, ok := cached(c.nuspecs, key); ok {
 		return f
 	}
-	f := start(func() (*nuspec, error) {
+	f := start(s.ctx, func() (*nuspec, error) {
 		lower, ver := strings.ToLower(id), strings.ToLower(at.version.Normalized())
 		var body []byte
 		if at.service == nil {
@@ -446,7 +462,7 @@ func (s *lockSource) contentHash(ctx context.Context, id string, version nugetve
 	s.mu.Lock()
 	f, ok := s.hashes[key]
 	if !ok {
-		f = start(func() (string, error) {
+		f = start(ctx, func() (string, error) {
 			lower, ver := strings.ToLower(id), strings.ToLower(version.Normalized())
 			if data, err := os.ReadFile(filepath.Join(s.folder, lower, ver, ".nupkg.metadata")); err == nil {
 				var metadata struct {
@@ -470,13 +486,19 @@ func (s *lockSource) contentHash(ctx context.Context, id string, version nugetve
 
 // download reads version's .nupkg of id from the first source that has it.
 func (s *lockSource) download(ctx context.Context, id string, version nugetversion.SemVer) (remotePackage, error) {
+	return awaitShared(ctx, func() *future[remotePackage] { return s.remoteOf(ctx, id, version) })
+}
+
+// remoteOf is the shared download of version's .nupkg of id, started
+// under ctx when no other lock write has it.
+func (s *lockSource) remoteOf(ctx context.Context, id string, version nugetversion.SemVer) *future[remotePackage] {
 	key := strings.ToLower(id) + "/" + version.VersionKey()
 	c := s.cache
 	c.mu.Lock()
 	f, ok := cached(c.remote, key)
 	if !ok {
-		f = start(func() (remotePackage, error) {
-			versions, err := s.versionsOf(id).wait(ctx)
+		f = start(ctx, func() (remotePackage, error) {
+			versions, err := awaitShared(ctx, func() *future[[]versionAt] { return s.versionsOf(id) })
 			if err != nil {
 				return remotePackage{}, err
 			}
@@ -491,7 +513,7 @@ func (s *lockSource) download(ctx context.Context, id string, version nugetversi
 		c.remote[key] = f
 	}
 	c.mu.Unlock()
-	return f.wait(ctx)
+	return f
 }
 
 // files are the paths of the files of version's package of id, from the
@@ -596,7 +618,7 @@ func (p *lockProvider) Package(ctx context.Context, name string, rng nugetversio
 	if err != nil || !ok {
 		return nil, err
 	}
-	spec, err := p.source.nuspecOf(name, at).wait(ctx)
+	spec, err := awaitShared(ctx, func() *future[*nuspec] { return p.source.nuspecOf(name, at) })
 	if err != nil {
 		return nil, err
 	}
@@ -640,7 +662,7 @@ func (p *lockProvider) lockedFloat(ctx context.Context, name string, rng nugetve
 	if !v.IsValid() || !rng.Satisfies(v) {
 		return versionAt{}, false, nil
 	}
-	versions, err := p.source.versionsOf(name).wait(ctx)
+	versions, err := awaitShared(ctx, func() *future[[]versionAt] { return p.source.versionsOf(name) })
 	if err != nil {
 		return versionAt{}, false, err
 	}
