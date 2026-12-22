@@ -9,6 +9,7 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/nulifyer/guget/internal/ecosystem"
 	"github.com/nulifyer/guget/internal/ecosystem/nuget/feed"
 	"github.com/nulifyer/guget/internal/edit"
 )
@@ -180,5 +181,74 @@ func TestBulkSharePathIdentity(t *testing.T) {
 	}
 	if got := b.pathIdentity(link); !strings.HasSuffix(got, "real.csproj") {
 		t.Fatalf("pathIdentity read again: %s", got)
+	}
+}
+
+// countingLoader is an adapter whose Load reads its manifests' inputs from
+// the test, and counts the loads.
+type countingLoader struct {
+	ecosystem.Adapter
+	loads  int
+	inputs []string
+}
+
+func (c *countingLoader) ID() ecosystem.ID { return ecosystem.Cargo }
+
+func (c *countingLoader) Load(_ string, files []string) ([]ecosystem.Project, []string) {
+	c.loads++
+	var projects []ecosystem.Project
+	for _, file := range files {
+		data, _ := os.ReadFile(file)
+		projects = append(projects, ecosystem.Project{Manifest: file, Inputs: append([]string{file}, c.inputs...), Dependencies: []ecosystem.Dependency{{Name: string(data)}}})
+	}
+	return projects, nil
+}
+
+// A nested update loads an adapter's files again only when an input of its
+// projects changed, appeared or went away, or when it asks for other files.
+func TestBulkShareLoadsAgainOnlyWhenAnInputChanged(t *testing.T) {
+	root := t.TempDir()
+	manifest := filepath.Join(root, "Cargo.toml")
+	lock := filepath.Join(root, "Cargo.lock")
+	config := filepath.Join(root, ".cargo", "config.toml")
+	mustWriteFile(t, manifest, "a")
+	mustWriteFile(t, lock, "lock")
+	adapter := &countingLoader{inputs: []string{lock, config}}
+	b := &bulkShare{}
+	load := func(files ...string) []ecosystem.Project {
+		t.Helper()
+		projects, _ := b.loadAdapter(adapter, root, files)
+		return projects
+	}
+	steps := []struct {
+		name   string
+		change func()
+		files  []string
+		loads  int
+	}{
+		{"first", func() {}, []string{manifest}, 1},
+		{"unchanged", func() {}, []string{manifest}, 1},
+		{"manifest written", func() { mustWriteFile(t, manifest, "b") }, []string{manifest}, 2},
+		{"lockfile written", func() { mustWriteFile(t, lock, "lock2") }, []string{manifest}, 3},
+		{"missing input created", func() { mustWriteFile(t, config, "[registries]") }, []string{manifest}, 4},
+		{"input removed", func() { os.Remove(config) }, []string{manifest}, 5},
+		{"other files", func() {}, []string{manifest, lock}, 6},
+		{"same again", func() {}, []string{manifest, lock}, 6},
+	}
+	for _, step := range steps {
+		step.change()
+		projects := load(step.files...)
+		if adapter.loads != step.loads {
+			t.Fatalf("%s: %d loads, want %d", step.name, adapter.loads, step.loads)
+		}
+		data, _ := os.ReadFile(manifest)
+		if got := projects[0].Dependencies[0].Name; got != string(data) {
+			t.Fatalf("%s: project reads %q, file holds %q", step.name, got, data)
+		}
+		// Callers filter the slice in place; the next load is unharmed.
+		projects[0] = ecosystem.Project{}
+	}
+	if got := load(manifest, lock); got[0].Manifest != manifest {
+		t.Fatalf("a caller's change reached the kept load: %+v", got[0])
 	}
 }

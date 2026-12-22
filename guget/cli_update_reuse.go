@@ -2,8 +2,12 @@ package main
 
 import (
 	"crypto/sha256"
+	"errors"
 	"fmt"
+	"io/fs"
 	"maps"
+	"os"
+	"slices"
 	"strings"
 	"sync"
 
@@ -39,6 +43,19 @@ type bulkShare struct {
 	// scopes and audit, for the source configuration configs.
 	metadata map[string]map[int]feed.PackageMetadata
 	configs  map[string][sha256.Size]byte
+
+	// loads are each adapter's last load, by root and files.
+	loads map[ecosystem.Adapter]*bulkLoad
+}
+
+// bulkLoad is one adapter's load and the bytes of every input of its
+// projects (inputDigests) when it was made.
+type bulkLoad struct {
+	root     string
+	files    []string
+	projects []ecosystem.Project
+	warnings []string
+	inputs   map[string][sha256.Size]byte
 }
 
 // scan is the workspace at root as a nested update reads it: the last scan
@@ -166,5 +183,69 @@ func (r *cliRuntime) loadEcoProjects(snapshot *workspaceSnapshot, scope cliEcosy
 	if !scope.wantsOthers() {
 		return nil, nil
 	}
-	return loadCLIEcoProjectsWith(r.ecosystemAdapters(), snapshot, scope, policy)
+	if r.bulk == nil {
+		return loadCLIEcoProjectsWith(cliEcosystemAdapters(), loadAdapter, snapshot, scope, policy)
+	}
+	return loadCLIEcoProjectsWith(r.bulk.ecosystemAdapters(), r.bulk.loadAdapter, snapshot, scope, policy)
+}
+
+// loadAdapter is loadAdapter, answered from the adapter's last load of the
+// same files while every input of its projects holds the same bytes: Load
+// reads nothing else (ecosystem.Project.Inputs). The projects are copied,
+// as callers may filter the slice in place.
+func (b *bulkShare) loadAdapter(adapter ecosystem.Adapter, root string, files []string) ([]ecosystem.Project, []string) {
+	b.mu.Lock()
+	prior := b.loads[adapter]
+	b.mu.Unlock()
+	if prior != nil && prior.root == root && slices.Equal(prior.files, files) {
+		if current, ok := inputDigests(slices.Collect(maps.Keys(prior.inputs))); ok && maps.Equal(current, prior.inputs) {
+			return slices.Clone(prior.projects), slices.Clone(prior.warnings)
+		}
+	}
+	projects, warnings := loadAdapter(adapter, root, files)
+	var paths []string
+	for _, project := range projects {
+		paths = append(paths, project.Manifest)
+		paths = append(paths, project.Inputs...)
+	}
+	paths = append(paths, files...)
+	inputs, ok := inputDigests(paths)
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.loads == nil {
+		b.loads = map[ecosystem.Adapter]*bulkLoad{}
+	}
+	if ok {
+		b.loads[adapter] = &bulkLoad{root: root, files: slices.Clone(files), projects: slices.Clone(projects), warnings: slices.Clone(warnings), inputs: inputs}
+	} else {
+		delete(b.loads, adapter)
+	}
+	return projects, warnings
+}
+
+// absentInput is inputDigests' digest of a path that is not there.
+var absentInput = [sha256.Size]byte{}
+
+// inputDigests are the digests of the bytes of each path, absentInput for
+// a path that is not there; ok is false when one could not be read.
+func inputDigests(paths []string) (map[string][sha256.Size]byte, bool) {
+	digests := make(map[string][sha256.Size]byte, len(paths))
+	for _, path := range paths {
+		if path == "" {
+			continue
+		}
+		if _, seen := digests[path]; seen {
+			continue
+		}
+		data, err := os.ReadFile(path)
+		switch {
+		case err == nil:
+			digests[path] = sha256.Sum256(data)
+		case errors.Is(err, fs.ErrNotExist):
+			digests[path] = absentInput
+		default:
+			return nil, false
+		}
+	}
+	return digests, true
 }

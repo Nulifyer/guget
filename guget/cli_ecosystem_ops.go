@@ -121,11 +121,12 @@ func loadCLIEcoProjects(snapshot *workspaceSnapshot, scope cliEcosystemScope, po
 	if !scope.wantsOthers() {
 		return nil, nil
 	}
-	return loadCLIEcoProjectsWith(cliEcosystemAdapters(), snapshot, scope, policy)
+	return loadCLIEcoProjectsWith(cliEcosystemAdapters(), loadAdapter, snapshot, scope, policy)
 }
 
-// loadCLIEcoProjectsWith is loadCLIEcoProjects with the adapters of all.
-func loadCLIEcoProjectsWith(all []ecosystem.Adapter, snapshot *workspaceSnapshot, scope cliEcosystemScope, policy UpdateTarget) ([]*ecoProject, []string) {
+// loadCLIEcoProjectsWith is loadCLIEcoProjects with the adapters of all,
+// each loading its files with load.
+func loadCLIEcoProjectsWith(all []ecosystem.Adapter, load adapterLoader, snapshot *workspaceSnapshot, scope cliEcosystemScope, policy UpdateTarget) ([]*ecoProject, []string) {
 	if !scope.wantsOthers() {
 		return nil, nil
 	}
@@ -140,14 +141,14 @@ func loadCLIEcoProjectsWith(all []ecosystem.Adapter, snapshot *workspaceSnapshot
 		projectFiles = append(projectFiles, project.FilePath)
 	}
 	projectFiles = append(projectFiles, snapshot.UnreadProjectFiles...)
-	load := loadEcosystemProjects(snapshot.ProjectDir, adapters, snapshot.EcosystemFiles, projectFiles, scope.named(ecosystem.LibMan))
+	loaded := loadEcosystemProjectsWith(load, snapshot.ProjectDir, adapters, snapshot.EcosystemFiles, projectFiles, scope.named(ecosystem.LibMan))
 	var projects []*ecoProject
-	for i, adapter := range load.adapters {
-		for _, project := range load.projects[i] {
+	for i, adapter := range loaded.adapters {
+		for _, project := range loaded.projects[i] {
 			projects = append(projects, &ecoProject{adapter: adapter, project: project, updateTarget: policy})
 		}
 	}
-	return projects, load.warnings
+	return projects, loaded.warnings
 }
 
 // loadCLINuGetProjects loads the workspace's NuGet projects through the
