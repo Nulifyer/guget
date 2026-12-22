@@ -699,12 +699,10 @@ what is off the screen.
 | `PgUp`, `PgDn`, `Home`, `End` | Pan a screen up or down, or to the left or right edge |
 | `c` | Center the drawing on the cursor |
 | `/` | Find a package by name; finding again goes on to the next match |
-| `n`, `N` | Go to the next or previous vulnerable package |
-| `Esc` | Go back to the previous view; in the first view, close |
-| `q`, `[×]` | Close |
+| `n`, `N` | Go to the next or previous vulnerable package, in the middle of the screen |
+| `Esc`, `q`, `[×]` | Close the graph |
 
-A jump with `/` or `n` to a package outside the view opens a focus on it,
-which the next jump replaces, so one `Esc` goes back past all of them.
+A jump with `/` or `n` to a package outside the view opens a focus on it.
 
 With the mouse, drag to pan, the way a map pans. Click a package to select
 it; `Enter` then focuses on it. The wheel scrolls up and down;
