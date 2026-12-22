@@ -425,6 +425,9 @@ type cliRuntime struct {
 	// lower-cased ID and project, answered or not: a nested update does
 	// not ask again.
 	companionsAsked map[[2]string]bool
+	// bulk, set for an update without PACKAGE and its nested runs, is
+	// what they read once and share (bulkShare).
+	bulk *bulkShare
 }
 
 // runTool runs a tool for the CLI through toolrun: logged, stopped with
@@ -797,7 +800,12 @@ func (r *cliRuntime) loadCLIWorkspaceWith(ctx context.Context, inv *cliInvocatio
 	setWorkspace(root)
 	options := cliScanOptions(inv.args)
 	options.AllowEcosystemOnly = others
-	snapshot, err := scanWorkspaceWith(root, options)
+	var snapshot *workspaceSnapshot
+	if r.bulk != nil {
+		snapshot, err = r.bulk.scan(root, options)
+	} else {
+		snapshot, err = scanWorkspaceWith(root, options)
+	}
 	if ctx.Err() != nil {
 		return nil, ExitInterrupted
 	}
@@ -817,6 +825,12 @@ func (r *cliRuntime) loadCLIWorkspaceWith(ctx context.Context, inv *cliInvocatio
 type pathDisplay map[string]string
 
 func newPathDisplay(snapshot *workspaceSnapshot) pathDisplay {
+	return newPathDisplayWith(snapshot, outputPathIdentity)
+}
+
+// newPathDisplayWith is newPathDisplay with identity in place of
+// outputPathIdentity.
+func newPathDisplayWith(snapshot *workspaceSnapshot, identity func(string) string) pathDisplay {
 	display := make(pathDisplay)
 	add := func(path string) {
 		if path == "" {
@@ -827,9 +841,9 @@ func newPathDisplay(snapshot *workspaceSnapshot) pathDisplay {
 			return
 		}
 		abs = filepath.Clean(abs)
-		identity := outputPathIdentity(abs)
-		if _, ok := display[identity]; !ok {
-			display[identity] = abs
+		id := identity(abs)
+		if _, ok := display[id]; !ok {
+			display[id] = abs
 		}
 	}
 	for _, project := range snapshot.ParsedProjects {

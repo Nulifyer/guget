@@ -553,7 +553,7 @@ func (r *cliRuntime) routeMutation(verb string, inv *cliInvocation, snapshot *wo
 	args := inv.args
 	packageID := args.positionals[0]
 	files, all := args.values["file"], args.bools["all"]
-	projects, loadWarnings := loadCLIEcoProjects(snapshot, scope, cliUpdateTarget(args))
+	projects, loadWarnings := r.loadEcoProjects(snapshot, scope, cliUpdateTarget(args))
 	matched, rest := ecoFileTargets(projects, workspace, files)
 	for _, raw := range rest {
 		if owner := readsFile(projects, workspace, raw); owner != nil {

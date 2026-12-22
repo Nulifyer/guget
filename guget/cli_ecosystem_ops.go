@@ -121,8 +121,16 @@ func loadCLIEcoProjects(snapshot *workspaceSnapshot, scope cliEcosystemScope, po
 	if !scope.wantsOthers() {
 		return nil, nil
 	}
+	return loadCLIEcoProjectsWith(cliEcosystemAdapters(), snapshot, scope, policy)
+}
+
+// loadCLIEcoProjectsWith is loadCLIEcoProjects with the adapters of all.
+func loadCLIEcoProjectsWith(all []ecosystem.Adapter, snapshot *workspaceSnapshot, scope cliEcosystemScope, policy UpdateTarget) ([]*ecoProject, []string) {
+	if !scope.wantsOthers() {
+		return nil, nil
+	}
 	var adapters []ecosystem.Adapter
-	for _, adapter := range cliEcosystemAdapters() {
+	for _, adapter := range all {
 		if scope.wants(adapter.ID()) {
 			adapters = append(adapters, adapter)
 		}

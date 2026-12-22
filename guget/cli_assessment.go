@@ -221,9 +221,20 @@ func (r *cliRuntime) fetchCLIMetadata(ctx context.Context, snapshot *workspaceSn
 		go func() {
 			defer wg.Done()
 			for request := range jobs {
-				byScope := feed.FetchScopedPackageMetadata(ctx, services, snapshot.SourceMapping, request.ID, scopesOf[strings.ToLower(request.ID)])
-				if !request.Unaudited {
-					byScope = feed.AuditScopedMetadata(ctx, snapshot.SourceMapping, byScope)
+				scopes := scopesOf[strings.ToLower(request.ID)]
+				key := metadataKey(request, scopes)
+				byScope, cached := map[int]feed.PackageMetadata(nil), false
+				if r.bulk != nil {
+					byScope, cached = r.bulk.cachedMetadata(snapshot, key)
+				}
+				if !cached {
+					byScope = feed.FetchScopedPackageMetadata(ctx, services, snapshot.SourceMapping, request.ID, scopes)
+					if !request.Unaudited {
+						byScope = feed.AuditScopedMetadata(ctx, snapshot.SourceMapping, byScope)
+					}
+					if r.bulk != nil && ctx.Err() == nil {
+						r.bulk.keepMetadata(snapshot, key, byScope)
+					}
 				}
 				mu.Lock()
 				result.packages[strings.ToLower(request.ID)] = byScope

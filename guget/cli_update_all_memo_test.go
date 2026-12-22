@@ -9,14 +9,19 @@ import (
 	"strings"
 	"sync"
 	"testing"
+
+	"github.com/nulifyer/guget/internal/ecosystem"
 )
 
 // update without PACKAGE runs an update per package, each loading the
-// workspace afresh; the registry is still asked for each document once in
-// the run, and the result is what it was. The lockfiles, worked out at the
-// same time, are each written once, in order.
+// projects afresh with the run's adapters; the registry is asked for each
+// document once in the run, and the result is what it was. The lockfiles,
+// worked out at the same time, are each written once, in order.
 func TestCLIUpdateAllAsksTheRegistryOnce(t *testing.T) {
 	isolateEcosystemHome(t)
+	made := 0
+	cliEcosystemAdapters = func() []ecosystem.Adapter { made++; return newEcosystemAdapters() }
+	t.Cleanup(func() { cliEcosystemAdapters = newEcosystemAdapters })
 	var mu sync.Mutex
 	asked := map[string]int{}
 	registry := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -72,5 +77,8 @@ func TestCLIUpdateAllAsksTheRegistryOnce(t *testing.T) {
 	}
 	if len(asked) == 0 {
 		t.Fatal("the registry was not asked")
+	}
+	if made != 1 {
+		t.Errorf("adapters made %d times, want once for the run", made)
 	}
 }

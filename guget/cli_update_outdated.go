@@ -176,10 +176,15 @@ func (r *cliRuntime) runUpdateOutdated(ctx context.Context, inv *cliInvocation, 
 	ctx, sp := timing.Start(ctx, timing.Phase, "update.all", "")
 	defer sp.End()
 	if fetch.MemoFrom(ctx) == nil {
-		// Each nested update loads the workspace afresh, with adapters of
-		// its own, as when run alone; what the registries answered stays
-		// for the run, so each is asked once.
+		// What the registries answered stays for the run, so each is
+		// asked once.
 		ctx = fetch.WithMemo(ctx, fetch.NewMemo())
+	}
+	if r.bulk == nil {
+		// The nested updates share the scan while no input changes, the
+		// adapters, and the NuGet metadata (bulkShare).
+		r.bulk = &bulkShare{}
+		defer func() { r.bulk = nil }()
 	}
 	if r.warned == nil {
 		// The nested runs copy r and share this set.
@@ -218,7 +223,7 @@ func (r *cliRuntime) runUpdateOutdated(ctx context.Context, inv *cliInvocation, 
 	if code != ExitSuccess {
 		return code
 	}
-	projects, warnings := loadCLIEcoProjects(snapshot, scope, policy)
+	projects, warnings := r.loadEcoProjects(snapshot, scope, policy)
 	// A manifest Guget cannot read is not updated: the run is partial.
 	unreadable := len(unreadableWarnings(warnings)) > 0
 	matched, rest := ecoFileTargets(projects, doc.Workspace, args.values["file"])
@@ -764,6 +769,7 @@ func (r *cliRuntime) runUpdateOutdated(ctx context.Context, inv *cliInvocation, 
 			// regenerates the locked-mode lock files they invalidated.
 			restore := &restoreDocument{}
 			restorer := *r
+			restorer.bulk = nil
 			restorer.restoreChanged = doc.Changed
 			restorer.restoreMoves = moves
 			var restored []string

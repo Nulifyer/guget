@@ -220,6 +220,9 @@ func (r *cliRuntime) applyMutation(ctx context.Context, inv *cliInvocation, doc 
 			return inv.fail(ExitRefused, "edit refused: %v", err)
 		}
 	}
+	if r.bulk != nil {
+		r.bulk.wrotePlan(edits)
+	}
 	result, err := edits.ApplyContext(ctx)
 	if err != nil {
 		doc.Status = "failed"
@@ -669,7 +672,7 @@ func (r *cliRuntime) planNuGetMutation(ctx context.Context, verb string, inv *cl
 			}
 		}
 	}
-	paths := newPathDisplay(snapshot)
+	paths := r.pathDisplay(snapshot)
 	for i := range rows {
 		rows[i].Path = paths.show(rows[i].Path)
 	}
