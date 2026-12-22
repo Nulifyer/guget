@@ -47,6 +47,9 @@ type builder struct {
 	mu        sync.Mutex
 	docs      map[string]*docResult
 	manifests map[string]*manifestResult
+	// failed are the packages and name@versions the build was refused; a
+	// lookahead that starts late doesn't ask for them again.
+	failed map[string]bool
 	// ahead are the lookahead fetches still running, aheadSem bounds them.
 	ahead    sync.WaitGroup
 	aheadSem chan struct{}
@@ -62,7 +65,7 @@ type builder struct {
 // lockfile in the format f.
 func Build(ctx context.Context, reg Registry, tree *Tree, req Request, f Format) (Result, error) {
 	b := &builder{ctx: ctx, reg: reg, tree: tree, req: req, seen: map[*Node]bool{},
-		docs: map[string]*docResult{}, manifests: map[string]*manifestResult{}, aheadSem: make(chan struct{}, 16),
+		docs: map[string]*docResult{}, manifests: map[string]*manifestResult{}, failed: map[string]bool{}, aheadSem: make(chan struct{}, 16),
 		virtualRoots: map[*Node]*Node{}, peerSetSource: map[*Node]*Node{}}
 	before := Stringify(tree.commit(), swKeyOrder, f)
 	b.initQueue()
@@ -537,6 +540,9 @@ type manifestResult struct {
 	err  error
 }
 
+// errFailedBefore ends a lookahead for what the build was already refused.
+var errFailedBefore = errors.New("asked for before and failed")
+
 // packument is name's document, asked for once however many callers ask
 // at the same time. A failure is not kept: the next caller asks again. A
 // lookahead's failure is kept for the first caller that is not one.
@@ -546,6 +552,10 @@ func (b *builder) packumentFor(name string, ahead bool) (*Packument, error) {
 	b.mu.Lock()
 	r := b.docs[name]
 	if r == nil {
+		if ahead && b.failed[name] {
+			b.mu.Unlock()
+			return nil, errFailedBefore
+		}
 		r = &docResult{}
 		b.docs[name] = r
 	}
@@ -553,6 +563,7 @@ func (b *builder) packumentFor(name string, ahead bool) (*Packument, error) {
 	r.once.Do(func() { r.doc, r.err = b.reg.Packument(b.ctx, name) })
 	if r.err != nil && !ahead {
 		b.mu.Lock()
+		b.failed[name] = true
 		if b.docs[name] == r {
 			delete(b.docs, name)
 		}
@@ -571,6 +582,10 @@ func (b *builder) manifestFor(name, version string, ahead bool) (*Object, error)
 	b.mu.Lock()
 	r := b.manifests[key]
 	if r == nil {
+		if ahead && b.failed[key] {
+			b.mu.Unlock()
+			return nil, errFailedBefore
+		}
 		r = &manifestResult{}
 		b.manifests[key] = r
 	}
@@ -578,6 +593,7 @@ func (b *builder) manifestFor(name, version string, ahead bool) (*Object, error)
 	r.once.Do(func() { r.m, r.err = b.reg.Manifest(b.ctx, name, version) })
 	if r.err != nil && !ahead {
 		b.mu.Lock()
+		b.failed[key] = true
 		if b.manifests[key] == r {
 			delete(b.manifests, key)
 		}
