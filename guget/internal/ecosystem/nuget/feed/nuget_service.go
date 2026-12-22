@@ -436,6 +436,9 @@ type NugetService struct {
 	detailTemplate string         // PackageDetailsUriTemplate (e.g. "https://.../packages/{id}/{version}")
 	adoSearchBase  string         // Azure DevOps REST API base (faster alternative to SearchQueryService)
 	adoUpstreams   []*adoUpstream // public NuGet upstream sources discovered from ADO feed config
+	// key is sourceKey of the source the service was made for, "" for one
+	// made from endpoints alone.
+	key string
 }
 
 // Endpoints are a source's resolved V3 endpoints, for a service that does
@@ -743,8 +746,9 @@ func NewNugetServiceContext(ctx context.Context, source nugetconfig.Source) (*Nu
 		sourceName: source.Name,
 		client:     newSourceHTTPClient(source, 15*time.Second),
 		proxy:      source.Proxy,
+		key:        sourceKey(source),
 	}
-	if err := svc.resolveEndpointsContext(ctx, sourceKey(source)); err != nil {
+	if err := svc.resolveEndpointsContext(ctx, svc.key); err != nil {
 		return nil, err
 	}
 	return svc, nil
@@ -973,6 +977,15 @@ func (s *NugetService) SearchExactContext(ctx context.Context, packageID string)
 	searchStart := time.Now()
 	logging.Debug("[%s] looking up %q via registration index", s.sourceName, packageID)
 	regURL := fmt.Sprintf("%s%s/index.json", s.regBase, strings.ToLower(packageID))
+	// A command that keeps its answers (fetch.Memo) reads a registration
+	// once: the commands inside it get a copy of what the first one read.
+	memo, kept := fetch.MemoFrom(ctx), ""
+	if memo != nil && s.key != "" {
+		kept = "nuget/registration\x00" + s.key + "\x00" + regURL + "\x00" + packageID
+		if v, ok := memo.Kept(kept); ok {
+			return v.(*PackageInfo).clone(), nil
+		}
+	}
 
 	var regIdx registrationIndex
 	if err := s.getJSONContext(ctx, regURL, &regIdx); err != nil {
@@ -1113,7 +1126,60 @@ func (s *NugetService) SearchExactContext(ctx context.Context, packageID string)
 	}
 
 	logging.Debug("[%s] SearchExact %q completed in %s (%d versions)", s.sourceName, packageID, time.Since(searchStart), len(versions))
+	if kept != "" {
+		memo.Keep(kept, pkg.clone())
+	}
 	return pkg, nil
+}
+
+// clone is a copy of p that shares nothing a caller may change with it.
+func (p *PackageInfo) clone() *PackageInfo {
+	c := *p
+	c.Authors, c.Tags = cloneSet(p.Authors), cloneSet(p.Tags)
+	if p.Versions != nil {
+		c.Versions = make([]PackageVersion, len(p.Versions))
+	}
+	for i, v := range p.Versions {
+		v.Frameworks = exactCopy(v.Frameworks)
+		v.Vulnerabilities = exactCopy(v.Vulnerabilities)
+		if v.DependencyGroups != nil {
+			groups := make([]DependencyGroup, len(v.DependencyGroups))
+			for j, g := range v.DependencyGroups {
+				g.Dependencies = exactCopy(g.Dependencies)
+				groups[j] = g
+			}
+			v.DependencyGroups = groups
+		}
+		if v.Deprecation != nil {
+			d := *v.Deprecation
+			d.Reasons = exactCopy(d.Reasons)
+			v.Deprecation = &d
+		}
+		c.Versions[i] = v
+	}
+	return &c
+}
+
+// exactCopy is a copy of s with no spare capacity, so an append to it never
+// writes where another copy's elements are; nil stays nil.
+func exactCopy[T any](s []T) []T {
+	if s == nil {
+		return nil
+	}
+	out := make([]T, len(s))
+	copy(out, s)
+	return out
+}
+
+func cloneSet[T comparable](s set.Set[T]) set.Set[T] {
+	if s == nil {
+		return nil
+	}
+	out := make(set.Set[T], len(s))
+	for v := range s {
+		out.Add(v)
+	}
+	return out
 }
 
 // maxPageFetches bounds the registration pages of one package fetched at

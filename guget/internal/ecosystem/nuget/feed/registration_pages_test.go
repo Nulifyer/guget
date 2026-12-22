@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nulifyer/guget/internal/ecosystem/fetch"
 	nugetconfig "github.com/nulifyer/guget/internal/ecosystem/nuget/config"
 )
 
@@ -120,5 +121,64 @@ func TestSearchExactBoundsPageFetches(t *testing.T) {
 	}
 	if got := most.Load(); got != maxPageFetches {
 		t.Fatalf("at most %d pages were asked for at once, want %d", got, maxPageFetches)
+	}
+}
+
+// In a command that keeps its answers, a registration is read once; each
+// caller gets its own copy, which it may change.
+func TestSearchExactKeepsTheRegistrationInTheMemo(t *testing.T) {
+	isolateCredentials(t)
+	t.Cleanup(ForgetServiceIndexes)
+	var reads atomic.Int32
+	var server *httptest.Server
+	server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/index.json":
+			fmt.Fprintf(w, `{"version":"3.0.0","resources":[{"@id":"%s/registration/","@type":"RegistrationsBaseUrl/3.6.0"}]}`, server.URL)
+		case "/registration/kept/index.json":
+			reads.Add(1)
+			fmt.Fprint(w, `{"items":[{"items":[{"catalogEntry":{"id":"Kept","version":"1.0.0","authors":"a","vulnerabilities":[{"advisoryUrl":"https://github.com/advisories/GHSA-aaaa-bbbb-cccc","severity":"2"}],"dependencyGroups":[{"targetFramework":"net8.0","dependencies":[{"id":"Dep","range":"[1.0.0, )"}]}],"deprecation":{"message":"old","reasons":["Legacy"]}}}]}]}`)
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	t.Cleanup(server.Close)
+	ctx := fetch.WithMemo(context.Background(), fetch.NewMemo())
+	source := nugetconfig.Source{Name: "feed", URL: server.URL + "/index.json"}
+	first, err := NewNugetServiceContext(ctx, source)
+	if err != nil {
+		t.Fatal(err)
+	}
+	a, err := first.SearchExactContext(ctx, "Kept")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := fetch.MemoFrom(ctx).Kept("nuget/registration\x00" + first.key + "\x00" + server.URL + "/registration/kept/index.json\x00Kept"); !ok {
+		t.Fatal("the registration was not kept")
+	}
+	a.Authors.Add("changed")
+	a.Versions[0].Vulnerabilities[0].AdvisoryURL = "changed"
+	a.Versions[0].DependencyGroups[0].Dependencies[0].ID = "changed"
+	a.Versions[0].Deprecation.Reasons[0] = "changed"
+	a.Versions[0].Frameworks = append(a.Versions[0].Frameworks, a.Versions[0].Frameworks...)
+	// An inner command makes its own service for the same source.
+	second, err := NewNugetServiceContext(ctx, source)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, err := second.SearchExactContext(ctx, "Kept")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n := reads.Load(); n != 1 {
+		t.Fatalf("the registration was read %d times, want 1", n)
+	}
+	v := b.Versions[0]
+	if b.Authors.Contains("changed") || v.Vulnerabilities[0].AdvisoryURL == "changed" || v.DependencyGroups[0].Dependencies[0].ID != "Dep" || v.Deprecation.Reasons[0] != "Legacy" || len(v.Frameworks) != 1 {
+		t.Fatalf("a caller's change reached the kept registration: %+v", b)
+	}
+	// Outside the command, it is read again.
+	if _, err := second.SearchExactContext(context.Background(), "Kept"); err != nil || reads.Load() != 2 {
+		t.Fatalf("read %d times outside the memo, err %v", reads.Load(), err)
 	}
 }
