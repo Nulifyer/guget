@@ -64,11 +64,12 @@ func (a *Adapter) peerBlockers(cfg *registryConfig, project ecosystem.Project, d
 		return nil
 	}
 	version, ok := doc.Versions[to]
-	if !ok || len(version.PeerDependencies) == 0 {
+	peers := version.PeerDependencies.strings()
+	if !ok || len(peers) == 0 {
 		return nil
 	}
-	names := make([]string, 0, len(version.PeerDependencies))
-	for name := range version.PeerDependencies {
+	names := make([]string, 0, len(peers))
+	for name := range peers {
 		names = append(names, name)
 	}
 	slices.Sort(names)
@@ -77,7 +78,7 @@ func (a *Adapter) peerBlockers(cfg *registryConfig, project ecosystem.Project, d
 		if name == d.Name || version.PeerDependenciesMeta[name].Optional || rules.accepts(name) {
 			continue
 		}
-		peer := version.PeerDependencies[name]
+		peer := peers[name]
 		stated, err := npmsemver.ParseRangeLoose(peer)
 		if err != nil {
 			continue
@@ -120,7 +121,7 @@ func (a *Adapter) peerLimits(cfg *registryConfig, project ecosystem.Project, dep
 		return nil
 	}
 	admits := func(parent, version string, manifest packumentVersion) bool {
-		peer, ok := manifest.PeerDependencies[name]
+		peer, ok := manifest.PeerDependencies.strings()[name]
 		if !ok || manifest.PeerDependenciesMeta[name].Optional {
 			return true
 		}
@@ -167,7 +168,7 @@ func (a *Adapter) peerLimits(cfg *registryConfig, project ecosystem.Project, dep
 		if allowed {
 			continue
 		}
-		b := ecosystem.Blocker{Dep: i, Requested: other.Spec, Limit: name + " " + manifest.PeerDependencies[name]}
+		b := ecosystem.Blocker{Dep: i, Requested: other.Spec, Limit: name + " " + manifest.PeerDependencies.strings()[name]}
 		if len(lifts) > 0 {
 			b.Minimum, b.Limit = ">="+slices.MinFunc(lifts, npmsemver.Compare).String(), ""
 		}

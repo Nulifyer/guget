@@ -299,9 +299,10 @@ func (a *Adapter) Dependencies(ctx context.Context, project ecosystem.Project, n
 		}
 	}
 	none := func(string) string { return "" }
-	add("dependencies", meta.Dependencies, meta.OptionalDependencies, none)
-	add("optionalDependencies", meta.OptionalDependencies, nil, none)
-	add("peerDependencies", meta.PeerDependencies, nil, func(dep string) string {
+	optional := meta.OptionalDependencies.strings()
+	add("dependencies", meta.Dependencies.strings(), optional, none)
+	add("optionalDependencies", optional, nil, none)
+	add("peerDependencies", meta.PeerDependencies.strings(), nil, func(dep string) string {
 		if meta.PeerDependenciesMeta[dep].Optional {
 			return "optional"
 		}

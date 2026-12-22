@@ -76,10 +76,12 @@ type packument struct {
 // document forms carry its dependencies; the full one also has its own
 // description, license, and repository.
 type packumentVersion struct {
-	Deprecated           json.RawMessage `json:"deprecated"`
-	Dependencies         looseStrings    `json:"dependencies"`
-	OptionalDependencies looseStrings    `json:"optionalDependencies"`
-	PeerDependencies     looseStrings    `json:"peerDependencies"`
+	Deprecated json.RawMessage `json:"deprecated"`
+	// The dependency fields are read as looseStrings when asked for: few
+	// callers read them, and those of one version.
+	Dependencies         lazyStrings `json:"dependencies"`
+	OptionalDependencies lazyStrings `json:"optionalDependencies"`
+	PeerDependencies     lazyStrings `json:"peerDependencies"`
 	PeerDependenciesMeta map[string]struct {
 		Optional bool `json:"optional"`
 	} `json:"peerDependenciesMeta"`
@@ -195,6 +197,24 @@ func (l *looseStrings) UnmarshalJSON(data []byte) error {
 	return nil
 }
 
+// lazyStrings is a looseStrings field kept as its JSON text until read.
+type lazyStrings []byte
+
+func (l *lazyStrings) UnmarshalJSON(data []byte) error {
+	*l = append((*l)[:0], data...)
+	return nil
+}
+
+// strings is the field as looseStrings reads it; nil when absent.
+func (l lazyStrings) strings() looseStrings {
+	if l == nil {
+		return nil
+	}
+	var out looseStrings
+	_ = out.UnmarshalJSON(l)
+	return out
+}
+
 // publishTime is when version was published, from the full document's time
 // map; zero when unknown.
 func (d *packument) publishTime(version string) time.Time {
@@ -259,11 +279,11 @@ func docRequest(registry, auth, name string, full bool) fetch.Request {
 func (c *registryClient) packument(ctx context.Context, cfg *registryConfig, registry, name string, full bool) (*packument, error) {
 	auth := cfg.authFor(registry, name)
 	doc, err := fetch.Get(ctx, c.fetch, c.docs, docRequest(registry, auth, name, full), func(resp *fetch.Response) (*packument, error) {
-		var doc packument
-		if err := json.Unmarshal(resp.Body, &doc); err != nil {
+		doc, err := decodePackument(resp.Body)
+		if err != nil {
 			return nil, fmt.Errorf("%s: unreadable answer for %s", fetch.Host(registry), name)
 		}
-		return &doc, nil
+		return doc, nil
 	})
 	if err != nil {
 		return nil, accessProblem(err, auth != "")

@@ -193,7 +193,7 @@ func (r *lockRegistry) peers(ctx context.Context, name, version string) (map[str
 		return nil, fmt.Errorf("%s@%s is not in the registry", name, version)
 	}
 	out := map[string]bool{}
-	for n := range meta.PeerDependencies {
+	for n := range meta.PeerDependencies.strings() {
 		out[n] = true
 	}
 	for n := range meta.PeerDependenciesMeta {
