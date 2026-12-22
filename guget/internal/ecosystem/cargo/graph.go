@@ -12,16 +12,40 @@ import (
 	"github.com/nulifyer/guget/internal/toml"
 )
 
-// Graph reads the project's resolved graph from Cargo.lock: every package
-// the project reaches through its locked dependencies, of every kind and on
+// Graph is the project's resolved graph. Cargo.lock gives it while it fits
+// the manifests; without one, or with one the project or a package it
+// links to has outgrown (Project.LockOutdated), it is guget's estimate
+// (estimateGraph). When the registries cannot give one, the outdated
+// Cargo.lock's graph stands, with Outdated saying so.
+func (a *Adapter) Graph(ctx context.Context, project ecosystem.Project) (ecosystem.Graph, error) {
+	if err := ctx.Err(); err != nil {
+		return ecosystem.Graph{}, err
+	}
+	if project.Lockfile == "" {
+		return a.estimateGraph(ctx, project)
+	}
+	if project.LockOutdated == "" {
+		return a.lockGraph(project)
+	}
+	g, estimateErr := a.estimateGraph(ctx, project)
+	if estimateErr == nil || ctx.Err() != nil {
+		return g, estimateErr
+	}
+	g, err := a.lockGraph(project)
+	if err != nil {
+		return ecosystem.Graph{}, fmt.Errorf("%s: %w", project.Lockfile, estimateErr)
+	}
+	g.Outdated = fmt.Sprintf("%s; guget cannot resolve it: %v", project.LockOutdated, estimateErr)
+	return g, nil
+}
+
+// lockGraph reads the project's graph from Cargo.lock: every package the
+// project reaches through its locked dependencies, of every kind and on
 // every target, as cargo metadata reports them. Cargo.lock does not say
 // which kind or target a dependency is for. For a virtual workspace
 // manifest, the graph starts at every member, and the members are its
 // direct nodes.
-func (a *Adapter) Graph(_ context.Context, project ecosystem.Project) (ecosystem.Graph, error) {
-	if project.Lockfile == "" {
-		return ecosystem.Graph{}, fmt.Errorf("%s has no Cargo.lock; run cargo generate-lockfile to resolve its dependencies", project.Manifest)
-	}
+func (a *Adapter) lockGraph(project ecosystem.Project) (ecosystem.Graph, error) {
 	lock, err := readLock(project.Lockfile)
 	if err != nil {
 		return ecosystem.Graph{}, fmt.Errorf("%s: %w", project.Lockfile, err)
@@ -54,7 +78,7 @@ func (a *Adapter) Graph(_ context.Context, project ecosystem.Project) (ecosystem
 			}
 		}
 		if len(found) == 0 {
-			return ecosystem.Graph{}, fmt.Errorf("%s does not list %s; run cargo update to bring it up to date", project.Lockfile, m.name)
+			return ecosystem.Graph{}, fmt.Errorf("%s does not list %s", project.Lockfile, m.name)
 		}
 		roots = found[:1]
 	} else {
@@ -70,31 +94,43 @@ func (a *Adapter) Graph(_ context.Context, project ecosystem.Project) (ecosystem
 			}
 		}
 		if len(roots) == 0 {
-			return ecosystem.Graph{}, fmt.Errorf("%s lists none of the workspace's members; run cargo update to bring it up to date", project.Lockfile)
+			return ecosystem.Graph{}, fmt.Errorf("%s lists none of the workspace's members", project.Lockfile)
 		}
 	}
 
 	resolve := lock.resolver()
-	edges := make([][]int, len(lock.Package))
+	crates := crateGraph{pkgs: lock.Package, edges: make([][]int, len(lock.Package))}
 	for i, p := range lock.Package {
 		for _, d := range p.Dependencies {
 			if j, ok := resolve(d); ok {
-				edges[i] = append(edges[i], j)
+				crates.edges[i] = append(crates.edges[i], j)
 			}
 		}
 	}
+	g, _ := a.graphOf(filepath.Dir(project.Manifest), crates, roots, !m.hasPackage)
+	g.From = filepath.Base(project.Lockfile)
+	return g, nil
+}
+
+// crateGraph is packages and, for each, those it depends on.
+type crateGraph struct {
+	pkgs  []lockPackage
+	edges [][]int
+}
+
+// graphOf is the graph of what roots reach, and which packages that is.
+// A package project is the graph's origin, not one of its nodes; with
+// keepRoots, for a virtual workspace, the roots are its direct nodes.
+func (a *Adapter) graphOf(dir string, crates crateGraph, roots []int, keepRoots bool) (ecosystem.Graph, map[int]bool) {
 	isRoot := map[int]bool{}
 	for _, r := range roots {
 		isRoot[r] = true
 	}
-	// A package project is the graph's origin, not one of its nodes; a
-	// virtual workspace's members are its nodes.
-	keepRoot := !m.hasPackage
 	direct := map[int]bool{}
 	reached := map[int]bool{}
 	queue := []int{}
 	for _, r := range roots {
-		if keepRoot {
+		if keepRoots {
 			direct[r] = true
 			if !reached[r] {
 				reached[r] = true
@@ -102,7 +138,7 @@ func (a *Adapter) Graph(_ context.Context, project ecosystem.Project) (ecosystem
 			}
 			continue
 		}
-		for _, j := range edges[r] {
+		for _, j := range crates.edges[r] {
 			direct[j] = true
 			if !reached[j] && !isRoot[j] {
 				reached[j] = true
@@ -113,8 +149,8 @@ func (a *Adapter) Graph(_ context.Context, project ecosystem.Project) (ecosystem
 	for len(queue) > 0 {
 		i := queue[0]
 		queue = queue[1:]
-		for _, j := range edges[i] {
-			if !reached[j] && (keepRoot || !isRoot[j]) {
+		for _, j := range crates.edges[i] {
+			if !reached[j] && (keepRoots || !isRoot[j]) {
 				reached[j] = true
 				queue = append(queue, j)
 			}
@@ -126,7 +162,7 @@ func (a *Adapter) Graph(_ context.Context, project ecosystem.Project) (ecosystem
 		order = append(order, i)
 	}
 	sort.Slice(order, func(x, y int) bool {
-		p, q := lock.Package[order[x]], lock.Package[order[y]]
+		p, q := crates.pkgs[order[x]], crates.pkgs[order[y]]
 		if p.Name != q.Name {
 			return p.Name < q.Name
 		}
@@ -139,14 +175,13 @@ func (a *Adapter) Graph(_ context.Context, project ecosystem.Project) (ecosystem
 	for n, i := range order {
 		at[i] = n
 	}
-	g := ecosystem.Graph{From: filepath.Base(project.Lockfile), Nodes: make([]ecosystem.GraphNode, len(order))}
-	dir := filepath.Dir(project.Manifest)
+	g := ecosystem.Graph{Nodes: make([]ecosystem.GraphNode, len(order))}
 	for n, i := range order {
-		p := lock.Package[i]
+		p := crates.pkgs[i]
 		// A crate without a source is a path crate: a workspace member
 		// or a local folder, not a registry package.
 		node := ecosystem.GraphNode{Name: p.Name, Version: p.Version, Direct: direct[i], Local: p.Source == "", Source: a.lockSource(dir, p.Source)}
-		for _, j := range edges[i] {
+		for _, j := range crates.edges[i] {
 			if k, ok := at[j]; ok {
 				// Cargo.lock lists dependencies by name and version only,
 				// so an edge carries no requirement.
@@ -156,7 +191,7 @@ func (a *Adapter) Graph(_ context.Context, project ecosystem.Project) (ecosystem
 		ecosystem.SortEdges(node.Requires)
 		g.Nodes[n] = node
 	}
-	return g, nil
+	return g, reached
 }
 
 // lockSource is the Source Load gives a dependency that resolves from a

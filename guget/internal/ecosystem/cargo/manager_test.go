@@ -272,6 +272,23 @@ func TestDependencies(t *testing.T) {
 	}
 }
 
+// describe lists g's nodes, "*" after a direct one, each with what it
+// requires.
+func describe(g ecosystem.Graph) []string {
+	var out []string
+	for _, n := range g.Nodes {
+		s := n.Name + "@" + n.Version
+		if n.Direct {
+			s += "*"
+		}
+		for _, r := range n.Requires {
+			s += " " + g.Nodes[r.Node].Name + "@" + g.Nodes[r.Node].Version
+		}
+		out = append(out, s)
+	}
+	return out
+}
+
 func TestGraph(t *testing.T) {
 	lock := `version = 4
 
@@ -324,20 +341,6 @@ dependencies = [
 		"a/Cargo.toml": "[package]\nname = \"a\"\nversion = \"0.1.0\"\n\n[dependencies]\nrand = \"0.8\"\ngetrandom = \"0.2\"\n",
 		"b/Cargo.toml": "[package]\nname = \"b\"\nversion = \"0.1.0\"\n\n[dependencies]\na = { path = \"../a\" }\nlog = \"0.4\"\n",
 	})
-	describe := func(g ecosystem.Graph) []string {
-		var out []string
-		for _, n := range g.Nodes {
-			s := n.Name + "@" + n.Version
-			if n.Direct {
-				s += "*"
-			}
-			for _, r := range n.Requires {
-				s += " " + g.Nodes[r.Node].Name + "@" + g.Nodes[r.Node].Version
-			}
-			out = append(out, s)
-		}
-		return out
-	}
 	tests := map[string][]string{
 		"a/Cargo.toml": {"getrandom@0.2.10* rand@0.7.3", "log@0.4.22", "rand@0.7.3", "rand@0.8.5* log@0.4.22"},
 		"b/Cargo.toml": {"a@0.1.0* getrandom@0.2.10 rand@0.8.5", "getrandom@0.2.10 rand@0.7.3", "log@0.4.22*", "rand@0.7.3", "rand@0.8.5 log@0.4.22"},
@@ -351,15 +354,6 @@ dependencies = [
 		if got := describe(g); !reflect.DeepEqual(got, want) || g.From != "Cargo.lock" {
 			t.Errorf("%s: got %q from %s", manifest, got, g.From)
 		}
-	}
-
-	_, projects = loadTree(t, a, map[string]string{"Cargo.toml": pkg})
-	if _, err := a.Graph(context.Background(), projects[0]); err == nil || !strings.Contains(err.Error(), "cargo generate-lockfile") {
-		t.Errorf("no lockfile: %v", err)
-	}
-	_, projects = loadTree(t, a, map[string]string{"Cargo.toml": pkg, "Cargo.lock": "version = 4\n"})
-	if _, err := a.Graph(context.Background(), projects[0]); err == nil || !strings.Contains(err.Error(), "does not list probe") {
-		t.Errorf("stale lockfile: %v", err)
 	}
 }
 

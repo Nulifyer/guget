@@ -33,6 +33,9 @@ type rawManifest struct {
 }
 
 func (m *rawManifest) table(keys ...string) map[string]any {
+	if m == nil {
+		return nil
+	}
 	cur := m.doc
 	for _, k := range keys {
 		next, ok := cur[k].(map[string]any)
@@ -80,8 +83,10 @@ func decodeManifest(read readFunc, path string) (*rawManifest, error) {
 
 // loadLockWorkspace finds the members of the workspace whose Cargo.lock
 // is in dir: every directory the members globs match, each with the
-// path dependencies inside the workspace, then the root package.
-func loadLockWorkspace(dir string, read readFunc) (*lockWorkspace, error) {
+// path dependencies inside the workspace, then the root package. With lax
+// set, for an estimate, it passes over what a write is refused for, and
+// path packages in [patch] are among those outside.
+func loadLockWorkspace(dir string, read readFunc, lax bool) (*lockWorkspace, error) {
 	rootPath := filepath.Join(dir, "Cargo.toml")
 	root, err := decodeManifest(read, rootPath)
 	if err != nil {
@@ -103,6 +108,9 @@ func loadLockWorkspace(dir string, read readFunc) (*lockWorkspace, error) {
 		seen[path] = true
 		mdir := filepath.Dir(path)
 		m, err := decodeManifest(read, path)
+		if (err != nil || !m.hasPackage()) && lax {
+			return nil
+		}
 		if err != nil || !m.hasPackage() {
 			return refuse("path dependency %s is not a package guget reads", relOr(dir, mdir))
 		}
@@ -110,12 +118,12 @@ func loadLockWorkspace(dir string, read readFunc) (*lockWorkspace, error) {
 		if m.hasWorkspace() {
 			own = m
 		} else if inheritsFromWorkspace(m) {
-			if own = memberOf(read, path); own == nil {
+			if own = memberOf(read, path); own == nil && !lax {
 				return refuse("path dependency %s inherits from a workspace guget does not find", relOr(dir, mdir))
 			}
 		}
 		ws.outside = append(ws.outside, outsidePkg{m: m, root: own})
-		decls, err := memberDecls(m, own)
+		decls, err := memberDecls(m, own, lax)
 		if err != nil {
 			return err
 		}
@@ -125,10 +133,29 @@ func loadLockWorkspace(dir string, read readFunc) (*lockWorkspace, error) {
 			}
 			next := filepath.Join(d.path, "Cargo.toml")
 			if hasWS && within(dir, d.path) && !isExcluded(dir, next, members, exclude) {
+				if lax {
+					continue
+				}
 				return refuse("path dependency %s depends on %s in the workspace", relOr(dir, mdir), relOr(dir, d.path))
 			}
 			if err := outside(filepath.Clean(next)); err != nil {
 				return err
+			}
+		}
+		return nil
+	}
+	patched := func() error {
+		if !lax {
+			return nil
+		}
+		for _, entries := range root.table("patch") {
+			t, _ := entries.(map[string]any)
+			for name, v := range t {
+				if d, err := parseDecl(root, root, name, v, "", true); err == nil && d.path != "" {
+					if err := outside(filepath.Clean(filepath.Join(d.path, "Cargo.toml"))); err != nil {
+						return err
+					}
+				}
 			}
 		}
 		return nil
@@ -138,7 +165,7 @@ func loadLockWorkspace(dir string, read readFunc) (*lockWorkspace, error) {
 		// dependencies are packages of their own.
 		seen[rootPath] = true
 		ws.members = []*rawManifest{root}
-		decls, err := memberDecls(root, root)
+		decls, err := memberDecls(root, root, lax)
 		if err != nil {
 			return nil, err
 		}
@@ -149,7 +176,7 @@ func loadLockWorkspace(dir string, read readFunc) (*lockWorkspace, error) {
 				}
 			}
 		}
-		return ws, nil
+		return ws, patched()
 	}
 	var find func(path string, pathDep bool) error
 	find = func(path string, pathDep bool) error {
@@ -169,6 +196,9 @@ func loadLockWorkspace(dir string, read readFunc) (*lockWorkspace, error) {
 		m := root
 		if path != rootPath {
 			if m, err = decodeManifest(read, path); err != nil {
+				if lax {
+					return nil
+				}
 				return refuse("workspace member %s is unreadable", relOr(dir, mdir))
 			}
 		}
@@ -176,10 +206,13 @@ func loadLockWorkspace(dir string, read readFunc) (*lockWorkspace, error) {
 			return nil
 		}
 		if m.hasWorkspace() && path != rootPath {
+			if lax {
+				return nil
+			}
 			return refuse("%s is a workspace of its own", relOr(dir, mdir))
 		}
 		ws.members = append(ws.members, m)
-		decls, err := memberDecls(m, root)
+		decls, err := memberDecls(m, root, lax)
 		if err != nil {
 			return err
 		}
@@ -193,8 +226,10 @@ func loadLockWorkspace(dir string, read readFunc) (*lockWorkspace, error) {
 		return nil
 	}
 	for _, pattern := range members {
-		dirs, err := expandMemberGlob(dir, pattern)
-		if err != nil {
+		var dirs []string
+		if lax {
+			dirs = globDirs(dir, strings.Split(strings.TrimSuffix(filepath.ToSlash(pattern), "/"), "/"))
+		} else if dirs, err = expandMemberGlob(dir, pattern); err != nil {
 			return nil, err
 		}
 		for _, d := range dirs {
@@ -206,7 +241,7 @@ func loadLockWorkspace(dir string, read readFunc) (*lockWorkspace, error) {
 	if err := find(rootPath, false); err != nil {
 		return nil, err
 	}
-	return ws, nil
+	return ws, patched()
 }
 
 func relOr(base, path string) string {
@@ -305,6 +340,8 @@ type memberDecl struct {
 	hasVersion      bool
 	path            string // absolute directory
 	registry        string
+	registryIndex   string
+	git             string // the source Cargo.lock names, without its commit
 	features        []string
 	defaultFeatures bool
 	optional        bool
@@ -376,7 +413,7 @@ func inheritsFromWorkspace(m *rawManifest) bool {
 	return false
 }
 
-func memberDecls(m, root *rawManifest) ([]memberDecl, error) {
+func memberDecls(m, root *rawManifest, lax bool) ([]memberDecl, error) {
 	edition := packageField(m, root, "edition")
 	var out []memberDecl
 	add := func(t map[string]any, dev bool) error {
@@ -386,7 +423,10 @@ func memberDecls(m, root *rawManifest) ([]memberDecl, error) {
 		}
 		sort.Strings(names)
 		for _, name := range names {
-			d, err := parseDecl(m, root, name, t[name], edition)
+			d, err := parseDecl(m, root, name, t[name], edition, lax)
+			if err != nil && lax {
+				continue
+			}
 			if err != nil {
 				return err
 			}
@@ -454,7 +494,7 @@ func packageField(m, root *rawManifest, field string) string {
 	return ""
 }
 
-func parseDecl(m, root *rawManifest, name string, v any, edition string) (memberDecl, error) {
+func parseDecl(m, root *rawManifest, name string, v any, edition string, lax bool) (memberDecl, error) {
 	d := memberDecl{nameInToml: name, defaultFeatures: true}
 	base := filepath.Dir(m.path)
 	var t map[string]any
@@ -472,7 +512,7 @@ func parseDecl(m, root *rawManifest, name string, v any, edition string) (member
 		if wsDep == nil {
 			return d, refuse("the workspace does not declare %s", name)
 		}
-		inherited, err := parseDecl(root, root, name, wsDep, edition)
+		inherited, err := parseDecl(root, root, name, wsDep, edition, lax)
 		if err != nil {
 			return d, err
 		}
@@ -495,9 +535,13 @@ func parseDecl(m, root *rawManifest, name string, v any, edition string) (member
 		switch key {
 		case "version", "path", "registry", "package", "features", "default-features", "default_features", "optional", "public":
 		case "git", "branch", "tag", "rev":
-			return d, refuse("%s is a git dependency", name)
+			if !lax {
+				return d, refuse("%s is a git dependency", name)
+			}
 		default:
-			return d, refuse("dependency %s sets %s", name, key)
+			if !lax {
+				return d, refuse("dependency %s sets %s", name, key)
+			}
 		}
 	}
 	if s, ok := t["version"].(string); ok {
@@ -507,6 +551,16 @@ func parseDecl(m, root *rawManifest, name string, v any, edition string) (member
 		d.path = filepath.Clean(filepath.Join(base, filepath.FromSlash(s)))
 	}
 	d.registry, _ = t["registry"].(string)
+	d.registryIndex, _ = t["registry-index"].(string)
+	if s, ok := t["git"].(string); ok {
+		d.git = "git+" + s
+		for _, key := range []string{"branch", "tag", "rev"} {
+			if at, ok := t[key].(string); ok {
+				d.git += "?" + key + "=" + at
+				break
+			}
+		}
+	}
 	d.pkg, _ = t["package"].(string)
 	d.features = stringList(t["features"])
 	if b, ok := boolField(t, "default-features", "default_features"); ok {
@@ -528,7 +582,7 @@ func boolField(t map[string]any, keys ...string) (bool, bool) {
 // memberSummary is m as the resolver activates it: source "path+" and its
 // directory, all its dependencies, its [features] with implicit features
 // for optional dependencies.
-func memberSummary(m, root *rawManifest, sourceOf func(registry string) (string, error)) (*pkgSummary, error) {
+func memberSummary(m, root *rawManifest, sourceOf func(d memberDecl) (string, error), lax bool) (*pkgSummary, error) {
 	pkg := m.table("package")
 	name, _ := pkg["name"].(string)
 	if name == "" {
@@ -539,7 +593,7 @@ func memberSummary(m, root *rawManifest, sourceOf func(registry string) (string,
 		ver = "0.0.0"
 	}
 	v, build, err := splitBuild(ver)
-	if err != nil {
+	if err != nil && !lax {
 		return nil, refuse("%s version %q", name, ver)
 	}
 	s := &pkgSummary{name: name, version: ver, v: v, build: build, source: "path+" + filepath.Dir(m.path), member: true}
@@ -547,7 +601,7 @@ func memberSummary(m, root *rawManifest, sourceOf func(registry string) (string,
 	if rv, ok := parseRustVersion(packageField(m, root, "rust-version")); ok {
 		s.rust = &rv
 	}
-	decls, err := memberDecls(m, root)
+	decls, err := memberDecls(m, root, lax)
 	if err != nil {
 		return nil, err
 	}
@@ -561,7 +615,7 @@ func memberSummary(m, root *rawManifest, sourceOf func(registry string) (string,
 		case d.path != "":
 			rd.source = "path+" + d.path
 		default:
-			src, err := sourceOf(d.registry)
+			src, err := sourceOf(d)
 			if err != nil {
 				return nil, err
 			}
@@ -571,6 +625,11 @@ func memberSummary(m, root *rawManifest, sourceOf func(registry string) (string,
 			rd.any = true
 			rd.reqText = "*"
 		} else if rd.req, err = parseReq(d.version); err != nil {
+			if lax {
+				rd.any = true
+				s.deps = append(s.deps, rd)
+				continue
+			}
 			return nil, refuse("%s requirement %q", d.nameInToml, d.version)
 		}
 		s.deps = append(s.deps, rd)

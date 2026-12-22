@@ -100,6 +100,8 @@ type cargoConfig struct {
 	// lockBlocker is a setting that stops guget writing Cargo.lock: a
 	// [patch] or paths override, a min-publish-age.
 	lockBlocker string
+	// minPublishAge is registry.global-min-publish-age as written.
+	minPublishAge string
 	// origin records the file each registry, source, and registry.default
 	// came from, for Registries; keys are "registries.NAME",
 	// "source.NAME", and "registry.default".
@@ -397,6 +399,9 @@ func (c *cargoConfig) apply(f configFile, path string, user bool) {
 		c.lockBlocker = path + " sets paths overrides"
 	case f.Registry.GlobalMinPublishAge != "":
 		c.lockBlocker = "a min-publish-age is set"
+	}
+	if f.Registry.GlobalMinPublishAge != "" {
+		c.minPublishAge = f.Registry.GlobalMinPublishAge
 	}
 	for _, r := range f.Registries {
 		if r.MinPublishAge != "" {

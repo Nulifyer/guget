@@ -32,6 +32,15 @@ type pkgSummary struct {
 	checksum string
 	yanked   bool
 	member   bool
+
+	// The rest is for an estimate (estimate.go). frozen is a package
+	// known only from the lockfile: its dependencies are those locked,
+	// whatever its features. was names the crates it depended on in the
+	// lockfile. leaf is a package of which nothing is known.
+	frozen, leaf bool
+	was          map[string]bool
+	// tooNew is a version published more recently than Cargo is set to use.
+	tooNew bool
 }
 
 func (s *pkgSummary) id() string { return s.source + " " + s.name + " " + s.version }
@@ -179,16 +188,18 @@ type resolution struct {
 	frames      []*depsFrame
 	time        int
 	pending     bool
-	// stuck says why the resolution stopped, when it did.
-	stuck string
+	// lax is set for an estimate, and choices then has what each package
+	// was picked from.
+	lax     *laxity
+	choices map[*pkgSummary][]*pkgSummary
 }
 
 // resolve activates every member with all its features, then their
 // dependencies, most constrained first, as Cargo's activate_deps_loop
 // does. pending is set when an index file was missing: the result is then
 // incomplete and the caller fetches what it lacked and resolves again.
-func resolve(q queryer, members []*pkgSummary) (*resolution, error) {
-	r := &resolution{q: q, activations: map[string]*pkgSummary{}, features: map[string]map[string]bool{},
+func resolve(q queryer, members []*pkgSummary, lax *laxity) (*resolution, error) {
+	r := &resolution{q: q, lax: lax, choices: map[*pkgSummary][]*pkgSummary{}, activations: map[string]*pkgSummary{}, features: map[string]map[string]bool{},
 		links: map[string]string{}, edges: map[*pkgSummary][]*pkgSummary{}}
 	for _, m := range members {
 		frame, err := r.activate(nil, nil, m, nil, true)
@@ -206,6 +217,9 @@ func resolve(q queryer, members []*pkgSummary) (*resolution, error) {
 		}
 		activated := false
 		for _, cand := range info.candidates {
+			if r.lax.rejects(cand) {
+				continue
+			}
 			if prev := r.activations[cand.slot()]; prev != nil && prev != cand {
 				continue
 			}
@@ -227,6 +241,9 @@ func resolve(q queryer, members []*pkgSummary) (*resolution, error) {
 			if frame != nil {
 				r.push(frame)
 			}
+			if r.lax != nil {
+				r.choices[cand] = info.candidates
+			}
 			activated = true
 			break
 		}
@@ -235,6 +252,12 @@ func resolve(q queryer, members []*pkgSummary) (*resolution, error) {
 				// A missing index file may be why; resolve again once it
 				// is here.
 				return r, nil
+			}
+			if r.lax != nil {
+				if err := r.compromise(parent, info); err != nil {
+					return r, err
+				}
+				continue
 			}
 			return r, fmt.Errorf("%w: no version of %s fits %s's requirement %s", errBacktrack, info.dep.pkgName, parent.name, info.dep.reqText)
 		}
@@ -306,7 +329,7 @@ func (r *resolution) activate(parent *pkgSummary, dep *resolveDep, cand *pkgSumm
 	if dep != nil {
 		defaults = dep.defaultFeatures
 	}
-	used, deps, err := resolveFeatures(cand, asked, defaults, root)
+	used, deps, err := resolveFeatures(cand, asked, defaults, root, cand.frozen || r.lax != nil && (root || r.lax.force))
 	if err != nil {
 		return nil, err
 	}
@@ -328,7 +351,7 @@ func (r *resolution) activate(parent *pkgSummary, dep *resolveDep, cand *pkgSumm
 	})
 	if prev == nil {
 		if cand.links != "" {
-			if holder, ok := r.links[cand.links]; ok && holder != cand.id() {
+			if holder, ok := r.links[cand.links]; ok && holder != cand.id() && (r.lax == nil || !r.lax.force) {
 				return nil, fmt.Errorf("two packages link %s", cand.links)
 			}
 			r.links[cand.links] = cand.id()
@@ -366,9 +389,10 @@ func (r *resolution) link(parent, child *pkgSummary) {
 // when asked for asked (all of them for a member) and its default
 // features, and the dependencies those features need, each with the
 // features asked of it. A missing feature is errConflict; for a member it
-// is an error, as Cargo fails then.
-func resolveFeatures(s *pkgSummary, asked map[string]bool, defaults, root bool) (map[string]bool, []depInfo, error) {
-	q := &requirements{s: s, deps: map[string]map[string]bool{}, features: map[string]bool{}}
+// is an error, as Cargo fails then. With lax set neither is, and asking
+// for asLocked asks for the optional dependencies the lockfile has too.
+func resolveFeatures(s *pkgSummary, asked map[string]bool, defaults, root, lax bool) (map[string]bool, []depInfo, error) {
+	q := &requirements{s: s, lax: lax, deps: map[string]map[string]bool{}, features: map[string]bool{}}
 	var err error
 	if root {
 		names := make([]string, 0, len(s.features))
@@ -404,6 +428,14 @@ func resolveFeatures(s *pkgSummary, asked map[string]bool, defaults, root bool) 
 		}
 		return nil, nil, errConflict
 	}
+	if asked[asLocked] {
+		for _, d := range s.deps {
+			if d.optional && s.was[d.pkgName] && q.deps[d.nameInToml] == nil {
+				q.deps[d.nameInToml] = map[string]bool{}
+			}
+		}
+	}
+	shape := s.frozen || asked[asLocked] && s.was != nil
 	var out []depInfo
 	valid := map[string]bool{}
 	for _, d := range s.deps {
@@ -422,9 +454,12 @@ func resolveFeatures(s *pkgSummary, asked map[string]bool, defaults, root bool) 
 		for _, f := range d.features {
 			base[f] = true
 		}
+		if shape {
+			base[asLocked] = true
+		}
 		out = append(out, depInfo{dep: d, features: base})
 	}
-	if root {
+	if root && !lax {
 		for name := range q.deps {
 			if !valid[name] {
 				return nil, nil, fmt.Errorf("%s has no dependency named %s", s.name, name)
@@ -440,6 +475,7 @@ type requirements struct {
 	s        *pkgSummary
 	deps     map[string]map[string]bool
 	features map[string]bool
+	lax      bool
 }
 
 func (q *requirements) feature(name string) error {
@@ -448,10 +484,16 @@ func (q *requirements) feature(name string) error {
 	}
 	q.features[name] = true
 	fvs, ok := q.s.features[name]
+	if !ok && (q.lax || name == asLocked) {
+		return nil
+	}
 	if !ok {
 		return fmt.Errorf("no feature %s", name)
 	}
 	for _, fv := range fvs {
+		if fv.feature == name && !fv.isDep && fv.dep == "" && q.lax {
+			continue
+		}
 		if fv.feature == name && !fv.isDep && fv.dep == "" {
 			return fmt.Errorf("feature %s depends on itself", name)
 		}

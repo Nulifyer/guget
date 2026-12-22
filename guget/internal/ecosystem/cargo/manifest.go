@@ -1,6 +1,7 @@
 package cargo
 
 import (
+	"cmp"
 	"os"
 	"path/filepath"
 	"sort"
@@ -32,8 +33,10 @@ type manifest struct {
 	resolver             string
 	wsResolver           string
 	hasWorkspace         bool
-	members              []string
-	exclude              []string
+	// patched is set by a [patch] or [replace] table.
+	patched bool
+	members []string
+	exclude []string
 	// deps are the package's dependencies in document order; wsDeps are
 	// [workspace.dependencies].
 	deps   []*depEntry
@@ -58,6 +61,7 @@ type depEntry struct {
 	pkg       string // package = "real-name"
 	path      string
 	git       string
+	gitAt     string // "branch=x", "tag=x" or "rev=x"
 	registry  string
 	// registryIndex is a registry-index = "..." URL, which Cargo accepts on
 	// a dependency in place of a named registry.
@@ -94,7 +98,7 @@ func readManifest(path string) (*manifest, error) {
 // manifest built from the part before it.
 func parseManifest(path string, data []byte) (*manifest, error) {
 	doc, err := toml.Parse(data)
-	m := &manifest{path: path, hasPackage: doc.Has("package"), hasWorkspace: doc.Has("workspace")}
+	m := &manifest{path: path, hasPackage: doc.Has("package"), hasWorkspace: doc.Has("workspace"), patched: doc.Has("patch") || doc.Has("replace")}
 	entries := map[string]*depEntry{}
 	for _, l := range doc.Values {
 		p := l.Path
@@ -178,9 +182,11 @@ func addLeaf(entries map[string]*depEntry, list *[]*depEntry, kind, target, key 
 	case field == "package" && l.Kind == toml.String:
 		e.pkg = l.Text
 	case field == "path" && l.Kind == toml.String:
-		e.path = l.Text
+		e.path = cmp.Or(l.Text, ".")
 	case field == "git" && l.Kind == toml.String:
 		e.git = l.Text
+	case (field == "branch" || field == "tag" || field == "rev") && l.Kind == toml.String:
+		e.gitAt = field + "=" + l.Text
 	case field == "registry" && l.Kind == toml.String:
 		e.registry = l.Text
 	case field == "registry-index" && l.Kind == toml.String:

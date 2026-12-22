@@ -141,6 +141,18 @@ type workspace struct {
 	lockPath string
 }
 
+// packages are the manifests of the workspace's members.
+func (ws *workspace) packages(memberOf map[string]*workspace) []string {
+	var out []string
+	for path, of := range memberOf {
+		if of == ws {
+			out = append(out, path)
+		}
+	}
+	sort.Strings(out)
+	return out
+}
+
 func (a *Adapter) Load(root string, files []string) ([]ecosystem.Project, []string) {
 	var warnings []string
 	noted := map[string]bool{}
@@ -266,6 +278,7 @@ func (a *Adapter) Load(root string, files []string) ([]ecosystem.Project, []stri
 
 	var projects []ecosystem.Project
 	var projectLocks []*lockfile
+	checks := map[*lockfile]*lockCheck{}
 	for _, path := range sortedKeys(all) {
 		m := load(path)
 		if m == nil || (!m.hasPackage && !m.hasWorkspace) {
@@ -318,6 +331,25 @@ func (a *Adapter) Load(root string, files []string) ([]ecosystem.Project, []stri
 		}
 		if project.Dependencies == nil {
 			project.Dependencies = []ecosystem.Dependency{}
+		}
+		if lock != nil {
+			c := checks[lock]
+			if c == nil {
+				member := func(p string) bool { return p == path }
+				if ws != nil {
+					member = func(p string) bool { return p == ws.root.path || memberOf[p] == ws }
+				}
+				cfg := a.cargoConfig(filepath.Dir(project.Lockfile))
+				c = newLockCheck(lock, wsRoot, cfg.lockBlocker != "" || !m.hasWorkspace && m.patched, member, load)
+				checks[lock] = c
+			}
+			packages := []string{path}
+			if !m.hasPackage {
+				packages = ws.packages(memberOf)
+			}
+			if why := c.outdated(packages...); why != "" {
+				project.LockOutdated = filepath.Base(project.Lockfile) + " is out of date: " + why
+			}
 		}
 		projects = append(projects, project)
 		projectLocks = append(projectLocks, lock)

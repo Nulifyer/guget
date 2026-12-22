@@ -1,6 +1,7 @@
 package cargo
 
 import (
+	"errors"
 	"sort"
 	"strings"
 )
@@ -26,11 +27,21 @@ type lockQueryer struct {
 	summaries map[string]*pkgSummary
 	queries   map[*resolveDep][]*pkgSummary
 	missing   map[string]bool
+
+	// The rest is for an estimate: the lockfile's packages, all and by
+	// package ID, and why each package without a version has none.
+	prev   *lockPrev
+	byID   map[string]*prevPkg
+	leaves map[*pkgSummary]error
 }
 
 func (w *lockWriter) newQueryer(prev *lockPrev, keepPrev func(*prevPkg) bool, move *preciseMove) *lockQueryer {
 	q := &lockQueryer{w: w, byDir: map[string]*pkgSummary{}, locked: map[string][]*prevPkg{}, keep: map[*prevPkg]bool{},
-		prefer: map[string]bool{}, move: move, summaries: map[string]*pkgSummary{}, queries: map[*resolveDep][]*pkgSummary{}}
+		prefer: map[string]bool{}, move: move, summaries: map[string]*pkgSummary{}, queries: map[*resolveDep][]*pkgSummary{},
+		prev: prev, byID: map[string]*prevPkg{}, leaves: map[*pkgSummary]error{}}
+	for _, p := range prev.pkgs {
+		q.byID[p.id()] = p
+	}
 	avoid := map[*prevPkg]bool{}
 	var addDeps func(p *prevPkg)
 	addDeps = func(p *prevPkg) {
@@ -155,6 +166,13 @@ func (q *lockQueryer) query(dep *resolveDep) ([]*pkgSummary, error) {
 	var out []*pkgSummary
 	if strings.HasPrefix(dep.source, "path+") {
 		m := q.byDir[dep.source]
+		if q.w.lax {
+			if m == nil {
+				m = q.leaf(dep, errors.New("path dependency not found"))
+			}
+			q.queries[dep] = []*pkgSummary{m}
+			return q.queries[dep], nil
+		}
 		if m == nil {
 			return nil, refuse("path dependency %s is outside the workspace", dep.pkgName)
 		}
@@ -166,6 +184,12 @@ func (q *lockQueryer) query(dep *resolveDep) ([]*pkgSummary, error) {
 		}
 		q.queries[dep] = out
 		return out, nil
+	}
+	if q.w.lax {
+		if out, ok := q.offIndex(dep); ok {
+			q.queries[dep] = out
+			return out, nil
+		}
 	}
 	key := fileKey(dep.source, dep.pkgName)
 	q.w.mu.Lock()
@@ -182,6 +206,9 @@ func (q *lockQueryer) query(dep *resolveDep) ([]*pkgSummary, error) {
 			continue
 		}
 		v, build, err := splitBuild(iv.raw)
+		if err != nil && q.w.lax {
+			continue
+		}
 		if err != nil {
 			return nil, refuse("the index lists %s %q", iv.name, iv.raw)
 		}
@@ -219,6 +246,9 @@ func (q *lockQueryer) query(dep *resolveDep) ([]*pkgSummary, error) {
 		if pa, pb := q.prefer[a.id()], q.prefer[b.id()]; pa != pb {
 			return pa
 		}
+		if a.tooNew != b.tooNew {
+			return b.tooNew
+		}
 		if len(rust) > 0 {
 			if ca, cb := compat(a), compat(b); ca != cb {
 				return ca > cb
@@ -248,7 +278,7 @@ func (q *lockQueryer) preciseApplies(dep *resolveDep) bool {
 // Rust than the toolchain surely has.
 func (q *lockQueryer) pick(dep *resolveDep, s *pkgSummary) error {
 	floor := q.rust.floor
-	if floor == nil || s.member || q.prefer[s.id()] || s.rust == nil || s.rust.compatibleWith(*floor) {
+	if floor == nil || q.w.lax || s.member || q.prefer[s.id()] || s.rust == nil || s.rust.compatibleWith(*floor) {
 		return nil
 	}
 	return refuse("%s %s needs Rust %s; set rust-version so guget knows the toolchain", s.name, s.version, s.rust)
@@ -270,20 +300,28 @@ func (q *lockQueryer) summary(source string, iv *indexVersion, v version, build 
 		}
 		if d.Registry != nil && *d.Registry != "" {
 			src, err := indexDepSource(*d.Registry)
+			if err != nil && q.w.lax {
+				src, err = indexSource(*d.Registry), nil
+			}
 			if err != nil {
 				return nil, err
 			}
 			rd.source = src
 		}
 		r, err := parseReq(d.Req)
-		if err != nil {
+		if err != nil && !q.w.lax {
 			return nil, refuse("%s %s asks for %s %q", iv.name, iv.raw, d.Name, d.Req)
 		}
+		rd.any = err != nil
 		rd.req = r
 		s.deps = append(s.deps, rd)
 	}
 	s.features = buildFeatures(iv.features, s.deps)
 	locked := q.lock(s)
+	if q.w.lax {
+		locked.was = q.dependenciesOf(s)
+		locked.tooNew = !q.w.before.IsZero() && iv.pubtime.After(q.w.before)
+	}
 	q.summaries[id] = locked
 	return locked, nil
 }

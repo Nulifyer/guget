@@ -1,6 +1,7 @@
 package cargo
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -9,6 +10,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/nulifyer/guget/internal/ecosystem"
 	"github.com/nulifyer/guget/internal/edit"
@@ -80,7 +82,7 @@ func (a *Adapter) writeCargoLock(ctx context.Context, lockfile string, read read
 		return nil, nil, err
 	}
 	dir := filepath.Dir(lockfile)
-	w, err := a.newLockWriter(ctx, dir, read)
+	w, err := a.newLockWriter(dir, read, false)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -131,44 +133,81 @@ type lockWriter struct {
 	// lowest is the lowest member rust-version, which picks the lockfile
 	// format Cargo writes.
 	lowest *rustVersion
+	// lax is set for an estimate: nothing is written, so what a write is
+	// refused for is passed over, and a failed lookup is kept in failed.
+	lax    bool
+	failed map[string]error // by source and crate name
+	// patches are the root's [patch] entries, by patchKey and crate name.
+	patches map[string]map[string]memberDecl
+	outage  outage
+	// before is when a version must have been published for Cargo to
+	// prefer it, by min-publish-age. Zero for no limit.
+	before time.Time
 }
 
-func (a *Adapter) newLockWriter(ctx context.Context, dir string, read readFunc) (*lockWriter, error) {
-	ws, err := loadLockWorkspace(dir, read)
-	if err != nil {
-		return nil, err
-	}
+// writeBlocker says why the workspace's Cargo.lock is left to Cargo.
+func (a *Adapter) writeBlocker(ws *lockWorkspace, cfg cargoConfig) error {
 	if t := ws.root.table("patch"); len(t) > 0 {
-		return nil, refuse("the workspace has a [patch] table")
+		return refuse("the workspace has a [patch] table")
 	}
 	if t := ws.root.table("replace"); len(t) > 0 {
-		return nil, refuse("the workspace has a [replace] table")
+		return refuse("the workspace has a [replace] table")
 	}
-	cfg := a.cargoConfig(dir)
 	if cfg.lockBlocker != "" {
-		return nil, refuse("%s", cfg.lockBlocker)
+		return refuse("%s", cfg.lockBlocker)
 	}
 	if why := a.publishAgeSet(); why != "" {
-		return nil, refuse("%s", why)
+		return refuse("%s", why)
 	}
 	for name, src := range cfg.Sources {
 		if src.ReplaceWith != "" && name != "crates-io" {
-			return nil, refuse("source %s is replaced", name)
+			return refuse("source %s is replaced", name)
 		}
 	}
-	w := &lockWriter{a: a, dir: dir, byDir: map[string]*pkgSummary{}, infos: map[string]registryInfo{}, files: map[string][]indexVersion{}}
-	sourceOf := func(registry string) (string, error) {
-		if registry == "" || registry == "crates-io" {
+	return nil
+}
+
+func (a *Adapter) newLockWriter(dir string, read readFunc, lax bool) (*lockWriter, error) {
+	ws, err := loadLockWorkspace(dir, read, lax)
+	if err != nil {
+		return nil, err
+	}
+	cfg := a.cargoConfig(dir)
+	if !lax {
+		if err := a.writeBlocker(ws, cfg); err != nil {
+			return nil, err
+		}
+	}
+	w := &lockWriter{a: a, dir: dir, byDir: map[string]*pkgSummary{}, infos: map[string]registryInfo{}, files: map[string][]indexVersion{},
+		lax: lax, failed: map[string]error{}, outage: outage{fails: map[string]int{}, works: map[string]bool{}, reason: map[string]error{}}}
+	sourceOf := func(d memberDecl) (string, error) {
+		registry := d.registry
+		if d.git != "" {
+			return d.git, nil
+		}
+		if d.registryIndex == "" && (registry == "" || registry == "crates-io") {
 			return cratesIOSource, nil
 		}
-		index := a.registryIndexOf(cfg, registry)
+		index := d.registryIndex
+		if index == "" {
+			index = a.registryIndexOf(cfg, registry)
+		}
+		if lax && index == "" {
+			return "registry " + registry, nil
+		}
+		if lax {
+			return indexSource(index), nil
+		}
 		if !strings.HasPrefix(index, "sparse+") || !strings.HasSuffix(index, "/") {
 			return "", refuse("registry %s is not a sparse index guget names as Cargo does", registry)
 		}
 		return index, nil
 	}
 	for _, m := range ws.members {
-		s, err := memberSummary(m, ws.root, sourceOf)
+		s, err := memberSummary(m, ws.root, sourceOf, lax)
+		if err != nil && lax {
+			continue
+		}
 		if err != nil {
 			return nil, err
 		}
@@ -183,7 +222,10 @@ func (a *Adapter) newLockWriter(ctx context.Context, dir string, read readFunc) 
 		}
 	}
 	for _, o := range ws.outside {
-		s, err := memberSummary(o.m, o.root, sourceOf)
+		s, err := memberSummary(o.m, o.root, sourceOf, lax)
+		if err != nil && lax {
+			continue
+		}
 		if err != nil {
 			return nil, err
 		}
@@ -192,6 +234,12 @@ func (a *Adapter) newLockWriter(ctx context.Context, dir string, read readFunc) 
 		}
 		w.byDir[s.source] = s
 		w.outside = append(w.outside, s)
+	}
+	if lax {
+		w.patches = patchesOf(ws.root, sourceOf)
+		if age := cmp.Or(a.env("CARGO_REGISTRY_GLOBAL_MIN_PUBLISH_AGE"), cfg.minPublishAge); age != "" {
+			w.before = publishedBefore(time.Now(), age)
+		}
 	}
 	setting := cfg.incompatibleRustVersions
 	var rust []rustVersion
@@ -294,26 +342,41 @@ func (p *prevPkg) id() string { return p.source + " " + p.name + " " + p.version
 // package is the member of that name.
 func (w *lockWriter) previous(doc *lockDoc) (*lockPrev, error) {
 	prev := &lockPrev{}
-	for _, e := range doc.packages {
+	at := make([]*prevPkg, len(doc.packages))
+	gone := map[*prevPkg]bool{} // path packages that are not there any more
+	for i, e := range doc.packages {
 		v, build, err := splitBuild(e.version)
-		if err != nil {
+		if err != nil && !w.lax {
 			return nil, refuse("Cargo.lock lists %s %s", e.name, e.version)
 		}
 		p := &prevPkg{name: e.name, version: e.version, source: e.source, checksum: e.checksum, v: v, build: build}
+		at[i] = p
 		switch {
 		case e.source == "":
 			for _, m := range append(append([]*pkgSummary(nil), w.members...), w.outside...) {
 				if m.name == e.name {
+					if p.member != nil && w.lax {
+						if m.version == e.version {
+							p.member = m
+						}
+						continue
+					}
 					if p.member != nil {
 						return nil, refuse("two path packages are named %s", e.name)
 					}
 					p.member = m
 				}
 			}
+			if p.member == nil && w.lax {
+				gone[p] = true
+				continue
+			}
 			if p.member == nil {
 				return nil, refuse("Cargo.lock lists %s, which is not a path package of the workspace", e.name)
 			}
 			p.source = p.member.source
+		case w.lax:
+			p.source = lockedSource(e.source)
 		case strings.HasPrefix(e.source, "git+"):
 			return nil, refuse("%s is a git dependency", e.name)
 		case e.source == cratesIOSource || strings.HasPrefix(e.source, "sparse+"):
@@ -324,7 +387,9 @@ func (w *lockWriter) previous(doc *lockDoc) (*lockPrev, error) {
 	}
 	for i, e := range doc.packages {
 		for _, j := range e.deps {
-			prev.pkgs[i].deps = append(prev.pkgs[i].deps, prev.pkgs[j])
+			if !gone[at[j]] {
+				at[i].deps = append(at[i].deps, at[j])
+			}
 		}
 	}
 	return prev, nil
@@ -387,7 +452,7 @@ func (w *lockWriter) run(ctx context.Context, prev *lockPrev, avoid *prevPkg, mo
 			return nil, err
 		}
 		q.missing = map[string]bool{}
-		res, err := resolve(q, q.members)
+		res, err := resolve(q, q.members, nil)
 		if len(q.missing) == 0 {
 			if err != nil {
 				return nil, err
@@ -533,9 +598,12 @@ func (w *lockWriter) registry(source string) (registryInfo, error) {
 		return info, nil
 	}
 	var src string
+	index, isIndex := strings.CutPrefix(source, "registry+")
 	switch {
 	case source == cratesIOSource:
 		src = w.a.sourceFor(w.dir, &depEntry{})
+	case w.lax && isIndex && index != "":
+		src = w.a.sourceFor(w.dir, &depEntry{registryIndex: index})
 	case strings.HasPrefix(source, "sparse+"):
 		src = w.a.sourceFor(w.dir, &depEntry{registryIndex: source})
 	default:
@@ -559,13 +627,13 @@ func fileKey(source, name string) string { return source + "\x00" + strings.ToLo
 func (w *lockWriter) prefetch(ctx context.Context, prev *lockPrev) error {
 	want := map[string]bool{}
 	for _, p := range prev.pkgs {
-		if p.member == nil {
+		if p.member == nil && !strings.HasPrefix(p.source, "git+") {
 			want[fileKey(p.source, p.name)] = true
 		}
 	}
 	for _, m := range append(append([]*pkgSummary(nil), w.members...), w.outside...) {
 		for _, d := range m.deps {
-			if !strings.HasPrefix(d.source, "path+") {
+			if !strings.HasPrefix(d.source, "path+") && !strings.HasPrefix(d.source, "git+") {
 				want[fileKey(d.source, d.pkgName)] = true
 			}
 		}
@@ -574,12 +642,13 @@ func (w *lockWriter) prefetch(ctx context.Context, prev *lockPrev) error {
 }
 
 // fetch asks for the index files named, eight at a time, skipping those
-// already here.
+// already here. An estimate asks for more at once, keeps the failures,
+// and stops asking a registry that does not answer.
 func (w *lockWriter) fetch(ctx context.Context, keys map[string]bool) error {
 	var todo []string
 	w.mu.Lock()
 	for k := range keys {
-		if _, ok := w.files[k]; !ok {
+		if _, ok := w.files[k]; !ok && w.failed[k] == nil {
 			todo = append(todo, k)
 		}
 	}
@@ -588,7 +657,11 @@ func (w *lockWriter) fetch(ctx context.Context, keys map[string]bool) error {
 	var wg sync.WaitGroup
 	var first error
 	var errMu sync.Mutex
-	sem := make(chan struct{}, maxConcurrentFetches)
+	limit := maxConcurrentFetches
+	if w.lax {
+		limit = estimateFetches
+	}
+	sem := make(chan struct{}, limit)
 	for _, key := range todo {
 		source, name, _ := strings.Cut(key, "\x00")
 		wg.Add(1)
@@ -597,9 +670,19 @@ func (w *lockWriter) fetch(ctx context.Context, keys map[string]bool) error {
 			sem <- struct{}{}
 			defer func() { <-sem }()
 			info, err := w.registry(source)
+			if err == nil && w.lax {
+				err = w.outage.down(source)
+			}
 			var versions []indexVersion
 			if err == nil {
 				versions, err = w.a.crate(ctx, info, name)
+				w.outage.note(source, err)
+			}
+			if err != nil && w.lax && ctx.Err() == nil {
+				w.mu.Lock()
+				w.failed[key] = err
+				w.mu.Unlock()
+				return
 			}
 			if err != nil {
 				errMu.Lock()
