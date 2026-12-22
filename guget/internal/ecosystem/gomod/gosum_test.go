@@ -34,7 +34,11 @@ func fetchFrom(t *testing.T, h http.Handler, path string) []byte {
 func sumLines(t *testing.T, proxy http.Handler, path, version string) string {
 	escaped, _ := module.EscapePath(path)
 	zipData := fetchFrom(t, proxy, "/"+escaped+"/@v/"+version+".zip")
-	_, zh, err := openModuleZip(module.Version{Path: path, Version: version}, zipData)
+	z, err := openModuleZip(module.Version{Path: path, Version: version}, zipData)
+	if err != nil {
+		t.Fatal(err)
+	}
+	zh, err := z.hash()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -202,7 +206,11 @@ func TestWriteLockReadsTheModuleCache(t *testing.T) {
 	for _, m := range []module.Version{{Path: "example.com/a", Version: "v1.1.0"}, {Path: "example.com/b", Version: "v1.0.0"}, {Path: "example.com/t", Version: "v1.0.0"}} {
 		files := proxy.modules[m.Path][m.Version]
 		writeFiles(t, filepath.Join(cache, m.Path+"@"+m.Version), files)
-		_, h, err := openModuleZip(m, fetchFrom(t, proxy, "/"+m.Path+"/@v/"+m.Version+".zip"))
+		z, err := openModuleZip(m, fetchFrom(t, proxy, "/"+m.Path+"/@v/"+m.Version+".zip"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		h, err := z.hash()
 		if err != nil {
 			t.Fatal(err)
 		}

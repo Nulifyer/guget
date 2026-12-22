@@ -93,7 +93,7 @@ type tidyRun struct {
 // go.mod is data, from oldSum. dropped are the requirements the edit
 // removed. A *tidyRefusal says what tidy would do instead.
 func (a *Adapter) tidySum(ctx context.Context, dir string, data, oldSum []byte, dropped []string) ([]byte, error) {
-	r, err := a.newTidyRun(dir, data)
+	r, err := a.newTidyRun(ctx, dir, data)
 	if err != nil {
 		return nil, err
 	}
@@ -101,8 +101,8 @@ func (a *Adapter) tidySum(ctx context.Context, dir string, data, oldSum []byte, 
 	return r.run(ctx, oldSum)
 }
 
-func (a *Adapter) newTidyRun(dir string, data []byte) (*tidyRun, error) {
-	r, err := a.newGraphRun(dir, data, "guget writes go.sum")
+func (a *Adapter) newTidyRun(ctx context.Context, dir string, data []byte) (*tidyRun, error) {
+	r, err := a.newGraphRun(ctx, dir, data, "guget writes go.sum")
 	if err != nil {
 		return nil, err
 	}
@@ -118,7 +118,7 @@ func (a *Adapter) newTidyRun(dir string, data []byte) (*tidyRun, error) {
 // newGraphRun is a tidyRun that only loads the module graph of the go.mod
 // data: one with a module line, a go line of 1.21 or later (what writes
 // the refusal names), and no replace or exclude directives.
-func (a *Adapter) newGraphRun(dir string, data []byte, what string) (*tidyRun, error) {
+func (a *Adapter) newGraphRun(ctx context.Context, dir string, data []byte, what string) (*tidyRun, error) {
 	name := filepath.Join(dir, "go.mod")
 	f, err := modfile.Parse(name, data, nil)
 	if err != nil {
@@ -136,7 +136,7 @@ func (a *Adapter) newGraphRun(dir string, data []byte, what string) (*tidyRun, e
 	case len(f.Exclude) > 0:
 		return nil, refuse("go.mod has exclude directives")
 	}
-	r := &tidyRun{a: a, dir: dir, file: f, data: data, main: f.Module.Mod.Path, src: newModuleSource(a),
+	r := &tidyRun{a: a, dir: dir, file: f, data: data, main: f.Module.Mod.Path, src: newModuleSource(a, a.trees(ctx)),
 		local: dirFiles{root: dir, isLocal: true}, rootVer: map[string]string{f.Module.Mod.Path: ""},
 		goMods: map[module.Version][]byte{}, pkgs: map[string]*tidyPkg{}}
 	for _, req := range f.Require {
@@ -259,8 +259,7 @@ func (r *tidyRun) files(ctx context.Context, m module.Version) (modFiles, error)
 	if m.Path == r.main && m.Version == "" {
 		return r.local, nil
 	}
-	files, _, err := r.src.get(ctx, m)
-	return files, err
+	return r.src.get(ctx, m)
 }
 
 // dirIn is the package directory of path in module mpath's tree, when the
@@ -885,8 +884,7 @@ func (r *tidyRun) hashOf(ctx context.Context, key module.Version) (string, error
 		}
 		return goModHash(data)
 	}
-	_, h, err := r.src.get(ctx, key)
-	return h, err
+	return r.src.zipHash(ctx, key)
 }
 
 // checkSumDB checks the new hashes against the checksum database, for the

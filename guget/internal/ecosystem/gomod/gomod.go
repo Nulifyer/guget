@@ -12,6 +12,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 
 	"golang.org/x/mod/modfile"
 	"golang.org/x/mod/module"
@@ -35,6 +36,9 @@ type Adapter struct {
 	client *proxyClient
 	osv    *osv.Client
 	direct bool
+
+	treesOnce sync.Once
+	ownTrees  *treeStore
 }
 
 // Options configures an Adapter. The zero value uses the real environment,

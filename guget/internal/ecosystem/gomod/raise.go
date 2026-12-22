@@ -38,7 +38,7 @@ import (
 // guget cannot match go get there: the go.mod then gets only target's
 // line, and WriteLock says what tidy would change.
 func (a *Adapter) goGetEdit(ctx context.Context, dir string, data []byte, target module.Version) (map[string]string, []module.Version, error) {
-	r, err := a.newGraphRun(dir, data, "guget raises requirements")
+	r, err := a.newGraphRun(ctx, dir, data, "guget raises requirements")
 	if err != nil {
 		return nil, nil, err
 	}

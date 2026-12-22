@@ -4,6 +4,8 @@ import (
 	"archive/zip"
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/base64"
 	"errors"
 	"fmt"
 	"io"
@@ -11,12 +13,17 @@ import (
 	"os"
 	pathpkg "path"
 	"path/filepath"
+	"runtime"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
+	"sync/atomic"
 
 	"golang.org/x/mod/module"
 	"golang.org/x/mod/sumdb/dirhash"
+
+	"github.com/nulifyer/guget/internal/ecosystem/fetch"
 )
 
 // maxModuleZip is the go command's limit on a module zip.
@@ -85,6 +92,8 @@ func (d dirFiles) isFile(dir, name string) bool {
 // zipFiles is a module zip.
 type zipFiles struct {
 	dirs map[string]map[string]*zip.File
+	// entries is every entry of the zip, as dirhash.HashZip reads them.
+	entries []*zip.File
 }
 
 func (z zipFiles) local() bool { return false }
@@ -114,26 +123,23 @@ func (z zipFiles) read(dir, name string) ([]byte, error) {
 func (z zipFiles) isFile(dir, name string) bool { return z.dirs[dir][name] != nil }
 
 // openModuleZip reads a module zip of m, whose every file must be under
-// "path@version/", and its h1: hash as the go command computes it
-// (dirhash.HashZip).
-func openModuleZip(m module.Version, data []byte) (zipFiles, string, error) {
+// "path@version/".
+func openModuleZip(m module.Version, data []byte) (zipFiles, error) {
 	zr, err := zip.NewReader(bytes.NewReader(data), int64(len(data)))
 	if err != nil {
-		return zipFiles{}, "", fmt.Errorf("%s@%s: reading module zip: %w", m.Path, m.Version, err)
+		return zipFiles{}, fmt.Errorf("%s@%s: reading module zip: %w", m.Path, m.Version, err)
 	}
 	prefix := m.Path + "@" + m.Version + "/"
-	z := zipFiles{dirs: map[string]map[string]*zip.File{}}
-	byName := map[string]*zip.File{}
-	var names []string
+	z := zipFiles{dirs: map[string]map[string]*zip.File{}, entries: zr.File}
+	seen := map[string]bool{}
 	for _, f := range zr.File {
 		if !strings.HasPrefix(f.Name, prefix) {
-			return zipFiles{}, "", fmt.Errorf("%s@%s: module zip has %s outside %s", m.Path, m.Version, f.Name, prefix)
+			return zipFiles{}, fmt.Errorf("%s@%s: module zip has %s outside %s", m.Path, m.Version, f.Name, prefix)
 		}
-		if _, dup := byName[f.Name]; dup {
-			return zipFiles{}, "", fmt.Errorf("%s@%s: module zip has %s twice", m.Path, m.Version, f.Name)
+		if seen[f.Name] {
+			return zipFiles{}, fmt.Errorf("%s@%s: module zip has %s twice", m.Path, m.Version, f.Name)
 		}
-		names = append(names, f.Name)
-		byName[f.Name] = f
+		seen[f.Name] = true
 		rel := strings.TrimPrefix(f.Name, prefix)
 		if strings.HasSuffix(rel, "/") || rel == "" {
 			continue
@@ -147,13 +153,52 @@ func openModuleZip(m module.Version, data []byte) (zipFiles, string, error) {
 		}
 		z.dirs[dir][pathpkg.Base(rel)] = f
 	}
-	h, err := dirhash.Hash1(names, func(name string) (io.ReadCloser, error) {
-		return byName[name].Open()
-	})
-	if err != nil {
-		return zipFiles{}, "", fmt.Errorf("%s@%s: %w", m.Path, m.Version, err)
+	return z, nil
+}
+
+// hash is the zip's h1: hash as the go command computes it
+// (dirhash.HashZip), with the entries read in parallel.
+func (z zipFiles) hash() (string, error) {
+	entries := slices.Clone(z.entries)
+	slices.SortFunc(entries, func(a, b *zip.File) int { return strings.Compare(a.Name, b.Name) })
+	sums := make([][sha256.Size]byte, len(entries))
+	errs := make([]error, len(entries))
+	var next atomic.Int64
+	var wg sync.WaitGroup
+	for range min(runtime.GOMAXPROCS(0), len(entries)) {
+		wg.Go(func() {
+			h := sha256.New()
+			for {
+				i := int(next.Add(1) - 1)
+				if i >= len(entries) {
+					return
+				}
+				if strings.Contains(entries[i].Name, "\n") {
+					errs[i] = errors.New("dirhash: filenames with newlines are not supported")
+					continue
+				}
+				r, err := entries[i].Open()
+				if err != nil {
+					errs[i] = err
+					continue
+				}
+				h.Reset()
+				_, err = io.Copy(h, r)
+				r.Close()
+				errs[i] = err
+				copy(sums[i][:], h.Sum(nil))
+			}
+		})
 	}
-	return z, h, nil
+	wg.Wait()
+	sum := sha256.New()
+	for i, f := range entries {
+		if errs[i] != nil {
+			return "", errs[i]
+		}
+		fmt.Fprintf(sum, "%x  %s\n", sums[i], f.Name)
+	}
+	return "h1:" + base64.StdEncoding.EncodeToString(sum.Sum(nil)), nil
 }
 
 // goModHash is the h1: hash go.sum keeps for a go.mod file.
@@ -163,60 +208,162 @@ func goModHash(data []byte) (string, error) {
 	})
 }
 
-// moduleSource fetches module trees once each, however many packages ask:
-// from the module cache when the go command has the module there, else
-// as a zip from the GOPROXY that serves it.
-type moduleSource struct {
-	a     *Adapter
-	cache string
+// maxKeptTrees bounds the zip bytes a treeStore keeps; past it, the
+// oldest trees are dropped and fetched again when asked.
+const maxKeptTrees = 128 << 20
 
+// treeStore keeps module trees, with their hashes, once fetched: a plan's
+// go get and the go.sum write after it read and hash each module once. It lives as long as the command's
+// fetch.Memo (update --all plans each package with adapters of their own),
+// else as long as the Adapter. A failed fetch is not kept.
+type treeStore struct {
 	mu    sync.Mutex
-	calls map[module.Version]*sourceCall
+	calls map[module.Version]*treeCall
+	order []module.Version // the kept trees, oldest first
+	size  int64
 }
 
-type sourceCall struct {
+type treeCall struct {
 	done  chan struct{}
 	files modFiles
 	hash  string // the module zip's h1: hash
+	size  int64  // the zip's length; 0 for a directory
 	err   error
 }
 
-func newModuleSource(a *Adapter) *moduleSource {
-	return &moduleSource{a: a, cache: a.env.moduleCacheDir(), calls: map[module.Version]*sourceCall{}}
-}
+func newTreeStore() *treeStore { return &treeStore{calls: map[module.Version]*treeCall{}} }
 
-func (s *moduleSource) get(ctx context.Context, m module.Version) (modFiles, string, error) {
-	s.mu.Lock()
-	call, ok := s.calls[m]
-	if !ok {
-		call = &sourceCall{done: make(chan struct{})}
-		s.calls[m] = call
-		s.mu.Unlock()
-		call.files, call.hash, call.err = s.fetch(ctx, m)
-		close(call.done)
-	} else {
+func (s *treeStore) get(ctx context.Context, m module.Version, fetch func(context.Context) (modFiles, string, int64, error)) (*treeCall, error) {
+	for {
+		s.mu.Lock()
+		c, ok := s.calls[m]
+		if !ok {
+			c = &treeCall{done: make(chan struct{})}
+			s.calls[m] = c
+			s.mu.Unlock()
+			c.files, c.hash, c.size, c.err = fetch(ctx)
+			s.mu.Lock()
+			if c.err != nil || c.size > maxKeptTrees {
+				delete(s.calls, m)
+			} else {
+				s.keep(m, c)
+			}
+			s.mu.Unlock()
+			close(c.done)
+			return c, c.err
+		}
 		s.mu.Unlock()
 		select {
-		case <-call.done:
+		case <-c.done:
 		case <-ctx.Done():
-			return nil, "", ctx.Err()
+			return nil, ctx.Err()
 		}
+		if c.err != nil && ctx.Err() == nil && (errors.Is(c.err, context.Canceled) || errors.Is(c.err, context.DeadlineExceeded)) {
+			continue // the fetch ended with its caller's context, not with ours
+		}
+		return c, c.err
 	}
-	return call.files, call.hash, call.err
 }
 
-// fetched is the zip hash of each module fetched so far.
+// keep counts c, dropping the oldest trees past maxKeptTrees. Called with
+// s.mu held.
+func (s *treeStore) keep(m module.Version, c *treeCall) {
+	s.order = append(s.order, m)
+	s.size += c.size
+	for s.size > maxKeptTrees && len(s.order) > 1 {
+		old := s.order[0]
+		s.order = s.order[1:]
+		s.size -= s.calls[old].size
+		delete(s.calls, old)
+	}
+}
+
+// trees is the treeStore for ctx: its fetch.Memo's, else the Adapter's.
+// Trees are kept apart by the settings that say where they come from.
+func (a *Adapter) trees(ctx context.Context) *treeStore {
+	memo := fetch.MemoFrom(ctx)
+	if memo == nil {
+		a.treesOnce.Do(func() { a.ownTrees = newTreeStore() })
+		return a.ownTrees
+	}
+	h := sha256.New()
+	fmt.Fprintf(h, "%q\n", a.env.moduleCacheDir())
+	fmt.Fprintf(h, "%q\n", a.env.proxyList())
+	for _, key := range []string{"GONOPROXY", "GOPRIVATE", "GONOSUMDB", "GOINSECURE", "GOAUTH", "NETRC", "HOME"} {
+		fmt.Fprintf(h, "%q\n", a.env.get(key))
+	}
+	key := fmt.Sprintf("gomod.trees %x", h.Sum(nil))
+	if v, ok := memo.Kept(key); ok {
+		return v.(*treeStore)
+	}
+	memo.Keep(key, newTreeStore())
+	v, _ := memo.Kept(key)
+	return v.(*treeStore)
+}
+
+// moduleSource fetches module trees once each, however many packages ask:
+// from the module cache when the go command has the module there, else
+// as a zip from the GOPROXY that serves it. It reads them through the
+// treeStore and remembers which modules this run read.
+type moduleSource struct {
+	a     *Adapter
+	cache string
+	store *treeStore
+
+	mu    sync.Mutex
+	calls map[module.Version]*treeCall
+}
+
+func newModuleSource(a *Adapter, store *treeStore) *moduleSource {
+	return &moduleSource{a: a, cache: a.env.moduleCacheDir(), store: store, calls: map[module.Version]*treeCall{}}
+}
+
+func (s *moduleSource) get(ctx context.Context, m module.Version) (modFiles, error) {
+	c, err := s.call(ctx, m)
+	if err != nil {
+		return nil, err
+	}
+	return c.files, nil
+}
+
+func (s *moduleSource) call(ctx context.Context, m module.Version) (*treeCall, error) {
+	s.mu.Lock()
+	c, ok := s.calls[m]
+	s.mu.Unlock()
+	if ok {
+		return c, c.err
+	}
+	c, err := s.store.get(ctx, m, func(ctx context.Context) (modFiles, string, int64, error) { return s.fetch(ctx, m) })
+	if c == nil {
+		return nil, err
+	}
+	s.mu.Lock()
+	if prev, ok := s.calls[m]; ok {
+		c = prev
+	} else {
+		s.calls[m] = c
+	}
+	s.mu.Unlock()
+	return c, c.err
+}
+
+// zipHash is the h1: hash of m's zip.
+func (s *moduleSource) zipHash(ctx context.Context, m module.Version) (string, error) {
+	c, err := s.call(ctx, m)
+	if err != nil {
+		return "", err
+	}
+	return c.hash, nil
+}
+
+// fetched is the zip hash of each module this run read.
 func (s *moduleSource) fetched() map[module.Version]string {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	out := map[module.Version]string{}
 	for m, c := range s.calls {
-		select {
-		case <-c.done:
-			if c.err == nil {
-				out[m] = c.hash
-			}
-		default:
+		if c.err == nil {
+			out[m] = c.hash
 		}
 	}
 	return out
@@ -225,7 +372,7 @@ func (s *moduleSource) fetched() map[module.Version]string {
 // fetch reads m as the go command finds it: the directory the module
 // cache extracted, with the hash it recorded (.ziphash), then the cached
 // zip, then the zip a proxy serves.
-func (s *moduleSource) fetch(ctx context.Context, m module.Version) (modFiles, string, error) {
+func (s *moduleSource) fetch(ctx context.Context, m module.Version) (modFiles, string, int64, error) {
 	if s.cache != "" {
 		if escPath, err := module.EscapePath(m.Path); err == nil {
 			if escVer, err := module.EscapeVersion(m.Version); err == nil {
@@ -233,19 +380,23 @@ func (s *moduleSource) fetch(ctx context.Context, m module.Version) (modFiles, s
 				dir := filepath.Join(s.cache, filepath.FromSlash(escPath)+"@"+escVer)
 				if h, err := os.ReadFile(download + ".ziphash"); err == nil {
 					if info, err := os.Stat(dir); err == nil && info.IsDir() {
-						return dirFiles{root: dir}, strings.TrimSpace(string(h)), nil
+						return dirFiles{root: dir}, strings.TrimSpace(string(h)), 0, nil
 					}
 				}
 				if data, err := os.ReadFile(download + ".zip"); err == nil {
-					z, h, err := openModuleZip(m, data)
-					if err == nil {
-						return z, h, nil
+					if z, err := openModuleZip(m, data); err == nil {
+						if h, err := z.hash(); err == nil {
+							return z, h, int64(len(data)), nil
+						}
 					}
 				}
 			}
 		}
 	}
 	route := s.a.env.route(m.Path)
+	// The treeStore keeps the zip for as long as the command's memo would:
+	// the memo need not keep (and deflate) a copy too.
+	ctx = fetch.WithMemo(ctx, nil)
 	var data []byte
 	_, err := s.a.client.try(ctx, route, func(proxy string) error {
 		target, err := versionFileURL(proxy, m.Path, m.Version, "zip")
@@ -257,13 +408,17 @@ func (s *moduleSource) fetch(ctx context.Context, m module.Version) (modFiles, s
 	})
 	if err != nil {
 		if len(route.proxies) == 0 || errors.Is(err, errDirect) {
-			return nil, "", fmt.Errorf("%s@%s: not in the module cache, and no module proxy serves it (%v)", m.Path, m.Version, err)
+			return nil, "", 0, fmt.Errorf("%s@%s: not in the module cache, and no module proxy serves it (%v)", m.Path, m.Version, err)
 		}
-		return nil, "", fmt.Errorf("%s@%s: %w", m.Path, m.Version, err)
+		return nil, "", 0, fmt.Errorf("%s@%s: %w", m.Path, m.Version, err)
 	}
-	z, h, err := openModuleZip(m, data)
+	z, err := openModuleZip(m, data)
 	if err != nil {
-		return nil, "", err
+		return nil, "", 0, err
 	}
-	return z, h, nil
+	h, err := z.hash()
+	if err != nil {
+		return nil, "", 0, fmt.Errorf("%s@%s: %w", m.Path, m.Version, err)
+	}
+	return z, h, int64(len(data)), nil
 }
