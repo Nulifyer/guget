@@ -189,6 +189,7 @@ type builder struct {
 	changedOverrides        map[string]bool
 
 	mu         sync.Mutex
+	ahead      sync.WaitGroup // lookahead fetches still running
 	packuments map[string]*packumentResult
 	deprecated map[string]*deprecationsResult
 	manifests  map[string]*manifestResult
@@ -327,6 +328,7 @@ func build(ctx context.Context, reg Registry, in Input) (*Result, error) {
 	if err := b.readOverrides(); err != nil {
 		return nil, err
 	}
+	defer b.ahead.Wait()
 	out, err := b.build()
 	if err != nil {
 		return nil, err

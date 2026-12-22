@@ -121,23 +121,7 @@ func TestScenariosMatchPnpm(t *testing.T) {
 				}
 				reg := newFakeRegistry("http://registry.test/", sc.registry...)
 				reg.stage = 1
-				files := map[string]string{}
-				if data, err := os.ReadFile(filepath.Join(dir, "files1."+m+".json")); err == nil {
-					if err := json.Unmarshal(data, &files); err != nil {
-						t.Fatal(err)
-					}
-				} else {
-					for k, v := range sc.filesAt(sc.files, major) {
-						files[k] = v
-					}
-					for k, v := range sc.filesAt(sc.after, major) {
-						if v == "" {
-							delete(files, k)
-						} else {
-							files[k] = v
-						}
-					}
-				}
+				files := stage1Files(t, sc, major)
 				res, err := Build(context.Background(), reg, input(t, lock, files, sc.pins, major, sc.pnpmVersion(major)))
 				wantErr, _ := os.ReadFile(filepath.Join(dir, "error."+m+".txt"))
 				if len(wantErr) > 0 {
@@ -167,4 +151,26 @@ func TestScenariosMatchPnpm(t *testing.T) {
 			})
 		}
 	}
+}
+
+// stage1Files are the project's files after the scenario's change.
+func stage1Files(t *testing.T, sc scenario, major int) map[string]string {
+	t.Helper()
+	files := map[string]string{}
+	path := filepath.Join("testdata", "scenarios", sc.name, "files1."+strconv.Itoa(major)+".json")
+	if data, err := os.ReadFile(path); err == nil {
+		if err := json.Unmarshal(data, &files); err != nil {
+			t.Fatal(err)
+		}
+		return files
+	}
+	maps.Copy(files, sc.filesAt(sc.files, major))
+	for k, v := range sc.filesAt(sc.after, major) {
+		if v == "" {
+			delete(files, k)
+		} else {
+			files[k] = v
+		}
+	}
+	return files
 }

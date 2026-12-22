@@ -69,6 +69,17 @@ func (b *builder) round(projects []*project, updated map[string]bool, keyNames [
 			}
 		}
 	}
+	for _, deps := range all {
+		var kids []child
+		var reaches []reach
+		for _, d := range deps {
+			if d.depPath != "" {
+				kids = append(kids, child{depPath: d.depPath})
+				reaches = append(reaches, d.reach)
+			}
+		}
+		b.lookahead(ws, kids, reaches)
+	}
 	for i := range projects {
 		sc := &scope{}
 		for _, d := range all[i] {
@@ -276,6 +287,7 @@ func (b *builder) visit(ws *walkState, depPath string, how reach, prev string, s
 	} else {
 		n.children, n.decided = kids, true
 	}
+	b.lookahead(ws, kids, reaches)
 	inner := &scope{parent: sc}
 	for _, c := range kids {
 		name, version, _ := splitDepPath(c.depPath)
@@ -290,6 +302,50 @@ func (b *builder) visit(ws *walkState, depPath string, how reach, prev string, s
 		}
 	}
 	return nil
+}
+
+// walkLookahead turns lookahead on; tests turn it off to compare.
+var walkLookahead = true
+
+// lookahead starts fetching, in the background, what visiting kids will
+// read, so the walk, which goes depth first, finds it fetched: a fresh or
+// moved package's manifest and its dependencies' documents, and a kept
+// package's manifest when it resolves a dependency again. The walk still
+// decides in its own order.
+func (b *builder) lookahead(ws *walkState, kids []child, reaches []reach) {
+	if !walkLookahead {
+		return
+	}
+	for i, c := range kids {
+		name, version, _ := splitDepPath(c.depPath)
+		if reaches[i] == reachKept {
+			if old := b.snap.Get(c.depPath); old == nil || !b.rereads(ws, old) {
+				continue
+			}
+			b.ahead.Go(func() { b.manifest(name, version) })
+			continue
+		}
+		b.ahead.Go(func() {
+			m, err := b.manifest(name, version)
+			if err != nil || freshProblem(c.depPath, m) != nil {
+				return
+			}
+			b.prefetch(freshNames(m))
+		})
+	}
+}
+
+// rereads reports whether keptChildren reads the manifest of the kept
+// snapshot old: when it resolves one of its dependencies again.
+func (b *builder) rereads(ws *walkState, old *Node) bool {
+	for _, sec := range []string{"dependencies", "optionalDependencies"} {
+		for _, alias := range old.Get(sec).KeyList() {
+			if b.changedOverrides[alias] || b.isUpdated(ws, alias) {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // snapshotRefs are a snapshot's dependencies, alias to reference.
@@ -427,24 +483,13 @@ func (b *builder) freshChildren(ws *walkState, n *gnode, prevDeps map[string]str
 	if err != nil {
 		return nil, nil, nil, fetchError(n.name, err)
 	}
-	if m.Unsupported != "" {
-		return nil, nil, nil, unsupported("%s: %s", n.depPath, m.Unsupported)
-	}
-	for peer, rng := range m.PeerDependencies {
-		if has(m.Dependencies, peer) {
-			return nil, nil, nil, unsupported("%s lists %s as a peer and as a dependency", n.depPath, peer)
-		}
-		if strings.HasPrefix(rng, "catalog:") {
-			return nil, nil, nil, unsupported("%s takes its peer %s from a catalog", n.depPath, peer)
-		}
-	}
-	if m.Bundled {
-		return nil, nil, nil, unsupported("%s bundles dependencies", n.depPath)
+	if err := freshProblem(n.depPath, m); err != nil {
+		return nil, nil, nil, err
 	}
 	wanted := map[string]string{}
 	maps.Copy(wanted, m.OptionalDependencies)
 	maps.Copy(wanted, m.Dependencies)
-	names := slices.Sorted(maps.Keys(wanted))
+	names := freshNames(m)
 	b.prefetch(names)
 	var kids []child
 	var reaches []reach
@@ -496,4 +541,40 @@ func (b *builder) freshChildren(ws *walkState, n *gnode, prevDeps map[string]str
 		prevs = append(prevs, "")
 	}
 	return kids, reaches, prevs, nil
+}
+
+// freshProblem is why the writer cannot resolve the package at depPath
+// from its manifest m as pnpm does, or nil.
+func freshProblem(depPath string, m *Manifest) error {
+	if m.Unsupported != "" {
+		return unsupported("%s: %s", depPath, m.Unsupported)
+	}
+	for peer, rng := range m.PeerDependencies {
+		if has(m.Dependencies, peer) {
+			return unsupported("%s lists %s as a peer and as a dependency", depPath, peer)
+		}
+		if strings.HasPrefix(rng, "catalog:") {
+			return unsupported("%s takes its peer %s from a catalog", depPath, peer)
+		}
+	}
+	if m.Bundled {
+		return unsupported("%s bundles dependencies", depPath)
+	}
+	return nil
+}
+
+// freshNames are the names a fresh package's manifest m depends on,
+// sorted.
+func freshNames(m *Manifest) []string {
+	names := make([]string, 0, len(m.Dependencies)+len(m.OptionalDependencies))
+	for n := range m.Dependencies {
+		names = append(names, n)
+	}
+	for n := range m.OptionalDependencies {
+		if !has(m.Dependencies, n) {
+			names = append(names, n)
+		}
+	}
+	slices.Sort(names)
+	return names
 }
