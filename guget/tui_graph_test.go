@@ -53,30 +53,17 @@ func fixText(gv *graphView, width int) string {
 
 func TestGraphViewOpensWhole(t *testing.T) {
 	gv := projectGraphView(chainGraph(3), "")
-	if f := gv.shown; f.node != -1 {
-		t.Fatalf("opened %+v, want the whole graph", f)
-	}
 	if gv.cursor != -1 {
 		t.Errorf("cursor on %s, want nothing selected", gv.name(gv.cursor))
 	}
 	if caption := text.Strip(gv.caption(80, "")); caption != "" {
 		t.Errorf("caption %q with nothing selected", caption)
 	}
-	// Wider than any screen, it still opens whole: the drawing pans.
-	if gv := projectGraphView(chainGraph(60), "lib-10"); gv.shown.node != -1 || gv.layout().W < 300 {
-		t.Errorf("chain of 60 opened %+v, %d wide", gv.shown, gv.layout().W)
-	}
-}
-
-func TestGraphViewOpensAFocusWhenVeryLarge(t *testing.T) {
-	gv := projectGraphView(chainGraph(graphWholeMax), "lib-10")
-	f := gv.shown
-	if f.node < 0 || gv.name(f.node) != "lib-10" || f.hops != graphDefaultHops {
-		t.Fatalf("opened %+v, want lib-10 with %d hops", f, graphDefaultHops)
-	}
-	lay := gv.layout()
-	if got := lay.View().Len(); got != 6 {
-		t.Errorf("focus has %d packages, want lib-10, two each way, and shared", got)
+	// Wider than any screen, it is still drawn whole: the drawing pans.
+	for _, n := range []int{60, 1600} {
+		if v := projectGraphView(chainGraph(n), "lib-10").layout().View(); v.Len() != n+2 {
+			t.Errorf("chain of %d drew %d packages", n, v.Len())
+		}
 	}
 }
 
@@ -93,11 +80,9 @@ func TestGraphViewKeys(t *testing.T) {
 		}
 		gv.layout()
 	}
-	for _, key := range []string{"enter", "+", "-", "c"} {
-		press(key) // nothing to act on yet
-	}
-	if gv.cursor != -1 || gv.shown.node != -1 {
-		t.Fatalf("cursor %d, view %+v before anything is selected", gv.cursor, gv.shown)
+	press("c") // nothing to act on yet
+	if gv.cursor != -1 {
+		t.Fatalf("cursor %d before anything is selected", gv.cursor)
 	}
 	press("l")
 	if gv.cursor < 0 || gv.name(gv.cursor) != "app" {
@@ -107,22 +92,11 @@ func TestGraphViewKeys(t *testing.T) {
 	if gv.name(gv.cursor) != "lib-0" {
 		t.Fatalf("right from app went to %s", gv.name(gv.cursor))
 	}
-	press("enter")
-	if f := gv.shown; f.node < 0 || gv.name(f.node) != "lib-0" {
-		t.Fatalf("enter: view %+v", f)
-	}
-	press("+")
-	if gv.shown.hops != graphDefaultHops+1 {
-		t.Errorf("+ gave %d hops", gv.shown.hops)
-	}
-	press("-")
-	press("-")
-	if gv.shown.hops != graphDefaultHops-1 {
-		t.Errorf("- - gave %d hops", gv.shown.hops)
-	}
-	press("w")
-	if gv.shown.node != -1 {
-		t.Errorf("w shows %+v, want the whole graph", gv.shown)
+	// The graph only selects: no key narrows it.
+	for _, key := range []string{"enter", "+", "-", "w"} {
+		if gv.handleKey(key, ui.Key{Text: key}) || gv.layout().View().Len() != 8 {
+			t.Errorf("%s did something to the graph", key)
+		}
 	}
 	press("/")
 	for _, r := range "shared" {
@@ -167,8 +141,8 @@ func TestGraphMouseDragsClicksAndScrolls(t *testing.T) {
 	for click := 1; click <= 2; click++ { // again on it changes nothing
 		s.graphMouse(ui.MouseClick(ui.Mouse{X: x + 2, Y: y, Button: ui.MouseLeft}))
 		s.graphMouse(ui.MouseRelease(ui.Mouse{X: x + 2, Y: y, Button: ui.MouseLeft}))
-		if gv.cursor != v.Orig[target] || gv.shown.node != -1 {
-			t.Errorf("click %d selected %s, view %+v; want %s in the same view", click, gv.name(gv.cursor), gv.shown, gv.name(v.Orig[target]))
+		if gv.cursor != v.Orig[target] {
+			t.Errorf("click %d selected %s, want %s", click, gv.name(gv.cursor), gv.name(v.Orig[target]))
 		}
 	}
 	// Shift and the wheel scroll sideways; the wheel alone scrolls down.
@@ -327,27 +301,14 @@ func TestGraphNextVulnerableShowsItsPlan(t *testing.T) {
 	}
 }
 
-// Esc and q close T from a focus as from the whole graph; the hops have no
-// limit.
+// Esc and q close T.
 func TestGraphEscAndQClose(t *testing.T) {
 	for _, key := range []ui.Key{{Code: ui.KeyEscape}, {Code: 'q', Text: "q"}} {
-		for _, focused := range []bool{false, true} {
-			s := &depTreeOverlay{sectionBase: sectionBase{app: newMouseTestApp(), active: true}}
-			s.gv = projectGraphView(chainGraph(30), "lib-10")
-			s.gv.layout()
-			if focused {
-				s.gv.handleKey("enter", ui.Key{Code: ui.KeyEnter})
-				for range 8 {
-					s.gv.handleKey("+", ui.Key{Code: '+', Text: "+"})
-				}
-				if got := s.gv.shown.hops; got != graphDefaultHops+8 {
-					t.Errorf("+ eight times gave %d hops", got)
-				}
-			}
-			s.HandleKey(ui.KeyPress(key))
-			if s.active {
-				t.Errorf("%s did not close (focused %v)", ui.KeyPress(key).String(), focused)
-			}
+		s := &depTreeOverlay{sectionBase: sectionBase{app: newMouseTestApp(), active: true}}
+		s.gv = projectGraphView(chainGraph(30), "lib-10")
+		s.HandleKey(ui.KeyPress(key))
+		if s.active {
+			t.Errorf("%s did not close", ui.KeyPress(key).String())
 		}
 	}
 }
@@ -406,61 +367,40 @@ func TestGraphModifiedArrowsPan(t *testing.T) {
 	}
 }
 
-// A view too large to lay out between frames is laid out off the event
-// loop; the last drawing stays until it is ready.
+// A graph too large to lay out between frames is laid out again off the
+// event loop when its marks change; the last drawing stays until then.
 func TestLargeGraphViewIsLaidOutOffTheEventLoop(t *testing.T) {
-	app := newMouseTestApp()
-	s := &depTreeOverlay{sectionBase: sectionBase{app: app, active: true}}
+	s := &depTreeOverlay{sectionBase: sectionBase{app: newMouseTestApp(), active: true}}
 	s.gv = projectGraphView(chainGraph(graphSyncLayout+50), "lib-5")
-	whole := s.gv.layout()
-	s.gv.handleKey("enter", ui.Key{Code: ui.KeyEnter})
 	old := s.gv.layout()
-	if f := s.gv.shown; f.node < 0 || old.View().Len() > graphSyncLayout {
-		t.Fatalf("enter opened %+v, %d packages", f, old.View().Len())
+	if s.startLayout() != nil {
+		t.Fatal("laid out again with nothing changed")
 	}
-	s.gv.shown.hops = graphSyncLayout
+	s.gv.setVulnerable(map[int]bool{3: true}, nil)
 	effect := s.startLayout()
 	if effect == nil || !s.gv.laying || s.gv.layout() != old {
 		t.Fatalf("effect %v laying %v", effect != nil, s.gv.laying)
 	}
 	msg, ok := effect().(graphLayoutMsg)
 	if !ok {
-		t.Fatal("the effect did not lay the view out")
+		t.Fatal("the effect did not lay the graph out")
 	}
 	s.gv.follow = false
 	s.handleGraphLayout(msg)
-	if s.gv.laying || s.gv.layout() == old || s.gv.layout().View().Len() <= graphSyncLayout {
-		t.Errorf("laying %v, %d packages", s.gv.laying, s.gv.layout().View().Len())
+	if s.gv.laying || s.gv.layout() == old || s.gv.layout() != msg.lay {
+		t.Errorf("laying %v, or the new drawing does not show", s.gv.laying)
 	}
 	// The new drawing brings the cursor into view, as the key did on the
 	// old one.
 	if !s.gv.follow {
 		t.Error("the new drawing does not follow the cursor")
 	}
-	// The whole graph again is the kept drawing, laid out once.
-	s.gv.handleKey("w", ui.Key{Code: 'w', Text: "w"})
-	if s.gv.layout() != whole {
-		t.Error("w laid the view out again")
-	}
 }
 
-// + stops at the edge of the graph: more hops would show nothing more.
-func TestGraphHopsStopAtTheEdge(t *testing.T) {
-	gv := projectGraphView(chainGraph(3), "lib-1")
-	gv.handleKey("enter", ui.Key{Code: ui.KeyEnter})
-	for range 6 {
-		gv.handleKey("+", ui.Key{Code: '+', Text: "+"})
-		gv.layout()
-	}
-	if f := gv.shown; f.hops > 4 || gv.note == "" {
-		t.Errorf("hops %d, note %q", f.hops, gv.note)
-	}
-}
-
-// / to a package outside the view focuses on it; / again goes on to the
-// next match.
-func TestGraphFindOutsideTheView(t *testing.T) {
-	g := chainGraph(graphWholeMax)
+// / goes to a package anywhere in the graph; / again goes on to the next
+// match.
+func TestGraphFindGoesOn(t *testing.T) {
+	g := chainGraph(60)
 	g.Nodes = append(g.Nodes, ecosystem.GraphNode{Name: "shared", Version: "2.0.0"})
 	gv := projectGraphView(g, "lib-10")
 	gv.layout()
@@ -470,10 +410,9 @@ func TestGraphFindOutsideTheView(t *testing.T) {
 		gv.handleKey("enter", ui.Key{Code: ui.KeyEnter})
 		gv.layout()
 	}
-	find("lib-900")
-	find("lib-1200")
-	if gv.name(gv.shown.node) != "lib-1200" {
-		t.Fatalf("view %+v", gv.shown)
+	find("lib-50")
+	if gv.name(gv.cursor) != "lib-50" {
+		t.Fatalf("cursor on %s", gv.name(gv.cursor))
 	}
 	find("shared")
 	first := gv.cursor
@@ -483,13 +422,12 @@ func TestGraphFindOutsideTheView(t *testing.T) {
 	}
 }
 
-// [×] closes T from a focus too, and the footer says esc does.
+// [×] closes T, and the footer says esc does.
 func TestGraphCloseButtonCloses(t *testing.T) {
 	app := newMouseTestApp()
 	s := &app.depTree
 	s.app, s.active, s.basePct = app, true, 100
 	s.gv = projectGraphView(chainGraph(30), "lib-10")
-	s.gv.handleKey("enter", ui.Key{Code: ui.KeyEnter})
 	s.renderGraph()
 	keys := fmt.Sprint(s.graphFooterKeys())
 	if !strings.Contains(keys, "esc close") {

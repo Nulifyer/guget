@@ -13,42 +13,25 @@ import (
 
 // T draws the project's resolved graph: layers are columns from left to
 // right, the packages of a column stack in rows, and the cursor's lines
-// are lit. Names are drawn whole and the drawing pans. The whole graph
-// opens; a very large one opens on a package with what is two hops from it
-// each way, and the hops have no limit.
+// are lit. Names are drawn whole and the drawing pans. It always shows the
+// whole graph: keys and clicks select in it and move over it.
 const (
-	graphDefaultHops = 2
-	// graphSyncLayout is the most packages a view may have to be laid out
-	// between two frames; a larger one is laid out off the event loop
-	// while the last drawing stays.
+	// graphSyncLayout is the most packages a graph may have to be laid out
+	// again between two frames; a larger one is laid out off the event
+	// loop while the last drawing stays. The first drawing is laid out
+	// while T loads.
 	graphSyncLayout = 100
-	// graphWholeMax is the most packages of a graph that opens whole. The
-	// first drawing is laid out while T loads.
-	graphWholeMax = 1500
-	// graphLayoutCache is how many drawings are kept, so a view
-	// shown again is not laid out again.
-	graphLayoutCache = 8
-	graphPanCols     = 8
-	graphPanRows     = 4
-	graphWheelRows   = 3
-	graphWheelCols   = 6
+	graphPanCols    = 8
+	graphPanRows    = 4
+	graphWheelRows  = 3
+	graphWheelCols  = 6
 )
 
-// graphFocus is what T shows: the whole graph (node -1), or a package and
-// how many hops each way.
-type graphFocus struct {
-	node, hops int
-}
-
-type graphLayoutKey struct {
-	focus   graphFocus
-	version int
-}
-
-// graphLayoutMsg carries a view laid out off the event loop.
+// graphLayoutMsg carries the graph laid out off the event loop, with the
+// marks of version.
 type graphLayoutMsg struct {
 	requestID int
-	key       graphLayoutKey
+	version   int
 	lay       *graphdraw.Layout
 }
 
@@ -62,19 +45,17 @@ type graphView struct {
 	projects   int
 	requiredBy []int
 	requires   []int
-	shown      graphFocus
 	// cursor is the selected node, or -1 until the user selects one.
-	cursor  int
-	version int
-
-	lay    *graphdraw.Layout
-	layKey graphLayoutKey
-	// cache are the last drawings, newest last.
-	cache []graphCached
+	cursor int
+	// version counts the changes of the graph's marks; layVersion is the
+	// one lay draws.
+	version    int
+	lay        *graphdraw.Layout
+	layVersion int
 	// laying is set while pending is laid out off the event loop; lay is
 	// the last drawing until then.
 	laying  bool
-	pending graphLayoutKey
+	pending int
 
 	x0, y0 int
 	// follow brings the cursor into view at the next draw: after a key
@@ -115,11 +96,6 @@ type graphView struct {
 	root string
 }
 
-type graphCached struct {
-	key graphLayoutKey
-	lay *graphdraw.Layout
-}
-
 // graphFix is one vulnerable package's fix plan in one project.
 type graphFix struct {
 	// project names the project in a workspace graph; empty in one
@@ -131,8 +107,8 @@ type graphFix struct {
 }
 
 // newGraphView prepares src for T with the cursor on start, or on nothing
-// when that is -1, and lays out its first view: the whole graph, or a
-// focus on start, or on src.start, when the graph is very large. It runs off the event loop, while T loads.
+// when that is -1, and lays it out. It runs off the event loop, while T
+// loads.
 func newGraphView(src graphModel, start int) *graphView {
 	gv := &graphView{src: &src.draw, nodes: src.nodes, projects: src.projects, follow: true, jumped: true}
 	gv.requiredBy, gv.requires = gv.src.Degrees()
@@ -145,109 +121,53 @@ func newGraphView(src graphModel, start int) *graphView {
 			gv.vulnerable++
 		}
 	}
-	gv.shown = graphFocus{node: -1}
-	if len(src.nodes) > graphWholeMax {
-		if start < 0 {
-			start = src.start()
-		}
-		gv.shown = graphFocus{node: start, hops: graphDefaultHops}
-	}
 	gv.cursor = start
 	gv.layout()
 	return gv
 }
 
-func (gv *graphView) want() graphLayoutKey {
-	return graphLayoutKey{focus: gv.shown, version: gv.version}
-}
-
-// view is what f shows. Its nodes are copies, so a layout of it may run
-// off the event loop while the marks change.
-func (gv *graphView) view(f graphFocus) *graphdraw.View {
-	if f.node < 0 {
-		return graphdraw.Whole(gv.src)
-	}
-	return graphdraw.Focus(gv.src, f.node, f.hops, 0)
-}
-
-// layout is the drawing of the current view, laid out once per view and
-// set of marks; while a large view is laid out off the event loop, the
-// last drawing.
+// layout is the drawing with the current marks; while a large graph is
+// laid out off the event loop, the last drawing.
 func (gv *graphView) layout() *graphdraw.Layout {
-	key := gv.want()
-	if gv.lay != nil && gv.layKey == key {
-		return gv.lay
-	}
-	if lay := gv.cached(key); lay != nil {
+	if gv.lay == nil || gv.layVersion != gv.version && !(gv.laying && gv.pending == gv.version) {
 		gv.laying = false
-		gv.install(key, lay)
-		return gv.lay
+		gv.lay, gv.layVersion = graphdraw.New(graphdraw.Whole(gv.src), graphdraw.Options{}), gv.version
 	}
-	if gv.lay != nil && gv.laying && gv.pending == key {
-		return gv.lay
-	}
-	gv.laying = false
-	gv.install(key, graphdraw.New(gv.view(key.focus), graphdraw.Options{}))
 	return gv.lay
 }
 
-func (gv *graphView) cached(key graphLayoutKey) *graphdraw.Layout {
-	for _, c := range gv.cache {
-		if c.key == key {
-			return c.lay
-		}
-	}
-	return nil
-}
-
-// install makes lay, the drawing of key, the one shown.
-func (gv *graphView) install(key graphLayoutKey, lay *graphdraw.Layout) {
-	gv.lay, gv.layKey = lay, key
-	if gv.cached(key) == nil {
-		gv.cache = append(gv.cache, graphCached{key, lay})
-		if len(gv.cache) > graphLayoutCache {
-			gv.cache = gv.cache[1:]
-		}
-	}
-	if v := lay.View(); v.Index(gv.cursor) < 0 && v.Focus >= 0 {
-		gv.cursor = v.Orig[v.Focus]
-	}
-}
-
-// startLayout is the work that lays out the current view off the event
-// loop when it is too large to lay out between frames; nil otherwise.
+// startLayout is the work that lays the graph out again off the event loop,
+// after its marks changed, when it is too large to lay out between frames; nil otherwise.
 func (s *depTreeOverlay) startLayout() ui.Effect {
 	gv := s.gv
 	if gv == nil || gv.lay == nil {
 		return nil
 	}
-	key := gv.want()
-	if gv.layKey == key || gv.laying && gv.pending == key || gv.cached(key) != nil {
+	version := gv.version
+	if gv.layVersion == version || gv.laying && gv.pending == version || len(gv.nodes) <= graphSyncLayout {
 		return nil
 	}
-	v := gv.view(key.focus)
-	if v.Len() <= graphSyncLayout {
-		return nil
-	}
-	gv.laying, gv.pending = true, key
+	// Whole copies the nodes, so the marks may change meanwhile.
+	v := graphdraw.Whole(gv.src)
+	gv.laying, gv.pending = true, version
 	id := s.requestID
 	return func() ui.Event {
-		return graphLayoutMsg{requestID: id, key: key, lay: graphdraw.New(v, graphdraw.Options{})}
+		return graphLayoutMsg{requestID: id, version: version, lay: graphdraw.New(v, graphdraw.Options{})}
 	}
 }
 
-// handleGraphLayout shows a view laid out off the event loop, unless the
-// user has moved on.
+// handleGraphLayout shows the graph laid out off the event loop, unless
+// its marks changed again.
 func (s *depTreeOverlay) handleGraphLayout(msg graphLayoutMsg) {
 	gv := s.gv
-	if !s.active || gv == nil || msg.requestID != s.requestID || !gv.laying || gv.pending != msg.key {
+	if !s.active || gv == nil || msg.requestID != s.requestID || !gv.laying || gv.pending != msg.version {
 		return
 	}
 	gv.laying = false
-	if msg.key == gv.want() {
-		gv.install(msg.key, msg.lay)
-		// The key that asked for the view brought the cursor into view
-		// on the old drawing; it does so again on the new one.
+	if msg.version == gv.version {
+		gv.lay, gv.layVersion = msg.lay, msg.version
+		// A jump brought the cursor into view on the old drawing; it does
+		// so again on the new one.
 		gv.follow = true
 	}
 }
@@ -267,7 +187,7 @@ func (gv *graphView) setVulnerable(nodes map[int]bool, fixes map[int][]graphFix)
 }
 
 // nextVulnerable moves the cursor to the next vulnerable package after it,
-// or before it when back; one outside the view opens as a focus.
+// or before it when back.
 func (gv *graphView) nextVulnerable(back bool) bool {
 	n := len(gv.src.Nodes)
 	if gv.vulnerable == 0 || n == 0 {
@@ -291,19 +211,10 @@ func (gv *graphView) nextVulnerable(back bool) bool {
 	return false
 }
 
-// goTo puts the cursor on node, opening a focus on it when the view does
-// not have it.
+// goTo puts the cursor on node, in the middle of the window.
 func (gv *graphView) goTo(node int) {
-	if gv.lay != nil && gv.lay.View().Index(node) >= 0 {
-		gv.cursor = node
-		gv.follow, gv.jumped = true, true
-		return
-	}
-	hops := graphDefaultHops
-	if f := gv.shown; f.node >= 0 {
-		hops = f.hops
-	}
-	gv.focus(node, hops)
+	gv.cursor = node
+	gv.follow, gv.jumped = true, true
 }
 
 // fixLines are the fix plans of the cursor's package at width.
@@ -360,35 +271,6 @@ func (gv *graphView) viewCursor() int {
 		return -1
 	}
 	return gv.lay.View().Index(gv.cursor)
-}
-
-// focus shows node with hops each way.
-func (gv *graphView) focus(node, hops int) {
-	gv.shown = graphFocus{node: node, hops: hops}
-	gv.cursor = node
-	gv.follow, gv.jumped = true, true
-}
-
-// setHops shows delta more hops around the focus; none past the edge of
-// the graph, where the view already has all that is linked to it.
-func (gv *graphView) setHops(delta int) bool {
-	f := gv.shown
-	if f.node < 0 {
-		return false
-	}
-	if delta > 0 && gv.lay != nil && gv.layKey.focus == f {
-		if v := gv.lay.View(); v.Before == 0 && v.After == 0 {
-			gv.note = "all linked shown"
-			return false
-		}
-	}
-	hops := max(1, f.hops+delta)
-	if hops == f.hops {
-		return false
-	}
-	gv.shown.hops = hops
-	gv.follow = true
-	return true
 }
 
 func (gv *graphView) move(dx, dy int) {
@@ -465,8 +347,7 @@ func (gv *graphView) centre() {
 }
 
 // find moves to the next package after the cursor whose name has query, a
-// name equal to it first, so finding again goes on to the next version;
-// one outside the view opens as a focus.
+// name equal to it first, so finding again goes on to the next version.
 func (gv *graphView) find(query string) bool {
 	q := strings.ToLower(strings.TrimSpace(query))
 	if q == "" {
@@ -555,16 +436,13 @@ func renderCells(row []graphdraw.Cell) string {
 
 // graphTitle is the overlay's title with what the view shows.
 func (gv *graphView) graphTitle() string {
-	f, name := gv.shown, ""
-	if f.node >= 0 {
-		name = gv.nodes[f.node].name
-	}
-	return graphTitleFor(gv.base, gv.lay.View(), gv.projects, name, f.hops)
+	return graphTitleFor(gv.base, gv.lay.View(), gv.projects, "", 0)
 }
 
 // graphTitleFor is a drawing's title: base, then what v shows, "App ·
-// Serilog · 2 hops · 14 of 120" for a focus on a package, "All Projects ·
-// 3 projects · 120 packages" for a whole graph.
+// Serilog · 2 hops · 14 of 120" for a package and what is hops from it
+// (guget graph PACKAGE), "All Projects · 3 projects · 120 packages" for a
+// whole graph.
 func graphTitleFor(base string, v *graphdraw.View, projects int, focus string, hops int) string {
 	if v.Focus >= 0 {
 		word := fmt.Sprintf("%d hops", hops)
@@ -641,11 +519,7 @@ func (gv *graphView) caption(width int, checking string) string {
 	}
 	v := gv.lay.View()
 	if v.Hidden > 0 {
-		word := "not drawn"
-		if v.Focus < 0 {
-			word = "closing cycles"
-		}
-		parts = append(parts, styleMuted.Render(fmt.Sprintf("%d %s", v.Hidden, word)))
+		parts = append(parts, styleMuted.Render(fmt.Sprintf("%d closing cycles", v.Hidden)))
 	}
 	if gv.laying {
 		parts = append(parts, styleMuted.Render("laying out…"))
@@ -729,27 +603,6 @@ func (gv *graphView) handleKey(key string, k ui.Key) bool {
 		gv.x0, gv.follow = 0, false
 	case "end":
 		gv.x0, gv.follow = gv.lay.W, false
-	case "enter":
-		if gv.cursor >= 0 {
-			hops := graphDefaultHops
-			if f := gv.shown; f.node >= 0 {
-				hops = f.hops
-			}
-			if f := gv.shown; f.node != gv.cursor || f.hops != hops {
-				gv.focus(gv.cursor, hops)
-			}
-		}
-	case "w":
-		if gv.shown.node >= 0 {
-			gv.shown = graphFocus{node: -1}
-			gv.follow, gv.jumped = true, true
-		}
-	case "+", "=":
-		if !gv.setHops(1) && gv.shown.node < 0 && gv.cursor >= 0 {
-			gv.focus(gv.cursor, 1)
-		}
-	case "-":
-		gv.setHops(-1)
 	case "c":
 		gv.centre()
 	case "n":
@@ -870,10 +723,7 @@ func (s *depTreeOverlay) graphFooterKeys() []kv {
 	if s.gv.finding {
 		return []kv{{"enter", "find"}, {"esc", "cancel"}}
 	}
-	keys := []kv{{"↑↓←→", "move"}, {"shift+↑↓←→", "pan"}, {"enter", "focus"}, {"+ -", "hops"}, {"/", "find"}}
-	if s.gv.shown.node >= 0 {
-		keys = append(keys, kv{"w", "whole"})
-	}
+	keys := []kv{{"↑↓←→", "move"}, {"shift+↑↓←→", "pan"}, {"/", "find"}}
 	if s.gv.vulnerable > 0 {
 		keys = append(keys, kv{"n", "next vulnerable"})
 	}

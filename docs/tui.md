@@ -694,11 +694,10 @@ node. With projects of several ecosystems, each ecosystem is drawn in a band
 of its own under a rule with its name, and the line under the drawing names
 the cursor's ecosystem.
 
-The graph opens whole. From the package list, the cursor is on the selected
-package. From the Projects panel nothing is selected, and the first arrow key
-or a click selects. A graph of more than 1,500 packages opens on one package
-with what is two steps from it each way: what requires it on the left and what
-it requires on the right. The cursor's lines are heavy. On All Projects, a
+Guget always draws the whole graph. From the package list, the cursor is on
+the selected package. From the Projects panel nothing is selected, and the
+first arrow key or a click selects. What requires a package is on its left,
+and what it requires on its right. The cursor's lines are heavy. On All Projects, a
 project under the cursor also lights everything further on that it brings in,
 with thin lines. The line under the drawing names the package and counts what
 requires it and what it requires. A package that a
@@ -709,9 +708,6 @@ what is off the screen.
 | Key | In the graph |
 | --- | --- |
 | `↑↓←→`, `hjkl` | Move to the next package; left and right follow the lines |
-| `Enter` | Focus on the package: it and what is the shown number of steps from it |
-| `+`, `-` | Show more or fewer steps around the focused package, with no limit; `+` stops once all that is linked to it shows |
-| `w` | Show the whole graph |
 | `Shift`, `Ctrl` or `Alt`+arrows, `HJKL` | Pan the drawing without moving the cursor |
 | `PgUp`, `PgDn`, `Home`, `End` | Pan a screen up or down, or to the left or right edge |
 | `c` | Center the drawing on the cursor |
@@ -719,11 +715,8 @@ what is off the screen.
 | `n`, `N` | Go to the next or previous vulnerable package, in the middle of the screen |
 | `Esc`, `q`, `[×]` | Close the graph |
 
-A jump with `/` or `n` to a package outside the view opens a focus on it.
-
 With the mouse, drag to pan, the way a map pans. Click a package to select
-it; `Enter` then focuses on it. The wheel scrolls up and down;
-`Shift`, `Ctrl` or `Alt`+wheel, or a sideways wheel, scrolls left and right.
+it. The wheel scrolls up and down; `Shift`, `Ctrl` or `Alt`+wheel, or a sideways wheel, scrolls left and right.
 Some terminals keep `Shift`+wheel for themselves.
 
 The graph comes from the lockfile, or from a .NET project's last restore.

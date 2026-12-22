@@ -258,27 +258,3 @@ func (src *graphModel) find(name string) int {
 	}
 	return -1
 }
-
-// start is the node a view of the graph opens on: in one project's graph
-// the direct package that requires the most, in a workspace graph the
-// project that does; -1 for an empty graph.
-func (src *graphModel) start() int {
-	requires := make([]int, len(src.nodes))
-	for _, e := range src.draw.Edges {
-		requires[e[0]]++
-	}
-	best := -1
-	for i, n := range src.nodes {
-		root := n.kind == graphKindDirect
-		if src.projects > 0 {
-			root = n.kind == graphKindProject
-		}
-		if root && (best < 0 || requires[i] > requires[best]) {
-			best = i
-		}
-	}
-	if best < 0 && len(src.nodes) > 0 {
-		best = 0
-	}
-	return best
-}

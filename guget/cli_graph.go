@@ -14,6 +14,9 @@ import (
 	xterm "golang.org/x/term"
 )
 
+// graphDefaultHops is how many steps from PACKAGE guget graph draws.
+const graphDefaultHops = 2
+
 func init() {
 	registerCLIVerb(cliVerbSpec{
 		Name: "graph", Order: 26, Group: verbGroupInspect, Summary: "draw the package graph: what requires what",
