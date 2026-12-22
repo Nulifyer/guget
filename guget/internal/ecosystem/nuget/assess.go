@@ -248,7 +248,7 @@ func (a *Adapter) servicesFor(sources []nugetconfig.Source) []*feed.NugetService
 	defer a.mu.Unlock()
 	if a.services == nil || a.servicesKey != key {
 		a.services, a.servicesKey = metadataServices(sources), key
-		a.metadata, a.dependencies, a.dependenciesAsked = nil, nil, nil
+		a.metadata, a.flights, a.dependencies, a.dependenciesAsked = nil, nil, nil, nil
 		a.metadataGen++
 	}
 	return a.services
@@ -263,9 +263,22 @@ func metadataKey(mapping *nugetconfig.PackageSourceMapping, packageID string, sc
 	return strings.ToLower(packageID) + "\x00" + key
 }
 
+// metadataFlight is one scopedMetadata fetch on its way, which a call for
+// the same package and scope waits for instead of fetching too.
+type metadataFlight struct {
+	// fetched is closed once unaudited holds the fetch's answers, before
+	// their audit; done once result holds the audited ones and the flight
+	// is no longer listed. Both maps stay nil when the fetch's context
+	// ended first.
+	fetched, done chan struct{}
+	unaudited     map[int]feed.PackageMetadata
+	result        map[int]feed.PackageMetadata
+}
+
 // scopedMetadata is packageID's audited metadata for each scope, from the
 // cache where an earlier answer is kept, fetched for the rest. Complete
 // answers are kept; one with a failed source is asked again next time.
+// A scope another call is fetching gets that call's answer.
 //
 // unaudited, when not nil, is told the fetched metadata before its audit
 // and the look at the sources' upstreams start, when either has a server
@@ -273,56 +286,143 @@ func metadataKey(mapping *nugetconfig.PackageSourceMapping, packageID string, sc
 func (a *Adapter) scopedMetadata(ctx context.Context, services []*feed.NugetService, mapping *nugetconfig.PackageSourceMapping, packageID string, scopes []int, unaudited func(map[int]feed.PackageMetadata)) map[int]feed.PackageMetadata {
 	byScope := make(map[int]feed.PackageMetadata, len(scopes))
 	var missing []int
+	joined := make(map[int]*metadataFlight)
 	a.mu.Lock()
 	for _, scope := range scopes {
-		if metadata, ok := a.metadata[metadataKey(mapping, packageID, scope)]; ok {
+		key := metadataKey(mapping, packageID, scope)
+		if metadata, ok := a.metadata[key]; ok {
 			byScope[scope] = metadata
+		} else if f := a.flights[key]; f != nil {
+			joined[scope] = f
 		} else {
 			missing = append(missing, scope)
 		}
 	}
+	var own *metadataFlight
+	if len(missing) > 0 {
+		own = &metadataFlight{fetched: make(chan struct{}), done: make(chan struct{})}
+		if a.flights == nil {
+			a.flights = make(map[string]*metadataFlight)
+		}
+		for _, scope := range missing {
+			a.flights[metadataKey(mapping, packageID, scope)] = own
+		}
+	}
 	a.mu.Unlock()
-	if len(missing) == 0 {
+	if len(missing) == 0 && len(joined) == 0 {
 		return byScope
 	}
-	fetched := feed.FetchScopedPackageMetadata(ctx, services, mapping, packageID, missing)
-	if unaudited != nil && (audits(mapping, fetched) || feed.HasUpstreams(services)) {
-		partial := make(map[int]feed.PackageMetadata, len(byScope)+len(fetched))
-		for scope, metadata := range byScope {
-			partial[scope] = metadata
+	// release lets the calls waiting for own go as soon as its answer is
+	// kept, before this call waits for the ones it joined.
+	release := func() {}
+	if own != nil {
+		var once sync.Once
+		release = func() {
+			once.Do(func() {
+				a.mu.Lock()
+				for _, scope := range missing {
+					if key := metadataKey(mapping, packageID, scope); a.flights[key] == own {
+						delete(a.flights, key)
+					}
+				}
+				a.mu.Unlock()
+				select {
+				case <-own.fetched:
+				default:
+					close(own.fetched)
+				}
+				close(own.done)
+			})
 		}
-		for scope, metadata := range fetched {
-			partial[scope] = metadata
-		}
-		unaudited(partial)
+		defer release()
 	}
-	// An upstream's newer versions are asked for while the audit runs.
-	var upstream map[int]feed.PackageMetadata
-	done := make(chan struct{})
-	go func() {
-		defer close(done)
-		upstream = feed.AddUnserved(ctx, services, mapping, packageID, fetched)
-	}()
-	audited := feed.AuditScopedMetadata(ctx, mapping, fetched)
-	<-done
-	fetched = make(map[int]feed.PackageMetadata, len(audited))
-	for scope, metadata := range audited {
-		metadata.Unserved = upstream[scope].Unserved
-		fetched[scope] = metadata
+	var fetched map[int]feed.PackageMetadata
+	if own != nil {
+		fetched = feed.FetchScopedPackageMetadata(ctx, services, mapping, packageID, missing)
+		if ctx.Err() == nil {
+			own.unaudited = fetched
+		}
+		close(own.fetched)
+	}
+	// A scope whose fetch ended without an answer is fetched here after all.
+	var retry []int
+	others := make(map[int]feed.PackageMetadata, len(joined))
+	for scope, f := range joined {
+		select {
+		case <-ctx.Done():
+			return byScope
+		case <-f.fetched:
+		}
+		if metadata, ok := f.unaudited[scope]; ok {
+			others[scope] = metadata
+		} else {
+			retry = append(retry, scope)
+		}
 	}
 	if ctx.Err() != nil {
 		return byScope
 	}
-	a.mu.Lock()
-	defer a.mu.Unlock()
-	for scope, metadata := range fetched {
-		byScope[scope] = metadata
-		if metadata.Info != nil && len(metadata.Failures) == 0 && len(metadata.AuditFailures) == 0 {
-			if a.metadata == nil {
-				a.metadata = make(map[string]feed.PackageMetadata)
+	if unaudited != nil && (audits(mapping, fetched) || audits(mapping, others) || feed.HasUpstreams(services)) {
+		partial := make(map[int]feed.PackageMetadata, len(byScope)+len(fetched)+len(others))
+		for _, part := range []map[int]feed.PackageMetadata{byScope, fetched, others} {
+			for scope, metadata := range part {
+				partial[scope] = metadata
 			}
-			a.metadata[metadataKey(mapping, packageID, scope)] = metadata
-			a.metadataGen++
+		}
+		unaudited(partial)
+	}
+	if own != nil {
+		// An upstream's newer versions are asked for while the audit runs.
+		var upstream map[int]feed.PackageMetadata
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			upstream = feed.AddUnserved(ctx, services, mapping, packageID, fetched)
+		}()
+		audited := feed.AuditScopedMetadata(ctx, mapping, fetched)
+		<-done
+		fetched = make(map[int]feed.PackageMetadata, len(audited))
+		for scope, metadata := range audited {
+			metadata.Unserved = upstream[scope].Unserved
+			fetched[scope] = metadata
+		}
+		if ctx.Err() != nil {
+			return byScope
+		}
+		a.mu.Lock()
+		for scope, metadata := range fetched {
+			byScope[scope] = metadata
+			if metadata.Info != nil && len(metadata.Failures) == 0 && len(metadata.AuditFailures) == 0 {
+				if a.metadata == nil {
+					a.metadata = make(map[string]feed.PackageMetadata)
+				}
+				a.metadata[metadataKey(mapping, packageID, scope)] = metadata
+				a.metadataGen++
+			}
+		}
+		a.mu.Unlock()
+		own.result = fetched
+		release()
+	}
+	for scope, f := range joined {
+		select {
+		case <-ctx.Done():
+			return byScope
+		case <-f.done:
+		}
+		if slices.Contains(retry, scope) {
+			continue
+		}
+		if metadata, ok := f.result[scope]; ok {
+			byScope[scope] = metadata
+		} else {
+			retry = append(retry, scope)
+		}
+	}
+	if len(retry) > 0 {
+		slices.Sort(retry)
+		for scope, metadata := range a.scopedMetadata(ctx, services, mapping, packageID, retry, nil) {
+			byScope[scope] = metadata
 		}
 	}
 	return byScope

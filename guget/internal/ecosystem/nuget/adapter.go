@@ -72,6 +72,8 @@ type Adapter struct {
 	// scope configuration (metadataKey). Only answers are kept: a failure
 	// is asked again next time.
 	metadata map[string]feed.PackageMetadata
+	// flights are the metadata fetches on their way, by metadataKey.
+	flights map[string]*metadataFlight
 	// metadataGen counts changes to metadata, so remembered limits
 	// (limitMemo) are dropped when the metadata they read changes.
 	metadataGen uint64
@@ -134,7 +136,7 @@ func (a *Adapter) UseParsed(sources *nugetconfig.Workspace, projects ...*msbuild
 func (a *Adapter) Refresh() {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	a.services, a.servicesKey, a.metadata = nil, "", nil
+	a.services, a.servicesKey, a.metadata, a.flights = nil, "", nil, nil
 	a.dependencies, a.dependenciesAsked = nil, nil
 	a.metadataGen++
 	feed.ForgetServiceIndexes()
