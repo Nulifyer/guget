@@ -45,8 +45,11 @@ type builder struct {
 	seen  map[*Node]bool
 
 	mu        sync.Mutex
-	docs      map[string]*Packument
-	manifests map[string]*Object
+	docs      map[string]*docResult
+	manifests map[string]*manifestResult
+	// ahead are the lookahead fetches still running, aheadSem bounds them.
+	ahead    sync.WaitGroup
+	aheadSem chan struct{}
 	// virtualRoots are the virtual roots made for a node, reused while
 	// placing its peers.
 	virtualRoots  map[*Node]*Node
@@ -59,11 +62,13 @@ type builder struct {
 // lockfile in the format f.
 func Build(ctx context.Context, reg Registry, tree *Tree, req Request, f Format) (Result, error) {
 	b := &builder{ctx: ctx, reg: reg, tree: tree, req: req, seen: map[*Node]bool{},
-		docs: map[string]*Packument{}, manifests: map[string]*Object{},
+		docs: map[string]*docResult{}, manifests: map[string]*manifestResult{}, aheadSem: make(chan struct{}, 16),
 		virtualRoots: map[*Node]*Node{}, peerSetSource: map[*Node]*Node{}}
 	before := Stringify(tree.commit(), swKeyOrder, f)
 	b.initQueue()
-	if err := b.run(); err != nil {
+	err := b.run()
+	b.ahead.Wait()
+	if err != nil {
 		if trouble := tree.overrideTrouble(); trouble != nil {
 			return Result{}, trouble
 		}
@@ -219,13 +224,20 @@ func (b *builder) step(n *Node) error {
 		tasks = append(tasks, task{e, dep})
 	}
 	slices.SortStableFunc(tasks, func(x, y task) int { return LocaleCompare(x.edge.Name, y.edge.Name) })
+	var placed []*Node
 	for _, t := range tasks {
 		pd, err := b.placeDep(t.edge, t.dep, nil)
 		if err != nil {
 			return err
 		}
 		b.visitPlaced(pd)
+		for _, c := range append([]*placeDep{pd}, pd.allChildren()...) {
+			if c.placed != nil {
+				placed = append(placed, c.placed)
+			}
+		}
 	}
+	b.lookahead(placed)
 	for _, e := range n.EdgesOut {
 		if e.To != nil && e.To.Link && e.To.Target != nil {
 			b.links = append(b.links, e.To)
@@ -513,39 +525,65 @@ func (b *builder) nodeFromSpec(name, spec, version string) (*Node, error) {
 	return n, nil
 }
 
-func (b *builder) packument(name string) (*Packument, error) {
-	b.mu.Lock()
-	doc, ok := b.docs[name]
-	b.mu.Unlock()
-	if ok {
-		return doc, nil
-	}
-	doc, err := b.reg.Packument(b.ctx, name)
-	if err != nil {
-		return nil, err
-	}
-	b.mu.Lock()
-	b.docs[name] = doc
-	b.mu.Unlock()
-	return doc, nil
+type docResult struct {
+	once sync.Once
+	doc  *Packument
+	err  error
 }
 
+type manifestResult struct {
+	once sync.Once
+	m    *Object
+	err  error
+}
+
+// packument is name's document, asked for once however many callers ask
+// at the same time. A failure is not kept: the next caller asks again. A
+// lookahead's failure is kept for the first caller that is not one.
+func (b *builder) packument(name string) (*Packument, error) { return b.packumentFor(name, false) }
+
+func (b *builder) packumentFor(name string, ahead bool) (*Packument, error) {
+	b.mu.Lock()
+	r := b.docs[name]
+	if r == nil {
+		r = &docResult{}
+		b.docs[name] = r
+	}
+	b.mu.Unlock()
+	r.once.Do(func() { r.doc, r.err = b.reg.Packument(b.ctx, name) })
+	if r.err != nil && !ahead {
+		b.mu.Lock()
+		if b.docs[name] == r {
+			delete(b.docs, name)
+		}
+		b.mu.Unlock()
+	}
+	return r.doc, r.err
+}
+
+// manifest is name@version's manifest, asked for as packument asks.
 func (b *builder) manifest(name, version string) (*Object, error) {
+	return b.manifestFor(name, version, false)
+}
+
+func (b *builder) manifestFor(name, version string, ahead bool) (*Object, error) {
 	key := name + "@" + version
 	b.mu.Lock()
-	m, ok := b.manifests[key]
-	b.mu.Unlock()
-	if ok {
-		return m, nil
+	r := b.manifests[key]
+	if r == nil {
+		r = &manifestResult{}
+		b.manifests[key] = r
 	}
-	m, err := b.reg.Manifest(b.ctx, name, version)
-	if err != nil {
-		return nil, err
-	}
-	b.mu.Lock()
-	b.manifests[key] = m
 	b.mu.Unlock()
-	return m, nil
+	r.once.Do(func() { r.m, r.err = b.reg.Manifest(b.ctx, name, version) })
+	if r.err != nil && !ahead {
+		b.mu.Lock()
+		if b.manifests[key] == r {
+			delete(b.manifests, key)
+		}
+		b.mu.Unlock()
+	}
+	return r.m, r.err
 }
 
 // prefetch asks the registry for what resolving edges will read, at the
@@ -555,33 +593,71 @@ func (b *builder) prefetch(edges []*Edge) {
 	sem := make(chan struct{}, 16)
 	var wg sync.WaitGroup
 	for _, e := range edges {
-		p := parseSpec(e.Name, e.Spec)
-		if !p.registry() {
-			continue
+		if f := b.edgeFetch(e, false); f != nil {
+			wg.Go(func() {
+				sem <- struct{}{}
+				defer func() { <-sem }()
+				f()
+			})
 		}
-		forced := b.forced(e)
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			sem <- struct{}{}
-			defer func() { <-sem }()
-			doc, err := b.packument(p.name)
-			if err != nil {
-				return
-			}
-			v := ""
-			if forced != "" {
-				v = forced
-			} else if picked, ok := pick(doc, p); ok {
-				v = picked
-			}
-			if v != "" {
-				b.manifest(p.name, v)
-			}
-		}()
 	}
 	wg.Wait()
 }
+
+// edgeFetch is what resolving e reads from the registry, or nil when it
+// reads nothing there; ahead for a lookahead.
+func (b *builder) edgeFetch(e *Edge, ahead bool) func() {
+	p := parseSpec(e.Name, e.Spec)
+	if !p.registry() {
+		return nil
+	}
+	forced := b.forced(e)
+	return func() {
+		doc, err := b.packumentFor(p.name, ahead)
+		if err != nil {
+			return
+		}
+		v := forced
+		if v == "" {
+			if picked, ok := pick(doc, p); ok {
+				v = picked
+			}
+		}
+		if v != "" {
+			b.manifestFor(p.name, v, ahead)
+		}
+	}
+}
+
+// lookahead starts fetching, in the background, what stepping the nodes
+// just placed will read: what their missing dependencies resolve to. The
+// steps still run in their own order and find it fetched.
+func (b *builder) lookahead(placed []*Node) {
+	if !lookaheadOn {
+		return
+	}
+	for _, n := range placed {
+		if n.gone || n.HasShrinkwrap || n.Link || n.isTop() {
+			continue
+		}
+		bundled := n.Pkg.Get("bundleDependencies") != nil || n.Pkg.Get("bundledDependencies") != nil
+		for _, e := range sortedEdges(n) {
+			if e.To != nil || e.peer() || bundled {
+				continue
+			}
+			if f := b.edgeFetch(e, true); f != nil {
+				b.ahead.Go(func() {
+					b.aheadSem <- struct{}{}
+					defer func() { <-b.aheadSem }()
+					f()
+				})
+			}
+		}
+	}
+}
+
+// lookaheadOn turns lookahead on; tests turn it off to compare.
+var lookaheadOn = true
 
 // fixDepFlags recomputes the dev, optional, and peer flags and drops what
 // nothing needs any more. npm install does so on every run, as it passes
