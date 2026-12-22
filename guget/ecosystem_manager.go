@@ -35,6 +35,18 @@ func packageManagerOf(adapter ecosystem.Adapter) (ecosystem.PackageManager, erro
 	return nil, fmt.Errorf("this Guget cannot search, add, or remove %s packages", name)
 }
 
+// drawnGraph is the graph T and guget graph draw of project: its resolved
+// graph, or guget's estimate for a project that is not restored, where the
+// adapter has one.
+func drawnGraph(ctx context.Context, pm ecosystem.PackageManager, project ecosystem.Project) (ecosystem.Graph, error) {
+	if estimator, ok := pm.(interface {
+		GraphOrEstimate(context.Context, ecosystem.Project) (ecosystem.Graph, error)
+	}); ok {
+		return estimator.GraphOrEstimate(ctx, project)
+	}
+	return pm.Graph(ctx, project)
+}
+
 // ecoChangePlan is a planned add or remove in an ecosystem other than
 // NuGet: the file changes, one plan row per change, and the projects whose
 // lockfiles the changes leave behind.

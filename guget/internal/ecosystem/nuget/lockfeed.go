@@ -31,7 +31,8 @@ type lockSource struct {
 	mapping  *nugetconfig.PackageSourceMapping
 	scope    int
 	folder   string
-	old      *lockgraph.Lockfile
+	// old is the lock file written over; nil for an estimate.
+	old *lockgraph.Lockfile
 
 	mu     sync.Mutex
 	hashes map[string]*future[string]
@@ -178,7 +179,8 @@ func (a *Adapter) lockSource(ctx context.Context, owner *msbuild.ParsedProject, 
 		return nil, "the project has no package source", nil
 	}
 	for _, source := range sources {
-		if !source.IsHTTP() {
+		// An estimate asks the HTTP sources and the packages folder.
+		if !source.IsHTTP() && old != nil {
 			return nil, "local package sources are left to restore", nil
 		}
 	}

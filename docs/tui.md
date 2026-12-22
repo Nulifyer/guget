@@ -709,18 +709,24 @@ it, and click it again to focus on it. The wheel scrolls up and down;
 Some terminals keep `Shift`+wheel for themselves.
 
 A .NET project's graph comes from the `project.assets.json` its last restore
-wrote, so it needs a restore first; `r` restores it. Other ecosystems read the
+wrote. When the project is not restored, or its files changed since, Guget
+resolves the graph from the project files, the NuGet package folder, and the
+project's sources, the way restore does. Other ecosystems read the
 graph from the lockfile. Guget builds Go's module graph from `go.mod` files
 and Maven's from POM files. It estimates a Gradle build's graph from its
-build script when it has no `gradle.lockfile`, and the title then ends in
-`approximate`. No tool runs. On All Projects, a project whose graph cannot be
-read is drawn without packages, and the line under the drawing counts it
-(`2 unread`).
+build script when it has no `gradle.lockfile`. A graph Guget resolved for a
+.NET, Gradle, or Python project without the tool's own record of it is marked
+`approximate`: in the title, or on All Projects in the line under the drawing
+when the cursor is on the project. No tool runs. On All Projects, a project
+whose graph cannot be read is drawn as `no graph`, and the line under the
+drawing counts it (`2 unread`) and says why when the cursor is on it.
 
 Once the graph shows, `T` checks the transitive packages for vulnerabilities
 in the background, through each project's own registries, so a private
 package is never named to a public service. Each vulnerable one is marked `▲`.
-With the cursor on it, its severity, the path that brings it in, and its fix
+A vulnerable package that a project declares itself is marked too, from its
+row in the package list, and `u` there updates it. With the cursor on a
+transitive one, its severity, the path that brings it in, and its fix
 plan show under the drawing, best first: a lockfile move, an update of the
 package that requires it, the same past its range, then an override. On All
 Projects, each project that has the package gets its own plan. One that
@@ -1279,7 +1285,7 @@ the results.
 | `v` | Lists the versions the registry publishes, newest first, with `pre` for prereleases, `~` for deprecated or yanked versions, `current` for the installed one, and the publication age. `Enter` or `u` writes the chosen version into the selected row's declarations, `U` into every declaration of the package in that ecosystem. The range keeps its style: `^18.2.0` becomes `^19.0.0`. |
 | `d` | Asks for confirmation, then deletes the declaration from the selected project, or from every project of that ecosystem in All Projects. Shared entries, such as a catalog entry or a version property, stay while other declarations use them. |
 | `t` | Shows what the installed version declares, grouped by section, with conditions such as markers or targets. |
-| `T` | Draws the package graph: the selected project's resolved graph, read from its lockfile or built by Guget itself (Go's from `go.mod` files, Maven's from POM files), or on All Projects every project's, with the projects as the first column. A Gradle project without `gradle.lockfile` gets Guget's estimate from its build script and the published metadata, and the title ends in `approximate`. A line that would close a cycle is not drawn; the packages on it are marked `↺`. See [browse dependencies](#browse-dependencies-and-release-notes) for its keys. |
+| `T` | Draws the package graph: the selected project's resolved graph, read from its lockfile or built by Guget itself (Go's from `go.mod` files, Maven's from POM files), or on All Projects every project's, with the projects as the first column. A .NET project that is not restored, a Gradle project without `gradle.lockfile`, or a Python project without a lockfile gets Guget's estimate, marked `approximate`. A line that would close a cycle is not drawn; the packages on it are marked `↺`. See [browse dependencies](#browse-dependencies-and-release-notes) for its keys. |
 | `n` | Shows the GitHub releases of the package's repository. A package whose repository is not on GitHub reports where its repository or registry page is instead. |
 | `s` | Lists every ecosystem's sources: the name, the URL with any credentials removed, the scope it serves, where it is configured, and `[auth]` when Guget found credentials for it. |
 

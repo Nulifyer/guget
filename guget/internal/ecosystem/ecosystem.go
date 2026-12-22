@@ -1472,6 +1472,9 @@ type GraphNode struct {
 	// from a registry (a NuGet ProjectReference). It is shown on paths but
 	// never assessed, looked up, or fixed, so its name reaches no service.
 	Local bool `json:"local,omitempty"`
+	// Manifest is a Local node's project file, when the graph's origin
+	// names it: the node's name may differ from the project's.
+	Manifest string `json:"-"`
 	// Frameworks are the target frameworks whose resolution has this node,
 	// for a graph with more than one (a multi-targeting NuGet project);
 	// empty when the graph has one resolution. A node is Direct in each of

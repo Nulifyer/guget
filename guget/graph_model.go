@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	"github.com/nulifyer/guget/internal/ecosystem"
+	"github.com/nulifyer/guget/internal/ecosystem/nuget/projectedit"
 	"github.com/nulifyer/guget/internal/graphdraw"
 )
 
@@ -39,6 +40,10 @@ type graphModelNode struct {
 	// a multi-targeting project resolves it in only some of its own; nil
 	// when every project that has it resolves it in all.
 	frameworks []string
+	// unread says why a project node's graph could not be read;
+	// approximate is set when guget estimated it.
+	unread      string
+	approximate bool
 }
 
 // partialFrameworks are the target frameworks that resolve n, when
@@ -80,8 +85,20 @@ type graphProject struct {
 	// ecosystemName is how people write the ecosystem's name; a graph of
 	// several ecosystems draws each in a band under it.
 	ecosystemName string
-	graph         ecosystem.Graph
-	unread        bool
+	// manifest is the project's file.
+	manifest string
+	graph    ecosystem.Graph
+	unread   bool
+	// why is why the graph could not be read.
+	why string
+}
+
+// is reports whether n, a Local node of a graph of p's ecosystem, is p.
+func (p graphProject) is(n ecosystem.GraphNode) bool {
+	if n.Manifest != "" && p.manifest != "" {
+		return projectedit.InputKey(n.Manifest) == projectedit.InputKey(p.manifest)
+	}
+	return samePackage(p.id, n.Name, p.name)
 }
 
 // workspaceGraphModel joins the projects' graphs into one: each project
@@ -106,8 +123,12 @@ func workspaceGraphModel(projects []graphProject) (graphModel, [][]int) {
 			}
 			src.draw.Groups = append(src.draw.Groups, name)
 		}
-		src.add(graphModelNode{name: project.name, ecosystem: project.id, kind: graphKindProject, in: []int{p}}, true)
+		src.add(graphModelNode{name: project.name, ecosystem: project.id, kind: graphKindProject, in: []int{p}, unread: project.why, approximate: project.graph.Approximate}, true)
 		src.draw.Nodes[p].Group = g
+		if project.unread {
+			// Apart from a project without packages.
+			src.draw.Nodes[p].Version = "no graph"
+		}
 	}
 	src.projects = len(projects)
 	byKey := map[string]int{}
@@ -130,7 +151,7 @@ func workspaceGraphModel(projects []graphProject) (graphModel, [][]int) {
 			at[i] = -1
 			if n.Local {
 				for q, other := range projects {
-					if other.id == project.id && samePackage(project.id, n.Name, other.name) {
+					if other.id == project.id && other.is(n) {
 						at[i] = q
 						break
 					}
@@ -193,6 +214,21 @@ func (src *graphModel) add(n graphModelNode, bold bool) int {
 	src.nodes = append(src.nodes, n)
 	src.draw.Nodes = append(src.draw.Nodes, graphdraw.Node{Name: n.name, Version: n.version, Direct: bold})
 	return len(src.nodes) - 1
+}
+
+// markVulnerable marks the packages g's project declares that its rows
+// show as vulnerable; at[i] is the node of g's node i, or i itself when at
+// is nil. The transitive ones are marked once assessed.
+func (src *graphModel) markVulnerable(g ecosystem.Graph, id ecosystem.ID, at []int, declared []string) {
+	for i, n := range g.Nodes {
+		if !n.Direct || n.Local || !slices.ContainsFunc(declared, func(name string) bool { return samePackage(id, n.Name, name) }) {
+			continue
+		}
+		if at != nil {
+			i = at[i]
+		}
+		src.draw.Nodes[i].Alert = true
+	}
 }
 
 // find is the first node named name, or -1.

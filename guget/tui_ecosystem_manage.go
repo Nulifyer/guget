@@ -1088,6 +1088,9 @@ func (m *App) openEcoDeps(row packageRow) ui.Effect {
 // T is one entry of the history, "T  dependency graph App.csproj", with
 // the steps of its work as its steps, and what it found as its note.
 func (m *App) openEcoGraph(p *ecoProject) ui.Effect {
+	if p.project.Imported {
+		return m.refusalStatus("No graph", ecoProjectName(p)+" is imported by projects; select one of them")
+	}
 	m.ctx.StatusLine = ""
 	m.depTree = newDepTreeOverlay(m, ecoProjectName(p), true)
 	m.depTree.target = m.workspacePath(p.project.Manifest)
@@ -1097,13 +1100,13 @@ func (m *App) openEcoGraph(p *ecoProject) ui.Effect {
 		selected = row.eco.Dep.Name
 	}
 	file := filepath.ToSlash(m.relativePath(p.project.Manifest))
-	root := m.projectDir
+	root, declared := m.projectDir, declaredVulnerable(p)
 	return func() ui.Event {
 		pm, err := packageManagerOf(p.adapter)
 		if err != nil {
 			return ecoTreeReadyMsg{requestID: requestID, err: err}
 		}
-		g, err := pm.Graph(ctx, p.project)
+		g, err := drawnGraph(ctx, pm, p.project)
 		if err != nil {
 			return ecoTreeReadyMsg{requestID: requestID, err: err}
 		}
@@ -1111,6 +1114,7 @@ func (m *App) openEcoGraph(p *ecoProject) ui.Effect {
 			return noPackagesMsg(requestID)
 		}
 		src := projectGraphModel(g, p.project.Ecosystem)
+		src.markVulnerable(g, p.project.Ecosystem, nil, declared)
 		start := -1
 		if selected != "" {
 			start = src.find(selected)
@@ -1161,7 +1165,9 @@ func (m *App) openWorkspaceGraph() ui.Effect {
 		selProject, selected = slices.Index(projects, row.eco.project()), row.eco.Dep.Name
 	}
 	files := make([]string, len(projects))
+	declared := make([][]string, len(projects))
 	for i, p := range projects {
+		declared[i] = declaredVulnerable(p)
 		files[i] = filepath.ToSlash(m.relativePath(p.project.Manifest))
 	}
 	root := m.projectDir
@@ -1169,17 +1175,21 @@ func (m *App) openWorkspaceGraph() ui.Effect {
 		gps := make([]graphProject, len(projects))
 		var wg sync.WaitGroup
 		for i, p := range projects {
-			gps[i] = graphProject{name: ecoProjectName(p), id: p.project.Ecosystem, ecosystemName: p.adapter.Info().DisplayName, unread: true}
+			gps[i] = graphProject{name: ecoProjectName(p), id: p.project.Ecosystem, ecosystemName: p.adapter.Info().DisplayName, manifest: p.project.Manifest, unread: true}
 			pm, err := packageManagerOf(p.adapter)
 			if err != nil {
+				gps[i].why = err.Error()
 				continue
 			}
 			wg.Add(1)
 			go func() {
 				defer wg.Done()
-				if g, err := pm.Graph(ctx, p.project); err == nil {
-					gps[i].graph, gps[i].unread = g, false
+				g, err := drawnGraph(ctx, pm, p.project)
+				if err != nil {
+					gps[i].why = logging.RedactCredentials(noGraphWhy(err))
+					return
 				}
+				gps[i].graph, gps[i].unread = g, false
 			}()
 		}
 		wg.Wait()
@@ -1187,6 +1197,11 @@ func (m *App) openWorkspaceGraph() ui.Effect {
 			return nil
 		}
 		src, at := workspaceGraphModel(gps)
+		for i, gp := range gps {
+			if !gp.unread {
+				src.markVulnerable(gp.graph, gp.id, at[i], declared[i])
+			}
+		}
 		start := -1
 		if selProject >= 0 && at[selProject] != nil {
 			for i, n := range gps[selProject].graph.Nodes {
@@ -1230,6 +1245,35 @@ func (m *App) openWorkspaceGraph() ui.Effect {
 		}
 		return ecoTreeReadyMsg{requestID: requestID, next: assess, graph: gv}
 	}
+}
+
+// declaredVulnerable names the packages p declares whose version in use has
+// a vulnerability, as its rows show.
+func declaredVulnerable(p *ecoProject) []string {
+	var out []string
+	for i, dep := range p.project.Dependencies {
+		var advisories []ecosystem.Advisory
+		if i < len(p.assessments) {
+			advisories = p.assessments[i].Advisories
+		}
+		if i < len(p.installedAdvisories) && len(p.installedAdvisories[i]) > 0 {
+			advisories = p.installedAdvisories[i]
+		}
+		if slices.ContainsFunc(advisories, ecosystem.Advisory.Vulnerability) {
+			out = append(out, dep.Name)
+		}
+	}
+	return out
+}
+
+// noGraphWhy is why a project has no graph, short enough for the caption:
+// for one that is not restored, why guget has no estimate.
+func noGraphWhy(err error) string {
+	var notRestored *nuget.NotRestoredError
+	if errors.As(err, &notRestored) && notRestored.Estimate != "" {
+		return notRestored.Estimate
+	}
+	return err.Error()
 }
 
 // startGraphAction starts T's history entry, held while its work runs,

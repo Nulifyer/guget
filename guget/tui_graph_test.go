@@ -201,7 +201,7 @@ func TestMouseDragIsCapturedUntilRelease(t *testing.T) {
 // one graph references is that project's node.
 func TestWorkspaceGraphJoinsProjects(t *testing.T) {
 	api := ecosystem.Graph{Nodes: []ecosystem.GraphNode{
-		{Name: "Lib", Local: true, Direct: true, Requires: []ecosystem.Edge{{Node: 2}}},
+		{Name: "Acme.Lib", Local: true, Direct: true, Manifest: "/src/Lib/Lib.csproj", Requires: []ecosystem.Edge{{Node: 2}}},
 		{Name: "Serilog", Version: "4.0.0", Direct: true, Requires: []ecosystem.Edge{{Node: 2}}},
 		{Name: "System.Text.Json", Version: "8.0.5"},
 	}}
@@ -210,9 +210,9 @@ func TestWorkspaceGraphJoinsProjects(t *testing.T) {
 		{Name: "Polly", Version: "8.4.0", Direct: true},
 	}}
 	src, at := workspaceGraphModel([]graphProject{
-		{name: "Api", id: ecosystem.NuGet, graph: api},
-		{name: "Lib", id: ecosystem.NuGet, graph: lib},
-		{name: "Broken", id: ecosystem.NuGet, unread: true},
+		{name: "Api.csproj", manifest: "/src/Api/Api.csproj", id: ecosystem.NuGet, graph: api},
+		{name: "Lib.csproj", manifest: "/src/Lib/Lib.csproj", id: ecosystem.NuGet, graph: lib},
+		{name: "Broken.csproj", id: ecosystem.NuGet, unread: true, why: "no source has Gone"},
 	})
 	if src.projects != 3 || len(src.nodes) != 6 {
 		t.Fatalf("%d projects, nodes %+v", src.projects, src.nodes)
@@ -243,6 +243,11 @@ func TestWorkspaceGraphJoinsProjects(t *testing.T) {
 	}
 	if title := gv.graphTitle(); title != " · 3 projects · 3 packages" {
 		t.Errorf("title %q", title)
+	}
+	// The caption of a project without a graph says why.
+	gv.cursor = 2
+	if c := text.Strip(gv.caption(200, "")); !strings.Contains(c, "Broken.csproj no graph · no source has Gone") || strings.Contains(c, "requires") {
+		t.Errorf("caption %q", c)
 	}
 }
 
@@ -455,5 +460,48 @@ func TestGraphNamesPartialFrameworks(t *testing.T) {
 	gv.cursor = 0
 	if c := text.Strip(gv.caption(200, "")); strings.Contains(c, "only") {
 		t.Errorf("caption %q", c)
+	}
+}
+
+// A vulnerable package the project declares is marked from its row, before
+// and after the transitive ones are assessed, and n finds both.
+func TestGraphMarksDeclaredVulnerable(t *testing.T) {
+	g := ecosystem.Graph{Nodes: []ecosystem.GraphNode{
+		{Name: "AutoMapper", Version: "13.0.1", Direct: true, Requires: []ecosystem.Edge{{Node: 1}}},
+		{Name: "Options", Version: "6.0.0"},
+		{Name: "Dapper", Version: "2.1.66", Direct: true},
+	}}
+	declared := declaredVulnerable(&ecoProject{
+		project: ecosystem.Project{Dependencies: []ecosystem.Dependency{{Name: "automapper"}, {Name: "Dapper"}}},
+		assessments: []ecosystem.Assessment{
+			{Advisories: []ecosystem.Advisory{{ID: "GHSA-1"}}},
+			{Advisories: []ecosystem.Advisory{{ID: "note", Informational: "unmaintained"}}},
+		},
+	})
+	src, at := workspaceGraphModel([]graphProject{{name: "App.csproj", id: ecosystem.NuGet, graph: g}})
+	src.markVulnerable(g, ecosystem.NuGet, at[0], declared)
+	gv := newGraphView(src, 0)
+	mapper, options := at[0][0], at[0][1]
+	if gv.vulnerable != 1 || !gv.src.Nodes[mapper].Alert {
+		t.Fatalf("%d vulnerable before the assessment, want AutoMapper", gv.vulnerable)
+	}
+	gv.setVulnerable(map[int]bool{options: true}, nil)
+	if gv.vulnerable != 2 || !gv.src.Nodes[mapper].Alert || !gv.src.Nodes[options].Alert {
+		t.Fatalf("%d vulnerable after the assessment, want 2", gv.vulnerable)
+	}
+	if !gv.nextVulnerable(false) || gv.cursor != mapper {
+		t.Fatalf("n went to %d, want AutoMapper (%d)", gv.cursor, mapper)
+	}
+	if lines := text.Strip(strings.Join(gv.fixLines(mapper, 80), "\n")); lines != "declared: u in the package list updates it" {
+		t.Errorf("under the drawing: %q", lines)
+	}
+}
+
+// T on a file projects import says so in the status row; it opens nothing.
+func TestGraphOfAnImportedFileIsRefused(t *testing.T) {
+	m, _, _ := newActionTestApp(t, "")
+	m.openEcoGraph(&ecoProject{project: ecosystem.Project{Name: "Directory.Packages.props", Imported: true}})
+	if m.depTree.active || !strings.Contains(m.ctx.StatusLine, "No graph") {
+		t.Errorf("overlay open %v, status %q", m.depTree.active, m.ctx.StatusLine)
 	}
 }

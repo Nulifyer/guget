@@ -207,7 +207,9 @@ project that one graph references, or `package`), `name`, `version` (`null`
 for a project), `projects` (the projects whose graphs have it), and
 `requires` (the ids of what it requires). JSON rows add `frameworks` for a
 package that a multi-targeting project resolves in only some of its target
-frameworks. A project whose graph cannot be
+frameworks. A .NET project that is not restored, or whose files changed since,
+gets the graph Guget resolves from them, and a warning names the projects
+whose graph is such an estimate. A project whose graph cannot be
 read is named in a warning, and the command exits 7. A package that no graph
 has gives an empty `nodes` array and a warning.
 

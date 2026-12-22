@@ -62,6 +62,9 @@ type lockEvaluator struct {
 	sdkWhy   string
 	sdkFound bool
 	assumed  []string
+	// estimate evaluates for a graph to look at (EstimateGraph), not for a
+	// lock file: what restore may do differently is let through.
+	estimate bool
 }
 
 // assume records the properties e read as empty.
@@ -82,11 +85,17 @@ func (a *Adapter) lockSpec(ctx context.Context, path string, read func(string) (
 	if err != nil || why != "" {
 		return nil, why, err
 	}
+	return ev.plan(ctx, root, src, old)
+}
+
+// plan is root's restore for the lock file old, or, for an estimate, for
+// its frameworks in their own order (old is nil).
+func (ev *lockEvaluator) plan(ctx context.Context, root *lockProject, src *lockSource, old *lockgraph.Lockfile) (*lockPlan, string, error) {
 	base := root.base
 	lockedMode := false
 	// Restore uses an existing lock file unless the project turns it off,
 	// which fails (NU1005).
-	if text, known, set := base.Property("RestorePackagesWithLockFile"); set && strings.TrimSpace(text) != "" {
+	if text, known, set := base.Property("RestorePackagesWithLockFile"); !ev.estimate && set && strings.TrimSpace(text) != "" {
 		if !known {
 			return nil, "RestorePackagesWithLockFile needs MSBuild evaluation", nil
 		}
@@ -115,31 +124,46 @@ func (a *Adapter) lockSpec(ctx context.Context, path string, read func(string) (
 	if why := ev.strictness(base, &plan.warningsFail); why != "" {
 		return nil, why, nil
 	}
-	for _, target := range old.Targets {
-		if strings.Contains(target.Name, "/") {
-			return nil, "runtime identifiers are left to restore", nil
+	type target struct {
+		name string
+		at   int
+	}
+	var targets []target
+	if ev.estimate {
+		for at, name := range root.frameworks {
+			targets = append(targets, target{name, at})
 		}
-	}
-	if len(old.Targets) != len(root.frameworks) {
-		return nil, "the project's target frameworks changed", nil
-	}
-	used := make([]bool, len(root.frameworks))
-	for _, target := range old.Targets {
-		at := -1
-		key := framework.ParseTargetFramework(target.Name)
-		for i, tf := range root.parsed {
-			if !used[i] && framework.SameFramework(key, tf) {
-				at = i
-				break
+	} else {
+		for _, t := range old.Targets {
+			if strings.Contains(t.Name, "/") {
+				return nil, "runtime identifiers are left to restore", nil
 			}
 		}
-		if at < 0 {
+		if len(old.Targets) != len(root.frameworks) {
 			return nil, "the project's target frameworks changed", nil
 		}
-		used[at] = true
+		used := make([]bool, len(root.frameworks))
+		for _, t := range old.Targets {
+			at := -1
+			key := framework.ParseTargetFramework(t.Name)
+			for i, tf := range root.parsed {
+				if !used[i] && framework.SameFramework(key, tf) {
+					at = i
+					break
+				}
+			}
+			if at < 0 {
+				return nil, "the project's target frameworks changed", nil
+			}
+			used[at] = true
+			targets = append(targets, target{t.Name, at})
+		}
+	}
+	for _, t := range targets {
+		at := t.at
 		inner := root.inner[at]
-		fw := lockgraph.FrameworkSpec{Name: target.Name, Root: lockgraph.ProjectNode{Name: root.name}}
-		if why := runtimeIdentifiers(inner); why != "" {
+		fw := lockgraph.FrameworkSpec{Name: t.name, Root: lockgraph.ProjectNode{Name: root.name}}
+		if why := runtimeIdentifiers(inner); why != "" && !ev.estimate {
 			return nil, why, nil
 		}
 		if why := ev.strictness(inner, &plan.warningsFail); why != "" {
@@ -154,17 +178,23 @@ func (a *Adapter) lockSpec(ctx context.Context, path string, read func(string) (
 			floats := false
 			fw.Central = map[string]lockgraph.Central{}
 			for _, c := range inner.CentralVersions {
-				if c.Conditional || !c.VersionKnown {
+				if ev.estimate && (!c.VersionKnown || c.Duplicate) {
+					continue
+				}
+				if (c.Conditional || !c.VersionKnown) && !ev.estimate {
 					return nil, fmt.Sprintf("the PackageVersion of %s needs MSBuild evaluation", c.ID), nil
 				}
 				if c.Duplicate {
 					return nil, fmt.Sprintf("%s has more than one PackageVersion (NU1506)", c.ID), nil
 				}
 				rng, ok := nugetversion.ParseVersionRange(c.Version)
+				if !ok && ev.estimate {
+					continue
+				}
 				if !ok {
 					return nil, fmt.Sprintf("the central version %q of %s is not covered", c.Version, c.ID), nil
 				}
-				if rng.IsFloating() {
+				if rng.IsFloating() && !ev.estimate {
 					floats = true
 					if on, why := boolProperty(inner, "CentralPackageFloatingVersionsEnabled"); !on || why != "" {
 						return nil, fmt.Sprintf("the floating version %s of %s fails restore (NU1011)", c.Version, c.ID), nil
@@ -173,7 +203,7 @@ func (a *Adapter) lockSpec(ctx context.Context, path string, read func(string) (
 				fw.Central[strings.ToLower(c.ID)] = lockgraph.Central{ID: c.ID, Range: rng}
 			}
 			pinning, why := boolProperty(inner, "CentralPackageTransitivePinningEnabled")
-			if why != "" {
+			if why != "" && !ev.estimate {
 				return nil, why, nil
 			}
 			if pinning && floats {
@@ -182,12 +212,12 @@ func (a *Adapter) lockSpec(ctx context.Context, path string, read func(string) (
 			fw.Pinning = pinning
 		}
 		pruning, why := ev.pruningEnabled(root, at)
-		if why != "" {
+		if why != "" && !ev.estimate {
 			return nil, why, nil
 		}
 		pruneWhy := ""
 		if pruning {
-			if why := pruneItems(inner); why != "" {
+			if why := pruneItems(inner); why != "" && !ev.estimate {
 				return nil, why, nil
 			}
 			fw.Prune, pruneWhy = ev.packagesToPrune(root, at)
@@ -429,7 +459,7 @@ func (ev *lockEvaluator) project(path string) (*lockProject, string, error) {
 		return nil, "", err
 	}
 	ev.assume(base)
-	if why := evaluationGaps(base); why != "" {
+	if why := ev.gaps(base); why != "" {
 		return nil, why, nil
 	}
 	if !base.UsesSDK {
@@ -442,7 +472,10 @@ func (ev *lockEvaluator) project(path string) (*lockProject, string, error) {
 	}
 	p.name = name
 	if p.version, why = restoreVersion(base); why != "" {
-		return nil, why, nil
+		if !ev.estimate {
+			return nil, why, nil
+		}
+		p.version = nugetversion.ParseSemVer("1.0.0")
 	}
 	text, known, set := base.Property("TargetFrameworks")
 	multi := set && strings.TrimSpace(text) != ""
@@ -471,12 +504,12 @@ func (ev *lockEvaluator) project(path string) (*lockProject, string, error) {
 				return nil, "", err
 			}
 			ev.assume(inner)
-			if why := evaluationGaps(inner); why != "" {
+			if why := ev.gaps(inner); why != "" {
 				return nil, why, nil
 			}
 		}
 		for _, name := range []string{"AssetTargetFallback", "PackageTargetFallback", "DisableImplicitAssetTargetFallback", "RestoreAdditionalProjectFallbackFolders", "RestoreFallbackFolders"} {
-			if text, _, set := inner.Property(name); set && strings.TrimSpace(text) != "" {
+			if text, _, set := inner.Property(name); !ev.estimate && set && strings.TrimSpace(text) != "" {
 				return nil, name + " is left to restore", nil
 			}
 		}
@@ -496,10 +529,14 @@ func splitFrameworks(text string) []string {
 	return out
 }
 
-func evaluationGaps(e *msbuild.Evaluation) string {
+// gaps says what of e guget did not evaluate. An estimate goes on without
+// it, as the package list does.
+func (ev *lockEvaluator) gaps(e *msbuild.Evaluation) string {
 	switch {
 	case len(e.Errors) > 0:
 		return e.Errors[0].Error()
+	case ev.estimate:
+		return ""
 	case len(e.SDKGaps) > 0:
 		return e.SDKGaps[0]
 	case len(e.Gaps) > 0:
@@ -619,16 +656,19 @@ func (ev *lockEvaluator) dependencies(p *lockProject, at int) ([]lockgraph.Depen
 	inner := p.inner[at]
 	var deps []lockgraph.Dependency
 	for _, pkg := range inner.References {
+		if ev.estimate && pkg.Duplicate && slices.ContainsFunc(deps, func(d lockgraph.Dependency) bool { return strings.EqualFold(d.Name, pkg.ID) }) {
+			continue
+		}
 		switch {
-		case pkg.Conditional:
+		case pkg.Conditional && !ev.estimate:
 			return nil, fmt.Sprintf("the reference to %s needs MSBuild evaluation", pkg.ID), nil
 		case !pkg.VersionKnown:
 			return nil, fmt.Sprintf("the version of %s needs MSBuild evaluation", pkg.ID), nil
 		case pkg.Problem != "":
 			return nil, fmt.Sprintf("%s: %s", pkg.ID, pkg.Problem), nil
-		case pkg.Duplicate:
+		case pkg.Duplicate && !ev.estimate:
 			return nil, fmt.Sprintf("%s is referenced more than once (NU1504)", pkg.ID), nil
-		case !pkg.PrivateAssetsKnown:
+		case !pkg.PrivateAssetsKnown && !ev.estimate:
 			return nil, fmt.Sprintf("PrivateAssets of %s needs MSBuild evaluation", pkg.ID), nil
 		}
 		rng, ok := nugetversion.ParseVersionRange(pkg.Version)
@@ -643,18 +683,18 @@ func (ev *lockEvaluator) dependencies(p *lockProject, at int) ([]lockgraph.Depen
 		deps = append(deps, lockgraph.Dependency{Name: pkg.ID, Range: rng, HasRange: true, Kind: lockgraph.KindPackage, Suppress: privateAll(pkg.PrivateAssets)})
 	}
 	implicit, why := ev.referenceAssemblies(p, at)
-	if why != "" {
+	if why != "" && !ev.estimate {
 		return nil, why, nil
 	}
 	if implicit != nil {
 		deps = append(deps, *implicit)
 	}
-	if inner.ItemsUnknown["ProjectReference"] {
+	if inner.ItemsUnknown["ProjectReference"] && !ev.estimate {
 		return nil, "a ProjectReference needs MSBuild evaluation", nil
 	}
 	var seen []string
 	for _, ref := range inner.ProjectReferenceItems {
-		if ref.Conditional || !ref.PrivateAssetsKnown || !ref.ReferenceOutputAssemblyKnown {
+		if (ref.Conditional || !ref.PrivateAssetsKnown || !ref.ReferenceOutputAssemblyKnown) && !ev.estimate {
 			return nil, fmt.Sprintf("the reference to %s needs MSBuild evaluation", filepath.Base(ref.Path)), nil
 		}
 		if !restored(ref) {
@@ -696,8 +736,14 @@ func (ev *lockEvaluator) graphProjects(root *lockProject, at int) (map[string]*l
 		pick := at
 		if p != root {
 			i, err := framework.Nearest(target, p.parsed)
+			if err != nil && ev.estimate {
+				i, err = 0, nil
+			}
 			if err != nil {
 				return nil, fmt.Sprintf("the framework of %s that %s uses is not covered", p.name, target.String()), nil
+			}
+			if i < 0 && ev.estimate {
+				i = 0
 			}
 			if i < 0 {
 				return nil, fmt.Sprintf("%s has no framework compatible with %s (NU1201)", p.name, target.String()), nil
@@ -709,7 +755,7 @@ func (ev *lockEvaluator) graphProjects(root *lockProject, at int) (map[string]*l
 			return nil, why, err
 		}
 		if p != root {
-			if why := ev.pruneReferenced(p, pick, deps); why != "" {
+			if why := ev.pruneReferenced(p, pick, deps); why != "" && !ev.estimate {
 				return nil, why, nil
 			}
 			out[strings.ToLower(p.name)] = &lockgraph.ProjectNode{Name: p.name, Version: p.version, Dependencies: deps}

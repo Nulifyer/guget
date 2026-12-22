@@ -30,15 +30,25 @@ type assetsDocument struct {
 	// ProjectFileDependencyGroups are each framework's direct references,
 	// packages and projects, as "Name >= 1.0.0", keyed as Targets are.
 	ProjectFileDependencyGroups map[string][]string `json:"projectFileDependencyGroups"`
-	Project                     struct {
-		Frameworks map[string]struct {
-			TargetAlias  string `json:"targetAlias"`
-			Dependencies map[string]struct {
-				Version        string `json:"version"`
-				AutoReferenced bool   `json:"autoReferenced"`
-			} `json:"dependencies"`
-		} `json:"frameworks"`
+	// Libraries say where each library of Targets is.
+	Libraries map[string]assetsLocation `json:"libraries"`
+	Project   struct {
+		Frameworks map[string]assetsFramework `json:"frameworks"`
 	} `json:"project"`
+}
+
+// assetsLocation is a library's place: for a project, its project file,
+// relative to the project that restores.
+type assetsLocation struct {
+	MSBuildProject string `json:"msbuildProject"`
+}
+
+type assetsFramework struct {
+	TargetAlias  string `json:"targetAlias"`
+	Dependencies map[string]struct {
+		Version        string `json:"version"`
+		AutoReferenced bool   `json:"autoReferenced"`
+	} `json:"dependencies"`
 }
 
 type assetsLibrary struct {
@@ -62,15 +72,9 @@ func AssetsFile(project *msbuild.ParsedProject) string {
 	return project.AssetsFile
 }
 
-// assetsGraph reads the resolved graph of the project from the
-// project.assets.json at path: one node per package or project and
-// version (and whether the project references it directly), edges from
-// each library's dependencies with the range it asks for. A project with
-// more than one target framework names them on each node, and on each edge
-// that holds in only some of them, by the frameworks' aliases
-// (TargetFramework values). Runtime-specific targets repeat a framework's
-// libraries and are left out.
-func assetsGraph(path string, data []byte) (ecosystem.Graph, error) {
+// assetsGraph reads the resolved graph of the project at manifest from the
+// project.assets.json at path.
+func assetsGraph(manifest, path string, data []byte) (ecosystem.Graph, error) {
 	var doc assetsDocument
 	if err := json.Unmarshal(data, &doc); err != nil {
 		return ecosystem.Graph{}, fmt.Errorf("%s: %w", path, err)
@@ -78,6 +82,20 @@ func assetsGraph(path string, data []byte) (ecosystem.Graph, error) {
 	if doc.Version < 3 {
 		return ecosystem.Graph{}, fmt.Errorf("%s: unsupported project.assets.json version %d", path, doc.Version)
 	}
+	graph := doc.graph(manifest)
+	graph.From = filepath.Base(path)
+	return graph, nil
+}
+
+// graph is the resolved graph doc holds for the project at manifest: one
+// node per package or project and
+// version (and whether the project references it directly), edges from
+// each library's dependencies with the range it asks for. A project with
+// more than one target framework names them on each node, and on each edge
+// that holds in only some of them, by the frameworks' aliases
+// (TargetFramework values). Runtime-specific targets repeat a framework's
+// libraries and are left out.
+func (doc assetsDocument) graph(manifest string) ecosystem.Graph {
 	var keys []string
 	for key := range doc.Targets {
 		if !strings.Contains(key, "/") {
@@ -92,7 +110,7 @@ func assetsGraph(path string, data []byte) (ecosystem.Graph, error) {
 	sort.Slice(targets, func(i, j int) bool { return targets[i].alias < targets[j].alias })
 	multi := len(targets) > 1
 
-	graph := ecosystem.Graph{From: filepath.Base(path)}
+	graph := ecosystem.Graph{}
 	nodes := make(map[string]int)
 	// edgeIn[from][to] are the frameworks the edge holds in.
 	edgeIn := make(map[int]map[int][]string)
@@ -125,7 +143,11 @@ func assetsGraph(path string, data []byte) (ecosystem.Graph, error) {
 			if !ok {
 				at = len(graph.Nodes)
 				nodes[key] = at
-				graph.Nodes = append(graph.Nodes, ecosystem.GraphNode{Name: name, Version: version, Direct: isDirect, Local: local})
+				node := ecosystem.GraphNode{Name: name, Version: version, Direct: isDirect, Local: local}
+				if local {
+					node.Manifest = projectFileAt(manifest, doc.Libraries[id].MSBuildProject)
+				}
+				graph.Nodes = append(graph.Nodes, node)
 			}
 			if multi && !slices.Contains(graph.Nodes[at].Frameworks, t.alias) {
 				graph.Nodes[at].Frameworks = append(graph.Nodes[at].Frameworks, t.alias)
@@ -167,7 +189,20 @@ func assetsGraph(path string, data []byte) (ecosystem.Graph, error) {
 		}
 		ecosystem.SortEdges(graph.Nodes[from].Requires)
 	}
-	return graph, nil
+	return graph
+}
+
+// projectFileAt is the project file path names, relative to manifest's
+// folder; "" for none. Restore writes the separators of its system.
+func projectFileAt(manifest, path string) string {
+	if path == "" {
+		return ""
+	}
+	path = filepath.FromSlash(strings.ReplaceAll(path, "\\", "/"))
+	if !filepath.IsAbs(path) {
+		path = filepath.Join(filepath.Dir(manifest), path)
+	}
+	return filepath.Clean(path)
 }
 
 // shared are the frameworks in both a and b.

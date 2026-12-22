@@ -117,7 +117,7 @@ func (r *cliRuntime) runGraph(ctx context.Context, inv *cliInvocation) ExitCode 
 	errs := make([]error, len(projects))
 	var wg sync.WaitGroup
 	for i, p := range projects {
-		gps[i] = graphProject{name: ecoProjectName(p), id: p.project.Ecosystem, ecosystemName: p.adapter.Info().DisplayName}
+		gps[i] = graphProject{name: ecoProjectName(p), id: p.project.Ecosystem, ecosystemName: p.adapter.Info().DisplayName, manifest: p.project.Manifest}
 		pm, err := packageManagerOf(p.adapter)
 		if err != nil {
 			errs[i] = err
@@ -126,7 +126,7 @@ func (r *cliRuntime) runGraph(ctx context.Context, inv *cliInvocation) ExitCode 
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			gps[i].graph, errs[i] = pm.Graph(ctx, p.project)
+			gps[i].graph, errs[i] = drawnGraph(ctx, pm, p.project)
 		}()
 	}
 	wg.Wait()
@@ -154,6 +154,15 @@ func (r *cliRuntime) runGraph(ctx context.Context, inv *cliInvocation) ExitCode 
 		}
 	} else {
 		src, _ = workspaceGraphModel(gps)
+		var estimated []string
+		for _, gp := range gps {
+			if gp.graph.Approximate {
+				estimated = append(estimated, gp.name)
+			}
+		}
+		if len(estimated) > 0 {
+			warnings = append(warnings, fmt.Sprintf("guget estimated the graphs of %s; the package manager can resolve differently", strings.Join(estimated, ", ")))
+		}
 		base = "All Projects"
 	}
 

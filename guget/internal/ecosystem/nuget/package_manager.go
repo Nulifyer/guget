@@ -382,7 +382,7 @@ func (a *Adapter) Graph(ctx context.Context, project ecosystem.Project) (ecosyst
 	if stale := staleAssets(parsed, data); stale != "" {
 		return ecosystem.Graph{}, &NotRestoredError{Problems: fmt.Sprintf("the restore of %s is out of date: %s", parsed.FileName, stale)}
 	}
-	graph, err := assetsGraph(path, data)
+	graph, err := assetsGraph(project.Manifest, path, data)
 	if err != nil {
 		return ecosystem.Graph{}, err
 	}

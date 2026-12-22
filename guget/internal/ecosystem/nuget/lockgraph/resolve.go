@@ -76,6 +76,9 @@ type Request struct {
 	// Prune are the packages restore leaves out of the graph, by
 	// lowercase name, with the highest version it leaves out.
 	Prune map[string]nugetversion.SemVer
+	// Estimate keeps a graph restore warns about or refuses: a chosen
+	// version outside a dependency's range, or a cycle.
+	Estimate bool
 }
 
 // Result is the graph restore resolves: the packages and projects it
@@ -616,6 +619,9 @@ func (r *resolver) flatten(resolved map[int]*chosen) (*Result, error) {
 				continue
 			}
 			if strings.EqualFold(child.Name, c.lib.name) || strings.EqualFold(child.Name, r.req.Root.Name) {
+				if r.req.Estimate {
+					continue
+				}
 				return nil, unsupported("%s depends on itself (NU1108)", c.lib.name)
 			}
 			ci := c.childDep[i]
@@ -624,11 +630,11 @@ func (r *resolver) flatten(resolved map[int]*chosen) (*Result, error) {
 				continue
 			}
 			suppressed := child.Suppress || len(c.supp) > 0 && c.supp[0].has(ci)
-			if cr.lib.pkg != nil && child.HasRange && !suppressed && !child.Range.Satisfies(cr.lib.pkg.Version) {
+			if !r.req.Estimate && cr.lib.pkg != nil && child.HasRange && !suppressed && !child.Range.Satisfies(cr.lib.pkg.Version) {
 				return nil, unsupported("%s needs %s %s; restore takes %s", c.lib.name, child.Name, RangeString(child.Range), cr.lib.pkg.Version.Normalized())
 			}
 			if visited.has(ci) {
-				if slices.Contains(c.path, c.childRange[i]) {
+				if !r.req.Estimate && slices.Contains(c.path, c.childRange[i]) {
 					return nil, unsupported("%s depends on itself (NU1108)", child.Name)
 				}
 				continue

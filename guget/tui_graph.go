@@ -103,6 +103,9 @@ type graphView struct {
 	// are their fix plans, by node, one per project that has the package.
 	vulnerable int
 	fixes      map[int][]graphFix
+	// declared are the vulnerable packages a project declares itself, which
+	// have no fix plan: u updates them.
+	declared map[int]bool
 	// root is the workspace folder, for the files a fix names.
 	root string
 }
@@ -128,6 +131,15 @@ type graphFix struct {
 func newGraphView(src graphModel, start int) *graphView {
 	gv := &graphView{src: &src.draw, nodes: src.nodes, projects: src.projects, follow: true}
 	gv.requiredBy, gv.requires = gv.src.Degrees()
+	for i, n := range gv.src.Nodes {
+		if n.Alert {
+			if gv.declared == nil {
+				gv.declared = map[int]bool{}
+			}
+			gv.declared[i] = true
+			gv.vulnerable++
+		}
+	}
 	if start < 0 || start >= len(src.nodes) {
 		start = src.start()
 	}
@@ -242,8 +254,8 @@ func (s *depTreeOverlay) handleGraphLayout(msg graphLayoutMsg) {
 func (gv *graphView) setVulnerable(nodes map[int]bool, fixes map[int][]graphFix) {
 	gv.vulnerable = 0
 	for i := range gv.src.Nodes {
-		gv.src.Nodes[i].Alert = nodes[i]
-		if nodes[i] {
+		gv.src.Nodes[i].Alert = nodes[i] || gv.declared[i]
+		if gv.src.Nodes[i].Alert {
 			gv.vulnerable++
 		}
 	}
@@ -320,6 +332,9 @@ func (gv *graphView) fixLines(node, width int) []string {
 			lines = append(lines, clipStyled(styleAccentBold.Render(names), max(1, width)))
 		}
 		lines = append(lines, p.lines...)
+	}
+	if gv.declared[node] {
+		lines = append(lines, styleMuted.Render("declared: u in the package list updates it"))
 	}
 	if len(lines) == 0 && node >= 0 && node < len(gv.src.Nodes) && gv.src.Nodes[node].Alert {
 		lines = append(lines, styleMuted.Render(fmt.Sprintf("not planned: T plans the first %d", ecoTransitivePlanLimit)))
@@ -590,7 +605,14 @@ func (gv *graphView) caption(width int, checking string) string {
 		if gv.requiredBy[gv.cursor] > 0 {
 			parts = append(parts, styleAccent.Render(fmt.Sprintf("required by %d", gv.requiredBy[gv.cursor])))
 		}
-		parts = append(parts, styleCyan.Render(fmt.Sprintf("requires %d", gv.requires[gv.cursor])))
+		if why := gv.nodes[gv.cursor].unread; why != "" {
+			parts = append(parts, styleYellow.Render(why))
+		} else {
+			parts = append(parts, styleCyan.Render(fmt.Sprintf("requires %d", gv.requires[gv.cursor])))
+		}
+		if gv.nodes[gv.cursor].approximate {
+			parts = append(parts, styleMuted.Render("approximate"))
+		}
 	}
 	if gv.note != "" {
 		parts = append(parts, styleYellow.Render(gv.note))

@@ -108,6 +108,23 @@ func TestGraphNamesAnUnreadProject(t *testing.T) {
 	}
 }
 
+// A .NET project that is not restored gets guget's estimate, named in a
+// warning, and a ProjectReference is that project's node.
+func TestGraphEstimatesAnUnrestoredProject(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	root := t.TempDir()
+	writeCLIProject(t, root, "App", `<Project Sdk="Microsoft.NET.Sdk"><PropertyGroup><TargetFramework>net8.0</TargetFramework></PropertyGroup><ItemGroup><ProjectReference Include="../Lib/Lib.csproj" /></ItemGroup></Project>`)
+	writeCLIProject(t, root, "Lib", `<Project Sdk="Microsoft.NET.Sdk"><PropertyGroup><TargetFramework>net8.0</TargetFramework><PackageId>Acme.Lib</PackageId></PropertyGroup></Project>`)
+	code, stdout, stderr := runHermetic(t, "graph", "--project", root, "--format", "json")
+	doc := decodeGraph(t, stdout)
+	if code != ExitSuccess || !strings.Contains(stderr, "guget estimated the graphs of App.csproj, Lib.csproj") {
+		t.Fatalf("code=%d stderr=%s", code, stderr)
+	}
+	if len(doc.Nodes) != 2 || len(doc.Nodes[0].Requires) != 1 || doc.Nodes[0].Requires[0] != doc.Nodes[1].ID {
+		t.Errorf("nodes %+v, want App.csproj requiring Lib.csproj", doc.Nodes)
+	}
+}
+
 // unreachablePyPI points Python projects at an index that has nothing, so
 // an estimated graph fails without asking the real PyPI.
 func unreachablePyPI(t *testing.T) {
