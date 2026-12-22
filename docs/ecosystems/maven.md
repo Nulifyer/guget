@@ -645,7 +645,9 @@ and in the BOMs they import. Guget follows at most 24 POMs for one version.
   own POM.
 - Gradle with a `gradle.lockfile`: Guget reads every locked module from the
   lockfile, without running Gradle. The lockfile does not record what
-  requires what, so the modules have no children.
+  requires what, so Guget takes those lines from the estimate described
+  below. When the lockfile does not fit the build script, Guget estimates the
+  difference and marks the tree approximate.
 - Gradle without a lockfile: Guget estimates the runtime classpath's tree
   itself, without running Gradle or the build's scripts, and marks it
   approximate: `T`'s title ends in `approximate`, and in JSON a `why` row has `approximate: true`, as does a

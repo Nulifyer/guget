@@ -102,16 +102,8 @@ guget list --project ./src --include-transitive --format json
 
 `--include-transitive` adds a row for each package a project installs but
 does not declare, with `direct` set to `false` and `resolvedVersion` set.
-.NET projects take these from the `project.assets.json` the last restore
-wrote, as `T` and `why` do; a project whose file is missing or out of date
-gets a warning that says to restore it. Other ecosystems take them
-from the lockfile, or from the graph Guget builds itself: Go's module graph
-from `go.mod` files, Maven's from POM files, and, for a Gradle project
-without `gradle.lockfile` or a Python project without a lockfile, an estimate
-from the build script or requirements and the published metadata, whose rows
-have `approximate: true`. Guget runs no
-package manager for them. A project whose graph cannot be read adds a
-warning and the command exits 7, as an unrestored .NET project does.
+Guget runs no package manager for them; see [where a package graph comes
+from](#where-a-package-graph-comes-from).
 
 In ecosystems other than NuGet, transitive rows are assessed like declared
 ones, through the project's own registries: a package from a private registry
@@ -140,33 +132,51 @@ npm        web      0.0.10   optimist 0.6.1 > minimist 0.0.10
 ```
 
 A declared package is a path of one. Each project shows at most 10 paths;
-a warning says when there are more. The paths come from the same resolved
-graph `T` shows in the TUI: the lockfile, or the graph Guget builds from Go's
-`go.mod` files, Maven's POM files, or a Gradle build script without a
-lockfile, which is an estimate, as is the graph of a Python project without a
-lockfile, which Guget resolves from the index metadata. A project whose graph
-cannot be read, such as a Python project whose index cannot be reached, is
-named in a warning, its declarations still appear as paths of one, and the
-command exits 7.
+a warning says when there are more. The paths come from the graph `T` shows
+in the TUI.
 
-NuGet's paths come from the `project.assets.json` restore writes, where
-`dotnet nuget why` reads them: in `obj/`, or wherever the project's
+A restored .NET project's paths come from the `project.assets.json` restore
+writes, where `dotnet nuget why` reads them: in `obj/`, or wherever the project's
 `BaseIntermediateOutputPath`, `MSBuildProjectExtensionsPath`,
 `ProjectAssetsFile`, or artifacts output puts it. A project reference is a
 step on a path. When a project's target frameworks resolve a package along
 different paths, each row names its frameworks in `targetFramework` and the
 table adds a `FRAMEWORK` column; when every framework has the same paths,
-`targetFramework` is `null`. An unrestored project, or one whose project file
-changed since its restore, is named in a warning that says how to restore it.
+`targetFramework` is `null`.
 
 Each JSON row has `ecosystem`, `project`, `projectPath`, `package`, `version`,
 `targetFramework` (NuGet only), `direct`, `path` (a list of `name` and
 `version`, root first), `chain` (the path as text), `from` (the lockfile, or
 what Guget built the graph from, such as `go.mod files`, `POM files`, or
 `build.gradle and POM files`, or `requirements.txt and package metadata`), and
-`approximate` (`true` when the graph is Guget's estimate: a Gradle project
-without `gradle.lockfile`, or a Python project without a lockfile). A package
+`approximate` (`true` when Guget resolved the graph itself). A package
 no project installs gives an empty `paths` array and a warning.
+
+### Where a package graph comes from
+
+`why`, `graph`, `list --include-transitive`, the fix plan of `update
+PACKAGE`, and `T` in the TUI read the same graph, chosen the same way in every
+ecosystem. None of them runs a package manager or writes a file.
+
+| The project | Its graph |
+| --- | --- |
+| Has a lockfile, or a .NET restore, that fits its manifest | Read from it, offline. |
+| Has none, or one that is out of date | Guget resolves it from the manifest and the published metadata. Versions an outdated lockfile has are kept where they still fit. The rows are `approximate`, and a warning names the projects. |
+| Has an outdated one that Guget cannot resolve, such as offline | The old graph, with a warning that says what no longer fits and how to restore it. The command exits 7. |
+| Has none, and Guget cannot resolve it | None. A warning says why, its declarations still appear, and the command exits 7. |
+
+When only some packages cannot be looked up, or no version of one fits every
+requirement on it, the graph has the rest, a warning names what is missing,
+and the command exits 7. A result that is only `approximate` exits 0. The
+package manager can resolve such a graph differently.
+
+Go's graph is always built from `go.mod` files and Maven's from POM files,
+as those tools do, so neither is an estimate. A Gradle lockfile lists versions
+but not what requires what: Guget takes the versions from it and the lines
+from the build script and published metadata.
+
+`list` without `--include-transitive` reads what is on disk and resolves
+nothing: an unrestored .NET project has no resolved versions there.
 
 ### Draw the package graph
 
@@ -207,11 +217,10 @@ project that one graph references, or `package`), `name`, `version` (`null`
 for a project), `projects` (the projects whose graphs have it), and
 `requires` (the ids of what it requires). JSON rows add `frameworks` for a
 package that a multi-targeting project resolves in only some of its target
-frameworks. A .NET project that is not restored, or whose files changed since,
-gets the graph Guget resolves from them, and a warning names the projects
-whose graph is such an estimate. A project whose graph cannot be
-read is named in a warning, and the command exits 7. A package that no graph
-has gives an empty `nodes` array and a warning.
+frameworks. See [where a package graph comes
+from](#where-a-package-graph-comes-from) for projects without a current
+lockfile or restore. A package that no graph has gives an empty `nodes` array
+and a warning.
 
 ### Show the published versions of a package
 
@@ -334,7 +343,7 @@ Package rows have these fields:
 | `platform` | What the project declares it runs on, the limit `updateTarget` is judged against, named the same way in every ecosystem: the target framework (once metadata is fetched, every framework the reference applies to, such as `net48, net8.0`), `node >=18`, `python >=3.8`, `rust 1.70`, `go 1.20`, or `java 17` (once metadata is fetched, for a Maven project whose release a parent POM in a repository sets). `null` when the project declares none or Guget cannot read it, and for LibMan, which has no such check. |
 | `direct` | `true` for direct references, `false` for transitive packages. |
 | `paths` | For a transitive row, up to three chains from a declared package, as text. Left out otherwise. |
-| `approximate` | `true` on a transitive row from a graph Guget estimated: a Gradle project without `gradle.lockfile`, whose build scripts can change it, or a Python project without a lockfile, which pip resolves when it installs. Left out otherwise. |
+| `approximate` | `true` when the row's resolved version comes from a graph Guget [resolved itself](#where-a-package-graph-comes-from), because the lockfile or restore is missing or out of date. Left out otherwise. |
 | `implicit` | `true` for references added by the SDK. |
 | `editSupported` | `true` when Guget can edit this reference. |
 | `editReason` | Why the row is read-only, or `null`. |
@@ -361,6 +370,7 @@ These fields are `null`, or `[]` for arrays, until metadata is fetched:
 | `alternatePackage` | Package the source recommends instead, or `null`. |
 | `metadataError` | Why another ecosystem's registry could not answer for the row, or `null`. Always `null` for NuGet. |
 | `advisoryError` | Why advisories were not checked for another ecosystem's row, or `null`. `vulnerable` is then `null`. |
+| `advisoryVersion` | The version `vulnerable` and `advisories` describe when no lockfile has the package: the newest one the declaration allows, which an install would take. Left out otherwise. |
 | `lockfileBehind` | `true` when another ecosystem's lockfile resolves an older version than the manifest asks for. Always `false` for NuGet. |
 
 The document's `updateTarget` key names the update target the rows used, or
@@ -1127,6 +1137,10 @@ rows too:
   exits 7.
 - `advisoryError` says why advisories were not checked. `vulnerable` is then
   `null`.
+- `advisoryVersion` is set when no lockfile has the package. `vulnerable` and
+  `advisories` then describe the newest version the declaration allows, and
+  one warning per project names the packages and the `guget restore` command
+  that locks them. This does not make the result partial.
 - `lockfileBehind` is `true` when `resolvedVersion` is older than the version
   `requestedExpression` asks for. `vulnerable`, `advisories`, `deprecated`,
   and `updateTarget` then describe the requested version, as the TUI's row
@@ -1334,8 +1348,8 @@ What each ecosystem can do:
 package to the newest version every requirement allows, so their lockfile
 moves (and a transitive parent's update) name that version instead, unless
 the registry publishes a newer one meanwhile. NuGet
-plans from the graph in each project's `project.assets.json`, so a project
-must be restored first; `--restore` restores every project the fix changes,
+plans from each project's [graph](#where-a-package-graph-comes-from), so a
+project need not be restored first; `--restore` restores every project the fix changes,
 including each project that reads a changed `Directory.Packages.props`.
 
 A package with no known vulnerability is left alone with a warning, and the

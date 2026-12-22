@@ -1,6 +1,7 @@
 package pypi
 
 import (
+	"reflect"
 	"sort"
 	"testing"
 
@@ -306,4 +307,20 @@ func parseAll(t *testing.T, raw ...string) []Version {
 		out = append(out, v)
 	}
 	return out
+}
+
+// The short way through ParseVersion gives what the full pattern does, and
+// takes nothing else.
+func TestPlainVersion(t *testing.T) {
+	for _, s := range []string{"1", "1.2.3", "2026.10.22", "01.002", "0.0.0.0.1", "123456789"} {
+		got, ok := plainVersion(s)
+		if want, err := parseVersion(s); !ok || err != nil || !reflect.DeepEqual(got, want) {
+			t.Errorf("%q: %+v (%v), want %+v (%v)", s, got, ok, want, err)
+		}
+	}
+	for _, s := range []string{"", ".", "1.", ".1", "1..2", " 1.0", "v1", "1.0rc1", "1.0-1", "1!2", "1.0+x", "1234567890"} {
+		if v, ok := plainVersion(s); ok {
+			t.Errorf("%q: %+v", s, v)
+		}
+	}
 }

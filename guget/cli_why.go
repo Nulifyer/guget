@@ -20,10 +20,10 @@ func init() {
 		Description: "Show the paths from each project's direct packages to PACKAGE, one row per path, shortest first: the package the project declares, then each package that requires the next, ending at PACKAGE. A direct package is a path of one.\nAn unreferenced package is not an error: the result is empty and a warning says so.",
 		Positionals: []cliPositionalSpec{{Name: "PACKAGE"}},
 		Flags:       joinFlags(workspaceFlags(), []cliFlagSpec{flagEcosystem}, outputFlags(), []cliFlagSpec{timeoutFlag("")}, tailFlags()),
-		Topics: []helpTopic{{"Where paths come from", "Paths come from each project's resolved dependency graph, the one T shows in the TUI (NuGet's from the project.assets.json restore writes). A project whose graph cannot be read is named in a warning saying why.\n" +
+		Topics: []helpTopic{{"Where paths come from", "Paths come from each project's resolved dependency graph, the one T shows in the TUI: the lockfile's or restore's, or, when that is missing or out of date, one guget resolves itself (approximate in JSON; a warning says so). A project whose graph cannot be read is named in a warning saying why.\n" +
 			"A NuGet project with several target frameworks names the frameworks of a path when the frameworks' paths differ.\n" +
 			fmt.Sprintf("At most %d paths are shown for each project; a warning says when there are more.", whyPathLimit)}},
-		Exits: []helpRow{{Term: "7", Text: "some project's graph could not be read"}},
+		Exits: []helpRow{{Term: "7", Text: "some project's graph could not be read, or is out of date or incomplete"}},
 		Row:   func(*cliInvocation) any { return whyRow{} },
 		Run:   (*cliRuntime).runWhy,
 	})

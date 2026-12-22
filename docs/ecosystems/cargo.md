@@ -462,8 +462,9 @@ Until then the TUI shows `1.0.200 on r` in the Available column. See
 [lockfiles follow a restore](../tui.md#lockfiles-follow-a-restore).
 
 When a project with dependencies has no `Cargo.lock`, Guget warns when it
-loads the project. Without a lockfile, installed versions are unknown and
-vulnerabilities are not checked. Guget does not create the lockfile.
+loads the project. Without a lockfile, installed versions are unknown, and
+vulnerabilities are those of the newest version each requirement allows.
+Guget does not create the lockfile.
 `r` or `guget restore` runs `cargo fetch`, which creates it, and so does the
 next build.
 
@@ -484,6 +485,11 @@ checked for vulnerabilities, and `--include-transitive` leaves it out. On
 All Projects, `T` draws a member another project depends on as that
 member's own project.
 
+A project whose `Cargo.lock` is missing, or does not fit `Cargo.toml`, gets the
+tree Guget resolves from the registry index, marked `approximate`. Versions
+`Cargo.lock` has are kept where they still fit. See [where a package graph
+comes from](../cli.md#where-a-package-graph-comes-from).
+
 ## Limits
 
 - Git indexes, and `directory` or `local-registry` sources, cannot be
@@ -492,7 +498,6 @@ member's own project.
 - Target-specific dependencies can be updated and removed, but not added.
 - A dependency table written as an inline table cannot be added to or
   removed from.
-- `Cargo.lock` is not checked against the manifests until you update it.
 - Guget never creates `Cargo.lock`; `r` does.
 
 ## Troubleshooting
@@ -542,8 +547,8 @@ version they need. Raise `rust-version`, or set
 **Search finds only one crate, or nothing.** The registry has no web API, so
 Guget looks up the exact name. Type the crate's full name.
 
-**The tree says there is no `Cargo.lock`, or that it does not list the
-project.** Run `cargo generate-lockfile`, or `cargo update`, in the
+**The tree is `approximate`, or says `Cargo.lock` is out of date.**
+`Cargo.lock` is missing or does not fit `Cargo.toml`. Run `cargo generate-lockfile`, or `cargo update`, in the
 workspace root.
 
 **`cargo build --locked` fails after a change.** Guget left the lockfile

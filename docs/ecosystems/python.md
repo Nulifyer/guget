@@ -219,8 +219,8 @@ because of Guget:
   as "not on this index" and moves on.
 - Advisories are checked only for a package known to come from PyPI: the
   lockfile says PyPI served it, or PyPI is the only index the project uses.
-  It also needs a version from a lockfile or pin. Every other row says why
-  it was not checked.
+  A package no lockfile or pin has is checked at the newest version its
+  requirement allows. Every other row says why it was not checked.
 - Only a package known to come from PyPI gets a pypi.org link.
 
 ## Search for a package
@@ -601,16 +601,20 @@ its kind, once for each extra. Its other environment markers, such as
 Lockfiles cover every platform, so the tree can include packages that your
 machine does not install.
 
-A project without a lockfile, such as a plain `requirements.txt`, gets
-Guget's estimate, and the title of `T` ends in `approximate`. Guget resolves
+A project without a lockfile, such as a plain `requirements.txt`, or with one
+that does not fit the manifest, gets Guget's estimate, and the title of `T`
+ends in `approximate`. Versions an outdated lockfile has are kept where they
+still fit. Guget resolves
 the requirements itself from the index metadata, without running pip. Each
 package gets the newest version that every requirement on it allows,
 within the constraints files, the project's `requires-python`, and its
 release-age limit. Guget then follows that version's requirements. An
 extra is followed only when something asks for it. A requirement whose
 marker depends on the platform is followed, so the tree covers every
-platform, as a lockfile does. pip backtracks where Guget does not, and your
-machine's Python and platform can change what pip installs. A lockfile, or a
+platform, as a lockfile does. When requirements conflict, Guget moves the
+packages that ask for them back to older versions, as the tools do, but it can
+settle on another combination, and your machine's Python and platform can
+change what pip installs. A lockfile, or a
 requirements file compiled with `pip-compile` or `uv pip compile`, gives the
 exact tree. Guget asks each project's own indexes, a private one first, so a
 private package is never named to PyPI. When no declared package can be
@@ -642,7 +646,6 @@ looked up, the project has no tree, and the warning says why.
   them, so an index without core metadata cannot show them.
 - PDM and pip have no add command for Guget to match. Guget writes their
   `pyproject.toml` the way uv does, without uv's name normalization.
-- A lockfile is not checked against the manifest until you update it.
 - Guget checks the 16 newest versions of a package against the rest of the
   project. When none of them fits, it offers none.
 
@@ -685,7 +688,8 @@ exact name. Type the package's full name, such as `beautifulsoup4`.
 core metadata for that version. Upgrade the index server, or read the
 package's dependencies on its own page.
 
-**The tree says there is no lockfile.** Run `uv lock`, `poetry lock`, or
+**The tree is `approximate`, or says the lockfile is out of date.** The
+lockfile is missing or does not fit the manifest. Run `uv lock`, `poetry lock`, or
 `pdm lock`, or compile your `requirements.in` with `pip-compile` or `uv pip
 compile`.
 

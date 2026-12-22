@@ -55,7 +55,7 @@ func init() {
 			flagEcosystem,
 			{Name: "framework", Value: "TFM", Repeatable: true, Description: "only NuGet rows for this target framework; other ecosystems have none, so their rows are left out"},
 			{Name: "direct", Description: "only direct references"},
-			{Name: "include-transitive", Description: "add transitive packages: NuGet's from restore, other ecosystems' from their lockfiles or guget's own resolution"},
+			{Name: "include-transitive", Description: "add transitive packages: from the restore or lockfile, or resolved by guget when that is missing or out of date"},
 			{Name: "outdated", Description: "only rows with an update target under the update-target policy; fetches metadata"},
 			{Name: "vulnerable", Description: "only rows whose version has known vulnerabilities; fetches metadata"},
 			{Name: "deprecated", Description: "only rows whose version is deprecated; fetches metadata"},
@@ -86,7 +86,7 @@ func init() {
 			flagEcosystem,
 			{Name: "framework", Value: "TFM", Repeatable: true, Description: "only NuGet rows for this target framework; other ecosystems have none, so their rows are left out"},
 			{Name: "direct", Description: "only direct references"},
-			{Name: "include-transitive", Description: "add transitive packages: NuGet's from restore, other ecosystems' from their lockfiles or guget's own resolution"},
+			{Name: "include-transitive", Description: "add transitive packages: from the restore or lockfile, or resolved by guget when that is missing or out of date"},
 			{Name: "versions", Description: "also list the versions the sources of the declaring projects publish, newest first; fetches metadata"},
 			flagInteractiveSignIn,
 		}, outputFlags(), []cliFlagSpec{timeoutFlag("")}, tailFlags()),
@@ -264,7 +264,7 @@ func mutationVerbSpec(verb string, order int) cliVerbSpec {
 				"  1.\ta lockfile move\n" +
 				"  2.\tan update of the package requiring it (inside its range, then past it, labelled major)\n" +
 				"  3.\tan override (for NuGet a direct PackageReference, or a PackageVersion with central transitive pinning)\n" +
-				"update applies the first one the package manager can make; --dry-run shows the plan in the document's fixes. NuGet plans from each project's project.assets.json, so restore first.\n" +
+				"update applies the first one the package manager can make; --dry-run shows the plan in the document's fixes. " +
 				"A package with no known vulnerability is left alone; one whose every fix is refused exits 4."})
 		spec.Exits = []helpRow{
 			{Term: "3", Text: "no source supplied PACKAGE, or a source failed while checking a version for a shared file"},

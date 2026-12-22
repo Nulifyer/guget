@@ -105,13 +105,13 @@ type ecosystemHelpRow struct {
 // in step.
 var verbEcosystemHelp = map[string][]ecosystemHelpRow{
 	"list": {
-		{"NuGet", "PackageReference items of .csproj, .fsproj, and .vbproj projects, with Directory.Packages.props, Directory.Build.props, and the MSBuild SDK packages they use, read without running dotnet. Transitive packages, T and why read the project.assets.json restore writes (they need a restore). Like dotnet package list."},
+		{"NuGet", "PackageReference items of .csproj, .fsproj, and .vbproj projects, with Directory.Packages.props, Directory.Build.props, and the MSBuild SDK packages they use, read without running dotnet. Transitive packages come from the project.assets.json restore writes, or guget resolves them. Like dotnet package list."},
 		{"npm", "package.json and its lockfile (package-lock.json, pnpm-lock.yaml, yarn.lock, bun.lock). Like npm ls --depth=0."},
 		{"LibMan", "libman.json libraries. LibMan has no lockfile and no transitive packages."},
 		{"Go", "go.mod require lines; transitive packages from the module graph, which guget builds from go.mod files as go mod graph does. Like go list -m all."},
 		{"Cargo", "Cargo.toml and Cargo.lock. Like cargo tree --depth 1."},
 		{"Python", "pyproject.toml, requirements files, and uv.lock, poetry.lock, pdm.lock, or a compiled requirements.txt. Like pip list."},
-		{"Maven/Gradle", "pom.xml, build.gradle(.kts), and version catalogs; transitive packages from gradle.lockfile, or a graph guget builds from POM files and, for Gradle without a lockfile, estimates from the build script."},
+		{"Maven/Gradle", "pom.xml, build.gradle(.kts), and version catalogs; transitive packages from gradle.lockfile, or a graph guget builds from POM files and the build script."},
 	},
 	"show": {
 		{"NuGet", "every PackageReference, PackageVersion, GlobalPackageReference, and PackageDownload of PACKAGE; --versions asks the project's NuGet sources."},
@@ -123,13 +123,13 @@ var verbEcosystemHelp = map[string][]ecosystemHelpRow{
 		{"Maven/Gradle", "every declaration of group:artifact; --versions asks the build's repositories."},
 	},
 	"why": {
-		{"NuGet", "the paths to PACKAGE in each project, from the project.assets.json restore writes (needs a restore), naming the target frameworks when their paths differ. Like dotnet nuget why."},
+		{"NuGet", "the paths to PACKAGE in each project, from the project.assets.json restore writes, or resolved by guget, naming the target frameworks when their paths differ. Like dotnet nuget why."},
 		{"npm", "paths from the lockfile. Like npm explain, pnpm why, or yarn why."},
 		{"LibMan", "libraries have no dependencies: a library is always direct."},
 		{"Go", "paths from the module graph, built from go.mod files. Like go mod why -m."},
 		{"Cargo", "paths from Cargo.lock. Like cargo tree --invert."},
-		{"Python", "paths from uv.lock, poetry.lock, pdm.lock, or a compiled requirements.txt; without a lockfile, from guget's estimate, resolved from the index metadata. Like uv tree --invert."},
-		{"Maven/Gradle", "paths from gradle.lockfile, or a graph guget builds from POM files and, for Gradle without a lockfile, estimates from the build script. Like mvn dependency:tree -Dincludes=."},
+		{"Python", "paths from uv.lock, poetry.lock, pdm.lock, or a compiled requirements.txt. Like uv tree --invert."},
+		{"Maven/Gradle", "paths from POM files, or from gradle.lockfile and the build script. Like mvn dependency:tree -Dincludes=."},
 	},
 	"search": {
 		{"NuGet", "the search service of each HTTP source in NuGet.Config. Like dotnet package search."},

@@ -36,6 +36,36 @@ var versionPattern = regexp.MustCompile(`(?i)^\s*v?` +
 // ParseVersion parses a PEP 440 version, accepting the spellings PEP 440
 // normalizes ("1.0RC1", "v1.0", "1.0-1").
 func ParseVersion(s string) (Version, error) {
+	if v, ok := plainVersion(s); ok {
+		return v, nil
+	}
+	return parseVersion(s)
+}
+
+// plainVersion parses the form most versions have, numbers with dots
+// between, without the slower versionPattern.
+func plainVersion(s string) (Version, bool) {
+	release := make([]int, 0, 4)
+	n, digits := 0, 0
+	for i := range len(s) {
+		switch c := s[i]; {
+		case c >= '0' && c <= '9' && digits < 9:
+			n = n*10 + int(c-'0')
+			digits++
+		case c == '.' && digits > 0:
+			release = append(release, n)
+			n, digits = 0, 0
+		default:
+			return Version{}, false
+		}
+	}
+	if digits == 0 {
+		return Version{}, false
+	}
+	return Version{raw: s, release: append(release, n)}, true
+}
+
+func parseVersion(s string) (Version, error) {
 	m := versionPattern.FindStringSubmatch(s)
 	if m == nil {
 		return Version{}, fmt.Errorf("%q is not a PEP 440 version", s)

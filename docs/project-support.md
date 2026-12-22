@@ -343,7 +343,7 @@ projects work the same way: the edit, then `r` restores.
 | Imported props or targets, conditions, properties, or duplicate declarations | Every declaration restore may read is updated; a shared property names the packages that share it. Review the preview. |
 | Version computed by a property function, or from a property no file defines | Listed; updates are refused with the reason. |
 | Package an MSBuild SDK package adds | Read from the SDK package's files; read-only. |
-| Transitive package | Inspect a restored graph with `--include-transitive`, `why`, or `T`; `update PACKAGE` plans its fix as a direct reference or a pinned central version. |
+| Transitive package | Inspect the graph with `--include-transitive`, `why`, or `T`; `update PACKAGE` plans its fix as a direct reference or a pinned central version. |
 | SDK-controlled implicit package | Treat it as SDK-controlled; avoid applying direct package edits to it. |
 | `GlobalPackageReference` | Version edits go to its file; removal is a shared-file edit. |
 | `PackageDownload` | Listed as read-only (`download: true`); it is restore-only and not a dependency. |

@@ -27,7 +27,7 @@ func init() {
 		}, outputFlags(), []cliFlagSpec{timeoutFlag("")}, tailFlags()),
 		Topics: []helpTopic{{"Output", "In a terminal the graph is drawn: columns from left to right, each package once, lines from a package to what it requires. With PACKAGE its lines are heavy. Files and pipes get one row per package (TSV); json has the same rows as nodes, each with the ids of what it requires.\n" +
 			"A project whose graph cannot be read is named in a warning saying why."}},
-		Exits:    []helpRow{{Term: "7", Text: "some project's graph could not be read"}},
+		Exits:    []helpRow{{Term: "7", Text: "some project's graph could not be read, or is out of date or incomplete"}},
 		Validate: validateGraphFlags,
 		Row:      func(*cliInvocation) any { return graphRow{} },
 		Run:      (*cliRuntime).runGraph,

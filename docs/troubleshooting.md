@@ -318,9 +318,20 @@ Other warnings that make a listing partial:
 - `framework unknown: $(Name) is not set`: Guget cannot tell which versions
   the project can use. Define the property, or set `TargetFramework` in a file
   Guget reads.
-- `vulnerabilities not checked: no lockfile`: an npm or Python project has no
-  lockfile that pins its versions. Run the `guget restore` command the warning
-  names to create one.
+- `package-lock.json is out of date: REASON` (or another lockfile), with
+  `Restore it with`: the lockfile no longer fits the manifest and Guget could
+  not resolve the difference, often because the registry did not answer. The
+  graph shown is the old one. Run the command the warning names.
+- `the graph is incomplete: PACKAGE: REASON`: a package could not be looked
+  up, or no version of it fits every requirement on it.
+
+These warnings do not make a listing partial, and the command exits 0:
+
+- `guget estimated this graph from ...`: the project has no lockfile, or is
+  not restored, so Guget [resolved its
+  graph](cli.md#where-a-package-graph-comes-from).
+- `no lockfile has PACKAGE; vulnerabilities are those of the newest version
+  the project allows`: restore the project to check what it installs.
 
 A missing restored version remains unknown. Do not treat the requested version
 expression as proof of the version resolved by restore. JSONL and text formats

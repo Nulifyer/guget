@@ -708,16 +708,17 @@ it, and click it again to focus on it. The wheel scrolls up and down;
 `Shift`, `Ctrl` or `Alt`+wheel, or a sideways wheel, scrolls left and right.
 Some terminals keep `Shift`+wheel for themselves.
 
-A .NET project's graph comes from the `project.assets.json` its last restore
-wrote. When the project is not restored, or its files changed since, Guget
-resolves the graph from the project files, the NuGet package folder, and the
-project's sources, the way restore does. Other ecosystems read the
-graph from the lockfile. Guget builds Go's module graph from `go.mod` files
-and Maven's from POM files. It estimates a Gradle build's graph from its
-build script when it has no `gradle.lockfile`. A graph Guget resolved for a
-.NET, Gradle, or Python project without the tool's own record of it is marked
-`approximate`: in the title, or on All Projects in the line under the drawing
-when the cursor is on the project. No tool runs. On All Projects, a project
+The graph comes from the lockfile, or from a .NET project's last restore.
+When that is missing or no longer fits the manifest, Guget resolves the graph
+itself, keeping the versions that still fit, and marks it `approximate`: in the
+title, or on All Projects in the line under the drawing when the cursor is on
+the project. If it cannot, the old graph shows with what is out of date. A
+graph that lacks packages Guget could not look up says so in the same place,
+and All Projects counts such projects (`1 incomplete`). Go's graph is built
+from `go.mod` files and Maven's from POM files. No tool runs. See [where a
+package graph comes from](cli.md#where-a-package-graph-comes-from).
+
+On All Projects, a project
 whose graph cannot be read is drawn as `no graph`, and the line under the
 drawing counts it (`2 unread`) and says why when the cursor is on it.
 
@@ -805,9 +806,7 @@ it took, and how it ended. The commands it ran are listed under it, each with
 its folder, duration and outcome, and a command that failed shows its last
 lines of output, up to 40, under it. Paths inside the workspace are written
 relative to it. `T` is one entry too, `T  dependency graph Shop.Api.csproj`,
-with the commands it ran under it and what it found; on a project that is
-not restored it ends with the one line that says to press `r`, not with
-dotnet's output.
+with the commands it ran under it and what it found.
 
 ```text
 22:38:24  R      restore all                                    14s  ✗
@@ -1042,6 +1041,8 @@ too narrow, the count shortens to `net8.0 · 7` and then goes. A member shows it
 folder instead of the tool when the folder differs from its name. A LibMan
 project counts its packages and vendored libraries, such as `3 packages · 2
 vendored`.
+A project whose lockfile no longer fits its manifest adds `lockfile behind`;
+`r` brings it up to date.
 
 With All Projects selected, the package list has one section per ecosystem.
 When more than one ecosystem has rows, each section starts with a rule that
@@ -1285,7 +1286,7 @@ the results.
 | `v` | Lists the versions the registry publishes, newest first, with `pre` for prereleases, `~` for deprecated or yanked versions, `current` for the installed one, and the publication age. `Enter` or `u` writes the chosen version into the selected row's declarations, `U` into every declaration of the package in that ecosystem. The range keeps its style: `^18.2.0` becomes `^19.0.0`. |
 | `d` | Asks for confirmation, then deletes the declaration from the selected project, or from every project of that ecosystem in All Projects. Shared entries, such as a catalog entry or a version property, stay while other declarations use them. |
 | `t` | Shows what the installed version declares, grouped by section, with conditions such as markers or targets. |
-| `T` | Draws the package graph: the selected project's resolved graph, read from its lockfile or built by Guget itself (Go's from `go.mod` files, Maven's from POM files), or on All Projects every project's, with the projects as the first column. A .NET project that is not restored, a Gradle project without `gradle.lockfile`, or a Python project without a lockfile gets Guget's estimate, marked `approximate`. A line that would close a cycle is not drawn; the packages on it are marked `↺`. See [browse dependencies](#browse-dependencies-and-release-notes) for its keys. |
+| `T` | Draws the package graph: the selected project's, or on All Projects every project's, with the projects as the first column. A project without a current lockfile or restore gets the graph Guget resolves itself, marked `approximate`. A line that would close a cycle is not drawn; the packages on it are marked `↺`. See [browse dependencies](#browse-dependencies-and-release-notes) for its keys. |
 | `n` | Shows the GitHub releases of the package's repository. A package whose repository is not on GitHub reports where its repository or registry page is instead. |
 | `s` | Lists every ecosystem's sources: the name, the URL with any credentials removed, the scope it serves, where it is configured, and `[auth]` when Guget found credentials for it. |
 

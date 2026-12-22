@@ -727,6 +727,11 @@ not. The tree matches `npm ls --all`, `pnpm list --depth Infinity`, and
 print the `node_modules` folders rather than who needs what, but list the
 same packages.
 
+A project whose lockfile is missing, or does not fit `package.json`, gets the
+tree Guget resolves from the registry, marked `approximate`. Versions the
+lockfile has are kept where they still fit. See [where a package graph comes
+from](../cli.md#where-a-package-graph-comes-from).
+
 ## Limits
 
 - Guget does not read a tree from `deno.lock`, or from a
@@ -738,13 +743,12 @@ same packages.
   does not follow pnpm's `savePeer`.
 - `remove` removes one declaration, not every section that names the
   package.
-- The lockfile is not checked against the manifests until you update it.
 
 ## Troubleshooting
 
-**The tree says there is no lockfile, or that the lockfile does not list
-the project.** Run `npm install`, `pnpm install`, `yarn install`, or
-`bun install` in the workspace root.
+**The tree is `approximate`, or says the lockfile is out of date.** The
+lockfile is missing or does not fit `package.json`. Run `npm install`,
+`pnpm install`, `yarn install`, or `bun install` in the workspace root.
 
 **The tree says `package-lock.json` version 1 has no packages map.** Run
 `npm install` with npm 7 or later to upgrade the lockfile.
