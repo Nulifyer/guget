@@ -9,7 +9,9 @@
 // or 503 that carries Retry-After, an exhausted RateLimit-Remaining header,
 // or a body that says so. Once a host has limited one request, the client
 // holds every other request to that host until the wait is over, rather
-// than letting them run into the same limit.
+// than letting them run into the same limit. Within a command whose context
+// carries a Memo, a host the client could not connect to fails the
+// command's later requests to it at once, with the same error.
 //
 // Cache adds a TTL cache in front of a fetch that shares one load among
 // concurrent callers and never keeps a failure, so the next caller asks
@@ -80,6 +82,10 @@ type Options struct {
 	// MaxInFlight bounds attempts in flight at once through this client;
 	// 0 leaves them unbounded. Backoff waits do not hold a slot.
 	MaxInFlight int
+	// MaxInFlightPerHost bounds attempts in flight at once to each host
+	// (host:port as the URL names it, before redirects), apart from those
+	// to others; 0 leaves them unbounded.
+	MaxInFlightPerHost int
 }
 
 // Client sends requests to registries. It is safe for concurrent use.
@@ -92,6 +98,7 @@ type Client struct {
 	maxRetryAfter time.Duration
 	maxBody       int64
 	sem           chan struct{}
+	perHost       int
 	// wait sleeps between attempts; tests replace it.
 	wait func(ctx context.Context, d time.Duration) error
 
@@ -99,6 +106,8 @@ type Client struct {
 	// holds are the hosts that rate-limited a request, with when the wait
 	// ends and the error that started it.
 	holds map[string]hold
+	// hostSems are the slots of each host, when perHost bounds them.
+	hostSems map[string]chan struct{}
 }
 
 type hold struct {
@@ -113,7 +122,7 @@ func New(opts Options) *Client {
 	c := &Client{
 		http: opts.HTTP, timeout: opts.Timeout, maxAttempts: opts.MaxAttempts,
 		baseDelay: opts.BaseDelay, maxDelay: opts.MaxDelay, maxRetryAfter: opts.MaxRetryAfter,
-		maxBody: opts.MaxBody, wait: sleep,
+		maxBody: opts.MaxBody, perHost: opts.MaxInFlightPerHost, wait: sleep,
 	}
 	if c.http == nil {
 		c.http = defaultHTTP
@@ -205,11 +214,16 @@ func (c *Client) Do(ctx context.Context, r Request) (*Response, error) {
 			e, ok, finish := memo.lookup(ctx, key)
 			if ok {
 				timing.MemoHit(ctx, method, r.URL, asked)
-				return e.response(), nil
+				return e.response()
 			}
 			resp, err := c.do(ctx, method, r)
 			if err != nil {
-				finish(nil)
+				var fe *Error
+				if errors.As(err, &fe) && IsNotFound(fe) {
+					finish(&memoEntry{status: fe.StatusCode, err: fe})
+				} else {
+					finish(nil)
+				}
 				return nil, err
 			}
 			if len(resp.Body) > memoEntryLimit {
@@ -229,8 +243,15 @@ func (c *Client) do(ctx context.Context, method string, r Request) (*Response, e
 		attempts = 1
 	}
 	host := Host(r.URL)
+	memo, at := MemoFrom(ctx), ""
+	if memo != nil {
+		at = origin(ctx, r.URL)
+	}
 	waited := false
 	for attempt := 1; ; attempt++ {
+		if e := memo.deadHost(at); e != nil {
+			return nil, e
+		}
 		// A request that has just waited out the limit itself goes ahead;
 		// the others wait for the host's limit to pass.
 		if !waited {
@@ -239,7 +260,7 @@ func (c *Client) do(ctx context.Context, method string, r Request) (*Response, e
 			}
 		}
 		waited = false
-		resp, err := c.once(ctx, method, r)
+		resp, err := c.once(ctx, method, r, memo, at)
 		if err == nil {
 			return resp, nil
 		}
@@ -249,6 +270,9 @@ func (c *Client) do(ctx context.Context, method string, r Request) (*Response, e
 		var fe *Error
 		if !errors.As(err, &fe) {
 			return nil, err
+		}
+		if fe.unreachable {
+			memo.markDead(at, fe)
 		}
 		delay := c.backoff(attempt)
 		switch {
@@ -314,17 +338,56 @@ func (c *Client) awaitHold(ctx context.Context, host string) error {
 	return c.wait(ctx, left)
 }
 
-func (c *Client) once(ctx context.Context, method string, r Request) (*Response, error) {
-	if c.sem != nil {
-		_, slot := timing.Start(ctx, timing.Phase, "http.slot", "")
-		select {
-		case c.sem <- struct{}{}:
-			slot.End()
-		case <-ctx.Done():
-			slot.End()
-			return nil, ctx.Err()
+// hostSem is the slots of host, or nil when hosts are not bounded apart.
+func (c *Client) hostSem(host string) chan struct{} {
+	if c.perHost <= 0 {
+		return nil
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	sem := c.hostSems[host]
+	if sem == nil {
+		if c.hostSems == nil {
+			c.hostSems = map[string]chan struct{}{}
 		}
+		sem = make(chan struct{}, c.perHost)
+		c.hostSems[host] = sem
+	}
+	return sem
+}
+
+// acquire takes a slot of sem, timed as http.slot; nil takes none.
+func acquire(ctx context.Context, sem chan struct{}) error {
+	if sem == nil {
+		return nil
+	}
+	_, slot := timing.Start(ctx, timing.Phase, "http.slot", "")
+	defer slot.End()
+	select {
+	case sem <- struct{}{}:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}
+
+// once sends one attempt. A request that waited for a slot while another
+// found its host dead (memo, at) fails as that one did.
+func (c *Client) once(ctx context.Context, method string, r Request, memo *Memo, at string) (*Response, error) {
+	if sem := c.hostSem(Host(r.URL)); sem != nil {
+		if err := acquire(ctx, sem); err != nil {
+			return nil, err
+		}
+		defer func() { <-sem }()
+	}
+	if err := acquire(ctx, c.sem); err != nil {
+		return nil, err
+	}
+	if c.sem != nil {
 		defer func() { <-c.sem }()
+	}
+	if e := memo.deadHost(at); e != nil {
+		return nil, e
 	}
 	// The watchdog cancels the attempt after c.timeout without progress;
 	// response headers and each body read reset it.
@@ -426,8 +489,25 @@ func (c *Client) transportError(host string, r Request, attemptCtx context.Conte
 		e.Reason, e.retryable = "no response for "+c.timeout.String(), true
 	default:
 		e.Reason, e.retryable = scrub(err.Error(), r), transient(err)
+		// Only the host asked for, not one a redirect led to.
+		e.unreachable = !e.retryable && connectFailure(err) && (ue == nil || Host(ue.URL) == Host(r.URL))
 	}
 	return e
+}
+
+// connectFailure reports whether err is a failure to connect to the host
+// itself, not through a proxy: its name does not resolve, or it refuses or
+// cannot be routed to. A timeout or a temporary DNS failure is not one.
+func connectFailure(err error) bool {
+	var op *net.OpError
+	if !errors.As(err, &op) || op.Op != "dial" {
+		return false
+	}
+	var dns *net.DNSError
+	if errors.As(err, &dns) {
+		return dns.IsNotFound && !dns.IsTimeout && !dns.IsTemporary
+	}
+	return !op.Timeout()
 }
 
 // Error is a request that got no usable answer: a status other than 2xx or
@@ -447,6 +527,8 @@ type Error struct {
 	err        error
 	retryable  bool
 	retryAfter time.Duration // -1 when the server did not say
+	// unreachable marks a failure to connect to Host (connectFailure).
+	unreachable bool
 }
 
 func (e *Error) Error() string {

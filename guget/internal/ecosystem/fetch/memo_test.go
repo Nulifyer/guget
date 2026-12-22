@@ -3,12 +3,18 @@ package fetch
 import (
 	"bytes"
 	"context"
+	"errors"
+	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
+	"os"
 	"strings"
 	"sync"
 	"sync/atomic"
+	"syscall"
 	"testing"
 	"time"
 )
@@ -22,7 +28,7 @@ func TestMemoAnswersARequestAskedAgain(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		hits.Add(1)
 		if fail.Load() {
-			w.WriteHeader(http.StatusNotFound)
+			w.WriteHeader(http.StatusForbidden)
 			return
 		}
 		w.Header().Set("ETag", `"v1"`)
@@ -67,7 +73,7 @@ func TestMemoAnswersARequestAskedAgain(t *testing.T) {
 	if hits.Load() != 7 {
 		t.Fatalf("%d requests, want 7", hits.Load())
 	}
-	// A failure is not kept.
+	// A failure other than 404 or 410 is not kept.
 	fail.Store(true)
 	for range 2 {
 		if _, err := a.Do(ctx, Request{URL: srv.URL + "/missing", MaxBody: 1}); err == nil {
@@ -85,14 +91,21 @@ func TestMemoAnswersARequestAskedAgain(t *testing.T) {
 	}
 }
 
-// MemoTransport keeps a GET's 200 for the command whose context carries a
-// Memo, and leaves other answers and other requests to the network.
+// MemoTransport keeps a GET's 200, 404, or 410 for the command whose
+// context carries a Memo, and leaves other answers and other requests to
+// the network.
 func TestMemoTransportKeepsOK(t *testing.T) {
 	var hits atomic.Int32
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		hits.Add(1)
-		if r.URL.Path == "/missing" {
+		switch r.URL.Path {
+		case "/missing":
+			w.Header().Set("X-Why", "gone")
 			w.WriteHeader(http.StatusNotFound)
+			w.Write([]byte("no such file"))
+			return
+		case "/broken":
+			w.WriteHeader(http.StatusBadGateway)
 			return
 		}
 		w.Write([]byte("hello " + r.Header.Get("Authorization")))
@@ -125,11 +138,23 @@ func TestMemoTransportKeepsOK(t *testing.T) {
 	if _, body := get(ctx, "/a", "Basic x"); body != "hello Basic x" {
 		t.Fatalf("another credential got %q", body)
 	}
-	get(ctx, "/missing", "")
-	get(ctx, "/missing", "")
+	for range 2 {
+		req, _ := http.NewRequestWithContext(ctx, http.MethodGet, srv.URL+"/missing", nil)
+		resp, err := client.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		body, _ := io.ReadAll(resp.Body)
+		resp.Body.Close()
+		if resp.StatusCode != http.StatusNotFound || string(body) != "no such file" || resp.Header.Get("X-Why") != "gone" {
+			t.Fatalf("404 came back as %d %q %v", resp.StatusCode, body, resp.Header)
+		}
+	}
+	get(ctx, "/broken", "")
+	get(ctx, "/broken", "")
 	get(context.Background(), "/a", "")
-	if hits.Load() != 5 {
-		t.Fatalf("%d requests, want 5", hits.Load())
+	if hits.Load() != 6 {
+		t.Fatalf("%d requests, want 6", hits.Load())
 	}
 }
 
@@ -144,7 +169,7 @@ func TestMemoSharesARequestInFlight(t *testing.T) {
 			<-release
 		}
 		if fail.Load() {
-			w.WriteHeader(http.StatusNotFound)
+			w.WriteHeader(http.StatusForbidden)
 			return
 		}
 		w.Write([]byte("ok"))
@@ -207,4 +232,198 @@ func TestMemoReturnsAKeptBodyAsReceived(t *testing.T) {
 	if m.size >= int64(len(body)) {
 		t.Fatalf("kept %d bytes for two bodies of %d: not deflated", m.size, len(body))
 	}
+}
+
+// A Client keeps a 404 or 410 for the command as the same error, and asks
+// again after any other failure.
+func TestMemoKeepsNotFound(t *testing.T) {
+	var hits atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hits.Add(1)
+		switch r.URL.Path {
+		case "/gone":
+			w.WriteHeader(http.StatusGone)
+		case "/denied":
+			w.WriteHeader(http.StatusUnauthorized)
+		case "/whole":
+			w.Write([]byte("whole body"))
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer srv.Close()
+	ctx := WithMemo(context.Background(), NewMemo())
+	a, b := New(Options{HTTP: srv.Client()}), New(Options{HTTP: srv.Client()})
+	var first error
+	for i, c := range []*Client{a, b, a} {
+		_, err := c.Do(ctx, Request{URL: srv.URL + "/missing"})
+		if !IsNotFound(err) {
+			t.Fatalf("ask %d: %v", i, err)
+		}
+		if i == 0 {
+			first = err
+		} else if err.Error() != first.Error() || err == first {
+			t.Fatalf("ask %d: %v, want a copy of %v", i, err, first)
+		}
+	}
+	for range 2 {
+		if _, err := a.Do(ctx, Request{URL: srv.URL + "/gone"}); StatusCode(err) != http.StatusGone {
+			t.Fatalf("gone: %v", err)
+		}
+	}
+	if hits.Load() != 2 {
+		t.Fatalf("%d requests, want 2", hits.Load())
+	}
+	// A refusal, and a range the server ignored, are asked again.
+	for range 2 {
+		a.Do(ctx, Request{URL: srv.URL + "/denied"})
+		_, err := a.Do(ctx, Request{URL: srv.URL + "/whole", Header: http.Header{"Range": {"bytes=0-1"}}, Partial: true})
+		if !errors.Is(err, ErrRangeIgnored) {
+			t.Fatalf("whole: %v", err)
+		}
+	}
+	if hits.Load() != 6 {
+		t.Fatalf("%d requests, want 6", hits.Load())
+	}
+	// Without a Memo, a 404 is asked again.
+	a.Do(context.Background(), Request{URL: srv.URL + "/missing"})
+	if hits.Load() != 7 {
+		t.Fatalf("%d requests, want 7", hits.Load())
+	}
+}
+
+// refusingDoer fails every request as a host that refuses connections
+// does, counting them.
+type refusingDoer struct {
+	calls atomic.Int32
+	op    string
+	err   error
+}
+
+func (d *refusingDoer) Do(req *http.Request) (*http.Response, error) {
+	d.calls.Add(1)
+	op := d.op
+	if op == "" {
+		op = "dial"
+	}
+	return nil, &url.Error{Op: "Get", URL: req.URL.String(), Err: &net.OpError{Op: op, Net: "tcp", Err: d.err}}
+}
+
+// A host a Client could not connect to fails every later request of the
+// command at once, with the same error, through any Client; another
+// route, or another command, asks again.
+func TestMemoKeepsDeadHost(t *testing.T) {
+	refused := &refusingDoer{err: &os.SyscallError{Syscall: "connect", Err: syscall.ECONNREFUSED}}
+	ctx := WithMemo(context.Background(), NewMemo())
+	a, b := New(Options{HTTP: refused}), New(Options{HTTP: refused})
+	_, first := a.Do(ctx, Request{URL: "https://repo.example/m2/a.pom"})
+	if first == nil || !strings.HasPrefix(first.Error(), "repo.example: ") {
+		t.Fatalf("first: %v", first)
+	}
+	for _, r := range []Request{
+		{URL: "https://repo.example/m2/b.pom"},
+		{URL: "https://repo.example/m2/a.pom"},
+		{Method: http.MethodPost, URL: "https://repo.example/q"},
+	} {
+		if _, err := b.Do(ctx, r); err == nil || err.Error() != first.Error() {
+			t.Fatalf("%s %s: %v, want %v", r.Method, r.URL, err, first)
+		}
+	}
+	if n := refused.calls.Load(); n != 1 {
+		t.Fatalf("%d requests, want 1", n)
+	}
+	// Another port, another route, and no memo each ask.
+	a.Do(ctx, Request{URL: "https://repo.example:8443/m2/a.pom"})
+	a.Do(WithRoute(ctx, "proxy=corp"), Request{URL: "https://repo.example/m2/a.pom"})
+	a.Do(context.Background(), Request{URL: "https://repo.example/m2/a.pom"})
+	a.Do(WithMemo(context.Background(), NewMemo()), Request{URL: "https://repo.example/m2/a.pom"})
+	if n := refused.calls.Load(); n != 5 {
+		t.Fatalf("%d requests, want 5", n)
+	}
+}
+
+// Only a failure to connect to the host itself marks it dead: not a
+// timeout, a temporary DNS failure, or a proxy that refused.
+func TestMemoDeadHostOnlyOnConnectFailure(t *testing.T) {
+	for name, d := range map[string]*refusingDoer{
+		"no such host":     {err: &net.DNSError{Err: "no such host", Name: "repo.example", IsNotFound: true}},
+		"unreachable":      {err: &os.SyscallError{Syscall: "connect", Err: syscall.EHOSTUNREACH}},
+		"dns timeout":      {err: &net.DNSError{Err: "i/o timeout", Name: "repo.example", IsTimeout: true}},
+		"dns temporary":    {err: &net.DNSError{Err: "server misbehaving", Name: "repo.example", IsTemporary: true}},
+		"proxy refused":    {op: "proxyconnect", err: &os.SyscallError{Syscall: "connect", Err: syscall.ECONNREFUSED}},
+		"connection reset": {err: &os.SyscallError{Syscall: "read", Err: syscall.ECONNRESET}},
+	} {
+		ctx := WithMemo(context.Background(), NewMemo())
+		c := New(Options{HTTP: d, MaxAttempts: 1})
+		for range 2 {
+			c.Do(ctx, Request{URL: "https://repo.example/x"})
+		}
+		want := int32(2)
+		if name == "no such host" || name == "unreachable" {
+			want = 1
+		}
+		if n := d.calls.Load(); n != want {
+			t.Errorf("%s: %d requests, want %d", name, n, want)
+		}
+	}
+}
+
+// A redirect to a host that cannot be reached leaves the host asked for
+// standing.
+func TestMemoDeadHostNotFromARedirect(t *testing.T) {
+	var hits atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hits.Add(1)
+		http.Redirect(w, r, "http://127.0.0.1:1/elsewhere", http.StatusFound)
+	}))
+	defer srv.Close()
+	ctx := WithMemo(context.Background(), NewMemo())
+	c := New(Options{HTTP: srv.Client(), MaxAttempts: 1})
+	for range 2 {
+		if _, err := c.Do(ctx, Request{URL: srv.URL + "/a"}); err == nil {
+			t.Fatal("no error")
+		}
+	}
+	if hits.Load() != 2 {
+		t.Fatalf("%d requests, want 2", hits.Load())
+	}
+}
+
+// Requests waiting for a slot of a host another finds dead fail at once
+// when they get it, without asking.
+func TestMemoDeadHostReleasesWaiters(t *testing.T) {
+	release := make(chan struct{})
+	d := &blockingRefuser{release: release}
+	ctx := WithMemo(context.Background(), NewMemo())
+	c := New(Options{HTTP: d, MaxInFlightPerHost: 1})
+	var wg sync.WaitGroup
+	errs := make([]error, 6)
+	for i := range errs {
+		wg.Go(func() { _, errs[i] = c.Do(ctx, Request{URL: fmt.Sprintf("https://repo.example/%d", i)}) })
+	}
+	for d.calls.Load() == 0 {
+		time.Sleep(time.Millisecond)
+	}
+	time.Sleep(10 * time.Millisecond)
+	close(release)
+	wg.Wait()
+	if n := d.calls.Load(); n != 1 {
+		t.Fatalf("%d requests, want 1", n)
+	}
+	for i, err := range errs {
+		if err == nil || err.Error() != errs[0].Error() {
+			t.Fatalf("request %d: %v, want %v", i, err, errs[0])
+		}
+	}
+}
+
+type blockingRefuser struct {
+	calls   atomic.Int32
+	release chan struct{}
+}
+
+func (d *blockingRefuser) Do(req *http.Request) (*http.Response, error) {
+	d.calls.Add(1)
+	<-d.release
+	return nil, &url.Error{Op: "Get", URL: req.URL.String(), Err: &net.OpError{Op: "dial", Net: "tcp", Err: &os.SyscallError{Syscall: "connect", Err: syscall.ECONNREFUSED}}}
 }

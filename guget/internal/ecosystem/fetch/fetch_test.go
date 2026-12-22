@@ -442,6 +442,41 @@ func TestMaxInFlight(t *testing.T) {
 	}
 }
 
+// MaxInFlightPerHost bounds each host apart: a slow host does not hold
+// the slots of another.
+func TestMaxInFlightPerHost(t *testing.T) {
+	var mu sync.Mutex
+	inFlight, peak := map[string]int{}, map[string]int{}
+	handler := func(name string) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			mu.Lock()
+			inFlight[name]++
+			peak[name] = max(peak[name], inFlight[name])
+			mu.Unlock()
+			time.Sleep(20 * time.Millisecond)
+			mu.Lock()
+			inFlight[name]--
+			mu.Unlock()
+		})
+	}
+	one, two := httptest.NewServer(handler("one")), httptest.NewServer(handler("two"))
+	defer one.Close()
+	defer two.Close()
+	c := New(Options{MaxInFlightPerHost: 2})
+	var wg sync.WaitGroup
+	for i := range 12 {
+		u := one.URL
+		if i%2 == 1 {
+			u = two.URL
+		}
+		wg.Go(func() { c.Do(context.Background(), Request{URL: u}) })
+	}
+	wg.Wait()
+	if peak["one"] != 2 || peak["two"] != 2 {
+		t.Errorf("peak in flight = %v, want 2 each", peak)
+	}
+}
+
 func TestRedact(t *testing.T) {
 	for in, want := range map[string]string{
 		"https://alice:s3cr3t@proxy.example/go":                    "https://proxy.example/go",

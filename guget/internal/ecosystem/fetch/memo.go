@@ -8,20 +8,25 @@ import (
 	"encoding/binary"
 	"io"
 	"net/http"
+	"net/url"
 	"slices"
 	"strconv"
+	"strings"
 	"sync"
 
 	"github.com/nulifyer/guget/internal/timing"
 )
 
-// Memo keeps the successful answers of one command, so a request it sends
-// again, with the same method, URL, headers, credential, and body, is
-// answered from memory instead of the network. A command that runs others
-// inside it (update without a package runs an update per package) carries
-// one Memo in its context: each inner command still starts with caches of
-// its own, as when run alone, and asks the network only once. A failure is
-// never kept, so a later request asks again. Safe for concurrent use.
+// Memo keeps the answers of one command, so a request it sends again, with
+// the same method, URL, headers, credential, and body, is answered from
+// memory instead of the network. A command that runs others inside it
+// (update without a package runs an update per package) carries one Memo
+// in its context: each inner command still starts with caches of its own,
+// as when run alone, and asks the network only once. It keeps successes
+// and 404 Not Found or 410 Gone, which a registry repeats for the length
+// of a command; any other failure is not kept, so a later request asks
+// again. It also keeps the hosts a Client could not connect to (dead).
+// Safe for concurrent use.
 type Memo struct {
 	mu      sync.Mutex
 	entries map[[sha256.Size]byte]memoEntry
@@ -30,11 +35,16 @@ type Memo struct {
 	// inflight holds the keys whose request is on its way; a request for
 	// one waits for it rather than asking too.
 	inflight map[[sha256.Size]byte]chan struct{}
+	// dead holds, by route and origin, the failure to connect that a
+	// later request there fails with at once.
+	dead map[string]*Error
 }
 
 type memoEntry struct {
 	status int
 	header http.Header
+	// err is a Client's answer for a 404 or 410.
+	err *Error
 	// body is the answer's body, deflated when packed; size is its length
 	// as received.
 	body   []byte
@@ -96,7 +106,59 @@ const (
 
 // NewMemo returns an empty Memo.
 func NewMemo() *Memo {
-	return &Memo{entries: map[[sha256.Size]byte]memoEntry{}, values: map[string]any{}, inflight: map[[sha256.Size]byte]chan struct{}{}}
+	return &Memo{entries: map[[sha256.Size]byte]memoEntry{}, values: map[string]any{}, inflight: map[[sha256.Size]byte]chan struct{}{}, dead: map[string]*Error{}}
+}
+
+// keptStatus reports whether a Memo keeps an answer with this status.
+func keptStatus(code int) bool {
+	return code == http.StatusOK || code == http.StatusNotFound || code == http.StatusGone
+}
+
+// deadHost is the failure to connect to origin that m holds, or nil.
+func (m *Memo) deadHost(origin string) *Error {
+	if m == nil || origin == "" {
+		return nil
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if e := m.dead[origin]; e != nil {
+		copied := *e
+		return &copied
+	}
+	return nil
+}
+
+// markDead keeps e as the answer for every later request to origin.
+func (m *Memo) markDead(origin string, e *Error) {
+	if m == nil || origin == "" {
+		return
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.dead[origin] == nil {
+		copied := *e
+		m.dead[origin] = &copied
+	}
+}
+
+type routeContextKey struct{}
+
+// WithRoute marks ctx's requests as sent along route, such as through a
+// proxy only some requests use. A host one route could not connect to is
+// not taken as dead on another; requests with no route share one.
+func WithRoute(ctx context.Context, route string) context.Context {
+	return context.WithValue(ctx, routeContextKey{}, route)
+}
+
+// origin is the route, scheme, and host:port that a failure to connect to
+// rawURL is kept under, or empty when rawURL does not name one.
+func origin(ctx context.Context, rawURL string) string {
+	u, err := url.Parse(rawURL)
+	if err != nil || u.Host == "" {
+		return ""
+	}
+	route, _ := ctx.Value(routeContextKey{}).(string)
+	return route + "\x00" + strings.ToLower(u.Scheme) + "://" + strings.ToLower(u.Host)
 }
 
 // Keep stores v under key, for an answer that is not one request's own,
@@ -217,13 +279,17 @@ func clientMemoKey(method string, r Request, limit int64) (key [sha256.Size]byte
 	return memoKey(method, r.URL, r.Header, r.Body, "auth="+r.Auth, "partial="+strconv.FormatBool(r.Partial), "limit="+strconv.FormatInt(limit, 10)), true
 }
 
-func (e memoEntry) response() *Response {
-	return &Response{StatusCode: e.status, Header: e.header.Clone(), Body: e.data()}
+func (e memoEntry) response() (*Response, error) {
+	if e.err != nil {
+		copied := *e.err
+		return nil, &copied
+	}
+	return &Response{StatusCode: e.status, Header: e.header.Clone(), Body: e.data()}, nil
 }
 
 // MemoTransport is base answering a GET from the Memo the request's
-// context carries, when it has a 200 for it, and keeping each 200 it gets.
-// Requests without a Memo go to base as they are.
+// context carries, when it has a 200, 404, or 410 for it, and keeping each
+// such answer it gets. Requests without a Memo go to base as they are.
 func MemoTransport(base http.RoundTripper) http.RoundTripper {
 	return memoTransport{base: base}
 }
@@ -249,7 +315,7 @@ func (t memoTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 		}, nil
 	}
 	resp, err := t.base.RoundTrip(req)
-	if err != nil || resp.StatusCode != http.StatusOK || resp.ContentLength > memoEntryLimit {
+	if err != nil || !keptStatus(resp.StatusCode) || resp.ContentLength > memoEntryLimit {
 		finish(nil)
 		return resp, err
 	}
