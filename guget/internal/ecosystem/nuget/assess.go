@@ -119,9 +119,11 @@ func (a *Adapter) Assess(ctx context.Context, projects []ecosystem.Project, emit
 		}
 	}
 
+	// Sixteen packages at a time; each may fetch its registration pages in
+	// parallel too.
 	var wg sync.WaitGroup
 	jobs := make(chan *request)
-	for range min(8, len(order)) {
+	for range min(16, len(order)) {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()

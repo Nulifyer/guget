@@ -994,18 +994,11 @@ func (s *NugetService) SearchExactContext(ctx context.Context, packageID string)
 		return current == nil || v.IsNewerThan(nugetversion.ParseSemVer(current.Version))
 	}
 
-	for pi, page := range regIdx.Items {
+	if err := s.fetchRegistrationPages(ctx, regIdx.Items); err != nil {
+		return nil, err
+	}
+	for _, page := range regIdx.Items {
 		items := page.Items
-		if len(items) == 0 {
-			// Page not inlined — fetch it separately.
-			logging.Trace("[%s] fetching registration page %d/%d: %s", s.sourceName, pi+1, len(regIdx.Items), page.ID)
-			var fullPage registrationPage
-			if err := s.getJSONContext(ctx, page.ID, &fullPage); err != nil {
-				return nil, fmt.Errorf("fetching page %s: %w", page.ID, err)
-			}
-			items = fullPage.Items
-		}
-
 		for i := range items {
 			ce := &items[i].CatalogEntry
 			sv := nugetversion.ParseSemVer(ce.Version)
@@ -1121,6 +1114,58 @@ func (s *NugetService) SearchExactContext(ctx context.Context, packageID string)
 
 	logging.Debug("[%s] SearchExact %q completed in %s (%d versions)", s.sourceName, packageID, time.Since(searchStart), len(versions))
 	return pkg, nil
+}
+
+// maxPageFetches bounds the registration pages of one package fetched at
+// once.
+const maxPageFetches = 8
+
+// fetchRegistrationPages fills in the items of each page the index did not
+// inline, fetching the pages in parallel as NuGet's RegistrationUtility
+// does. A failure is the first failing page's in index order, as a fetch
+// of one page after another would report.
+func (s *NugetService) fetchRegistrationPages(ctx context.Context, pages []registrationPage) error {
+	var wanted []int
+	for pi := range pages {
+		if len(pages[pi].Items) == 0 {
+			wanted = append(wanted, pi)
+		}
+	}
+	if len(wanted) == 0 {
+		return nil
+	}
+	errs := make([]error, len(pages))
+	fetchPage := func(pi int) {
+		page := &pages[pi]
+		logging.Trace("[%s] fetching registration page %d/%d: %s", s.sourceName, pi+1, len(pages), page.ID)
+		var fullPage registrationPage
+		if err := s.getJSONContext(ctx, page.ID, &fullPage); err != nil {
+			errs[pi] = fmt.Errorf("fetching page %s: %w", page.ID, err)
+			return
+		}
+		page.Items = fullPage.Items
+	}
+	if len(wanted) == 1 {
+		fetchPage(wanted[0])
+	} else {
+		var wg sync.WaitGroup
+		slots := make(chan struct{}, maxPageFetches)
+		for _, pi := range wanted {
+			wg.Add(1)
+			slots <- struct{}{}
+			go func() {
+				defer func() { <-slots; wg.Done() }()
+				fetchPage(pi)
+			}()
+		}
+		wg.Wait()
+	}
+	for _, err := range errs {
+		if err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // VersionsSince returns all versions newer than the given semver string.
