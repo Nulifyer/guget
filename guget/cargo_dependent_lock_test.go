@@ -211,7 +211,7 @@ func TestCargoUpdateRestoresAPathDependentItLeaves(t *testing.T) {
 	if len(doc.LockfilesBehind) != 1 || doc.LockfilesBehind[0].ProjectPath != fuzz || !doc.LockfilesBehind[0].Edited {
 		t.Fatalf("lockfilesBehind %+v: %s", doc.LockfilesBehind, stderr)
 	}
-	if !strings.Contains(stderr, "guget restore --file "+filepath.Join("fuzz", "Cargo.toml")) {
+	if !strings.Contains(stderr, "guget restore --file fuzz/Cargo.toml") {
 		t.Errorf("no restore hint:\n%s", stderr)
 	}
 

@@ -121,7 +121,13 @@ func TestWriteLockScenarios(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
-				if runtime.GOOS == "windows" {
+				// A lock file restore keeps stays as it was, line endings
+				// included.
+				kept, err := os.ReadFile(recorded(sc, lockfile, 0))
+				if err != nil {
+					t.Fatal(err)
+				}
+				if runtime.GOOS == "windows" && string(kept) != string(want) {
 					want = []byte(strings.ReplaceAll(string(want), "\n", "\r\n"))
 				}
 				got, _ := os.ReadFile(path)

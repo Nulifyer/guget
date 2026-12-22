@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"sync/atomic"
@@ -87,10 +88,18 @@ func (f *lockFeed) serve(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
+// restoreNewlines gives lock the line endings restore writes here.
+func restoreNewlines(lock string) string {
+	if runtime.GOOS == "windows" {
+		return strings.ReplaceAll(lock, "\n", "\r\n")
+	}
+	return lock
+}
+
 // lock is the packages.lock.json restore writes for a net8.0 project
 // with Acme.A at version.
 func (f *lockFeed) lock(version int, requested, resolved, kind string) string {
-	return fmt.Sprintf(`{
+	return restoreNewlines(fmt.Sprintf(`{
   "version": %d,
   "dependencies": {
     "net8.0": {
@@ -102,7 +111,7 @@ func (f *lockFeed) lock(version int, requested, resolved, kind string) string {
       }
     }
   }
-}`, version, kind, requested, resolved, f.hash(resolved))
+}`, version, kind, requested, resolved, f.hash(resolved)))
 }
 
 // u writes the packages.lock.json of the project it updates as restore
@@ -139,7 +148,7 @@ func TestNuGetUpdateWritesThePackagesLockJSON(t *testing.T) {
 // project with only a ProjectReference to lib, which references Acme.A at
 // version.
 func (f *lockFeed) dependentLock(version string) string {
-	return fmt.Sprintf(`{
+	return restoreNewlines(fmt.Sprintf(`{
   "version": 1,
   "dependencies": {
     "net8.0": {
@@ -156,7 +165,7 @@ func (f *lockFeed) dependentLock(version string) string {
       }
     }
   }
-}`, version, f.hash(version))
+}`, version, f.hash(version)))
 }
 
 // dependentWorkspace is lib, with Acme.A 1.0.0 and a lock file, and app,
@@ -301,7 +310,7 @@ func TestCLINuGetUpdateAllLeavesALockFileItDoesNotMatch(t *testing.T) {
 	if readFile(t, appLock) != stale {
 		t.Errorf("app/packages.lock.json changed")
 	}
-	if want := filepath.Join("app", "packages.lock.json") + " is left to restore: "; !strings.Contains(stderr, want) {
+	if want := "app/packages.lock.json is left to restore: "; !strings.Contains(stderr, want) {
 		t.Errorf("no %q:\n%s", want, stderr)
 	}
 }

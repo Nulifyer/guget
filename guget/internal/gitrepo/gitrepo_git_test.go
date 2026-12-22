@@ -101,6 +101,18 @@ func gitConfig(t *testing.T, root string) []ConfigEntry {
 	return entries
 }
 
+// lastValue is the value of key that wins. On a case-insensitive disk git
+// init adds core.ignorecase to the repository's own file, after the rest.
+func lastValue(entries []ConfigEntry, key string) string {
+	value := ""
+	for _, e := range entries {
+		if e.Key == key {
+			value = e.Value
+		}
+	}
+	return value
+}
+
 func nativeConfig(t *testing.T, root, gitPath string) []ConfigEntry {
 	t.Helper()
 	repo, err := Open(root)
@@ -364,7 +376,7 @@ func TestConfigMatchesGitAcrossFiles(t *testing.T) {
 	write(t, filepath.Join(home, ".config", "git", "config"), "[core]\n\tignoreCase = yes\n")
 	write(t, filepath.Join(home, ".gitconfig"), "[Core]\n\tExcludesFile = ~/global-ignore\n")
 	requireSameConfig(t, root, gitPath)
-	if got := nativeConfig(t, root, gitPath); got[len(got)-1].Value != home+"/global-ignore" && runtime.GOOS != "windows" {
+	if got := nativeConfig(t, root, gitPath); lastValue(got, "core.excludesfile") != home+"/global-ignore" && runtime.GOOS != "windows" {
 		t.Fatalf("~ expands to HOME: %+v", got)
 	}
 
@@ -493,7 +505,7 @@ func TestConfigLeavesUnreadableSettingsToGit(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := InterpolatePath(entries[len(entries)-1].Value); !errors.Is(err, ErrUncertain) {
+	if _, err := InterpolatePath(lastValue(entries, "core.excludesfile")); !errors.Is(err, ErrUncertain) {
 		t.Fatalf("~user err = %v", err)
 	}
 
