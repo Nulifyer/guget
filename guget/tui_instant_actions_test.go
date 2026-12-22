@@ -251,14 +251,18 @@ func TestAFailedRestoreKeepsTheMovesWaiting(t *testing.T) {
 // opens and esc closes it, the log opens, q quits; esc on the main view
 // stops npm.
 func TestKeysAnswerWhileTheRestoreRuns(t *testing.T) {
-	g, _ := quickWorkspace(t, 2*time.Second)
+	const npmTakes = 2 * time.Second
+	g, _ := quickWorkspace(t, npmTakes)
 	g.handleKey("r")
 	g.pumpFor("npm to start", instantLimit(), func() bool { return g.m.refreshJob != nil })
+	// A key that waits for npm takes about as long as npm. The limit is far
+	// from that and leaves a busy machine room.
+	const limit = npmTakes / 4
 	timed := func(what string, key ui.Key) ui.Effect {
 		t.Helper()
 		start := time.Now()
 		effect := g.m.HandleEvent(ui.KeyPress(key))
-		if took := time.Since(start); took > instantLimit() {
+		if took := time.Since(start); took > limit {
 			t.Errorf("%s took %s while npm ran", what, took)
 		}
 		return effect

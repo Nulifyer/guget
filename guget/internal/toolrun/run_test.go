@@ -232,14 +232,15 @@ func TestRunTakesItsLimitFromTheContext(t *testing.T) {
 func TestRunStopsAToolPastItsTimeLimit(t *testing.T) {
 	log := captureLog(t, logging.LevelWarn)
 	start := time.Now()
-	result := Run(context.Background(), fake("hang"), Options{Label: "Restoring", Timeout: 300 * time.Millisecond})
+	// Long enough for the tool to start and print on a busy machine.
+	result := Run(context.Background(), fake("hang"), Options{Label: "Restoring", Timeout: 2 * time.Second})
 	if !result.TimedOut() || result.Stopped() {
 		t.Fatalf("err %v", result.Err)
 	}
 	if took := time.Since(start); took > 8*time.Second {
 		t.Fatalf("stopping took %s", took)
 	}
-	if !strings.Contains(result.Err.Error(), "did not finish within 300ms") {
+	if !strings.Contains(result.Err.Error(), "did not finish within 2s") {
 		t.Fatalf("message %q", result.Err)
 	}
 	if text := log.String(); !strings.Contains(text, "[ERROR]") || !strings.Contains(text, "timed out after") || !strings.Contains(text, "waiting forever") {
