@@ -92,11 +92,13 @@ func (d doer) Do(req *http.Request) (*http.Response, error) {
 
 // Compare is where the graphs guget estimates for the case's projects
 // differ from those of the lockfile the package manager wrote, and where
-// guget calls that lockfile outdated.
+// guget calls that lockfile outdated, or changes it when it resolves
+// again though nothing changed.
 func Compare(t *testing.T, c Case) string {
 	t.Helper()
-	want := graphs(t, c, c.Want)
-	got := graphs(t, c, c.Lock)
+	want := graphs(t, c, c.Want, false)
+	got := graphs(t, c, c.Lock, false)
+	again := graphs(t, c, c.Want, true)
 	outdated := slices.ContainsFunc(slices.Collect(maps.Values(got)), func(r result) bool { return r.outdated != "" })
 	var out []string
 	add := func(format string, args ...any) { out = append(out, fmt.Sprintf(format, args...)) }
@@ -105,6 +107,11 @@ func Compare(t *testing.T, c Case) string {
 		if w.Approximate {
 			add("%s: guget calls the package manager's own lockfile outdated: %s", name, cmp.Or(w.outdated, "it lacks a package"))
 			continue
+		}
+		if a := again[name]; a.err != nil {
+			add("%s resolved again: %v", name, a.err)
+		} else if diff := Diff(w.Graph, a.Graph); diff != "" {
+			add("%s resolved again:\n%s", name, diff)
 		}
 		g, ok := got[name]
 		switch {
@@ -129,7 +136,7 @@ type result struct {
 	err      error
 }
 
-func graphs(t *testing.T, c Case, lock string) map[string]result {
+func graphs(t *testing.T, c Case, lock string, resolve bool) map[string]result {
 	t.Helper()
 	dir := t.TempDir()
 	files := map[string]string{}
@@ -160,6 +167,9 @@ func graphs(t *testing.T, c Case, lock string) map[string]result {
 	for _, p := range projects {
 		if lock != "" && p.Lockfile == "" {
 			continue // a folder the workspace leaves out
+		}
+		if resolve {
+			p.LockOutdated = "to resolve again"
 		}
 		g, err := a.Graph(context.Background(), p)
 		rel, _ := filepath.Rel(dir, p.Manifest)

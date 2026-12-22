@@ -749,6 +749,17 @@ func yarnDescriptor(entries map[string]*yarnEntry, name, spec string) string {
 			return descriptor
 		}
 	}
+	// A folder, a file and a patch are keyed with the project that asks for
+	// them too: "a@file:./a::locator=...".
+	if scheme, _, ok := strings.Cut(spec, ":"); ok && scheme != "npm" && entries != nil {
+		found := ""
+		for key := range entries {
+			if strings.HasPrefix(key, name+"@"+spec+"::") && (found == "" || key < found) {
+				found = key
+			}
+		}
+		return found
+	}
 	return ""
 }
 
@@ -792,10 +803,17 @@ func berryGraph(data []byte, lockDir string) (*lockReader, error) {
 	// range as package.json writes it.
 	look := &yarnLookup{entries: entries, rules: depRules(lockDir, flavorYarnBerry), names: map[string]string{}}
 	look.index()
+	yarnrc, _ := yarnrcAt(map[string]*yamlNode{}, filepath.Join(lockDir, ".yarnrc.yml"), nil)
 	children := func(e *yarnEntry) []graphChild {
 		var out []graphChild
 		for _, name := range sortedKeys(e.deps) {
-			out = append(out, graphChild{loc: look.loc(e.name, e.version, name, e.deps[name], true, e.optional[name]), spec: strings.TrimPrefix(e.deps[name], "npm:"), name: name, optional: e.optional[name]})
+			spec := e.deps[name]
+			if catalog, ok := strings.CutPrefix(spec, "catalog:"); ok {
+				if node := yamlCatalogEntry(yarnrc, catalog, name); node != nil {
+					spec = "npm:" + strings.TrimPrefix(node.scalar, "npm:")
+				}
+			}
+			out = append(out, graphChild{loc: look.loc(e.name, e.version, name, spec, true, e.optional[name]), spec: strings.TrimPrefix(spec, "npm:"), name: name, optional: e.optional[name]})
 		}
 		return out
 	}

@@ -29,7 +29,7 @@ type overrideSource struct {
 // first. Deno and unknown tools have none guget reads.
 var overrideSources = map[string][]overrideSource{
 	"npm":  {{"package.json", []string{"overrides"}, false}},
-	"pnpm": {{"pnpm-workspace.yaml", []string{"overrides"}, false}, {"package.json", []string{"pnpm", "overrides"}, false}},
+	"pnpm": {{"pnpm-workspace.yaml", []string{"overrides"}, false}, {"package.json", []string{"pnpm", "overrides"}, false}, {"package.json", []string{"resolutions"}, false}},
 	"yarn": {{"package.json", []string{"resolutions"}, true}},
 	"bun":  {{"package.json", []string{"overrides"}, false}, {"package.json", []string{"resolutions"}, true}},
 

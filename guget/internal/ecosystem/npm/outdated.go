@@ -63,6 +63,12 @@ func lockOutdated(project ecosystem.Project, lock lockfile, linked map[string]bo
 			return why
 		}
 		recorded, listed = l.recorded(rel)
+		// An override rewrites what the lockfile records of the project.
+		fits = func(d ecosystem.Dependency) bool {
+			return slices.ContainsFunc(rules, func(r depRule) bool {
+				return r.name == d.Name && slices.ContainsFunc(recorded[d.Name], func(was string) bool { return sameSpec(was, r.spec) })
+			})
+		}
 		optional = func(d ecosystem.Dependency) bool {
 			return d.Role == ecosystem.RolePeer || d.Role == ecosystem.RoleOptional || linked[d.Name] || strings.HasPrefix(d.Spec, "link:")
 		}
@@ -86,6 +92,14 @@ func lockOutdated(project ecosystem.Project, lock lockfile, linked map[string]bo
 	}
 	declared := map[string]bool{}
 	for _, d := range project.Dependencies {
+		if d.Role != ecosystem.RolePeer {
+			declared[d.Name] = true
+		}
+	}
+	for _, d := range project.Dependencies {
+		if d.Role == ecosystem.RolePeer && declared[d.Name] {
+			continue // the lockfile records the other declaration
+		}
 		declared[d.Name] = true
 		specs, ok := recorded[d.Name]
 		switch {
@@ -98,7 +112,7 @@ func lockOutdated(project ecosystem.Project, lock lockfile, linked map[string]bo
 		}
 	}
 	for _, name := range sortedNames(recorded) {
-		if !declared[name] {
+		if !declared[name] && !strings.HasPrefix(recorded[name][0], "runtime:") {
 			return "it still has " + name
 		}
 	}

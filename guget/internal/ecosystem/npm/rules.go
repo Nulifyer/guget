@@ -70,7 +70,13 @@ func depRules(rootDir, tool string) []depRule {
 			}
 		}
 	}
-	out = slices.DeleteFunc(out, func(r depRule) bool { return r.spec == "" })
+	seen := map[string]bool{}
+	out = slices.DeleteFunc(out, func(r depRule) bool {
+		id := r.parent + "@" + r.parentRange + ">" + r.key
+		again := seen[id] // the source read first wins
+		seen[id] = true
+		return again || r.spec == ""
+	})
 	if tool != flavorYarn {
 		// The rule that says most wins. yarn 1 takes the first.
 		weight := func(r depRule) int {

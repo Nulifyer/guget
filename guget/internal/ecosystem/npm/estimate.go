@@ -44,8 +44,8 @@ func (a *Adapter) estimateGraph(ctx context.Context, project ecosystem.Project) 
 	ctx, cancel := context.WithCancel(ctx)
 	r := &resolver{
 		a: a, ctx: ctx, cfg: a.client.projectConfig(project), tool: tool, lockDir: lockDir,
-		docs: map[string]*docLookup{}, warmed: map[string]bool{}, sem: make(chan struct{}, 32),
-		also: map[string][]string{}, members: map[string]*member{},
+		lookups: &lookups{docs: map[string]*docLookup{}, warmed: map[string]bool{}, sem: make(chan struct{}, 32)},
+		also:    map[string][]string{}, members: map[string]*member{},
 	}
 	// The lookups started ahead of the walk end with it.
 	defer r.warm.Wait()
@@ -71,12 +71,23 @@ func (a *Adapter) estimateGraph(ctx context.Context, project ecosystem.Project) 
 		return strings.Compare(filepath.Dir(a.project.Manifest), filepath.Dir(b.project.Manifest))
 	})
 	r.rules = a.projectRules(project, lockDir, nil)
-	r.locked = readLocked(project, projects, tool)
+	r.locked = readLocked(project, projects, tool, false)
 	if was := r.locked.overrides; was != nil {
 		r.rules = a.projectRules(project, lockDir, was)
 		r.locked.loosen(r.rules)
 	}
-	return r.graph(self, projects)
+	root, err := r.settle(self, projects)
+	if err != nil {
+		return ecosystem.Graph{}, err
+	}
+	g := newTree(r, root)
+	if len(r.locked.nodes) > 0 {
+		if before, was, ok := r.before(self, projects); ok {
+			own, all := r.lockedTrees(project)
+			g = g.over(newTree(before, was), own, all)
+		}
+	}
+	return g.graph(), nil
 }
 
 // installsPeers reports whether tool installs a package's peers itself.
@@ -86,6 +97,7 @@ func installsPeers(tool string) bool { return tool != flavorYarn && tool != flav
 // asks for, and for yarn its entries by name@range instead.
 type lockedTree struct {
 	nodes  []ecosystem.GraphNode
+	local  map[string]bool // as graphBuilder's
 	needs  map[int][]need
 	byName map[string][]int
 	// direct are each project's own dependencies, by its manifest.
@@ -105,7 +117,10 @@ type lockedTree struct {
 
 // readLocked reads the lockfile of project, which projects share, as far
 // as it goes: empty without one, or when it cannot be read.
-func readLocked(project ecosystem.Project, projects []*member, tool string) *lockedTree {
+//
+// asWritten leaves it as it is; else deno's versions that nothing asks
+// for any more are dropped.
+func readLocked(project ecosystem.Project, projects []*member, tool string, asWritten bool) *lockedTree {
 	t := &lockedTree{byName: map[string][]int{}, direct: map[string]map[string]need{}, hoisted: func(string) int { return -1 }, dropped: map[int]bool{}}
 	if project.Lockfile == "" {
 		return t
@@ -140,7 +155,7 @@ func readLocked(project ecosystem.Project, projects []*member, tool string) *loc
 		}
 		t.direct[p.project.Manifest] = mine
 	}
-	t.nodes, t.needs = l.graph.Nodes, l.needs
+	t.nodes, t.needs, t.local = l.graph.Nodes, l.needs, l.local
 	switch tool {
 	case flavorPnpm:
 		t.overrides = parsePnpmLock(data).overrides()
@@ -160,7 +175,9 @@ func readLocked(project ecosystem.Project, projects []*member, tool string) *loc
 	if tool == flavorDeno {
 		if d, err := parseDenoLock(data); err == nil {
 			t.denoRanges = d
-			t.unlock(projects)
+			if !asWritten {
+				t.unlock(projects)
+			}
 		}
 	}
 	for i, n := range t.nodes {
@@ -268,6 +285,7 @@ type resolver struct {
 	lockDir string
 	rules   []depRule
 	single  bool // the project has no workspaces
+	past    bool // resolves what the lockfile says was declared (before)
 	members map[string]*member
 	locked  *lockedTree
 	// also are ranges a direct dependency has to meet too: those of peers
@@ -287,6 +305,11 @@ type resolver struct {
 	// again says the walk has to start over, with more in also.
 	again bool
 
+	*lookups
+}
+
+// lookups are the package documents an estimate asks for.
+type lookups struct {
 	mu     sync.Mutex
 	docs   map[string]*docLookup
 	warmed map[string]bool
@@ -304,13 +327,14 @@ type want struct {
 	locked         int  // the node the lockfile gave it, or -1
 }
 
-func (r *resolver) graph(self *member, projects []*member) (ecosystem.Graph, error) {
+// settle resolves projects and returns self's node.
+func (r *resolver) settle(self *member, projects []*member) (*resolved, error) {
 	var node *resolved
 	for range 8 {
 		r.again = false
 		roots, err := r.walk(self, projects)
 		if err != nil {
-			return ecosystem.Graph{}, err
+			return nil, err
 		}
 		node = roots[slices.Index(projects, self)]
 		if r.tool == flavorDeno && (r.locked.denoRanges == nil || r.locked.denoRanges.version != "4") {
@@ -327,46 +351,7 @@ func (r *resolver) graph(self *member, projects []*member) (ecosystem.Graph, err
 		}
 	}
 
-	// What self reaches is its graph.
-	at := map[*resolved]int{}
-	var order []*resolved
-	reach := func(n *resolved) {
-		if _, seen := at[n]; !seen {
-			at[n] = len(order)
-			order = append(order, n)
-		}
-	}
-	direct := map[*resolved]bool{}
-	for _, d := range node.deps {
-		direct[d.to] = true
-		reach(d.to)
-	}
-	g := ecosystem.Graph{Nodes: []ecosystem.GraphNode{}, From: "package.json and package metadata", Approximate: true}
-	for i := 0; i < len(order); i++ {
-		n := order[i]
-		out := ecosystem.GraphNode{Name: n.name, Version: n.version, Direct: direct[n]}
-		if n.project == nil {
-			out.Source = n.source
-		}
-		seen := map[*resolved]bool{n: true}
-		for _, d := range n.deps {
-			if !seen[d.to] {
-				seen[d.to] = true
-				reach(d.to)
-				out.Requires = append(out.Requires, ecosystem.Edge{Node: at[d.to], Spec: d.spec})
-			}
-		}
-		ecosystem.SortEdges(out.Requires)
-		g.Nodes = append(g.Nodes, out)
-	}
-	failed := map[string]error{}
-	for _, n := range order {
-		if err := r.failed[n.name]; err != nil {
-			failed[n.name] = err
-		}
-	}
-	g.Incomplete = ecosystem.Incompletion(failed)
-	return g, nil
+	return node, nil
 }
 
 // walk resolves projects and everything they reach, and returns their
@@ -594,17 +579,45 @@ func (r *resolver) declared(n *resolved) []want {
 	var out []want
 	at := map[string]int{}
 	project := n.project.project
+	if r.tool == flavorYarn && !r.single && n.project.version == "" && filepath.Dir(project.Manifest) != r.lockDir {
+		return nil // yarn 1 passes over a workspace without a version
+	}
+	was, listed := r.locked.direct[project.Manifest]
+	if r.past {
+		// In the order of the declarations now, so that only what changed
+		// can make a difference.
+		names := slices.Sorted(maps.Keys(was))
+		slices.SortStableFunc(names, func(a, b string) int {
+			at := func(name string) int {
+				i := slices.IndexFunc(project.Dependencies, func(d ecosystem.Dependency) bool { return d.Name == name })
+				return cmp.Or(max(i, 0), map[bool]int{true: len(project.Dependencies)}[i < 0])
+			}
+			return at(a) - at(b)
+		})
+		for _, name := range names {
+			if w, ok := r.asked(n, was[name]); ok {
+				out = append(out, w)
+			}
+		}
+		return out
+	}
 	for _, d := range project.Dependencies {
 		peer := d.Role == ecosystem.RolePeer
 		if peer && !installsPeers(r.tool) || peer && r.cfg.peers.legacy {
 			continue
 		}
 		w := want{from: n, name: d.Name, spec: cmp.Or(d.EffectiveSpec, d.Spec), source: d.Source, optional: d.Role == ecosystem.RoleOptional || peer && n.project.optionalPeers[d.Name], peer: peer, locked: -1}
-		if was, ok := r.locked.direct[project.Manifest][d.Name]; ok {
+		if was, ok := was[d.Name]; ok {
 			w.locked = was.to
+			if was.spec != "" && (sameSpec(was.spec, d.Spec) || sameSpec(was.spec, d.EffectiveSpec)) && was.to >= 0 && !r.locked.dropped[was.to] &&
+				(d.Via != ecosystem.ViaCatalog || satisfiesRange(d.EffectiveSpec, r.locked.nodes[was.to].Version)) {
+				w, _ = r.asked(n, was)
+			}
+		} else if peer && listed && r.tool == flavorPnpm {
+			continue // pnpm's lockfile leaves out the peers it did not install
 		}
 		if i, ok := at[d.Name]; ok {
-			if out[i].peer || w.optional {
+			if out[i].peer || w.optional && !w.peer {
 				out[i] = w
 			}
 			continue
@@ -669,6 +682,8 @@ func (r *resolver) resolve(w want) (n *resolved, fresh bool, err error) {
 			return n, fresh, nil
 		}
 		n, _ = r.add(w.name, "", "", -1)
+		scheme, _, _ := strings.Cut(w.spec, ":")
+		r.failed[w.name] = fmt.Errorf("%s dependency not read", scheme)
 		return n, false, nil
 	}
 	registry := w.source
@@ -734,18 +749,24 @@ func (r *resolver) folder(w want) (n *resolved, fresh, ok bool) {
 // of the workspace's root, and yarn 1 leaves those of a project without
 // workspaces alone.
 func (r *resolver) ruled(w want) string {
-	spec := w.spec
-	if inner, ok := berryPatchSource(spec); ok {
-		_, spec = splitDescriptor(inner)
-		spec = strings.TrimPrefix(spec, "npm:")
+	// A patched package is its own entry in yarn's lockfile; one that is not
+	// there yet resolves by the range it patches.
+	patched := func(spec string) string {
+		inner, ok := berryPatchSource(spec)
+		if !ok || yarnDescriptor(r.locked.entries, w.name, spec) != "" {
+			return spec
+		}
+		_, rng := splitDescriptor(inner)
+		return strings.TrimPrefix(rng, "npm:")
 	}
+	spec := patched(w.spec)
 	if p := w.from.project; p != nil {
 		if r.tool == flavorNPM && filepath.Dir(p.project.Manifest) == r.lockDir || r.tool == flavorYarn && r.single {
 			return spec
 		}
 	}
 	if to, ok := ruleFor(r.rules, w.from.name, w.from.version, w.name, spec, r.under[w.from.name+"@"+w.from.version]); ok {
-		return to
+		return patched(to)
 	}
 	return spec
 }
@@ -977,25 +998,9 @@ func (r *resolver) dependencies(n *resolved) []want {
 	}
 	if n.locked >= 0 {
 		for _, d := range r.locked.needs[n.locked] {
-			if d.peer && r.cfg.peers.legacy {
-				continue
+			if w, ok := r.asked(n, d); ok {
+				out = append(out, w)
 			}
-			w := want{from: n, name: d.name, spec: d.spec, peer: d.peer, optional: d.optional, locked: d.to}
-			if r.tool == flavorBun && d.peer && d.optional && d.to >= 0 && !r.locked.isDirect(d.to) {
-				// bun keeps the package it once found for an optional peer,
-				// in range or not.
-				w.spec, w.optional, w.unknown = r.locked.nodes[d.to].Version, false, true
-			}
-			if d.to < 0 && !d.peer && d.optional {
-				continue // the lockfile leaves it out
-			}
-			if d.spec == "" && d.to >= 0 {
-				w.spec, w.unknown = r.locked.nodes[d.to].Version, true
-				if name := r.locked.nodes[d.to].Name; name != d.name {
-					w.spec = "npm:" + name + "@" + w.spec
-				}
-			}
-			out = append(out, w)
 		}
 		return out
 	}
@@ -1014,6 +1019,30 @@ func (r *resolver) dependencies(n *resolved) []want {
 		}
 	}
 	return out
+}
+
+// asked is what n asks for by d, a dependency the lockfile has of it. ok
+// is false for one that is not resolved.
+func (r *resolver) asked(n *resolved, d need) (w want, ok bool) {
+	if d.peer && r.cfg.peers.legacy {
+		return w, false
+	}
+	w = want{from: n, name: d.name, spec: d.spec, peer: d.peer, optional: d.optional, locked: d.to}
+	if r.tool == flavorBun && d.peer && d.optional && d.to >= 0 && !r.locked.isDirect(d.to) {
+		// bun keeps the package it once found for an optional peer, in
+		// range or not.
+		w.spec, w.optional, w.unknown = r.locked.nodes[d.to].Version, false, true
+	}
+	if d.to < 0 && !d.peer && d.optional {
+		return w, false // the lockfile leaves it out
+	}
+	if d.spec == "" && d.to >= 0 {
+		w.spec, w.unknown = r.locked.nodes[d.to].Version, true
+		if name := r.locked.nodes[d.to].Name; name != d.name {
+			w.spec = "npm:" + name + "@" + w.spec
+		}
+	}
+	return w, true
 }
 
 // requires are the dependencies of a version's manifest, by name.
