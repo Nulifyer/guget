@@ -14,6 +14,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 
 	"github.com/nulifyer/guget/internal/ecosystem/fetch"
 )
@@ -79,9 +80,18 @@ type jarReader struct {
 	size int64
 }
 
-// read is n bytes of the jar from off, and the jar's size. A negative off
-// reads the last n bytes.
+// read is n bytes of the jar from off, and where they start; it learns the
+// jar's size. A negative off reads the last n bytes.
 func (r *jarReader) read(ctx context.Context, off, n int64) ([]byte, int64, error) {
+	data, start, size, err := r.readRange(ctx, off, n)
+	if err == nil {
+		r.size = size
+	}
+	return data, start, err
+}
+
+// readRange is read without learning the size, for reads at once.
+func (r *jarReader) readRange(ctx context.Context, off, n int64) (data []byte, start, size int64, err error) {
 	req := r.base
 	req.Header = req.Header.Clone()
 	if req.Header == nil {
@@ -96,19 +106,18 @@ func (r *jarReader) read(ctx context.Context, off, n int64) ([]byte, int64, erro
 	req.MaxBody = n
 	resp, err := r.a.fetch.Do(ctx, req)
 	if err != nil {
-		return nil, 0, err
+		return nil, 0, 0, err
 	}
 	start, size, ok := contentRange(resp.Header.Get("Content-Range"))
 	switch {
 	case !ok:
-		return nil, 0, errJarUnread
+		return nil, 0, 0, errJarUnread
 	case off >= 0 && start != off:
-		return nil, 0, errJarUnread
+		return nil, 0, 0, errJarUnread
 	case off < 0 && start+int64(len(resp.Body)) != size:
-		return nil, 0, errJarUnread
+		return nil, 0, 0, errJarUnread
 	}
-	r.size = size
-	return resp.Body, start, nil
+	return resp.Body, start, size, nil
 }
 
 // contentRange reads "bytes 100-199/2000": the first byte's offset and the
@@ -366,33 +375,65 @@ func classSpan(c classEntry) int64 {
 }
 
 // classesJava reads each class's first bytes, in as few requests as the
-// classes' places in the jar allow, and returns the highest Java they
-// need.
+// classes' places in the jar allow, sent at once, and returns the highest
+// Java they need.
 func (r *jarReader) classesJava(ctx context.Context, tail jarBytes, classes []classEntry) (int, error) {
 	slices.SortFunc(classes, func(x, y classEntry) int { return cmp.Compare(x.offset, y.offset) })
-	java := 0
-	var held jarBytes
+	spans := make([]int64, len(classes))
 	for i, c := range classes {
-		span := min(classSpan(c), r.size-c.offset)
-		data, ok := tail.slice(c.offset, span)
-		if !ok {
-			data, ok = held.slice(c.offset, span)
+		spans[i] = min(classSpan(c), r.size-c.offset)
+	}
+	// A class the tail does not hold is read with the next ones near it.
+	type group struct {
+		off, end int64
+		got      jarBytes
+		err      error
+	}
+	var groups []*group
+	for i, c := range classes {
+		if _, ok := tail.slice(c.offset, spans[i]); ok {
+			continue
+		}
+		if n := len(groups); n > 0 && c.offset >= groups[n-1].off && c.offset+spans[i] <= groups[n-1].end {
+			continue
+		}
+		end := c.offset + spans[i]
+		for _, next := range classes[i+1:] {
+			if next.offset-end > jarGap {
+				break
+			}
+			end = max(end, min(next.offset+classSpan(next), r.size))
+		}
+		groups = append(groups, &group{off: c.offset, end: end})
+	}
+	var wg sync.WaitGroup
+	for _, g := range groups {
+		wg.Go(func() {
+			data, _, _, err := r.readRange(ctx, g.off, g.end-g.off)
+			g.got, g.err = jarBytes{g.off, data}, err
+		})
+	}
+	wg.Wait()
+	java := 0
+	for i, c := range classes {
+		data, ok := tail.slice(c.offset, spans[i])
+		for _, g := range groups {
+			if ok || c.offset < g.off || c.offset >= g.end {
+				continue
+			}
+			if g.err != nil {
+				return 0, g.err
+			}
+			data, ok = g.got.slice(c.offset, spans[i])
+			break
 		}
 		if !ok {
-			// Read this class and the next ones near it at once.
-			end := c.offset + span
-			for _, next := range classes[i+1:] {
-				if next.offset-end > jarGap {
-					break
-				}
-				end = max(end, min(next.offset+classSpan(next), r.size))
-			}
-			got, _, err := r.read(ctx, c.offset, end-c.offset)
+			// A server that answered less than the range asked for.
+			got, _, err := r.read(ctx, c.offset, spans[i])
 			if err != nil {
 				return 0, err
 			}
-			held = jarBytes{c.offset, got}
-			data = got[:span]
+			data = got
 		}
 		need, err := r.classJava(ctx, c, data)
 		if err != nil {

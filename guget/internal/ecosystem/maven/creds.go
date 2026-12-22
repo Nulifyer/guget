@@ -11,6 +11,7 @@ import (
 	"regexp"
 	"slices"
 	"sort"
+	"strconv"
 	"strings"
 
 	"github.com/nulifyer/guget/internal/ecosystem"
@@ -123,12 +124,13 @@ type proxyKey struct{}
 
 // withProxy marks ctx with the proxy configuration of the project a request
 // is made for. nil leaves the transport's own choice (the environment's
-// proxy variables, by default).
+// proxy variables, by default). A host that one configuration cannot
+// connect to is not taken as dead for another.
 func withProxy(ctx context.Context, c *proxyConfig) context.Context {
 	if c == nil {
 		return ctx
 	}
-	return context.WithValue(ctx, proxyKey{}, c)
+	return fetch.WithRoute(context.WithValue(ctx, proxyKey{}, c), "proxy="+c.id+" "+strconv.FormatBool(c.httpForHTTPS))
 }
 
 // proxied makes rt choose the proxy a request's context names, when it

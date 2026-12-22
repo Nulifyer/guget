@@ -17,8 +17,8 @@ import (
 )
 
 const (
-	// maxInFlight bounds simultaneous repository requests; Maven Central
-	// rate-limits aggressive clients.
+	// maxInFlight bounds simultaneous requests to each repository host;
+	// Maven Central rate-limits aggressive clients.
 	maxInFlight     = 4
 	maxMetadataSize = 16 << 20
 	// metadataTTL is how long a repository's answer is reused.

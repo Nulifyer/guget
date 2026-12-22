@@ -114,7 +114,7 @@ type gradleRef struct{ dir, path string }
 
 func New(opts Options) *Adapter {
 	a := &Adapter{
-		fetch:   fetch.New(fetch.Options{HTTP: originBound(opts.HTTP), MaxInFlight: maxInFlight}),
+		fetch:   fetch.New(fetch.Options{HTTP: originBound(opts.HTTP), MaxInFlightPerHost: maxInFlight}),
 		central: withSlash(opts.Central), google: withSlash(opts.Google), portal: withSlash(opts.PluginPortal),
 		osv: opts.OSV, settingsXML: opts.MavenSettings, globalSettingsXML: opts.MavenGlobalSettings, securityXML: opts.MavenSettingsSecurity,
 		gradleUserHome: opts.GradleUserHome, search: opts.Search, creds: map[string]map[string]*credential{},

@@ -319,6 +319,49 @@ func TestJarJavaReadsLittle(t *testing.T) {
 	}
 }
 
+// The classes far apart are read in requests sent at once, one each.
+func TestJarJavaReadsClassesAtOnce(t *testing.T) {
+	blob := func(name string) jarEntry {
+		return jarEntry{name: name, data: bytes.Repeat([]byte("0123456789abcdef"), 16<<10), stored: true}
+	}
+	jar := buildJar(t, jarEntry{name: "a/A.class", major: 52}, blob("a/blob.bin"), jarEntry{name: "b/B.class", major: 55},
+		blob("b/blob.bin"), jarEntry{name: "c/C.class", major: 52}, blob("c/blob.bin"))
+	files := &jarServer{files: map[string][]byte{"/central/com/example/lib/1.0/lib-1.0.jar": jar}}
+	var mu sync.Mutex
+	var ranges []string
+	arrived := make(chan struct{}, 8)
+	all := make(chan struct{})
+	go func() {
+		for range jarClasses {
+			<-arrived
+		}
+		close(all)
+	}()
+	a, repo, _ := jarAdapter(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		rng := r.Header.Get("Range")
+		mu.Lock()
+		ranges = append(ranges, rng)
+		mu.Unlock()
+		if !strings.HasPrefix(rng, "bytes=-") {
+			arrived <- struct{}{}
+			select {
+			case <-all:
+			case <-time.After(5 * time.Second):
+				http.Error(w, "classes read one by one", http.StatusTeapot)
+				return
+			}
+		}
+		files.ServeHTTP(w, r)
+	}))
+	got, err := a.jarJava(context.Background(), repo, nil, gav{"com.example", "lib", "1.0"})
+	if err != nil || got != 11 {
+		t.Fatalf("jarJava = %d, %v; ranges %v", got, err, ranges)
+	}
+	if len(ranges) != 1+jarClasses {
+		t.Errorf("ranges %v, want the tail and one per class", ranges)
+	}
+}
+
 // A server that ignores Range is not asked for the whole jar: the answer
 // is "not checked", and the body is dropped unread.
 func TestJarJavaNoRange(t *testing.T) {
