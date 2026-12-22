@@ -41,6 +41,22 @@ var (
 )
 
 func parseSpec(name, spec string) parsedSpec {
+	key := specKey{name, spec}
+	if v, ok := parsedSpecs.Load(key); ok {
+		return v.(parsedSpec)
+	}
+	p := readSpec(name, spec)
+	parsedSpecs.Store(key, p)
+	return p
+}
+
+type specKey struct{ name, spec string }
+
+// parsedSpecs are the specs a build reads, which it reads again on every
+// check of an edge.
+var parsedSpecs sync.Map
+
+func readSpec(name, spec string) parsedSpec {
 	spec = strings.TrimSpace(spec)
 	if rest, ok := strings.CutPrefix(spec, "npm:"); ok {
 		target, rng := rest, ""
@@ -99,7 +115,7 @@ func depValid(child *Node, spec string, requestor *Node) bool {
 		r, err := looseRange(p.fetch)
 		return err == nil && r.Satisfies(v)
 	case specTag:
-		return urlPrefix.MatchString(child.Resolved)
+		return strings.HasPrefix(child.Resolved, "https://") || strings.HasPrefix(child.Resolved, "http://")
 	case specDirectory:
 		if !child.Link || child.Target == nil {
 			return false

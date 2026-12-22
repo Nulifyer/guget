@@ -477,25 +477,42 @@ func weight(r rune) int {
 // the first level, then lower case before upper case. Characters outside
 // printable ASCII sort after it by code point.
 func LocaleCompare(a, b string) int {
-	ar, br := []rune(a), []rune(b)
-	for i := 0; i < len(ar) && i < len(br); i++ {
-		if wa, wb := weight(ar[i]), weight(br[i]); wa != wb {
-			return wa - wb
+	if a == b {
+		return 0
+	}
+	i, j, n := 0, 0, 0
+	for ; i < len(a) && j < len(b); n++ {
+		ra, wa := nextRune(a, i)
+		rb, wb := nextRune(b, j)
+		if x, y := weight(ra), weight(rb); x != y {
+			return x - y
 		}
+		i, j = i+wa, j+wb
 	}
-	if len(ar) != len(br) {
-		return len(ar) - len(br)
+	if na, nb := n+utf8.RuneCountInString(a[i:]), n+utf8.RuneCountInString(b[j:]); na != nb {
+		return na - nb
 	}
-	for i := range ar {
-		ua, ub := ar[i] >= 'A' && ar[i] <= 'Z', br[i] >= 'A' && br[i] <= 'Z'
+	for i, j = 0, 0; i < len(a); {
+		ra, wa := nextRune(a, i)
+		rb, wb := nextRune(b, j)
+		ua, ub := ra >= 'A' && ra <= 'Z', rb >= 'A' && rb <= 'Z'
 		if ua != ub {
 			if ua {
 				return 1
 			}
 			return -1
 		}
+		i, j = i+wa, j+wb
 	}
 	return strings.Compare(a, b)
+}
+
+// nextRune is the rune at s[i:] and its width, as []rune(s) reads it.
+func nextRune(s string, i int) (rune, int) {
+	if c := s[i]; c < utf8.RuneSelf {
+		return rune(c), 1
+	}
+	return utf8.DecodeRuneInString(s[i:])
 }
 
 // parser reads a document json.Valid accepts as parseValue does, without

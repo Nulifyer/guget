@@ -46,3 +46,38 @@ func FuzzParse(f *testing.F) {
 		checkParse(t, data)
 	})
 }
+
+// localeCompareRunes is LocaleCompare as it was written first, over rune
+// slices.
+func localeCompareRunes(a, b string) int {
+	ar, br := []rune(a), []rune(b)
+	for i := 0; i < len(ar) && i < len(br); i++ {
+		if wa, wb := weight(ar[i]), weight(br[i]); wa != wb {
+			return wa - wb
+		}
+	}
+	if len(ar) != len(br) {
+		return len(ar) - len(br)
+	}
+	for i := range ar {
+		ua, ub := ar[i] >= 'A' && ar[i] <= 'Z', br[i] >= 'A' && br[i] <= 'Z'
+		if ua != ub {
+			if ua {
+				return 1
+			}
+			return -1
+		}
+	}
+	return strings.Compare(a, b)
+}
+
+func FuzzLocaleCompare(f *testing.F) {
+	for _, p := range [][2]string{{"a", "b"}, {"a", "A"}, {"node_modules/@a/b", "node_modules/a"}, {"é", "e"}, {"\xff", "\xfe\xff"}, {"a-b", "a_b"}, {"", "x"}, {"ab", "aB"}} {
+		f.Add(p[0], p[1])
+	}
+	f.Fuzz(func(t *testing.T, a, b string) {
+		if got, want := LocaleCompare(a, b), localeCompareRunes(a, b); got != want {
+			t.Fatalf("LocaleCompare(%q, %q) = %d, want %d", a, b, got, want)
+		}
+	})
+}
