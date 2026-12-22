@@ -1,6 +1,7 @@
 package maven
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -55,6 +56,20 @@ type gradleGraphInput struct {
 	// boms are the BOMs dependencyManagement { imports { mavenBom } }
 	// names, as group:artifact:version.
 	boms []string
+	// constraints are the indexes in deps of those in a constraints block,
+	// which set a version without bringing the module in.
+	constraints map[int]bool
+}
+
+// forOthers reports whether the declaration at token i of a root script is
+// in a block that configures other projects than the root, and forEvery
+// whether it is in one that configures the subprojects.
+func (s *script) forOthers(i int) bool {
+	return s.underBlock(i, "subprojects") || s.underBlock(i, "configure") || s.underBlock(i, "project")
+}
+
+func (s *script) forEvery(i int) bool {
+	return s.underBlock(i, "subprojects") || s.underBlock(i, "allprojects")
 }
 
 // gradleProjectDep is a project(":path") or projects.x.y dependency.
@@ -161,10 +176,12 @@ func (s *script) projectDeps() []gradleProjectDep {
 // appliedPlugins lists the ids of the plugins the script applies by id:
 // in its plugins block, with or without a version, and with apply plugin:.
 // Catalog aliases are left to the declarations Load reads.
-func (s *script) appliedPlugins() []string {
+func (s *script) appliedPlugins() []string { return s.pluginsWhere(func(int) bool { return true }) }
+
+func (s *script) pluginsWhere(takes func(at int) bool) []string {
 	var out []string
 	for i, t := range s.toks {
-		if t.kind != tIdent || !s.statementStart(i) {
+		if t.kind != tIdent || !s.statementStart(i) || !takes(i) {
 			continue
 		}
 		switch {
@@ -235,10 +252,15 @@ type gradleResolver struct {
 	// is.
 	forced      map[string]string
 	managedExcl map[string][]exclusion
+	// locked are the versions of the configuration being resolved in an
+	// outdated gradle.lockfile, which stay while the declarations allow it.
+	locked map[string]string
 
-	mu    sync.Mutex
-	deps  map[string]moduleEdges // by group:artifact:version, and platform
-	repos map[string][]string    // by group:artifact
+	mu sync.Mutex
+	// failed are the lookups that failed, by group:artifact.
+	failed map[string]error
+	deps   map[string]moduleEdges // by group:artifact:version, and platform
+	repos  map[string][]string    // by group:artifact
 }
 
 // gradleEdge is one dependency a module or project asks for, or one
@@ -250,6 +272,12 @@ type gradleEdge struct {
 	// platform is set for a dependency on a platform, whose constraints
 	// apply instead of its dependencies.
 	platform bool
+	// constraint is set for a constraint the project itself declares, and
+	// added for a dependency its plugins add.
+	constraint, added bool
+	// ask is the version to choose by when that is not spec: what an
+	// outdated lockfile has for a module that has not moved.
+	ask string
 }
 
 // moduleEdges are what one module version brings into the graph.
@@ -274,7 +302,7 @@ func (gr *gradleResolver) reposOf(key string) []string {
 // puts on the runtime classpath, as a library or, with platform, as a
 // platform: from its Gradle Module Metadata when it has some, else from
 // its POM. A module that cannot be found or read brings none, as a failed
-// module has none in Gradle's report.
+// module has none in Gradle's report, and is noted in failed.
 func (gr *gradleResolver) moduleDeps(ctx context.Context, key, version string, platform bool) (moduleEdges, error) {
 	id := key + ":" + version
 	if platform {
@@ -302,8 +330,10 @@ func (gr *gradleResolver) moduleDeps(ctx context.Context, key, version string, p
 			out = pomEdges(m, platform)
 		case ctx.Err() != nil:
 			return out, ctx.Err()
-		case !errors.Is(err, errNotFound) && !errors.Is(err, errBadPOM):
-			return out, fmt.Errorf("%s: %w", id, err)
+		case !errors.Is(err, errBadPOM):
+			gr.mu.Lock()
+			gr.failed[key] = err
+			gr.mu.Unlock()
 		}
 	}
 	gr.mu.Lock()
@@ -379,6 +409,11 @@ func (gr *gradleResolver) versionFor(ctx context.Context, key, spec string) stri
 	group, artifact, _ := strings.Cut(key, ":")
 	repos := gr.reposOf(key)
 	latest := strings.HasPrefix(strings.ToLower(spec), "latest.") || spec == "+"
+	if v := gr.locked[key]; v != "" {
+		if ok, _ := (Versioning{}).Matches(spec, v); ok || latest {
+			return v
+		}
+	}
 	best := ""
 	for _, repo := range repos {
 		versions, found, err := gr.a.metadata(ctx, repo, group, artifact, gr.a.credIn(gr.r.creds, repo))
@@ -419,15 +454,30 @@ func (gr *gradleResolver) choose(ctx context.Context, key string, specs, constra
 			best = v
 		}
 	}
+	if v := gr.locked[key]; v != "" && (best == "" || compareVersions(v, best) > 0) {
+		if !slices.ContainsFunc(append(slices.Clone(specs), constraints...), func(spec string) bool { return rulesOut(spec, v) }) {
+			return v
+		}
+	}
 	if best == "" {
 		return written
 	}
 	return best
 }
 
+// rulesOut reports whether spec, a range or a dynamic version, does not
+// take version.
+func rulesOut(spec, version string) bool {
+	ok, known := (Versioning{}).Matches(spec, version)
+	return known && !ok && !isPlainVersion(strings.TrimSpace(spec))
+}
+
 // resolvedEdge is an edge of the graph being resolved; from is "" for the
 // project itself.
-type resolvedEdge struct{ from, to, spec string }
+type resolvedEdge struct {
+	from, to, spec string
+	added          bool
+}
 
 // maxGradleRounds bounds the passes that repeat while a selection moves.
 const maxGradleRounds = 32
@@ -464,11 +514,11 @@ func (gr *gradleResolver) resolve(ctx context.Context, roots []gradleEdge, proje
 			if slices.ContainsFunc(fromExcl, func(x exclusion) bool { return x.matches(group, artifact) }) {
 				return
 			}
-			re := resolvedEdge{from, e.key, e.spec}
+			re := resolvedEdge{from, e.key, e.spec, e.added}
 			if !seenEdge[re] {
 				seenEdge[re] = true
 				edges = append(edges, re)
-				specs[e.key] = append(specs[e.key], e.spec)
+				specs[e.key] = append(specs[e.key], cmp.Or(e.ask, e.spec))
 			}
 			if !reached[e.key] {
 				reached[e.key] = true
@@ -491,7 +541,11 @@ func (gr *gradleResolver) resolve(ctx context.Context, roots []gradleEdge, proje
 			}
 		}
 		for _, e := range roots {
-			visit("", nil, e)
+			if e.constraint {
+				constraints[e.key] = append(constraints[e.key], e.spec)
+			} else {
+				visit("", nil, e)
+			}
 		}
 		for len(frontier) > 0 {
 			batch := frontier
@@ -500,6 +554,7 @@ func (gr *gradleResolver) resolve(ctx context.Context, roots []gradleEdge, proje
 			// metadata, fetched together.
 			found := make([]moduleEdges, len(batch))
 			errs := make([]error, len(batch))
+			used := make([]string, len(batch))
 			var wg sync.WaitGroup
 			sem := make(chan struct{}, maxModelFetches)
 			for i, it := range batch {
@@ -514,6 +569,7 @@ func (gr *gradleResolver) resolve(ctx context.Context, roots []gradleEdge, proje
 				if !isPlainVersion(v) {
 					continue // a version no repository resolved
 				}
+				used[i] = v
 				wg.Add(1)
 				go func() {
 					defer wg.Done()
@@ -527,6 +583,16 @@ func (gr *gradleResolver) resolve(ctx context.Context, roots []gradleEdge, proje
 				return ecosystem.Graph{}, err
 			}
 			for i, it := range batch {
+				if used[i] != "" && used[i] == gr.locked[it.key] {
+					// It is as locked, so what it brings in is what the
+					// lockfile has, whatever rules led to that.
+					for _, e := range found[i].deps {
+						if e.ask = gr.locked[e.key]; e.ask != "" {
+							visit(it.key, it.excl, e)
+						}
+					}
+					continue
+				}
 				for _, c := range found[i].constraints {
 					constraints[c.key] = append(constraints[c.key], c.spec)
 				}
@@ -571,7 +637,7 @@ func (gr *gradleResolver) resolve(ctx context.Context, roots []gradleEdge, proje
 			continue
 		}
 		if e.from == "" {
-			b.g.Nodes[to].Direct = true
+			b.g.Nodes[to].Direct = b.g.Nodes[to].Direct || !e.added
 			continue
 		}
 		if from, ok := index[e.from]; ok {
@@ -581,28 +647,42 @@ func (gr *gradleResolver) resolve(ctx context.Context, roots []gradleEdge, proje
 	return b.g, nil
 }
 
-// gradleGraph estimates project's runtime tree (see the top of the file).
-func (a *Adapter) gradleGraph(ctx context.Context, project ecosystem.Project) (ecosystem.Graph, error) {
-	ctx = withProxy(ctx, a.proxyFor(project))
+// gradleTree is what the trees of one Gradle project resolve from.
+type gradleTree struct {
+	*gradleResolver
+	self *gradleGraphInput
+	// inputs are the build's projects by path, and accessors their paths by
+	// type-safe accessor.
+	inputs    map[string]*gradleGraphInput
+	accessors map[string]string
+	// boot is set for Spring Boot's plugin, and stdlib is what Kotlin's
+	// plugins add.
+	boot   bool
+	stdlib []ecosystem.Dependency
+	// boms are the BOMs the dependency-management plugin applies.
+	boms []string
+}
+
+func (a *Adapter) newGradleTree(project ecosystem.Project) *gradleTree {
 	ref := a.gradleTarget(project)
-	inputs := a.gradleInputsOf(ref.dir)
-	self := inputs[ref.path]
-	if self == nil {
-		self = &gradleGraphInput{deps: project.Dependencies}
-	}
-	root := inputs[":"]
-	gr := &gradleResolver{
-		a: a, r: a.newMavenResolver(project), project: project,
+	t := &gradleTree{inputs: a.gradleInputsOf(ref.dir), accessors: map[string]string{}, gradleResolver: &gradleResolver{
+		a: a, r: a.newMavenResolver(project), project: project, failed: map[string]error{},
 		forced: map[string]string{}, managedExcl: map[string][]exclusion{}, deps: map[string]moduleEdges{}, repos: map[string][]string{},
+	}}
+	if t.self = t.inputs[ref.path]; t.self == nil {
+		t.self = &gradleGraphInput{deps: project.Dependencies}
+	}
+	for path := range t.inputs {
+		t.accessors[projectAccessor(path)] = path
 	}
 	// Plugins and their versions, from the project, then the root project
 	// and settings, where a build commonly declares them with apply false.
 	applied := map[string]bool{}
-	for _, id := range self.plugins {
+	for _, id := range t.self.plugins {
 		applied[id] = true
 	}
 	pluginVersion := map[string]string{}
-	for _, in := range []*gradleGraphInput{self, root} {
+	for _, in := range []*gradleGraphInput{t.self, t.inputs[":"]} {
 		if in == nil {
 			continue
 		}
@@ -610,7 +690,7 @@ func (a *Adapter) gradleGraph(ctx context.Context, project ecosystem.Project) (e
 			if d.Kind != "plugin" {
 				continue
 			}
-			if in == self {
+			if in == t.self {
 				applied[d.Name] = true
 			}
 			if _, ok := pluginVersion[d.Name]; !ok && isPlainVersion(d.EffectiveSpec) {
@@ -618,58 +698,76 @@ func (a *Adapter) gradleGraph(ctx context.Context, project ecosystem.Project) (e
 			}
 		}
 	}
-	boot := applied["org.springframework.boot"]
+	t.boot = applied["org.springframework.boot"]
 	for id := range applied {
-		gr.android = gr.android || strings.Contains(id, "android")
+		t.android = t.android || strings.Contains(id, "android")
 	}
-	for _, d := range self.deps {
-		gr.android = gr.android || strings.HasPrefix(d.Name, "androidx.")
+	for _, d := range t.self.deps {
+		t.android = t.android || strings.HasPrefix(d.Name, "androidx.")
 	}
 	// The dependency-management plugin manages every module, direct or
 	// not, as Maven's dependencyManagement does: Spring Boot's BOM when
 	// Spring Boot's plugin is applied, and the BOMs it imports.
-	var managedBOMs []string
 	if applied["io.spring.dependency-management"] {
-		if v := pluginVersion["org.springframework.boot"]; boot && v != "" {
-			managedBOMs = append(managedBOMs, "org.springframework.boot:spring-boot-dependencies:"+v)
+		if v := pluginVersion["org.springframework.boot"]; t.boot && v != "" {
+			t.boms = append(t.boms, "org.springframework.boot:spring-boot-dependencies:"+v)
 		}
-		managedBOMs = append(managedBOMs, self.boms...)
-	}
-	for _, coord := range managedBOMs {
-		for _, d := range gr.bomManaged(ctx, coord) {
-			key := d.group + ":" + d.artifact
-			if _, ok := gr.forced[key]; !ok {
-				gr.forced[key] = d.version
-				gr.managedExcl[key] = d.exclusions
-			}
-		}
+		t.boms = append(t.boms, t.self.boms...)
 	}
 	// Kotlin's plugins add the standard library at the plugin's version.
-	var implicit []ecosystem.Dependency
 	for _, id := range []string{"org.jetbrains.kotlin.jvm", "org.jetbrains.kotlin.android"} {
 		if v := pluginVersion[id]; applied[id] && v != "" {
-			implicit = append(implicit, ecosystem.Dependency{Name: "org.jetbrains.kotlin:kotlin-stdlib", Kind: "implementation", EffectiveSpec: v})
+			t.stdlib = append(t.stdlib, ecosystem.Dependency{Name: "org.jetbrains.kotlin:kotlin-stdlib", Kind: "implementation", EffectiveSpec: v})
 			break
 		}
 	}
+	return t
+}
 
-	accessors := map[string]string{}
-	for path := range inputs {
-		accessors[projectAccessor(path)] = path
+// manage reads the BOMs that decide versions for the whole project. What
+// an outdated lockfile has was decided by them already.
+func (t *gradleTree) manage(ctx context.Context) {
+	for _, coord := range t.boms {
+		for _, d := range t.bomManaged(ctx, coord) {
+			key := d.group + ":" + d.artifact
+			if _, ok := t.forced[key]; !ok && t.locked[key] == "" {
+				t.forced[key] = d.version
+				t.managedExcl[key] = d.exclusions
+			}
+		}
 	}
-	projects := map[string][]gradleEdge{}
-	var declared func(in *gradleGraphInput, extra []ecosystem.Dependency) []gradleEdge
-	var expand func(path string)
-	declared = func(in *gradleGraphInput, extra []ecosystem.Dependency) []gradleEdge {
+}
+
+// roots are what the project declares in the configurations wants names,
+// and the same for each project of the build that this brings in, whose
+// runtime classpath it is.
+func (t *gradleTree) roots(wants func(kind string) bool) (roots []gradleEdge, projects map[string][]gradleEdge) {
+	projects = map[string][]gradleEdge{}
+	runtime := func(kind string) bool { return gradleRuntimeKind(kind, t.boot) }
+	var declared func(in *gradleGraphInput, extra []ecosystem.Dependency, wants func(string) bool) []gradleEdge
+	expand := func(path string) {
+		if _, ok := projects[path]; ok {
+			return
+		}
+		projects[path] = nil // against cycles
+		if in := t.inputs[path]; in != nil {
+			projects[path] = declared(in, nil, runtime)
+		}
+	}
+	declared = func(in *gradleGraphInput, extra []ecosystem.Dependency, wants func(string) bool) []gradleEdge {
 		var out []gradleEdge
-		for _, d := range append(slices.Clone(in.deps), extra...) {
+		for i, d := range append(slices.Clone(in.deps), extra...) {
 			switch {
 			case d.Kind == "platform":
 				// The platform shows in the tree; its constraints do not.
 				out = append(out, gradleEdge{key: d.Name, spec: d.EffectiveSpec, platform: true})
-			case gradleRuntimeKind(d.Kind, boot):
+			case in.constraints[i]:
+				if wants(d.Kind) {
+					out = append(out, gradleEdge{key: d.Name, spec: d.EffectiveSpec, constraint: true})
+				}
+			case wants(d.Kind):
 				if v, ok := pinnedVersion(d.EffectiveSpec); ok && d.Pinned {
-					gr.forced[d.Name] = v
+					t.forced[d.Name] = v
 				}
 				out = append(out, gradleEdge{key: d.Name, spec: d.EffectiveSpec})
 			}
@@ -677,9 +775,9 @@ func (a *Adapter) gradleGraph(ctx context.Context, project ecosystem.Project) (e
 		for _, pd := range in.projectDeps {
 			path := pd.path
 			if path == "" {
-				path = accessors[pd.accessor]
+				path = t.accessors[pd.accessor]
 			}
-			if path == "" || !gradleRuntimeKind(pd.kind, boot) {
+			if path == "" || !wants(pd.kind) {
 				continue
 			}
 			out = append(out, gradleEdge{key: path})
@@ -687,19 +785,43 @@ func (a *Adapter) gradleGraph(ctx context.Context, project ecosystem.Project) (e
 		}
 		return out
 	}
-	expand = func(path string) {
-		if _, ok := projects[path]; ok {
-			return
+	return declared(t.self, t.stdlib, wants), projects
+}
+
+// finish completes g: Incomplete says which modules could not be read, and
+// err is set when none the project declares could.
+func finish(g *ecosystem.Graph, failed map[string]error) error {
+	direct, read := false, false
+	var first error
+	for _, n := range g.Nodes {
+		if !n.Direct || n.Local {
+			continue
 		}
-		projects[path] = nil // against cycles
-		if in := inputs[path]; in != nil {
-			projects[path] = declared(in, nil)
+		direct = true
+		if err := failed[n.Name]; err == nil {
+			read = true
+		} else if first == nil {
+			first = fmt.Errorf("%s: %w", n.Name, err)
 		}
 	}
-	roots := declared(self, implicit)
-	g, err := gr.resolve(ctx, roots, projects)
+	if direct && !read {
+		return fmt.Errorf("couldn't resolve the dependency tree: %w", first)
+	}
+	g.Incomplete = ecosystem.Incompletion(failed)
+	return nil
+}
+
+// gradleGraph estimates project's runtime tree (see the top of the file).
+func (a *Adapter) gradleGraph(ctx context.Context, project ecosystem.Project) (ecosystem.Graph, error) {
+	t := a.newGradleTree(project)
+	t.manage(ctx)
+	roots, projects := t.roots(func(kind string) bool { return gradleRuntimeKind(kind, t.boot) })
+	g, err := t.resolve(ctx, roots, projects)
 	if err != nil {
 		return ecosystem.Graph{}, fmt.Errorf("couldn't resolve the dependency tree: %w", err)
+	}
+	if err := finish(&g, t.failed); err != nil {
+		return ecosystem.Graph{}, err
 	}
 	g.From = filepath.Base(project.Manifest) + " and POM files"
 	g.Approximate = true

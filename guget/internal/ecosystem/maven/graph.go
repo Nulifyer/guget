@@ -4,7 +4,6 @@ import (
 	"context"
 	"os"
 	"path/filepath"
-	"strings"
 
 	"github.com/nulifyer/guget/internal/ecosystem"
 )
@@ -12,14 +11,15 @@ import (
 // Graph is the project's resolved dependency graph, which guget builds
 // itself and never asks Maven or Gradle for. Maven keeps no lockfile, so
 // guget resolves the tree from POM files, as Maven does (mvngraph.go). A
-// Gradle project with dependency locking is read from gradle.lockfile,
-// which records every locked module but not what requires what; without
-// one, guget estimates the runtime tree from the build scripts and the POMs
-// (gradlegraph.go) and marks it approximate. The buildscript and settings
+// Gradle project with dependency locking has the modules of
+// gradle.lockfile, with what requires what from the modules' own metadata
+// (gradlelockgraph.go); without one, guget estimates the runtime tree from
+// the build scripts and the POMs (gradlegraph.go) and marks it approximate.
+// The buildscript and settings
 // lockfiles lock the build's own classpath, not the project's, so they are
 // not read as its graph.
 func (a *Adapter) Graph(ctx context.Context, project ecosystem.Project) (ecosystem.Graph, error) {
-	g, err := a.graph(ctx, project)
+	g, err := a.graph(a.withLocalFiles(withProxy(ctx, a.proxyFor(project)), project), project)
 	if err == nil {
 		a.graphSources(project, &g)
 	}
@@ -33,7 +33,7 @@ func (a *Adapter) graph(ctx context.Context, project ecosystem.Project) (ecosyst
 			if err != nil {
 				return ecosystem.Graph{}, err
 			}
-			return lockfileGraph(project, data), nil
+			return a.gradleLockGraph(ctx, project, string(data))
 		}
 		return a.gradleGraph(ctx, project)
 	}
@@ -88,33 +88,4 @@ func (b *graphBuilder) require(from, to int, spec string) {
 		}
 	}
 	b.g.Nodes[from].Requires = append(b.g.Nodes[from].Requires, ecosystem.Edge{Node: to, Spec: spec})
-}
-
-// lockfileGraph lists every module gradle.lockfile locks, in any
-// configuration, marking those the project declares as direct. The
-// lockfile does not say what requires what.
-func lockfileGraph(project ecosystem.Project, data []byte) ecosystem.Graph {
-	declared := map[string]bool{}
-	for _, d := range project.Dependencies {
-		declared[d.Name] = true
-	}
-	b := newGraphBuilder()
-	for _, line := range strings.Split(string(data), "\n") {
-		line = strings.TrimSpace(line)
-		if line == "" || strings.HasPrefix(line, "#") || strings.HasPrefix(line, "empty=") {
-			continue
-		}
-		coord, _, _ := strings.Cut(line, "=")
-		parts := strings.Split(coord, ":")
-		if len(parts) < 3 {
-			continue
-		}
-		name := parts[0] + ":" + parts[1]
-		i := b.node(name, parts[2])
-		if declared[name] {
-			b.g.Nodes[i].Direct = true
-		}
-	}
-	b.g.From = "gradle.lockfile"
-	return b.g
 }

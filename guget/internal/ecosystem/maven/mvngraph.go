@@ -47,6 +47,9 @@ type mavenResolver struct {
 
 	mu     sync.Mutex
 	models map[string]*modelEntry
+	// failed are the dependencies whose POM could not be fetched, by
+	// group:artifact.
+	failed map[string]error
 }
 
 type modelEntry struct {
@@ -61,7 +64,7 @@ func (a *Adapter) newMavenResolver(project ecosystem.Project) *mavenResolver {
 		a: a, creds: a.credsFor(project), mirrors: settings.mirrors,
 		act: &activationContext{ids: append(slices.Clone(settings.activeProfiles), argActive...), inactive: argInactive,
 			javaVersion: javaVersion(os.Getenv), env: os.Getenv},
-		reactor: map[string]*pomFile{}, reactorVersion: map[string]string{}, models: map[string]*modelEntry{},
+		reactor: map[string]*pomFile{}, reactorVersion: map[string]string{}, models: map[string]*modelEntry{}, failed: map[string]error{},
 	}
 	r.repos = a.reposFor(ecosystem.Dependency{Name: "_:_", Kind: "compile"}, project, false)
 	// The build's modules, from its outermost aggregator, as the reactor
@@ -526,7 +529,8 @@ func (r *mavenResolver) resolve(ctx context.Context, root *model) (ecosystem.Gra
 
 // loadModels reads the effective models of nodes, several at once. A POM
 // that is missing or invalid leaves its node without dependencies, as
-// Maven does with a warning; a repository that fails ends the graph.
+// Maven does with a warning; one that is missing or not answered for is
+// noted in failed.
 func (r *mavenResolver) loadModels(ctx context.Context, nodes []*treeNode) error {
 	sem := make(chan struct{}, maxModelFetches)
 	errs := make([]error, len(nodes))
@@ -549,10 +553,15 @@ func (r *mavenResolver) loadModels(ctx context.Context, nodes []*treeNode) error
 			for range 4 {
 				m, err := r.effective(ctx, g, n.repos, map[string]bool{})
 				if err != nil {
-					if errors.Is(err, errNotFound) || errors.Is(err, errBadPOM) {
-						return
+					switch {
+					case errors.Is(err, errBadPOM):
+					case ctx.Err() != nil:
+						errs[i] = ctx.Err()
+					default:
+						r.mu.Lock()
+						r.failed[n.g.group+":"+n.g.artifact] = err
+						r.mu.Unlock()
 					}
-					errs[i] = fmt.Errorf("%s: %w", g, err)
 					return
 				}
 				// A relocated artifact resolves as the one it moved to.
@@ -582,7 +591,6 @@ func (r *mavenResolver) loadModels(ctx context.Context, nodes []*treeNode) error
 }
 
 func (a *Adapter) mavenGraph(ctx context.Context, project ecosystem.Project) (ecosystem.Graph, error) {
-	ctx = withProxy(ctx, a.proxyFor(project))
 	r := a.newMavenResolver(project)
 	set := newPomSet("")
 	p, err := set.load(project.Manifest)
@@ -596,6 +604,9 @@ func (a *Adapter) mavenGraph(ctx context.Context, project ecosystem.Project) (ec
 	g, err := r.resolve(ctx, root)
 	if err != nil {
 		return ecosystem.Graph{}, fmt.Errorf("couldn't resolve the dependency tree: %w", err)
+	}
+	if err := finish(&g, r.failed); err != nil {
+		return ecosystem.Graph{}, err
 	}
 	g.From = graphFromPOMs
 	return g, nil

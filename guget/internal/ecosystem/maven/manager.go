@@ -334,6 +334,9 @@ func (a *Adapter) getPOM(ctx context.Context, repos []string, creds map[string]*
 		req := fetch.Request{URL: u, Header: http.Header{"Accept": {"application/xml, text/xml;q=0.9, */*;q=0.5"}}, MaxBody: maxMetadataSize}
 		ctx := a.credIn(creds, repo).apply(ctx, &req)
 		data, err := a.poms.Get(ctx, cacheKey(req), func(ctx context.Context, _ *[]byte) ([]byte, error) {
+			if data := localFile(ctx, group, artifact, version, artifact+"-"+version+".pom"); data != nil {
+				return data, nil
+			}
 			resp, err := a.fetch.Do(ctx, req)
 			switch {
 			case fetch.IsNotFound(err):
@@ -363,6 +366,9 @@ func (a *Adapter) getPOM(ctx context.Context, repos []string, creds map[string]*
 	}
 	if firstErr != nil {
 		return nil, "", firstErr
+	}
+	if len(repos) == 0 {
+		return nil, "", &notFoundError{fmt.Sprintf("%s:%s:%s not looked up: guget finds no repository for it in this build", group, artifact, version)}
 	}
 	return nil, "", &notFoundError{fmt.Sprintf("%s:%s:%s not found in %s", group, artifact, version, repoList(repos))}
 }

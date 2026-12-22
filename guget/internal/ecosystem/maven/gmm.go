@@ -186,6 +186,9 @@ func (a *Adapter) moduleFile(ctx context.Context, repo string, cred *credential,
 	req := fetch.Request{URL: moduleURL(repo, g), Header: http.Header{"Accept": {"application/json, */*;q=0.5"}}, MaxBody: maxMetadataSize}
 	cctx := cred.apply(ctx, &req)
 	data, err := a.poms.Get(cctx, cacheKey(req), func(ctx context.Context, _ *[]byte) ([]byte, error) {
+		if data := localFile(ctx, g.group, g.artifact, g.version, g.artifact+"-"+g.version+".module"); data != nil {
+			return data, nil
+		}
 		resp, err := a.fetch.Do(ctx, req)
 		switch {
 		case fetch.IsNotFound(err):

@@ -139,7 +139,7 @@ dependencies {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := describeGraph(lg); !slices.Equal(got, []string{"com.example:beta@1.5", "com.example:delta@1.0"}) || lg.From != "gradle.lockfile" || lg.Approximate {
+	if got := describeGraph(lg); !slices.Equal(got, []string{"com.example:beta@1.5 -> com.example:delta@1.0", "com.example:delta@1.0"}) || lg.From != "gradle.lockfile and POM files" || lg.Approximate {
 		t.Errorf("lockfile graph %v from %s, approximate %v", got, lg.From, lg.Approximate)
 	}
 }

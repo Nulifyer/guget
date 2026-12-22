@@ -277,6 +277,7 @@ func (a *Adapter) loadGradle(root string, files []string, warnings *[]string) []
 			}
 			var locks []string
 			gp.scriptLock = map[string]string{}
+			var locked map[string]map[string]string
 			for _, path := range lockPaths {
 				data, err := os.ReadFile(path)
 				if err != nil {
@@ -286,6 +287,7 @@ func (a *Adapter) loadGradle(root string, files []string, warnings *[]string) []
 				switch path {
 				case lockPath:
 					gp.lockfile, gp.lock = lockPath, parseLockfile(data)
+					locked = readLockConfs(string(data))
 				default:
 					for name, v := range parseLockfile(data) {
 						if _, ok := gp.scriptLock[name]; !ok {
@@ -329,7 +331,7 @@ func (a *Adapter) loadGradle(root string, files []string, warnings *[]string) []
 				scripts = append(scripts, b.settings)
 			}
 			repos := gradleRepos(b, gp, warn)
-			graphIn := &gradleGraphInput{}
+			graphIn := &gradleGraphInput{constraints: map[int]bool{}}
 			for _, s := range scripts {
 				if s == nil {
 					continue
@@ -337,13 +339,24 @@ func (a *Adapter) loadGradle(root string, files []string, warnings *[]string) []
 				for _, d := range s.decls() {
 					for _, dep := range a.gradleDependencies(b, gp, s, d) {
 						project.Dependencies = append(project.Dependencies, dep)
+						if gp.path == ":" && s.forOthers(d.at) {
+							continue
+						}
+						graphIn.add(dep, s.inBlock(d.at, "constraints"))
 					}
 				}
 				graphIn.projectDeps = append(graphIn.projectDeps, s.projectDeps()...)
 				graphIn.plugins = append(graphIn.plugins, s.appliedPlugins()...)
 				graphIn.boms = append(graphIn.boms, a.mavenBoms(b, gp, s)...)
 			}
-			graphIn.deps = project.Dependencies
+			if gp.path != ":" && b.rootScript != nil {
+				graphIn.inherit(a, b)
+			}
+			if locked != nil && !changesResolution(b, scripts) {
+				if _, why := lockUnfit(locked, graphIn); why != "" {
+					project.LockOutdated = gradleLockfile + " is out of date: " + why
+				}
+			}
 			a.setGradleInput(gradleRef{dir: b.dir, path: gp.path}, graphIn)
 			a.setRepos(gp.manifest, repos)
 			// The project's script reads the project's properties; the root
@@ -692,4 +705,24 @@ func (a *Adapter) resolveGradleVar(b *gradleBuild, gp *gradleProject, s *script,
 		}
 	}
 	return "", "", expression
+}
+
+func (in *gradleGraphInput) add(dep ecosystem.Dependency, constraint bool) {
+	if constraint {
+		in.constraints[len(in.deps)] = true
+	}
+	in.deps = append(in.deps, dep)
+}
+
+// inherit adds what the root script gives every subproject.
+func (in *gradleGraphInput) inherit(a *Adapter, b *gradleBuild) {
+	s := b.rootScript
+	for _, d := range s.decls() {
+		if !d.plugin && s.forEvery(d.at) {
+			for _, dep := range a.gradleDependencies(b, b.projects[0], s, d) {
+				in.add(dep, s.inBlock(d.at, "constraints"))
+			}
+		}
+	}
+	in.plugins = append(in.plugins, s.pluginsWhere(s.forEvery)...)
 }

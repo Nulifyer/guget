@@ -157,10 +157,6 @@ func (a *Adapter) writeGradleLock(ctx context.Context, project ecosystem.Project
 	if newIn.lockAll && len(lock.confs) != confs {
 		return nil, nil, refuse("it lacks configurations lockAllConfigurations locks")
 	}
-	minJVM := 17
-	if gradleCompare(gradleVersion, "9") < 0 {
-		minJVM = 8
-	}
 	update := map[string]bool{}
 	for _, m := range moves {
 		update[m.Name] = true
@@ -169,7 +165,7 @@ func (a *Adapter) writeGradleLock(ctx context.Context, project ecosystem.Project
 		update[key] = true
 	}
 	ctx = withProxy(ctx, a.proxyFor(project))
-	lr := a.newLockResolver(project, newIn.jvm, minJVM)
+	lr := a.newLockResolver(project, newIn.jvm, minJVMOf(gradleVersion))
 	// The build as it was must give the lockfile as it is.
 	was, err := lr.resolveAll(ctx, lock, oldIn.decls, nil)
 	if err != nil {
@@ -204,6 +200,14 @@ func (a *Adapter) writeGradleLock(ctx context.Context, project ecosystem.Project
 		held = append(held, fmt.Sprintf("%s stays at %s: another dependency asks for %s", m.Name, got, got))
 	}
 	return formatGradleLock(gradleLockHeader(gradleVersion, ref.path), lock.confs, now), held, nil
+}
+
+// minJVMOf is the lowest Java the Gradle at version runs on.
+func minJVMOf(version string) int {
+	if gradleCompare(version, "9") < 0 {
+		return 8
+	}
+	return 17
 }
 
 func scriptLockOf(locks []string) string {
