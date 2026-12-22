@@ -10,6 +10,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"maps"
 	"slices"
 	"strconv"
 	"strings"
@@ -20,18 +21,43 @@ import (
 // Values are nil, bool, json.Number, string, []any, or *Object.
 type Object struct {
 	keys []string
-	vals map[string]any
+	vals []any // vals[i] is keys[i]'s
+	// index maps each key to its place once the object is large enough
+	// for a search of keys to cost more.
+	index map[string]int
 }
 
+// indexAbove is the number of keys past which an Object keeps an index.
+const indexAbove = 8
+
 // NewObject is an empty Object.
-func NewObject() *Object { return &Object{vals: map[string]any{}} }
+func NewObject() *Object { return &Object{} }
+
+// find is key's place, or -1.
+func (o *Object) find(key string) int {
+	if o.index != nil {
+		if i, ok := o.index[key]; ok {
+			return i
+		}
+		return -1
+	}
+	for i, k := range o.keys {
+		if k == key {
+			return i
+		}
+	}
+	return -1
+}
 
 // Get returns key's value, or nil.
 func (o *Object) Get(key string) any {
 	if o == nil {
 		return nil
 	}
-	return o.vals[key]
+	if i := o.find(key); i >= 0 {
+		return o.vals[i]
+	}
+	return nil
 }
 
 // Has reports whether o has key.
@@ -39,25 +65,46 @@ func (o *Object) Has(key string) bool {
 	if o == nil {
 		return false
 	}
-	_, ok := o.vals[key]
-	return ok
+	return o.find(key) >= 0
 }
 
 // Set sets key, keeping its place when o has it already.
 func (o *Object) Set(key string, v any) {
-	if _, ok := o.vals[key]; !ok {
-		o.keys = append(o.keys, key)
+	if i := o.find(key); i >= 0 {
+		o.vals[i] = v
+		return
 	}
-	o.vals[key] = v
+	o.keys = append(o.keys, key)
+	o.vals = append(o.vals, v)
+	switch {
+	case o.index != nil:
+		o.index[key] = len(o.keys) - 1
+	case len(o.keys) > indexAbove:
+		o.reindex()
+	}
+}
+
+func (o *Object) reindex() {
+	o.index = make(map[string]int, len(o.keys))
+	for i, k := range o.keys {
+		o.index[k] = i
+	}
 }
 
 // Delete removes key.
 func (o *Object) Delete(key string) {
-	if _, ok := o.vals[key]; !ok {
+	i := o.find(key)
+	if i < 0 {
 		return
 	}
-	delete(o.vals, key)
-	o.keys = slices.DeleteFunc(o.keys, func(k string) bool { return k == key })
+	o.keys = slices.Delete(o.keys, i, i+1)
+	o.vals = slices.Delete(o.vals, i, i+1)
+	if o.index != nil {
+		delete(o.index, key)
+		for j := i; j < len(o.keys); j++ {
+			o.index[o.keys[j]] = j
+		}
+	}
 }
 
 // Keys are o's keys in order.
@@ -102,8 +149,8 @@ func (o *Object) Strings(key string) (keys []string, vals map[string]string) {
 		return nil, nil
 	}
 	vals = map[string]string{}
-	for _, k := range obj.keys {
-		if s, ok := obj.vals[k].(string); ok {
+	for i, k := range obj.keys {
+		if s, ok := obj.vals[i].(string); ok {
 			keys = append(keys, k)
 			vals[k] = s
 		}
@@ -116,9 +163,12 @@ func (o *Object) Clone() *Object {
 	if o == nil {
 		return nil
 	}
-	c := &Object{keys: slices.Clone(o.keys), vals: make(map[string]any, len(o.vals))}
-	for k, v := range o.vals {
-		c.vals[k] = cloneValue(v)
+	c := &Object{keys: slices.Clone(o.keys), vals: make([]any, len(o.vals))}
+	for i, v := range o.vals {
+		c.vals[i] = cloneValue(v)
+	}
+	if o.index != nil {
+		c.index = maps.Clone(o.index)
 	}
 	return c
 }
@@ -140,6 +190,17 @@ func cloneValue(v any) any {
 // Parse reads one JSON value, keeping object key order. A repeated key
 // takes the last value at the place of the first, as JSON.parse does.
 func Parse(data []byte) (any, error) {
+	if json.Valid(data) {
+		p := &parser{data: data}
+		p.space()
+		return p.value(), nil
+	}
+	return parseTokens(data)
+}
+
+// parseTokens is Parse with json.Decoder's tokens, which also words the
+// errors.
+func parseTokens(data []byte) (any, error) {
 	dec := json.NewDecoder(bytes.NewReader(data))
 	dec.UseNumber()
 	v, err := parseValue(dec)
@@ -277,7 +338,7 @@ func SortedKeys(o *Object, pref []string) []string {
 		return -1
 	}
 	slices.SortStableFunc(keys, func(a, b string) int {
-		ao, bo := isObj(o.vals[a]), isObj(o.vals[b])
+		ao, bo := isObj(o.Get(a)), isObj(o.Get(b))
 		if ao != bo {
 			if ao {
 				return 1
@@ -337,7 +398,7 @@ func writeValue(b *strings.Builder, v any, pref []string, f Format, indent strin
 			b.WriteString("\n" + inner)
 			writeString(b, k)
 			b.WriteString(": ")
-			writeValue(b, v.vals[k], pref, f, inner)
+			writeValue(b, v.Get(k), pref, f, inner)
 		}
 		b.WriteString("\n" + indent + "}")
 	default:
@@ -435,4 +496,143 @@ func LocaleCompare(a, b string) int {
 		}
 	}
 	return strings.Compare(a, b)
+}
+
+// parser reads a document json.Valid accepts as parseValue does, without
+// the cost of json.Decoder's tokens.
+type parser struct {
+	data []byte
+	i    int
+}
+
+func (p *parser) value() any {
+	switch p.data[p.i] {
+	case '{':
+		p.i++
+		o := NewObject()
+		for {
+			p.space()
+			switch p.data[p.i] {
+			case '}':
+				p.i++
+				return o
+			case ',':
+				p.i++
+				p.space()
+			}
+			key := p.str()
+			p.space()
+			p.i++ // :
+			p.space()
+			o.Set(key, p.value())
+		}
+	case '[':
+		p.i++
+		out := []any{}
+		for {
+			p.space()
+			switch p.data[p.i] {
+			case ']':
+				p.i++
+				return out
+			case ',':
+				p.i++
+				p.space()
+			}
+			out = append(out, p.value())
+		}
+	case '"':
+		return p.str()
+	case 't':
+		p.i += len("true")
+		return true
+	case 'f':
+		p.i += len("false")
+		return false
+	case 'n':
+		p.i += len("null")
+		return nil
+	}
+	start := p.i
+	for p.i < len(p.data) {
+		switch p.data[p.i] {
+		case ',', '}', ']', ' ', '\t', '\n', '\r':
+			return json.Number(p.data[start:p.i])
+		}
+		p.i++
+	}
+	return json.Number(p.data[start:p.i])
+}
+
+// str reads the string at p.i. Valid UTF-8 without escapes reads as it
+// is, and with one-letter escapes is unescaped here; anything else is
+// decoded by encoding/json.
+func (p *parser) str() string {
+	start := p.i
+	i := p.i + 1
+	for {
+		i += bytes.IndexByte(p.data[i:], '"')
+		escapes := 0
+		for k := i - 1; p.data[k] == '\\'; k-- {
+			escapes++
+		}
+		i++
+		if escapes%2 == 0 {
+			break
+		}
+	}
+	p.i = i
+	text := p.data[start+1 : i-1]
+	if utf8.Valid(text) {
+		if bytes.IndexByte(text, '\\') < 0 {
+			return string(text)
+		}
+		if !bytes.Contains(text, []byte(`\u`)) {
+			return unescape(text)
+		}
+	}
+	var out string
+	_ = json.Unmarshal(p.data[start:i], &out)
+	return out
+}
+
+// unescape decodes the text of a valid string whose escapes are all one
+// letter.
+func unescape(text []byte) string {
+	out := make([]byte, 0, len(text))
+	for i := 0; i < len(text); i++ {
+		c := text[i]
+		if c != '\\' {
+			out = append(out, c)
+			continue
+		}
+		i++
+		switch text[i] {
+		case 'n':
+			c = '\n'
+		case 'r':
+			c = '\r'
+		case 't':
+			c = '\t'
+		case 'b':
+			c = '\b'
+		case 'f':
+			c = '\f'
+		default: // " \ /
+			c = text[i]
+		}
+		out = append(out, c)
+	}
+	return string(out)
+}
+
+func (p *parser) space() {
+	for p.i < len(p.data) {
+		switch p.data[p.i] {
+		case ' ', '\t', '\n', '\r':
+			p.i++
+		default:
+			return
+		}
+	}
 }

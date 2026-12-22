@@ -1,0 +1,48 @@
+package arbor
+
+import (
+	"reflect"
+	"strings"
+	"testing"
+)
+
+// checkParse fails unless Parse reads data as json.Decoder's tokens do.
+func checkParse(t *testing.T, data []byte) {
+	t.Helper()
+	want, wantErr := parseTokens(data)
+	got, err := Parse(data)
+	if (err == nil) != (wantErr == nil) || err != nil && err.Error() != wantErr.Error() {
+		t.Fatalf("err = %v; tokens: %v\n%q", err, wantErr, data)
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("parsed\n%#v\ntokens\n%#v\n%q", got, want, data)
+	}
+}
+
+func TestParseMatchesTokens(t *testing.T) {
+	for _, doc := range []string{
+		`{}`, `[]`, `null`, `true`, `false`, `0`, `-1.5e+3`, `"x"`, ` { } `,
+		`{"a":1,"b":[1,"2",{"c":null}],"d":{"e":true,"f":false}}`,
+		` { "a" : [ ] , "b" : { } , "c" : [ 1 , 2 ] } `,
+		`{"a":1,"b":2,"a":3}`,
+		`{"a":"caf\u00e9 \"q\" \\ \/ \n \ud83d\ude00 \ud800"}`,
+		`{"caf\u00e9":"x","\\":"y"}`,
+		"{\"a\":\"\xff\xfe\",\"\xc3\xa9\":\"\xc3\xa9\"}",
+		`{"a":"\\\\"}`, `{"a":"\\\""}`,
+		`{"lockfileVersion":3,"packages":{"":{"name":"x"},"node_modules/a":{"version":"1.0.0","resolved":"https://r/a.tgz"}}}`,
+		`{"n":1E400,"m":0.10,"z":-0}`,
+		"{\r\n\t\"a\": 1\r\n}\r\n",
+		`{"a":1} x`, `{"a":1} {}`, `{"a":`, `{"a":1,}`, ``, `   `, "\ufeff{}", `{'a':1}`, `[1,]`, `{"a" 1}`,
+		`"` + strings.Repeat(`\"`, 50) + `"`,
+	} {
+		checkParse(t, []byte(doc))
+	}
+}
+
+func FuzzParse(f *testing.F) {
+	f.Add([]byte(`{"a":[1,"x",{"b":null,"c":true}],"d":"\u00e9\\"}`))
+	f.Add([]byte(`{"a":1,"a":{"b":-2.5e1}}`))
+	f.Fuzz(func(t *testing.T, data []byte) {
+		checkParse(t, data)
+	})
+}
