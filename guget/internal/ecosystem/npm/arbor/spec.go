@@ -6,6 +6,7 @@ import (
 	"regexp"
 	"strings"
 	"sync"
+	"sync/atomic"
 
 	"github.com/nulifyer/guget/internal/ecosystem/npm/npmsemver"
 )
@@ -41,20 +42,36 @@ var (
 )
 
 func parseSpec(name, spec string) parsedSpec {
-	key := specKey{name, spec}
-	if v, ok := parsedSpecs.Load(key); ok {
-		return v.(parsedSpec)
-	}
-	p := readSpec(name, spec)
-	parsedSpecs.Store(key, p)
-	return p
+	return parsedSpecs.get(specKey{name, spec}, func() parsedSpec { return readSpec(name, spec) })
 }
 
 type specKey struct{ name, spec string }
 
 // parsedSpecs are the specs a build reads, which it reads again on every
 // check of an edge.
-var parsedSpecs sync.Map
+var parsedSpecs memo[specKey, parsedSpec]
+
+// maxMemo bounds each memo: past it, the memo starts again empty, so a
+// long session does not keep every spec it ever read.
+const maxMemo = 1 << 15
+
+// memo remembers what a build computes again and again, for any build.
+type memo[K comparable, V any] struct {
+	m sync.Map
+	n atomic.Int64
+}
+
+func (c *memo[K, V]) get(k K, compute func() V) V {
+	if v, ok := c.m.Load(k); ok {
+		return v.(V)
+	}
+	v := compute()
+	if _, loaded := c.m.LoadOrStore(k, v); !loaded && c.n.Add(1) > maxMemo {
+		c.m.Clear()
+		c.n.Store(0)
+	}
+	return v
+}
 
 func readSpec(name, spec string) parsedSpec {
 	spec = strings.TrimSpace(spec)
@@ -135,7 +152,7 @@ type parsedRange struct {
 }
 
 // The ranges a build parses, which it asks for again on every check.
-var looseRanges, strictRanges sync.Map
+var looseRanges, strictRanges memo[string, parsedRange]
 
 // looseRange is npmsemver.ParseRangeLoose, remembered.
 func looseRange(s string) (npmsemver.Range, error) {
@@ -147,12 +164,10 @@ func strictRange(s string) (npmsemver.Range, error) {
 	return cachedRange(&strictRanges, s, npmsemver.ParseRange)
 }
 
-func cachedRange(m *sync.Map, s string, parse func(string) (npmsemver.Range, error)) (npmsemver.Range, error) {
-	if v, ok := m.Load(s); ok {
-		p := v.(parsedRange)
-		return p.r, p.err
-	}
-	r, err := parse(s)
-	m.Store(s, parsedRange{r, err})
-	return r, err
+func cachedRange(m *memo[string, parsedRange], s string, parse func(string) (npmsemver.Range, error)) (npmsemver.Range, error) {
+	p := m.get(s, func() parsedRange {
+		r, err := parse(s)
+		return parsedRange{r, err}
+	})
+	return p.r, p.err
 }
