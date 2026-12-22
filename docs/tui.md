@@ -56,8 +56,8 @@ bookshelf-web · dev
 u a  8.4.3  major  fixes 20/20
 v    6.4.4  major  fixes 20/20  lowest
 
-! update first
-  @vitejs/plugin-react  ^4.2.1 → >=5.2.0
+! also updates
+  @vitejs/plugin-react  4.2.1 → 5.2.0
 
 package.json  ^5.1.4 → ^8.4.3
 bun.lock      5.1.4  then r
@@ -121,8 +121,8 @@ Each press updates the selected row, and the selection stays at the same
 list position. With the default sort, an updated row moves down and the next
 outdated package takes its place. Holding `u` therefore updates the list row
 after row. A row the key cannot update stops this: a pinned reference asks for
-confirmation, and a `[deps]` row or a failed save reports why in the status
-line. Move past that row to continue. When `u` stops on a row it has nothing
+confirmation, a `[deps]` row asks to update the packages it needs too, and a
+failed save reports why in the status line. Move past that row to continue. When `u` stops on a row it has nothing
 for while the list has other updates, the status line counts them, past the
 end of a section too: `xunit is up to date · 20 more updates below`. To
 update them all at once, use [`Ctrl+U`](#update-every-package-shown).
@@ -136,11 +136,10 @@ waited in the [queue](#queued-changes) leaves the cursor on the package it
 is on, even if that package moves, so the next key acts on the package you
 are looking at.
 
-A `[deps]` row needs another package updated first. The status sort lists that
-package just above the first row that needs it, in either direction. Holding
-`u` therefore updates it before them. The other sorts do not do this. A
-`[deps]` row still stops the key when the package it needs has no row in the
-list or no update of its own.
+A `[deps]` row needs other packages changed too. Where one of them can move by
+itself, the status sort lists it just above the first row that needs it, in
+either direction, so holding `u` updates it before them. The other sorts do
+not do this.
 
 Package details load after the list opens and can change its order. Until you
 select a row, the selection stays on the top row. After that it follows the
@@ -297,13 +296,31 @@ With All Projects selected, the update target never lowers any project's
 version, and prereleases count when the most recent version in use was
 requested as a prerelease.
 
-An available version marked `[deps]` needs a dependency changed first. The
-detail panel lists them under `! update first`, each with its current
-request and the version the update needs. Update those dependencies,
-then press `u` again. The marker reads the version's declared dependencies:
-NuGet dependency groups and npm `peerDependencies`. Restore still validates
-the full dependency graph. Choosing a version with `v` or `a`
-can override this check.
+An available version marked `[deps]` needs other packages of the project
+changed too. The detail panel lists them under `! also updates`, and `u` asks
+once for all of them, with what those need in turn and any that are pinned:
+
+```text
+Update 4 more packages?
+vitest 5.1.2 needs
+
+@vitest/browser            4.1.12 → 5.1.2
+@vitest/coverage-istanbul  4.1.12 → 5.1.2
+@vitest/coverage-v8        4.1.12 → 5.1.2
+@vitest/ui                 4.1.12 → 5.1.2
+```
+
+`Cancel` has the focus and changes nothing. `Update all` writes every one of
+them in one save. Each goes to its own update target when that fits, and
+otherwise to the newest version that does. A package whose requested range
+already allows a version that fits is not asked about: only its lockfile entry
+moves. When a package it needs has no version that fits, or Guget cannot edit
+it, `u` changes nothing and says which, and the detail panel lists what is
+needed under `! update first`.
+
+Guget reads this from what the versions declare: NuGet dependency groups, npm
+`peerDependencies`, and Python requirements. Restore still validates the full
+dependency graph. `v` and `a` write their version without this check.
 
 A requested version marked `pin` is an explicit exact-version pin such as
 `[13.0.1]`. This is separate from a dependency requirement. All Projects shows

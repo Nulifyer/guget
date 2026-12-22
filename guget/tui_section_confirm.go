@@ -19,8 +19,12 @@ func newConfirmRemove(m *App, pkgName string) confirmRemove {
 }
 
 func newConfirmUpdate(m *App, pkgName, newVersion string, pins []pinnedDecl, update func() ui.Effect) confirmUpdate {
+	width := 52
+	if slices.ContainsFunc(pins, func(p pinnedDecl) bool { return p.needed != "" }) {
+		width = 64 // names and both versions, side by side
+	}
 	return confirmUpdate{
-		sectionBase: sectionBase{app: m, baseWidth: 52, minWidth: 40, maxMargin: 4, active: true, requestID: m.nextRequestID()},
+		sectionBase: sectionBase{app: m, baseWidth: width, minWidth: 40, maxMargin: 4, active: true, requestID: m.nextRequestID()},
 		pkgName:     pkgName,
 		newVersion:  newVersion,
 		pins:        pins,
@@ -135,6 +139,9 @@ func (s *confirmUpdate) Render() string {
 	innerW := w - 6
 	if s.question != "" {
 		return s.renderQuestion(w, innerW)
+	}
+	if slices.ContainsFunc(s.pins, func(p pinnedDecl) bool { return p.needed != "" }) {
+		return s.renderTogether(w, innerW)
 	}
 	to := s.pinsTo()
 	title, question := "Version is pinned", "Update to "+to+" anyway?"
@@ -267,6 +274,117 @@ func (s *confirmUpdate) renderQuestion(w, innerW int) string {
 	buttons := []overlayButton{
 		{label: "Cancel", code: ui.KeyEscape},
 		{label: s.button, code: 'y'},
+	}
+	buttonLine, buttonRegions := renderOverlayButtons(innerW, len(lines), s.HandleKey, buttons...)
+	lines = append(lines, markFocusedButton(buttonLine, buttons, s.focus))
+	regions := []mouseRegion{overlayCloseRegion(w, s.HandleKey)}
+	regions = append(regions, buttonRegions...)
+	box := styleOverlay.Width(w).Render(strings.Join(lines, "\n"))
+	return s.centerOverlayInteractive(box, regions)
+}
+
+// renderTogether asks about an update that other packages must move with,
+// all in one question: each with where it goes, and which are pins.
+func (s *confirmUpdate) renderTogether(w, innerW int) string {
+	type line struct {
+		name, from, to string
+		where          []string // the projects, when not the selected one
+		pinned         bool
+	}
+	var list []line
+	needed := 0
+	for _, pin := range s.pins {
+		l := line{name: pin.needed, from: pin.spec, to: pin.to, pinned: !pin.loose}
+		if pin.project != "" {
+			l.where = []string{pin.project}
+		}
+		if pin.needed == "" {
+			l.name = s.pkgName
+		}
+		at := slices.IndexFunc(list, func(o line) bool {
+			return o.name == l.name && o.from == l.from && o.to == l.to && o.pinned == l.pinned
+		})
+		if at >= 0 {
+			// The same move in another project.
+			for _, where := range l.where {
+				if !slices.Contains(list[at].where, where) {
+					list[at].where = append(list[at].where, where)
+				}
+			}
+			continue
+		}
+		if pin.needed != "" {
+			needed++
+		}
+		list = append(list, l)
+	}
+	short := s.app.overlayHeight() < len(list)+9
+	lines := []string{overlayTitleLine("Update "+plural(needed, "more package")+"?", innerW)}
+	// One project for the whole list is said once.
+	needs := " needs"
+	if where := list[0].where; len(where) > 0 && !slices.ContainsFunc(list, func(l line) bool { return !slices.Equal(l.where, where) }) {
+		if len(where) == 1 {
+			needs = " in " + where[0] + " needs"
+		} else {
+			needs = fmt.Sprintf(" in %d projects needs", len(where))
+		}
+		for i := range list {
+			list[i].where = nil
+		}
+	}
+	head := s.pkgName + " " + s.newVersion + needs
+	if strings.Contains(s.newVersion, " ") || style.Width(head) > innerW {
+		head = truncateName(s.pkgName, max(1, innerW-style.Width(needs))) + needs
+	}
+	lines = append(lines, styleSubtle.Render(head))
+	if !short {
+		lines = append(lines, "")
+	}
+	shown := len(list)
+	if room := s.app.overlayHeight() - 8; shown > room {
+		shown = max(1, room-1)
+	}
+	pinnedTag := "  pinned"
+	// The versions stay whole; a long name gives way to them.
+	nameW, movesW := 0, 0
+	for _, l := range list[:shown] {
+		nameW = max(nameW, style.Width(l.name))
+		tag := ""
+		if l.pinned {
+			tag = pinnedTag
+		}
+		movesW = max(movesW, style.Width(l.from+" → "+l.to+tag))
+	}
+	width := min(nameW, max(12, innerW-movesW-2))
+	for _, l := range list[:shown] {
+		from, tail := styleSubtle, ""
+		if l.pinned {
+			from, tail = styleYellow, pinnedTag
+		}
+		text := padRight(styleText.Render(truncateName(l.name, width)), width) + "  " +
+			from.Render(l.from) + styleSubtle.Render(" → ") + styleText.Render(l.to) + styleYellow.Render(tail)
+		switch {
+		case len(l.where) > 2:
+			text += styleSubtle.Render(fmt.Sprintf("  %d projects", len(l.where)))
+		case len(l.where) > 0:
+			text += styleSubtle.Render("  " + strings.Join(l.where, ", "))
+		}
+		lines = append(lines, truncateStyled(text, innerW))
+	}
+	if shown < len(list) {
+		lines = append(lines, styleSubtle.Render(fmt.Sprintf("and %d more", len(list)-shown)))
+	}
+	if s.note != "" {
+		for _, l := range strings.Split(wordWrap(s.note, innerW), "\n") {
+			lines = append(lines, styleYellow.Render(l))
+		}
+	}
+	if !short {
+		lines = append(lines, "")
+	}
+	buttons := []overlayButton{
+		{label: "Cancel", code: ui.KeyEscape},
+		{label: "Update all", code: 'y'},
 	}
 	buttonLine, buttonRegions := renderOverlayButtons(innerW, len(lines), s.HandleKey, buttons...)
 	lines = append(lines, markFocusedButton(buttonLine, buttons, s.focus))

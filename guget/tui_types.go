@@ -554,6 +554,8 @@ type confirmUpdate struct {
 	// title, and button labels the button that runs update: adopting a
 	// library u offers to add to its manifest (tui_ecosystem_adopt.go).
 	title, question, button string
+	// note is a line under the packages an update moves along.
+	note string
 }
 
 // pinnedDecl is an exact pin an update would move: its spec as the
@@ -566,4 +568,9 @@ type pinnedDecl struct {
 	// held is a range pinned on purpose (Dependency.Held) that the update
 	// goes past, rather than an exact pin.
 	held bool
+	// needed is set for a declaration of another package that the update
+	// moves along, to the package's name; loose is set for one that is no
+	// pin, whose spec is then the version it is at.
+	needed string
+	loose  bool
 }

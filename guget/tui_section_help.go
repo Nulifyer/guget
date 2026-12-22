@@ -83,7 +83,7 @@ func (s *helpOverlay) refreshView() {
 		{key: "?", text: "nothing says whether it is current", detail: []string{"no source lists the version in use, or a source did not answer"}},
 		{key: ".  ✗", text: "metadata is loading / lookup failed", detail: []string{"✗ also when no version is on every project's sources"}},
 		{key: "1.2.0 (2.0.0)", text: "the Available column", detail: []string{"the update target (u), then the latest stable version (a) when it differs"}},
-		{key: "[deps]", text: "update needs a dependency changed first", detail: []string{"or another package caps it"}},
+		{key: "[deps]", text: "update needs other packages changed too", detail: []string{"u lists them in one question and updates them all"}},
 		{key: "pin", text: "pinned by its range (1.2.*, [1.0,2.0), ~1.2.3)", detail: []string{"u stays inside it, and going past it asks first"}},
 	}
 	if len(s.app.eco.projects) > 0 {

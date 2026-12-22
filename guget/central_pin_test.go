@@ -100,7 +100,11 @@ func TestUpdateMindsCentralTransitivePins(t *testing.T) {
 		m.focus = focusPackages
 		m.selectPackageByName("Design")
 		m.HandleEvent(ui.KeyPress(ui.Key{Code: 'u', Text: "u"}))
-		if got := centralVersionsIn(t, root); got != "Design 1.0.0, Relational 1.0.0" || !strings.Contains(m.ctx.StatusLine, "Relational") {
+		if got := centralVersionsIn(t, root); got != "Design 1.0.0, Relational 1.0.0" || askedNeeded(m) != "Relational 1.0.0 → 2.0.0" {
+			t.Fatalf("versions %s, asks %q, status %q", got, askedNeeded(m), m.ctx.StatusLine)
+		}
+		executeActionCmd(t, m, m.HandleEvent(ui.KeyPress(ui.Key{Code: 'y', Text: "y"})))
+		if got := centralVersionsIn(t, root); got != "Design 2.0.0, Relational 2.0.0" {
 			t.Fatalf("versions %s, status %q", got, m.ctx.StatusLine)
 		}
 	})

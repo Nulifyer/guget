@@ -27,6 +27,9 @@ type ecoUpdate struct {
 	// version from too (a shared Directory.Packages.props). Nil writes
 	// the edited projects' lockfiles only.
 	sharers []*ecoProject
+	// with are the declarations of other packages among edited, which the
+	// update needs moved too (withNeeded).
+	with []ecoRef
 	// changes are the manifest edits makeChanges planned; changeRefs[i] is
 	// the declaration changes[i] writes, to changeVersions[i].
 	changes        []edit.Change
@@ -248,6 +251,72 @@ func stayReason(project, name, spec, at string, pinned, readOnly bool) string {
 	return project + " stays at " + at
 }
 
+// withNeeded is up with every declaration of another package that it needs
+// moved too, each to its own version (model.Together), so one question
+// names them all and one transaction writes them. stop is the need that
+// nothing meets, and waiting a package needed that is still loading.
+func withNeeded(up ecoUpdate, projects []*ecoProject) (all ecoUpdate, stop *model.Blocker, waiting string) {
+	ws := &model.Workspace{}
+	owners := make(map[*model.Project]*ecoProject, len(projects))
+	byProject := make(map[*ecoProject]*model.Project, len(projects))
+	for _, p := range projects {
+		mp := p.modelProject()
+		ws.Projects = append(ws.Projects, mp)
+		owners[mp], byProject[p] = p, mp
+	}
+	refs := make([]model.Ref, 0, len(up.edited))
+	for _, ref := range up.edited {
+		mp := byProject[ref.project]
+		if mp == nil {
+			return up, nil, ""
+		}
+		refs = append(refs, model.Ref{Project: mp, Dep: ref.index})
+	}
+	moves, stop, waiting := model.Together(ws, refs, up.versions, "")
+	if stop != nil || len(moves) == 0 {
+		return up, stop, waiting
+	}
+	up.edited, up.versions = slices.Clone(up.edited), slices.Clone(up.versions)
+	for _, move := range moves {
+		ref := ecoRef{owners[move.Ref.Project], move.Ref.Dep}
+		up.edited, up.versions = append(up.edited, ref), append(up.versions, move.To)
+		up.with = append(up.with, ref)
+	}
+	return up, nil, ""
+}
+
+// withNames are the packages the update moves along, each once.
+func (up *ecoUpdate) withNames() []string {
+	var names []string
+	for _, ref := range up.with {
+		if name := ref.project.project.Dependencies[ref.index].Name; !slices.Contains(names, name) {
+			names = append(names, name)
+		}
+	}
+	return names
+}
+
+// withNote is the status's word for them: "with @vitest/ui 5.1.2", or "".
+// It names two at most.
+func (up *ecoUpdate) withNote() string {
+	var parts []string
+	for i, ref := range up.edited {
+		if !slices.Contains(up.with, ref) {
+			continue
+		}
+		if part := ref.project.project.Dependencies[ref.index].Name + " " + up.versions[i]; !slices.Contains(parts, part) {
+			parts = append(parts, part)
+		}
+	}
+	switch {
+	case len(parts) == 0:
+		return ""
+	case len(parts) > 2:
+		return fmt.Sprintf("with %s (+%d more)", parts[0], len(parts)-1)
+	}
+	return "with " + strings.Join(parts, ", ")
+}
+
 // without is up less the declarations edited[j] for each j in drop, before
 // makeChanges plans it: those stay where they are.
 func (up ecoUpdate) without(drop map[int]*model.Blocker) ecoUpdate {
@@ -324,7 +393,8 @@ func (up *ecoUpdate) makeChanges(ctx context.Context) error {
 		if _, ok := ref.project.adapter.(ecosystem.JointUpdater); !ok {
 			continue
 		}
-		key := ref.project.project.Manifest + "\x00" + ref.project.project.Dependencies[ref.index].VersionOwner
+		dep := ref.project.project.Dependencies[ref.index]
+		key := ref.project.project.Manifest + "\x00" + dep.VersionOwner + "\x00" + strings.ToLower(dep.Name)
 		if first, seen := jointAt[key]; seen {
 			joint[first] = append(joint[first], i)
 			joint[i] = nil

@@ -416,11 +416,12 @@ patch again for the new version with `pnpm patch`, or set
 `allowUnusedPatches: true`.
 
 A version whose `peerDependencies` ask for a version of a package the
-project declares, which that declaration's range cannot reach, waits for that
-package. `@vitest/coverage-v8` 4.0.18 asks for `vitest` 4.0.18 exactly, so in
-a project with `"vitest": "^3.2.4"` the row shows `[deps]`, `u` says
-`Update vitest first: ^3.2.4 -> 4.0.18 (package.json)`, and the detail panel
-lists it under `update first`. npm refuses such a tree
+project declares, which that declaration's range cannot reach, needs that
+package updated too. `@vitest/coverage-v8` 4.0.18 asks for `vitest` 4.0.18 exactly, so in
+a project with `"vitest": "^3.2.4"` the row shows `[deps]`, the detail panel
+lists `vitest` under `also updates`, and `u` asks once for every package that
+must move with it (see
+[Update a package](../tui.md#update-a-package)). npm refuses such a tree
 (`ERESOLVE`); pnpm, yarn, and bun install it with a warning, and the package
 then runs against a peer it does not support. Guget marks it under every
 tool, because the peer range is the package's own statement of what it

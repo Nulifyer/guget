@@ -32,7 +32,7 @@ func TestCompatibleQuickUpdatePreflightsDirectDependency(t *testing.T) {
 		t.Fatalf("candidate has no dependency warning before an update is attempted: %q", availableVersionText(row))
 	}
 	detail := text.Strip(m.renderEcoDetail(row))
-	for _, want := range []string{"! update first", "B  1.0.0 → >=2.0.0"} {
+	for _, want := range []string{"! also updates", "B  1.0.0 → 2.0.0"} {
 		if !strings.Contains(detail, want) {
 			t.Fatalf("missing requirement %q: %s", want, detail)
 		}
@@ -41,11 +41,12 @@ func TestCompatibleQuickUpdatePreflightsDirectDependency(t *testing.T) {
 	if cmd := m.HandleEvent(ui.KeyPress(ui.Key{Code: 'u', Text: "u"})); cmd != nil || m.ctx.Saving {
 		t.Fatal("known direct downgrade started a write")
 	}
-	if !m.ctx.StatusIsErr || !strings.Contains(m.ctx.StatusLine, "Update B first: 1.0.0 -> >=2.0.0 (App.csproj)") {
-		t.Fatalf("missing actionable conflict: %q", m.ctx.StatusLine)
+	if got := askedNeeded(m); !m.confirmUpdate.active || got != "B 1.0.0 → 2.0.0" {
+		t.Fatalf("u asks %q; status %q", got, m.ctx.StatusLine)
 	}
-	if readFile(t, path) != before {
-		t.Fatal("preflight refusal changed the project")
+	m.HandleEvent(ui.KeyPress(ui.Key{Code: ui.KeyEscape}))
+	if m.confirmUpdate.active || readFile(t, path) != before {
+		t.Fatal("cancelling changed the project")
 	}
 	// Updating the dependency first allows the original quick update.
 	m.selectPackageByName("B")
@@ -53,7 +54,7 @@ func TestCompatibleQuickUpdatePreflightsDirectDependency(t *testing.T) {
 	finishActionReload(t, m, messages)
 	m.selectPackageByName("A")
 	row = selectedRow(m)
-	if strings.Contains(availableVersionText(row), "[deps]") || strings.Contains(text.Strip(m.renderEcoDetail(row)), "update first") {
+	if strings.Contains(availableVersionText(row), "[deps]") || strings.Contains(text.Strip(m.renderEcoDetail(row)), "also updates") {
 		t.Fatal("resolved requirement remained visible")
 	}
 	cmd := m.HandleEvent(ui.KeyPress(ui.Key{Code: 'u', Text: "u"}))
@@ -95,10 +96,17 @@ func TestExplicitUpdatesBypassCompatiblePreflight(t *testing.T) {
 	}
 }
 
-func TestAllProjectsQuickUpdatePreflightsDirectDependency(t *testing.T) {
-	m, _, _ := preflightTestApp(t)
-	if cmd := m.HandleEvent(ui.KeyPress(ui.Key{Code: 'U', Text: "U"})); cmd != nil || m.ctx.Saving || !m.ctx.StatusIsErr || !strings.Contains(m.ctx.StatusLine, "Update B first:") {
-		t.Fatalf("all-project update did not refuse known downgrade: %q", m.ctx.StatusLine)
+func TestAllProjectsQuickUpdateMovesTheDependencyToo(t *testing.T) {
+	m, messages, path := preflightTestApp(t)
+	if cmd := m.HandleEvent(ui.KeyPress(ui.Key{Code: 'U', Text: "U"})); cmd != nil || m.ctx.Saving || askedNeeded(m) != "B 1.0.0 → 2.0.0" {
+		t.Fatalf("U asks %q; status %q", askedNeeded(m), m.ctx.StatusLine)
+	}
+	executeActionCmd(t, m, m.HandleEvent(ui.KeyPress(ui.Key{Code: 'y', Text: "y"})))
+	finishActionReload(t, m, messages)
+	for _, reference := range []string{`Include="A" Version="2.0.0"`, `Include="B" Version="2.0.0"`} {
+		if !strings.Contains(readFile(t, path), reference) {
+			t.Fatalf("missing updated reference %q in %s", reference, readFile(t, path))
+		}
 	}
 }
 
@@ -139,6 +147,38 @@ func TestUpdateIndicatorFrames(t *testing.T) {
 					}
 				})
 			}
+		}
+	}
+}
+
+// Pressed while something runs, u asks its one question at once and the
+// queued update asks nothing more; in All Projects the question names a
+// package needed in several projects once.
+func TestQueuedUpdateAsksOnceForThePackagesItNeeds(t *testing.T) {
+	m, messages, path := preflightTestApp(t)
+	other := filepath.Join(filepath.Dir(path), "Other.csproj")
+	mustWriteFile(t, other, readFile(t, path))
+	reloadActionApp(t, m, messages)
+	selectAllProjectsForTest(t, m)
+	m.selectPackageByName("A")
+	m.ctx.Saving = true
+	m.HandleEvent(ui.KeyPress(ui.Key{Code: 'u', Text: "u"}))
+	if got := askedNeeded(m); got != "B 1.0.0 → 2.0.0, B 1.0.0 → 2.0.0" {
+		t.Fatalf("u while busy asks %q; status %q", got, m.ctx.StatusLine)
+	}
+	if frame := text.Strip(m.confirmUpdate.Render()); !strings.Contains(frame, "Update 1 more package?") || !strings.Contains(frame, "A 2.0.0 in 2 projects needs") || strings.Count(frame, "1.0.0 → 2.0.0") != 1 {
+		t.Fatalf("question:\n%s", frame)
+	}
+	m.HandleEvent(ui.KeyPress(ui.Key{Code: 'y', Text: "y"}))
+	m.ctx.Saving = false
+	executeActionCmd(t, m, m.runQueuedActions())
+	if m.confirmUpdate.active {
+		t.Fatal("the queued update asked again")
+	}
+	finishActionReload(t, m, messages)
+	for _, file := range []string{path, other} {
+		if got := readFile(t, file); strings.Count(got, `Version="2.0.0"`) != 2 {
+			t.Fatalf("%s: %s", filepath.Base(file), got)
 		}
 	}
 }

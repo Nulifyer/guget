@@ -264,7 +264,7 @@ func TestBulkUpdateLeavesAWorkspaceThatRestores(t *testing.T) {
 // project's target, and lists the projects' targets before the package's
 // description.
 func TestAllProjectsRowShowsEachProjectsTarget(t *testing.T) {
-	m, _, _ := newActionTestAppFiles(t, compatFiles(), compatFeed())
+	m, _, root := newActionTestAppFiles(t, compatFiles(), compatFeed())
 	m.selectProjectByKey("")
 	m.rebuildPackageRows()
 	m.focus = focusPackages
@@ -278,7 +278,7 @@ func TestAllProjectsRowShowsEachProjectsTarget(t *testing.T) {
 		t.Fatalf("Available %q", got)
 	}
 	detail := text.Strip(m.renderEcoDetail(row))
-	want := []string{"per project", "update first", "Locked/Locked.csproj  3.0.0", "Web/Web.csproj  3.0.0", "cpm/A6/A6.csproj  2.0.0", " → "}
+	want := []string{"per project", "also updates", "Locked/Locked.csproj  3.0.0", "Web/Web.csproj  3.0.0", "cpm/A6/A6.csproj  2.0.0", "Cache  1.0.0 → 2.0.0"}
 	at := 0
 	for _, w := range want {
 		i := strings.Index(detail[at:], w)
@@ -287,4 +287,13 @@ func TestAllProjectsRowShowsEachProjectsTarget(t *testing.T) {
 		}
 		at += i + len(w)
 	}
+
+	// The question names Cache in each project, and one yes moves both
+	// packages to versions every project can use.
+	m.HandleEvent(ui.KeyPress(ui.Key{Code: 'u', Text: "u"}))
+	if got := askedNeeded(m); got != "Cache [1.0.0] → [3.0.0] pinned, Cache 1.0.0 → 3.0.0, Cache 1.0.0 → 2.0.0" {
+		t.Fatalf("asks %q", got)
+	}
+	executeActionCmd(t, m, m.HandleEvent(ui.KeyPress(ui.Key{Code: 'y', Text: "y"})))
+	checkCompatConstraints(t, compatVersions(t, root))
 }

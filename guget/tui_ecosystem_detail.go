@@ -467,10 +467,59 @@ func shortProblem(problem string) string {
 	return problemURL.ReplaceAllString(logging.RedactCredentials(problem), "$1")
 }
 
-// detailBlockers lists the packages whose own update comes first (the
-// [deps] tag): what is requested and what the update needs, under their
-// project when the row covers several.
+// detailNeeded lists what u updates along with the row's package, as its
+// question does, under their project when the row covers several; nil when
+// u cannot update them all.
+func (m *App) detailNeeded(e *ecoRow, w int) []string {
+	if e.Update == "" {
+		return nil
+	}
+	up, stop, waiting := withNeeded(chooseEcoUpdate(e.refs, model.UpdateOptions{}, ecoKeyPick(false, false)), m.eco.projects)
+	if stop != nil || waiting != "" || len(up.with) == 0 {
+		return nil
+	}
+	lines := detailMarked(styleYellow.Render("!"), styleYellow.Render("also updates"), w)
+	last := ""
+	var rows []detailRow
+	flush := func() {
+		for _, line := range detailStack(rows, max(1, w-2)) {
+			lines = append(lines, "  "+line)
+		}
+		rows = nil
+	}
+	for i, ref := range up.edited {
+		if !slices.Contains(up.with, ref) {
+			continue
+		}
+		manifest := ref.project.project.Manifest
+		head := m.relativePath(manifest)
+		if e.RefUpdates != nil {
+			head += "  " + blockerTarget(e, manifest) // each project has its own
+		}
+		if (len(e.Refs) > 1 || manifest != e.Refs[0].Project.Manifest) && head != last {
+			flush()
+			lines = append(lines, detailIndent(styleSubtle.Render(head), 2, w)...)
+			last = head
+		}
+		dep := ref.project.project.Dependencies[ref.index]
+		cells := []string{styleText.Render(dep.Name), styleSubtle.Render(newEcoPackageRow(ref.project, ref.index).eco.At()+" → ") + styleYellow.Render(up.versions[i])}
+		if dep.Pinned || dep.Held {
+			cells = append(cells, styleTextBold.Render("pinned"))
+		}
+		rows = append(rows, detailRow{cells: cells})
+	}
+	flush()
+	return lines
+}
+
+// detailBlockers lists the other packages the row's update needs changed
+// (the [deps] tag): what u updates along (detailNeeded), or when it cannot,
+// what is requested and what the update needs, under their project when the
+// row covers several.
 func (m *App) detailBlockers(e *ecoRow, w int) []string {
+	if lines := m.detailNeeded(e, w); lines != nil {
+		return lines
+	}
 	if len(e.Blockers) == 0 {
 		return nil
 	}

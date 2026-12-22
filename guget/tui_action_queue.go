@@ -48,6 +48,8 @@ type updatingPackage struct {
 	name      string
 	ecosystem ecosystem.ID
 	manifests []string
+	// with are the packages it moves along.
+	with []string
 }
 
 // isUpdating reports whether row's package is the one an update is
@@ -55,7 +57,8 @@ type updatingPackage struct {
 // project is free to update.
 func (m *App) isUpdating(row packageRow) bool {
 	u := m.updating
-	if u == nil || row.eco == nil || row.eco.project().project.Ecosystem != u.ecosystem || !model.SamePackage(u.ecosystem, row.name, u.name) {
+	if u == nil || row.eco == nil || row.eco.project().project.Ecosystem != u.ecosystem ||
+		!slices.ContainsFunc(append([]string{u.name}, u.with...), func(name string) bool { return model.SamePackage(u.ecosystem, row.name, name) }) {
 		return false
 	}
 	if len(u.manifests) == 0 {
@@ -306,11 +309,7 @@ func (m *App) queueUpdate(row packageRow, useStable bool, scope actionScope) ui.
 		// is fresh, not later over the result of what runs; the confirmed
 		// update then waits its turn.
 		*asked, *askedVersion = pins, version
-		question := slices.Clone(pins)
-		if len(question) == 1 && m.selectedEco() != nil {
-			question[0].project = "" // the selected project needs no name
-		}
-		m.confirmUpdate = newConfirmUpdate(m, row.name, version, question, func() ui.Effect {
+		m.confirmUpdate = newConfirmUpdate(m, row.name, version, m.askedPins(pins), func() ui.Effect {
 			return m.queueAction(a)
 		})
 		m.confirmUpdate.queues = true

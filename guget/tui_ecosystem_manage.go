@@ -401,7 +401,7 @@ func (m *App) applyEcoUpdate(up ecoUpdate, name, written, key string, follow boo
 	}
 	touchedByUpdate(up.edited, m.eco.projects, m.eco.edited.add)
 	if len(up.edited) > 0 {
-		m.updating = &updatingPackage{name: name, ecosystem: up.edited[0].project.project.Ecosystem, manifests: refManifests(up.edited)}
+		m.updating = &updatingPackage{name: name, ecosystem: up.edited[0].project.project.Ecosystem, manifests: refManifests(up.edited), with: up.withNames()}
 	}
 	projects := m.eco.projects
 	skipped, loading, pinned, readOnly, capped := up.skipped, up.loading, up.pinned, up.readOnly, up.capped
@@ -419,14 +419,21 @@ func (m *App) applyEcoUpdate(up ecoUpdate, name, written, key string, follow boo
 		id = up.edited[0].project.project.Ecosystem
 		// The update replaces a move of the package waiting for r: its
 		// own move, or a manifest edit that goes past it.
-		m.eco.moves = m.eco.moves.without(id, name, refManifests(up.edited))
+		for _, moved := range append([]string{name}, up.withNames()...) {
+			m.eco.moves = m.eco.moves.without(id, moved, refManifests(up.edited))
+		}
 	}
+	with := up.withNote()
 	start := fmt.Sprintf("Updating %s%s (%s)", name, toWritten(written), plural(len(up.edited), "declaration"))
 	up.sharers = projects
 	dir := m.projectDir
 	return m.writeEcoChanges("Not updated", start, name, func(ctx context.Context) ecoWrite {
 		if err := up.makeChanges(ctx); err != nil {
 			return ecoWrite{problem: err.Error()}
+		}
+		if len(up.with) > 0 && up.again > 0 {
+			// All of them or none: some alone would not restore.
+			return ecoWrite{problem: "the packages " + name + " needs share a part of one file; edit it by hand"}
 		}
 		// The manifest edits leave their lockfiles behind, unless guget
 		// wrote them too, and a move inside the declared spec that guget
@@ -454,6 +461,9 @@ func (m *App) applyEcoUpdate(up ecoUpdate, name, written, key string, follow boo
 			// status says what moves them.
 			summary := mutationSummary("update", name, written, changed, pinned)
 			if changed > 0 {
+				if with != "" {
+					summary += "; " + with
+				}
 				if raises != "" {
 					summary += "; " + raises
 				}

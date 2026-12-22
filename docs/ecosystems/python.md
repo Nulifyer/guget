@@ -427,7 +427,7 @@ before it offers it:
 | needs a version of another package that your own range rules out: flask 3.0.3 needs `click>=8.1.3`, and the project has `click>=8.0,<8.1` | offers the newest flask that the range allows, or nothing |
 | goes past what a locked package allows, and no newer version of that package allows more: sphinx-rtd-theme needs `docutils<0.22` | offers the newest docutils it allows, or nothing |
 | goes past a range that the project, or another member of the uv workspace, pins the same package to: `ruff~=0.13.1` in one member and `ruff>=0.13` in another | offers the newest ruff inside the range, or nothing |
-| needs a package moved that can move: the project has `click==8.0.4` | marks the row `[deps]` and names the package to update first |
+| needs a package moved that can move: the project has `click==8.0.4` | marks the row `[deps]` and asks to update that package too |
 
 `Ctrl+U` and `guget update --all` move both packages in the last case, and
 `--all` prints a line for each update they leave out:
