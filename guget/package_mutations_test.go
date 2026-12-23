@@ -124,12 +124,10 @@ func TestCPMAddRefusesExistingDifferentCentralVersion(t *testing.T) {
 	if err == nil {
 		t.Fatal("accepted central version mismatch")
 	}
-	// The hint updates every consumer of the central file from any directory,
-	// and covers a central version no project references yet, where update
-	// has nothing to change.
+	// The hint updates every consumer of the central file from any
+	// directory, and a central version no project references yet too.
 	for _, hint := range []string{
 		"guget update Example --version 2.0.0 --all --project " + nuget.QuoteShellArg(root),
-		"if no project references Example yet, edit its PackageVersion in " + central + " instead",
 		"then repeat the add",
 	} {
 		if !strings.Contains(err.Error(), hint) {

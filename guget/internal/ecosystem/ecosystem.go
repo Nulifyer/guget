@@ -185,6 +185,12 @@ type Dependency struct {
 	// Ctrl+U, Ctrl+A, and the CLI's update --all take the newest version
 	// inside it. The TUI calls a hold "pinned", as people do.
 	Held bool `json:"held,omitempty"`
+	// PinsFor are the manifests of the projects whose restores take the
+	// version although no project declares the package: a NuGet
+	// PackageVersion under CentralPackageTransitivePinningEnabled sets the
+	// version of a package its projects only get through others. Empty for
+	// a declaration a project makes.
+	PinsFor []string `json:"-"`
 	// Notes are detail lines the adapter writes about the declaration, such
 	// as a global reference or the central version an override replaces.
 	Notes []Note `json:"notes,omitempty"`

@@ -37,6 +37,9 @@ func (a *Adapter) Blockers(project ecosystem.Project, dep int, to ecosystem.Publ
 	if dep < 0 || dep >= len(project.Dependencies) || to.Version == "" {
 		return nil
 	}
+	if d := project.Dependencies[dep]; len(d.PinsFor) > 0 {
+		return a.pinBlockers(project, d, to.Version)
+	}
 	a.mu.Lock()
 	p := a.parsed[project.Manifest]
 	workspace, graph, sources, err, gen := a.workspace, a.graph, a.sources, a.sourcesErr, a.metadataGen
@@ -85,10 +88,10 @@ func (a *Adapter) Limits(project ecosystem.Project, dep int, to ecosystem.Publis
 	p := a.parsed[project.Manifest]
 	workspace, graph, sources, err, gen := a.workspace, a.graph, a.sources, a.sourcesErr, a.metadataGen
 	a.mu.Unlock()
-	if p == nil || err != nil || p.TargetFrameworks.Len() == 0 {
+	d := project.Dependencies[dep]
+	if p == nil || err != nil || p.TargetFrameworks.Len() == 0 && len(d.PinsFor) == 0 {
 		return nil
 	}
-	d := project.Dependencies[dep]
 	var out []ecosystem.Blocker
 	for _, b := range a.limitBlockers(project, d.Name, nugetversion.ParseSemVer(to.Version), a.sharers(graph, workspace, p, project, d), graph, gen, sources) {
 		if b.Minimum == "" && b.Limit != "" {

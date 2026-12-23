@@ -273,26 +273,34 @@ func (a *Adapter) Load(root string, files []string) ([]ecosystem.Project, []stri
 }
 
 // importedFiles parses the .props files that own a package version of one
-// of the projects, each as a project of its own declarations
-// (msbuild.ParsePropsAsProject), in path order. A file that declares no
-// package is left out.
+// of the projects, or a central version none of them references, each as a
+// project of its own declarations (msbuild.ParsePropsAsProject), in path
+// order. A file that declares no package is left out.
 func importedFiles(projects []*msbuild.ParsedProject) ([]*msbuild.ParsedProject, []string) {
 	seen := make(map[string]bool)
 	var paths []string
+	add := func(project *msbuild.ParsedProject, owner string) {
+		if !strings.EqualFold(filepath.Ext(owner), ".props") {
+			return
+		}
+		if _, sdk := project.SDKOf(owner); sdk {
+			return // an SDK's own file is not the workspace's
+		}
+		abs, err := filepath.Abs(owner)
+		if err != nil || seen[abs] {
+			return
+		}
+		seen[abs] = true
+		paths = append(paths, abs)
+	}
 	for _, project := range projects {
 		for _, owner := range project.PackageSources {
-			if !strings.EqualFold(filepath.Ext(owner), ".props") {
-				continue
+			add(project, owner)
+		}
+		for _, version := range project.CentralVersions {
+			if owner := version.Owner; owner != "" && !seen[owner] {
+				add(project, owner)
 			}
-			if _, sdk := project.SDKOf(owner); sdk {
-				continue // an SDK's own file is not the workspace's
-			}
-			abs, err := filepath.Abs(owner)
-			if err != nil || seen[abs] {
-				continue
-			}
-			seen[abs] = true
-			paths = append(paths, abs)
 		}
 	}
 	sort.Strings(paths)
@@ -347,6 +355,9 @@ func (a *Adapter) importedProject(file *msbuild.ParsedProject, projects []*msbui
 			Pinned:        ref.Locked,
 			Held:          !ref.Locked && nugetversion.Held(ref.Requested),
 			Edit:          ecosystem.EditSupport{Supported: true},
+		}
+		for _, consumer := range PinConsumers(projects, file.FilePath, ref.Name) {
+			dep.PinsFor = append(dep.PinsFor, consumer.FilePath)
 		}
 		if ref.Global {
 			dep.Kind = "GlobalPackageReference"
@@ -696,6 +707,16 @@ func (a *Adapter) sharedOwnerProblem(ctx context.Context, project ecosystem.Proj
 				targets = append(targets, consumer)
 			}
 		}
+		if len(targets) == 0 {
+			pinned := PinConsumers(workspace, project.Manifest, packageID)
+			paths := make([]string, len(pinned))
+			for i, consumer := range pinned {
+				paths[i] = consumer.FilePath
+			}
+			if len(pinned) > 1 && len(sources.Mapping.ScopesForPaths(paths...)) > 1 {
+				return a.versionSourceProblem(ctx, pinned, project.Manifest, packageID, version)
+			}
+		}
 	}
 	owners := SharedOwnersFor(sources.Mapping, workspace, targets, packageID)
 	if len(owners) == 0 {
@@ -726,7 +747,10 @@ func (a *Adapter) guards(project ecosystem.Project, packageID string) []edit.Cha
 		return nil
 	}
 	consumers := []*msbuild.ParsedProject{p}
-	return a.inputGuards(append(consumers, AffectedProjects(workspace, consumers, packageID)...))
+	if project.Imported {
+		consumers = append(consumers, PinConsumers(workspace, project.Manifest, packageID)...)
+	}
+	return a.inputGuards(append(consumers, AffectedProjects(workspace, []*msbuild.ParsedProject{p}, packageID)...))
 }
 
 // inputGuards are edit guards for every input the last Load read for

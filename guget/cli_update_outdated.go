@@ -276,12 +276,34 @@ func (r *cliRuntime) runUpdateOutdated(ctx context.Context, inv *cliInvocation, 
 	slices.SortFunc(candidates, func(a, b nugetCandidate) int {
 		return cmp.Or(strings.Compare(strings.ToLower(a.ref.Name), strings.ToLower(b.ref.Name)), strings.Compare(a.project.FilePath, b.project.FilePath))
 	})
+	// The central versions that pin packages no project references move
+	// with the references.
+	var pins []*ecoProject
+	if all && scope.wants(ecosystem.NuGet) {
+		pins = r.loadCLINuGetPins(snapshot, policy)
+	}
+	for _, p := range pins {
+		for _, dep := range p.project.Dependencies {
+			key := strings.ToLower(dep.Name)
+			i, seen := index[key]
+			if !seen {
+				i = len(requests)
+				index[key] = i
+				requests = append(requests, metadataRequest{ID: dep.Name})
+			}
+			for _, file := range dep.PinsFor {
+				if !slices.Contains(requests[i].Projects, file) {
+					requests[i].Projects = append(requests[i].Projects, file)
+				}
+			}
+		}
+	}
 	metaCtx, cancel := metadataContext(ctx, inv)
 	var ecoDone sync.WaitGroup
 	ecoDone.Add(1)
 	go func() {
 		defer ecoDone.Done()
-		assessCLIEcoProjects(metaCtx, ecoTargets, func(_ ecosystem.ID, dep ecosystem.Dependency) bool { return dep.Role != ecosystem.RoleIndirect })
+		assessCLIEcoProjects(metaCtx, slices.Concat(ecoTargets, pins), func(_ ecosystem.ID, dep ecosystem.Dependency) bool { return dep.Role != ecosystem.RoleIndirect })
 	}()
 	metadata := r.fetchCLIMetadata(metaCtx, snapshot, requests)
 	ids := make([]string, len(requests))
@@ -419,6 +441,43 @@ func (r *cliRuntime) runUpdateOutdated(ctx context.Context, inv *cliInvocation, 
 		}
 		nugetMoves = append(nugetMoves, moves...)
 	}
+	// rowMoves reports whether the run moves an adapter's row, and counts
+	// why it does not.
+	rowMoves := func(l ecoListed) bool {
+		row := l.row
+		// A hold with nothing newer inside it is no outdated row, but u
+		// has a version past it, so it is counted, or moved with
+		// --include-pinned.
+		pastHold := l.model != nil && l.model.PastHold != ""
+		if !row.Direct || !l.matches(model.Filter{Outdated: true}) && !pastHold {
+			return false
+		}
+		if !row.EditSupported {
+			readOnly++
+			return false
+		}
+		if l.model != nil && len(l.model.Unanswered) > 0 {
+			skipUnanswered(row.Package)
+			return false
+		}
+		if !args.bools["include-pinned"] && l.stays(stable) {
+			if l.pinned {
+				pinned++
+			} else {
+				held++
+			}
+			return false
+		}
+		return true
+	}
+	usePackages(pins, metadata)
+	listedPins := ecoListRows(pins, "", true)
+	var pinMoves []ecoListed
+	for _, l := range listedPins {
+		if move, ok := pinMove(snapshot, l, stable, args.bools["include-pinned"]); ok && rowMoves(l) {
+			nugetMoves, pinMoves = append(nugetMoves, move), append(pinMoves, l)
+		}
+	}
 	if !args.bools["latest-stable"] {
 		// As Ctrl+U: a move that needs another package of its project
 		// first goes ahead only when the run moves that one far enough.
@@ -436,13 +495,26 @@ func (r *cliRuntime) runUpdateOutdated(ctx context.Context, inv *cliInvocation, 
 	if !all {
 		warnings = append(warnings, behindLinkedBulkWarnings(snapshot, metadata, targets, nugetMoves)...)
 	}
+	if !stable && len(listedPins) > 0 {
+		pinHeld := make([]*model.Blocker, 0, len(pinMoves))
+		for _, move := range nugetMoves[len(nugetMoves)-len(pinMoves):] {
+			pinHeld = append(pinHeld, move.held)
+		}
+		warnings = append(warnings, ecoLimitNotes(listedPins, pinMoves, pinHeld)...)
+	}
 	narrowed := map[string]bool{}
 	for _, move := range nugetMoves {
-		if move.held != nil {
+		if move.held != nil && len(move.pins) == 0 {
 			narrowed[strings.ToLower(move.name)] = true
 		}
 	}
 	for _, move := range nugetMoves {
+		if move.held == nil && len(move.pins) > 0 {
+			// Its own update, of the central file alone.
+			packages = append(packages, &outdatedPackage{ecosystem: string(ecosystem.NuGet), name: move.name, files: []string{move.project.FilePath},
+				narrowed: true, versions: map[string]string{move.project.FilePath: move.to}})
+			continue
+		}
 		if move.held == nil {
 			add(string(ecosystem.NuGet), move.name, move.project.FilePath)
 			p := byKey[string(ecosystem.NuGet)+"\x00"+strings.ToLower(move.name)]
@@ -463,31 +535,9 @@ func (r *cliRuntime) runUpdateOutdated(ctx context.Context, inv *cliInvocation, 
 	partial = partial || ecoPartial
 	var ecoMoves []ecoListed
 	for _, l := range listed {
-		row := l.row
-		// A hold with nothing newer inside it is no outdated row, but u
-		// has a version past it, so it is counted, or moved with
-		// --include-pinned.
-		pastHold := l.model != nil && l.model.PastHold != ""
-		if !row.Direct || !l.matches(model.Filter{Outdated: true}) && !pastHold {
-			continue
+		if rowMoves(l) {
+			ecoMoves = append(ecoMoves, l)
 		}
-		if !row.EditSupported {
-			readOnly++
-			continue
-		}
-		if l.model != nil && len(l.model.Unanswered) > 0 {
-			skipUnanswered(row.Package)
-			continue
-		}
-		if !args.bools["include-pinned"] && l.stays(stable) {
-			if l.pinned {
-				pinned++
-			} else {
-				held++
-			}
-			continue
-		}
-		ecoMoves = append(ecoMoves, l)
 	}
 	ecoHeld := make([]*model.Blocker, len(ecoMoves))
 	if !args.bools["latest-stable"] {
@@ -942,6 +992,36 @@ type nugetBulkMove struct {
 	frameworks []string
 	name, to   string
 	held       *model.Blocker
+	// pins are the projects the move is for when it moves a central
+	// version none of them references (nuget.PinConsumers); project is
+	// then the central file.
+	pins []*msbuild.ParsedProject
+}
+
+// pinMove is the bulk move of a pin's row (loadCLINuGetPins), to the
+// version its update takes. ok is false when it moves nowhere.
+func pinMove(snapshot *workspaceSnapshot, l ecoListed, stable, pastHolds bool) (_ nugetBulkMove, ok bool) {
+	if l.model == nil || l.ref.Project == nil {
+		return nugetBulkMove{}, false
+	}
+	to := l.model.UpdateTo(stable)
+	if pastHolds && !stable {
+		to = l.model.UpdatePastHolds()
+	}
+	if to == "" {
+		to = l.model.PastHold // counted, not moved, without --include-pinned
+	}
+	file, err := msbuild.ParsePropsAsProject(l.ref.Project.Manifest)
+	if to == "" || err != nil {
+		return nugetBulkMove{}, false
+	}
+	move := nugetBulkMove{project: file, name: l.row.Package, to: to}
+	for _, p := range snapshot.ParsedProjects {
+		if slices.Contains(l.ref.Dependency().PinsFor, p.FilePath) {
+			move.pins = append(move.pins, p)
+		}
+	}
+	return move, len(move.pins) > 0
 }
 
 // settleNuGetBulk sets held on the moves that need another package of their
@@ -979,16 +1059,11 @@ func settleNuGetBulk(projects []*msbuild.ParsedProject, metadata cliMetadata, mo
 		}
 	}
 	for i, move := range moves {
-		consumers := []*msbuild.ParsedProject{cmp.Or(move.view, move.project)}
-		for _, other := range nuget.AffectedProjects(projects, []*msbuild.ParsedProject{move.project}, move.name) {
-			if other == move.project {
-				continue
-			}
-			if !slices.Contains(consumers, other) {
-				consumers = append(consumers, other)
-			}
-		}
+		consumers := move.consumers(projects)
 		b := model.BulkMove{Ecosystem: ecosystem.NuGet, Versioning: nugetversion.Versioning{}, Package: move.name, To: move.to}
+		if len(move.pins) > 0 {
+			b.Projects = append(b.Projects, move.project.FilePath)
+		}
 		// Where the move's project stays if it is held back, and the
 		// projects it then keeps below that version (NU1605).
 		for ref := range cmp.Or(move.view, move.project).Packages {

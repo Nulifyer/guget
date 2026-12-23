@@ -298,6 +298,9 @@ func (x *Indirect) follow(root, p *msbuild.ParsedProject, packageID string, to n
 			was = max(was, info.IndexOf(ref.Version))
 		}
 	}
+	if pin := x.declaredBy(p)[self]; was < 0 && pin.pinnedIn != "" && pin.known {
+		was = info.IndexOf(pin.at)
+	}
 	key := walkKey{root, info, at, was}
 	if w := x.walks[key]; w != nil {
 		return w

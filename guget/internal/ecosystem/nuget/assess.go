@@ -195,7 +195,8 @@ func (a *Adapter) workspaceFor(parsed []*msbuild.ParsedProject) ([]*msbuild.Pars
 // declaration sets: the project alone when the version is its own; every
 // workspace project taking the package's version from the same file when
 // that file is shared; for an imported file's own declaration, the projects
-// that take that package's version from it (or import it).
+// that take that package's version from it, or that it pins the package
+// for (PinConsumers), or else those that import it.
 func sharersOf(workspace []*msbuild.ParsedProject, p *msbuild.ParsedProject, project ecosystem.Project, dep ecosystem.Dependency) []*msbuild.ParsedProject {
 	if project.Imported {
 		var out []*msbuild.ParsedProject
@@ -203,6 +204,9 @@ func sharersOf(workspace []*msbuild.ParsedProject, p *msbuild.ParsedProject, pro
 			if ReferencesPackage(consumer, dep.Name) && sameFile(consumer.SourceFileForPackage(dep.Name), project.Manifest) {
 				out = append(out, consumer)
 			}
+		}
+		if len(out) == 0 {
+			out = PinConsumers(workspace, project.Manifest, dep.Name)
 		}
 		if len(out) == 0 {
 			out = consumersOf(workspace, project.Manifest)

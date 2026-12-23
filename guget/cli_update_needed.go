@@ -196,8 +196,8 @@ func neededRefusal(inv *cliInvocation, projects []*ecoProject, name string, stop
 }
 
 // neededScope are the projects whose declarations an update of refs may
-// have to move too: theirs, and those that take a version from a file they
-// share, such as a catalog. It is nil for an ecosystem whose adapter knows
+// have to move too: theirs, those that take a version from a file they
+// share, such as a catalog, and those a pin is for. It is nil for an ecosystem whose adapter knows
 // no such needs.
 func neededScope(refs []ecoRef, projects []*ecoProject) []*ecoProject {
 	out := slices.DeleteFunc(ecoProjectsIn(refs), func(p *ecoProject) bool {
@@ -205,10 +205,14 @@ func neededScope(refs []ecoRef, projects []*ecoProject) []*ecoProject {
 		return !ok
 	})
 	shared := map[string]bool{}
+	pinned := map[string]bool{}
 	for _, p := range out {
 		for _, dep := range p.project.Dependencies {
-			if dep.VersionOwner != "" && dep.VersionOwner != p.project.Manifest {
+			if dep.VersionOwner != "" && (p.project.Imported || dep.VersionOwner != p.project.Manifest) {
 				shared[dep.VersionOwner] = true
+			}
+			for _, manifest := range dep.PinsFor {
+				pinned[manifest] = true
 			}
 		}
 	}
@@ -216,7 +220,7 @@ func neededScope(refs []ecoRef, projects []*ecoProject) []*ecoProject {
 		if len(shared) == 0 || slices.Contains(out, p) || !slices.ContainsFunc(out, func(q *ecoProject) bool { return q.adapter == p.adapter }) {
 			continue
 		}
-		if slices.ContainsFunc(p.project.Dependencies, func(dep ecosystem.Dependency) bool { return shared[dep.VersionOwner] }) {
+		if pinned[p.project.Manifest] || slices.ContainsFunc(p.project.Dependencies, func(dep ecosystem.Dependency) bool { return shared[dep.VersionOwner] }) {
 			out = append(out, p)
 		}
 	}
@@ -355,6 +359,25 @@ func (r *cliRuntime) planNuGetNeeded(ctx context.Context, inv *cliInvocation, sn
 		}
 	}
 	return needed, true, ExitSuccess
+}
+
+// readNeeded reads, with reader, what the update choose gives needs through
+// packages nothing declares, with every other declaration it moves along
+// (withNeeded), and lets it choose again until nothing more is to read. It
+// returns the packages no source supplied.
+func readNeeded(ctx context.Context, reader ecosystem.UpdateReader, projects []*ecoProject, prereleases bool, choose func() ecoUpdate) []ecosystem.ReadFailure {
+	for ctx.Err() == nil {
+		all, stop, waiting := withNeeded(choose(), projects)
+		moves := plannedMoves(all)
+		if stop != nil || waiting != "" || len(moves) == 0 || !reader.Unread(moves, prereleases) {
+			return nil
+		}
+		if failures := reader.ReadForUpdate(ctx, moves, prereleases); len(failures) > 0 {
+			choose()
+			return failures // the same would fail again; what is known goes ahead
+		}
+	}
+	return nil
 }
 
 // plannedMoves are the edits of up as an UpdateReader takes them.

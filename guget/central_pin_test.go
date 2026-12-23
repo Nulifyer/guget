@@ -57,9 +57,9 @@ func centralVersionsIn(t *testing.T, root string) string {
 
 // With CentralPackageTransitivePinningEnabled, a PackageVersion also pins a
 // package a project only gets transitively, and restore refuses a package
-// that needs a newer one (NU1109). A bulk update leaves that package where
-// it is and names the pin, unless the run moves the pin too; a package the
-// user names moves, with a warning.
+// that needs a newer one (NU1109). A bulk update moves the pin with the
+// package. Where the pin stays, so does the package, and a warning names
+// it; a package the user names moves, with a warning.
 func TestUpdateMindsCentralTransitivePins(t *testing.T) {
 	for _, tc := range []struct {
 		name          string
@@ -68,8 +68,9 @@ func TestUpdateMindsCentralTransitivePins(t *testing.T) {
 		args          []string
 		want, warning string
 	}{
-		{"bulk", "true", false, []string{"--all"}, "Design 1.0.0, Relational 1.0.0", "Update Relational first: 1.0.0 -> >=2.0.0 (Directory.Packages.props)"},
-		{"bulk moves the pin", "true", true, []string{"--all"}, "Design 2.0.0, Relational 2.0.0", ""},
+		{"bulk", "true", false, []string{"--all"}, "Design 2.0.0, Relational 2.0.0", ""},
+		{"one project", "true", false, []string{"--file", "App/App.csproj"}, "Design 1.0.0, Relational 1.0.0", "Update Relational first: 1.0.0 -> >=2.0.0 (Directory.Packages.props)"},
+		{"bulk with a reference", "true", true, []string{"--all"}, "Design 2.0.0, Relational 2.0.0", ""},
 		{"pinning off", "false", false, []string{"--all"}, "Design 2.0.0, Relational 1.0.0", ""},
 		{"named", "true", false, []string{"Design", "--all", "--latest-stable"}, "Design 2.0.0, Relational 1.0.0", "Design 2.0.0 needs Relational >=2.0.0, and Directory.Packages.props has 1.0.0"},
 	} {
@@ -108,4 +109,126 @@ func TestUpdateMindsCentralTransitivePins(t *testing.T) {
 			t.Fatalf("versions %s, status %q", got, m.ctx.StatusLine)
 		}
 	})
+}
+
+// A PackageVersion that pins a package no project references is a row of
+// its central file: list shows it, and update moves it by name, asking for
+// what the projects it is for need newer.
+func TestCentralPinsAreListedAndUpdated(t *testing.T) {
+	feed := append(centralPinFeed(), goldenFeedPackage{id: "Abstractions", versions: []goldenFeedVersion{
+		{version: "1.0.0", frameworks: []string{"net8.0"}}, {version: "2.0.0", frameworks: []string{"net8.0"}},
+	}})
+	feed[1].versions[1].deps = map[string]string{"Abstractions": "[2.0.0, )"}
+	files := func(pinning, pin string, app ...string) map[string]string {
+		refs := ""
+		for _, id := range app {
+			refs += `<PackageReference Include="` + id + `"/>`
+		}
+		return map[string]string{
+			"Directory.Packages.props": `<Project><PropertyGroup><ManagePackageVersionsCentrally>true</ManagePackageVersionsCentrally><CentralPackageTransitivePinningEnabled>` + pinning + `</CentralPackageTransitivePinningEnabled></PropertyGroup>
+<ItemGroup><PackageVersion Include="Design" Version="1.0.0"/><PackageVersion Include="Relational" Version="` + pin + `"/><PackageVersion Include="Abstractions" Version="1.0.0"/></ItemGroup></Project>`,
+			"App/App.csproj": `<Project Sdk="Microsoft.NET.Sdk"><PropertyGroup><TargetFramework>net8.0</TargetFramework></PropertyGroup><ItemGroup>` + refs + `</ItemGroup></Project>`,
+			// Outside central management: the pins are not for it.
+			"Old/Old.csproj": `<Project Sdk="Microsoft.NET.Sdk"><PropertyGroup><TargetFramework>net8.0</TargetFramework><ManagePackageVersionsCentrally>false</ManagePackageVersionsCentrally></PropertyGroup></Project>`,
+		}
+	}
+	const start = "Design 1.0.0, Relational 1.0.0; Abstractions 1.0.0"
+	versions := func(root string) string {
+		data, err := os.ReadFile(filepath.Join(root, "Directory.Packages.props"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, after, _ := strings.Cut(string(data), `Include="Abstractions" Version="`)
+		version, _, _ := strings.Cut(after, `"`)
+		old, err := os.ReadFile(filepath.Join(root, "Old", "Old.csproj"))
+		if err != nil || strings.Contains(string(old), "PackageReference") {
+			t.Fatalf("Old.csproj changed: %s %v", old, err)
+		}
+		return centralVersionsIn(t, root) + "; Abstractions " + version
+	}
+	for _, tc := range []struct {
+		name, pinning, pin string
+		app                []string
+		args               []string
+		code               ExitCode
+		want, said         string
+	}{
+		{"by name", "true", "1.0.0", []string{"Design"}, []string{"Abstractions", "--all"}, ExitSuccess, "Design 1.0.0, Relational 1.0.0; Abstractions 2.0.0", ""},
+		{"needs another pin", "true", "1.0.0", []string{"Design"}, []string{"Relational", "--all"}, ExitRefused, start, "Abstractions 1.0.0 -> 2.0.0"},
+		{"needs a reference", "true", "1.0.0", []string{"Design", "Abstractions"}, []string{"Relational", "--all"}, ExitRefused, start, "Abstractions 1.0.0 -> 2.0.0"},
+		{"--include-needed", "true", "1.0.0", []string{"Design", "Abstractions"}, []string{"Relational", "--all", "--include-needed"}, ExitSuccess, "Design 1.0.0, Relational 2.0.0; Abstractions 2.0.0", ""},
+		{"--version", "true", "1.0.0", []string{"Design"}, []string{"Relational", "--all", "--version", "2.0.0"}, ExitSuccess, "Design 1.0.0, Relational 2.0.0; Abstractions 1.0.0", ""},
+		{"--file", "true", "1.0.0", []string{"Design"}, []string{"Abstractions", "--file", "Directory.Packages.props"}, ExitSuccess, "Design 1.0.0, Relational 1.0.0; Abstractions 2.0.0", ""},
+		{"pinning off --version", "false", "1.0.0", []string{"Design"}, []string{"Relational", "--all", "--version", "2.0.0"}, ExitSuccess, "Design 1.0.0, Relational 2.0.0; Abstractions 1.0.0", ""},
+		{"bulk", "true", "1.0.0", []string{"Design", "Abstractions"}, []string{"--all"}, ExitSuccess, "Design 2.0.0, Relational 2.0.0; Abstractions 2.0.0", ""},
+		{"bulk leaves an exact pin", "true", "[1.0.0]", []string{"Design"}, []string{"--all"}, ExitSuccess, "Design 1.0.0, Relational [1.0.0]; Abstractions 2.0.0", "Update Relational first"},
+		{"bulk --include-pinned", "true", "[1.0.0]", []string{"Design"}, []string{"--all", "--include-pinned"}, ExitSuccess, "Design 2.0.0, Relational [2.0.0]; Abstractions 2.0.0", ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			root := linkedCLIRoot(t, files(tc.pinning, tc.pin, tc.app...), feed)
+			code, _, stderr := runHermetic(t, append(append([]string{"update"}, tc.args...), "--project", root)...)
+			if got := versions(root); code != tc.code || got != tc.want || !strings.Contains(stderr, tc.said) {
+				t.Fatalf("exit %d, versions %s\nwant %d, %s, saying %q\nstderr=%s", code, got, tc.code, tc.want, tc.said, stderr)
+			}
+		})
+	}
+	t.Run("list", func(t *testing.T) {
+		root := linkedCLIRoot(t, files("true", "1.0.0", "Design"), feed)
+		listed := func(args ...string) string {
+			code, stdout, stderr := runHermetic(t, append(args, "--project", root, "--format", "json")...)
+			if code != ExitSuccess && code != ExitPartial {
+				t.Fatalf("exit %d\n%s", code, stderr)
+			}
+			var out []string
+			for _, row := range decodeList(t, stdout).Packages {
+				out = append(out, row.Package+" in "+row.Project)
+			}
+			return strings.Join(out, ", ")
+		}
+		const want = "Abstractions in Directory.Packages.props, Design in App.csproj, Relational in Directory.Packages.props"
+		if got := listed("list"); got != want {
+			t.Errorf("list %s, want %s", got, want)
+		}
+		if got := listed("list", "--outdated"); got != want {
+			t.Errorf("list --outdated %s, want %s", got, want)
+		}
+		// The files an update only checks are not changes.
+		code, stdout, stderr := runHermetic(t, "update", "Abstractions", "--all", "--dry-run", "--project", root, "--format", "json")
+		if changes := decodePlan(t, stdout).Changes; code != ExitSuccess || len(changes) != 1 || changes[0].Version != "2.0.0" {
+			t.Errorf("exit %d, changes %v\n%s", code, changes, stderr)
+		}
+		if got := listed("show", "Relational"); got != "Relational in Directory.Packages.props" {
+			t.Errorf("show %s", got)
+		}
+	})
+	t.Run("TUI", func(t *testing.T) {
+		m, _, root := newActionTestAppFiles(t, files("true", "1.0.0", "Design", "Abstractions"), feed)
+		m.selectProjectByKey("")
+		m.rebuildPackageRows()
+		m.focus = focusPackages
+		m.selectPackageByName("Relational")
+		executeActionCmd(t, m, m.HandleEvent(ui.KeyPress(ui.Key{Code: 'u', Text: "u"})))
+		if asked := askedNeeded(m); asked != "Abstractions 1.0.0 → 2.0.0" {
+			t.Fatalf("asks %q, status %q", asked, m.ctx.StatusLine)
+		}
+		executeActionCmd(t, m, m.HandleEvent(ui.KeyPress(ui.Key{Code: 'y', Text: "y"})))
+		if got := versions(root); got != "Design 1.0.0, Relational 2.0.0; Abstractions 2.0.0" {
+			t.Fatalf("versions %s, status %q", got, m.ctx.StatusLine)
+		}
+	})
+}
+
+// Ctrl+U in All Projects moves a pin with the packages that need it.
+func TestUpdateShownMovesCentralPins(t *testing.T) {
+	m, messages, root := newActionTestAppFiles(t, centralPinFiles("true", false), centralPinFeed())
+	m.selectProjectByKey("")
+	m.rebuildPackageRows()
+	executeActionCmd(t, m, m.HandleEvent(ui.KeyPress(ui.Key{Code: 'u', Mod: ui.ModCtrl})))
+	if m.confirmShown.active {
+		executeActionCmd(t, m, m.HandleEvent(ui.KeyPress(ui.Key{Code: 'y', Text: "y"})))
+		finishActionReload(t, m, messages)
+	}
+	if got := centralVersionsIn(t, root); got != "Design 2.0.0, Relational 2.0.0" {
+		t.Fatalf("versions %s, status %q", got, m.ctx.StatusLine)
+	}
 }

@@ -345,7 +345,8 @@ type View struct {
 // Build makes the rows of view, in workspace order. policy is the
 // update-target policy for projects that name none. In All Projects the
 // declarations of a package in one ecosystem are one row, except vendored
-// files, which are each project's own.
+// files, which are each project's own. A file projects import has a row
+// there only for what no project declares (Dependency.PinsFor).
 func Build(ws *Workspace, view View, policy updates.Policy) []Row {
 	if view.Project != nil {
 		p := view.Project
@@ -369,6 +370,9 @@ func Build(ws *Workspace, view View, policy updates.Policy) []Row {
 		}
 		for i, dep := range p.Dependencies {
 			ref := Ref{p, i}
+			if p.Imported && len(dep.PinsFor) == 0 {
+				continue // the projects that reference it list it
+			}
 			if dep.Role == ecosystem.RoleVendored {
 				groups = append(groups, []Ref{ref})
 				continue

@@ -335,8 +335,8 @@ func planCentralAdd(project *msbuild.ParsedProject, central, packageID, version 
 // have, is shared by every project using it, and how to change it to want
 // for all of them.
 func centralVersionRefusal(packageID, have, want, owner string) string {
-	return fmt.Sprintf("central version for %q is %s in %s, which every project using it shares; to change it for all of them, first run: guget update %s --version %s --all --project %s (if no project references %s yet, edit its PackageVersion in %s instead)",
-		packageID, have, owner, packageID, want, QuoteShellArg(filepath.Dir(owner)), packageID, owner)
+	return fmt.Sprintf("central version for %q is %s in %s, which every project using it shares; to change it for all of them, first run: guget update %s --version %s --all --project %s",
+		packageID, have, owner, packageID, want, QuoteShellArg(filepath.Dir(owner)))
 }
 
 // centralFloatingAllowed applies NU1011: a floating PackageVersion needs

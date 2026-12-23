@@ -104,20 +104,45 @@ func (r *cliRuntime) planEcoUpdateCommand(ctx context.Context, inv *cliInvocatio
 		}
 	}
 	skipPins := (!route.explicitFiles || r.keepHolds) && !args.bools["include-pinned"]
-	up := chooseEcoUpdate(refs, model.UpdateOptions{SkipPins: skipPins, Exact: !latest, Downgrade: !latest && !r.keepHolds}, func(row model.Row) (string, bool) {
-		switch {
-		case !latest:
-			return versionUnlessAt(row, version), false
-		case !useStable && args.bools["include-pinned"]:
-			// Past holds too, rewriting each in its form.
-			return row.UpdatePastHolds(), false
-		case !useStable && !skipPins && row.UpdateTo(false) == "" && row.PastHold != "":
-			// Nothing newer is inside the hold: u's version is past it,
-			// which --file refuses below without --include-pinned.
-			return row.PastHold, false
+	choose := func() ecoUpdate {
+		return chooseEcoUpdate(refs, model.UpdateOptions{SkipPins: skipPins, Exact: !latest, Downgrade: !latest && !r.keepHolds}, func(row model.Row) (string, bool) {
+			switch {
+			case !latest:
+				return versionUnlessAt(row, version), false
+			case !useStable && args.bools["include-pinned"]:
+				// Past holds too, rewriting each in its form.
+				return row.UpdatePastHolds(), false
+			case !useStable && !skipPins && row.UpdateTo(false) == "" && row.PastHold != "":
+				// Nothing newer is inside the hold: u's version is past it,
+				// which --file refuses below without --include-pinned.
+				return row.PastHold, false
+			}
+			return row.UpdateTo(useStable), false
+		})
+	}
+	up := choose()
+	if reader, ok := refs[0].project.adapter.(ecosystem.UpdateReader); ok && len(needScope) > 0 {
+		// What the versions about to be written need in turn, through
+		// packages nothing declares, may lower or widen the choice.
+		readCtx, cancel := metadataContext(ctx, inv)
+		failures := readNeeded(readCtx, reader, projects, cliUpdateTarget(args).AlwaysPrerelease(), func() ecoUpdate {
+			up = choose()
+			up.everyProject = !route.explicitFiles
+			return up
+		})
+		timedOut := metadataTimedOut(ctx, readCtx)
+		cancel()
+		if ctx.Err() != nil {
+			return mutationPlan{}, ExitInterrupted
 		}
-		return row.UpdateTo(useStable), false
-	})
+		if timedOut {
+			return mutationPlan{}, metadataTimeout(inv, readCtx)
+		}
+		for _, failure := range failures {
+			partial = true
+			warnings = append(warnings, unreadNeedWarning(failure.Name, failure.Err))
+		}
+	}
 	rel := func(path string) string { return path }
 	if !args.bools["include-pinned"] {
 		// --file names the declaration; moving its exact pin, or going
@@ -215,6 +240,9 @@ func (r *cliRuntime) planEcoUpdateCommand(ctx context.Context, inv *cliInvocatio
 		}
 	}
 	for i, change := range up.changes {
+		if change.ReadOnly {
+			continue // only checked, not written
+		}
 		dep := up.changeRefs[i].project.project.Dependencies[up.changeRefs[i].index]
 		row := nuget.PlanRow{Operation: "update version", Package: dep.Name, Version: up.changeVersions[i], Path: change.Path}
 		if slices.Contains(up.with, up.changeRefs[i]) {
@@ -278,6 +306,15 @@ func (r *cliRuntime) planEcoUpdateCommand(ctx context.Context, inv *cliInvocatio
 	warnings = append(warnings, lockNotesAt(doc.Workspace, up.lockLeft, up.lockLeftFiles)...)
 	plan, notes := r.ecoMutationPlan(doc, args, up.writes(), up.moves, touched, projects, up.locked, pending, partial)
 	warnings = append(warnings, notes...)
+	if route.nuget != nil && !args.bools["restore"] {
+		// The lock files of the projects the entries are for, as for a
+		// reference's update.
+		var behind []lockfileBehindRow
+		for _, row := range doc.Changes {
+			behind = mergeLockfilesBehind(behind, nugetLockfilesBehind(doc.Workspace, route.nuget.ParsedProjects, []nuget.PlanRow{row}, row.Package))
+		}
+		doc.LockfilesBehind = append(doc.LockfilesBehind, slices.DeleteFunc(behind, func(row lockfileBehindRow) bool { return slices.Contains(up.locked, row.Lockfile) })...)
+	}
 	doc.Warnings = append(doc.Warnings, redactAll(warnings)...)
 	r.emitWarnings(warnings)
 	return plan, ExitSuccess
@@ -413,6 +450,9 @@ func workspaceRestoreHint(workspace string, changes []edit.Change, touched, proj
 	}
 	if len(steps) > 3 {
 		restore = "guget restore --all --ecosystem nuget"
+	}
+	if len(names) > 3 {
+		names = []string{plural(len(names), "project")}
 	}
 	return fmt.Sprintf("Guget changes project files only; restore %s with --restore, or later with %s", strings.Join(names, ", "), restore)
 }
@@ -564,9 +604,67 @@ type mutationRoute struct {
 	// explicitFiles is true for --file, false for --all.
 	explicitFiles bool
 	warnings      []string
+	// nuget is the workspace scan when refs are PackageVersion entries of
+	// central files that no project references (centralEntries).
+	nuget *workspaceSnapshot
 	// transitive are the projects update looks for the package in their
 	// resolved graphs, when no project in scope declares it.
 	transitive []*ecoProject
+}
+
+// centralEntries are the PackageVersion entries of packageID that no
+// project references, in the central files the --file values name, or in
+// every one with none, and the NuGet projects and files they were loaded
+// with. An entry counts when it pins the package for a project that gets it
+// from others (CentralPackageTransitivePinningEnabled), or when version
+// asks for one it is not at. Without --file values there are none when a
+// project references the package: the references move then.
+func (r *cliRuntime) centralEntries(snapshot *workspaceSnapshot, workspace, packageID, version string, files []string, policy UpdateTarget) ([]ecoRef, []*ecoProject) {
+	id, listed := strings.ToLower(packageID), false
+	for _, p := range snapshot.ParsedProjects {
+		if len(files) == 0 && referencesPackage(p, packageID) {
+			return nil, nil
+		}
+		_, central := p.CentralVersions[id]
+		listed = listed || central
+	}
+	if !listed {
+		return nil, nil
+	}
+	named := make([]string, len(files))
+	for i, raw := range files {
+		named[i] = raw
+		if !filepath.IsAbs(raw) {
+			named[i] = filepath.Join(workspace, raw)
+		}
+	}
+	projects := r.loadCLINuGetFiles(snapshot, policy)
+	var refs []ecoRef
+	found := map[string]bool{}
+	for _, p := range projects {
+		if !p.project.Imported {
+			continue
+		}
+		at := slices.IndexFunc(named, func(path string) bool { return sameOwnerFile(path, p.project.Manifest) })
+		if len(files) > 0 && at < 0 {
+			continue
+		}
+		for i, dep := range p.project.Dependencies {
+			if !strings.EqualFold(dep.Name, packageID) || dep.Kind != centralVersionKind || nuget.TakesCentralVersion(snapshot.ParsedProjects, p.project.Manifest, packageID) {
+				continue
+			}
+			if len(dep.PinsFor) > 0 || version != "" && dep.Spec != version {
+				refs = append(refs, ecoRef{p, i})
+				if at >= 0 {
+					found[named[at]] = true
+				}
+			}
+		}
+	}
+	if len(found) < len(files) {
+		return nil, nil // one of the files is not such a file
+	}
+	return refs, projects
 }
 
 // routeMutation decides which ecosystem add, update, or remove works on.
@@ -601,6 +699,12 @@ func (r *cliRuntime) routeMutation(verb string, inv *cliInvocation, snapshot *wo
 				}
 				refs = append(refs, found...)
 			}
+		}
+	}
+	if verb == "update" && len(refs) == 0 && scope.wants(ecosystem.NuGet) && (all || len(rest) == len(files)) {
+		// A central version no project references is an entry of its file.
+		if entries, loaded := r.centralEntries(snapshot, workspace, packageID, args.value("version", ""), files, cliUpdateTarget(args)); len(entries) > 0 {
+			return mutationRoute{refs: entries, projects: loaded, explicitFiles: !all, warnings: warnings, nuget: snapshot}, ExitSuccess
 		}
 	}
 	nugetDeclares := false

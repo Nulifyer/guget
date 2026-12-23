@@ -680,6 +680,33 @@ on a terminal, the question marks it and `y` covers it.
 `update` without a package moves packages together where every one of them is
 outdated, and asks nothing.
 
+### NuGet transitive pins
+
+With `CentralPackageTransitivePinningEnabled`, a `PackageVersion` sets the
+version of a package even when projects only get it through other packages,
+and restore refuses one that is too old (NU1109). When no project references
+the package, Guget treats the entry as a declaration of
+`Directory.Packages.props`:
+
+- `list` and `show` have a row for it, with `Directory.Packages.props` as the
+  project and `PackageVersion` as its `kind`.
+- `update --all` moves it with the other packages.
+- `update PACKAGE --all` moves it by name, and asks about [packages that must
+  move too](#packages-that-must-move-too). `--file Directory.Packages.props`
+  does the same for one central file.
+
+```bash
+guget update Microsoft.EntityFrameworkCore.Relational --all
+```
+
+`update --file App.csproj` leaves pins alone, since other projects share them,
+and a package that needs a newer pin stays where it is: `Design left unchanged
+in App.csproj: Update Relational first: 1.0.0 -> >=2.0.0
+(Directory.Packages.props)`.
+
+Without transitive pinning, an entry no project references has no effect. It
+gets no row, but `update PACKAGE --version X --all` still changes it.
+
 ### Update every outdated package
 
 Leave out the package to update everything that is outdated:
@@ -708,12 +735,8 @@ newer goes ahead when the same run moves that package far enough in that
 project. Otherwise it is left unchanged in that project only, with a warning
 such as `Core left unchanged in Locked.csproj: Update Cache first: [1.0.0] ->
 >=3.0.0 (Locked.csproj)`, and so are that project's packages that need its
-new version. With `CentralPackageTransitivePinningEnabled`, a `PackageVersion`
-sets the version of a package a project only gets transitively, and restore
-refuses one that is too old (NU1109), so it counts too: `Design left unchanged
-in App.csproj: Update Relational first: 1.0.0 -> >=2.0.0
-(Directory.Packages.props)`. When no project references that package, edit
-its `PackageVersion` by hand. A package left unchanged in a project also stays in the
+new version. A [transitive pin](#nuget-transitive-pins) counts too, and moves
+in the same run. A package left unchanged in a project also stays in the
 projects it references, where moving it would leave that project below the
 version it gets through the reference (NU1605): `Db left unchanged in
 M.csproj: S6.csproj references it and stays at Db 1.0.0`. With
@@ -847,8 +870,7 @@ In a CPM workspace, `add` writes a reference without a version, and a new
 already has a central version, request that version and `add` writes only the
 reference. A different version exits 4. The message shows an `update --all`
 command that changes the shared version for every project, and tells you to
-repeat the add after it. If no project references the package yet, the message
-says to edit the central `PackageVersion` instead. See
+repeat the add after it. See
 [add a package under CPM](project-support.md#add-a-package-under-cpm).
 The CLI does not offer the TUI's choice of add locations.
 
@@ -1433,7 +1455,8 @@ Guget runs no package manager; to bring web/package-lock.json up to date, pass -
 ```
 
 A .NET edit says `Guget changes project files only; restore App, Other with
---restore, or later with guget restore --file …`.
+--restore, or later with guget restore --file …`, or the number of projects
+when there are more than three.
 
 An update inside the declared range is a move in the lockfile alone. Guget
 writes it into a lockfile it writes. In one it leaves to the package

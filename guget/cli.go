@@ -1465,6 +1465,12 @@ func (r *cliRuntime) runList(ctx context.Context, inv *cliInvocation) ExitCode {
 			transitive = append(transitive, set.project)
 		}
 	}
+	// The central versions that pin a package for projects that do not
+	// reference it are no project's row.
+	var pins []*ecoProject
+	if scope.wants(ecosystem.NuGet) && len(frameworks) == 0 {
+		pins = r.loadCLINuGetPins(snapshot, policy)
+	}
 	assess := filter.Active() || args.bools["metadata"]
 	var assessed []cliPackageRow // NuGet's rows before the filter
 	if assess {
@@ -1472,7 +1478,7 @@ func (r *cliRuntime) runList(ctx context.Context, inv *cliInvocation) ExitCode {
 		metaCtx, cancel := metadataContext(ctx, inv)
 		// The other ecosystems' registries answer while NuGet's sources do.
 		var ecoDone sync.WaitGroup
-		if len(ecoProjects) > 0 {
+		if len(ecoProjects)+len(pins) > 0 {
 			ecoDone.Add(1)
 			go func() {
 				defer ecoDone.Done()
@@ -1480,7 +1486,7 @@ func (r *cliRuntime) runList(ctx context.Context, inv *cliInvocation) ExitCode {
 				if only != "" {
 					keep = func(id ecosystem.ID, dep ecosystem.Dependency) bool { return samePackage(id, dep.Name, only) }
 				}
-				assessCLIEcoProjects(metaCtx, append(slices.Clone(ecoProjects), transitive...), keep)
+				assessCLIEcoProjects(metaCtx, slices.Concat(ecoProjects, transitive, pins), keep)
 			}()
 		}
 		var requests []metadataRequest
@@ -1517,6 +1523,7 @@ func (r *cliRuntime) runList(ctx context.Context, inv *cliInvocation) ExitCode {
 			return inv.fail(ExitSource, "every source failed to supply package metadata")
 		}
 		partial = partial || metadata.failed > 0 || metadata.incomplete
+		usePackages(pins, metadata)
 		warnings = append(warnings, assessListRows(rows, snapshot, metadata, policy)...)
 		assessed = slices.Clone(rows)
 		if filter.Active() {
@@ -1529,7 +1536,7 @@ func (r *cliRuntime) runList(ctx context.Context, inv *cliInvocation) ExitCode {
 			rows = filtered
 		}
 	}
-	listed := ecoListRows(ecoProjects, only, assess)
+	listed := ecoListRows(slices.Concat(ecoProjects, pins), only, assess)
 	if args.bools["direct"] {
 		filtered := listed[:0]
 		for _, l := range listed {
@@ -1541,7 +1548,7 @@ func (r *cliRuntime) runList(ctx context.Context, inv *cliInvocation) ExitCode {
 	}
 	if assess {
 		// Every row's registry problems are reported, filtered out or not.
-		problems, ecoPartial := ecoAssessmentProblems(ecoProjects, listedRows(listed))
+		problems, ecoPartial := ecoAssessmentProblems(slices.Concat(ecoProjects, pins), listedRows(listed))
 		warnings = append(warnings, problems...)
 		partial = partial || ecoPartial
 		warnings = append(warnings, unlockedNotes(doc.Workspace, ecoProjects, listedRows(listed))...)

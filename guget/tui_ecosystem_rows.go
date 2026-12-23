@@ -66,10 +66,16 @@ func (p *ecoProject) modelProject() *model.Project {
 	}
 }
 
+// pins reports whether p, a file projects import, sets the version of a
+// package its projects only get from others (Dependency.PinsFor).
+func (p *ecoProject) pins() bool {
+	return slices.ContainsFunc(p.project.Dependencies, func(dep ecosystem.Dependency) bool { return len(dep.PinsFor) > 0 })
+}
+
 // ecoRows builds the rows of projects' dependencies. In All Projects (merge)
 // the declarations of a package in several projects are one row; an
-// imported file's declarations are its importers' there, so it has no rows
-// of its own. A project's rows see the workspace's other projects of its
+// imported file's declarations are its importers' there, so it has rows of
+// its own only for its pins. A project's rows see the workspace's other projects of its
 // ecosystem, which can share a version entry with it. Dependencies the
 // list does not show (a NuGet PackageDownload) have no row.
 func (m *App) ecoRows(projects []*ecoProject, merge bool) []packageRow {
@@ -84,7 +90,9 @@ func (m *App) ecoRows(projects []*ecoProject, merge bool) []packageRow {
 	}
 	if merge {
 		for _, p := range projects {
-			if !p.project.Imported {
+			// Of a file projects import, All Projects lists what no project
+			// does: its pins (model.Build).
+			if !p.project.Imported || p.pins() {
 				add(p)
 			}
 		}

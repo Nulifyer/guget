@@ -12,7 +12,8 @@ import (
 // nugetLockfilesBehind lists the .NET projects whose packages.lock.json a
 // write of packageID leaves behind: each project with a lock file that
 // takes the package's version from a file the plan's rows write, its own
-// project file or a shared Directory.Packages.props, and each project that
+// project file or a shared Directory.Packages.props, with a reference or as
+// a pin (nuget.PinOwner), and each project that
 // references one of those through ProjectReference, directly or through
 // others (Edited false), whose restore takes the edit too. The lock file keeps
 // the old version until a restore, as other ecosystems' lockfiles do;
@@ -31,8 +32,12 @@ func nugetLockfilesBehind(workspace string, projects []*msbuild.ParsedProject, r
 		return out
 	}
 	edited := map[string]bool{}
+	pins := func(p *msbuild.ParsedProject) bool {
+		owner := nuget.PinOwner(p, packageID)
+		return owner != "" && written[nuget.OwnerKey(filepath.Clean(owner))]
+	}
 	for _, p := range projects {
-		if written[nuget.OwnerKey(filepath.Clean(p.FilePath))] || written[nuget.PackageOwner(p, packageID)] {
+		if written[nuget.OwnerKey(filepath.Clean(p.FilePath))] || written[nuget.PackageOwner(p, packageID)] || pins(p) {
 			edited[nuget.OwnerKey(filepath.Clean(p.FilePath))] = true
 		}
 	}

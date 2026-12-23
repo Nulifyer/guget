@@ -221,6 +221,10 @@ version and its target after `→`. A version that
 several projects share, such as one in `Directory.Packages.props`, gets the
 newest version every one of those projects can use.
 
+All Projects also lists a `PackageVersion` that no project references but that
+[pins a transitive package](cli.md#nuget-transitive-pins), with its central
+file as the project. `u` and `Ctrl+U` update it like any other row.
+
 Projects linked by `ProjectReference` share one version: the projects of the
 row that reference one another, directly or through another project, get the
 newest version every one of them can use, so a library and the app that

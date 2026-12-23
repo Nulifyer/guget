@@ -181,6 +181,42 @@ func (r *cliRuntime) loadCLINuGetFiles(snapshot *workspaceSnapshot, policy Updat
 	return projects
 }
 
+// centralVersionKind is the Kind of an entry of a central package file.
+const centralVersionKind = "PackageVersion"
+
+// loadCLINuGetPins are the central files whose PackageVersion entries pin
+// packages for projects that do not reference them
+// (ecosystem.Dependency.PinsFor), with those entries alone. No NuGet row of
+// a project shows them. It reads nothing when the workspace has none.
+func (r *cliRuntime) loadCLINuGetPins(snapshot *workspaceSnapshot, policy UpdateTarget) []*ecoProject {
+	if !ecosystemEnabled(ecosystem.NuGet) || !nuget.HasPins(snapshot.ParsedProjects) {
+		return nil
+	}
+	var pins []*ecoProject
+	for _, p := range r.loadCLINuGetFiles(snapshot, policy) {
+		p.project.Dependencies = slices.DeleteFunc(slices.Clone(p.project.Dependencies), func(dep ecosystem.Dependency) bool { return len(dep.PinsFor) == 0 })
+		if p.project.Imported && len(p.project.Dependencies) > 0 {
+			pins = append(pins, p)
+		}
+	}
+	return pins
+}
+
+// usePackages tells the adapter of pins, once they are assessed, about
+// the packages the command read, so what limits an update of a pin counts.
+func usePackages(pins []*ecoProject, metadata cliMetadata) {
+	packages := metadata.packages
+	if metadata.limits != nil {
+		packages = metadata.limits.packages
+	}
+	if len(pins) == 0 || packages == nil {
+		return
+	}
+	if adapter, ok := pins[0].adapter.(*nuget.Adapter); ok {
+		adapter.UseDependencies(packages)
+	}
+}
+
 // assessCLIEcoProjects asks the registries about the dependencies keep
 // selects (nil: all of them), each adapter at the same time, and stores the
 // answers on the projects. Dependencies left out get an empty assessment.
@@ -427,7 +463,7 @@ func ecoAssessmentProblems(projects []*ecoProject, rows []cliPackageRow) (warnin
 	unanswered := unansweredByDeclaration(projects)
 	unchecked := 0
 	for _, row := range rows {
-		if row.Ecosystem == string(ecosystem.NuGet) {
+		if row.Ecosystem == string(ecosystem.NuGet) && (row.Kind == nil || *row.Kind != centralVersionKind) {
 			continue
 		}
 		for _, u := range unanswered[declarationKey(row.ProjectPath, row.Package)] {

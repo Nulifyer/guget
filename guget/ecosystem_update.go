@@ -475,6 +475,27 @@ func (up *ecoUpdate) makeChanges(ctx context.Context) error {
 			plan.entries = append(plan.entries, lockEntry{ref: ecoRef{project: p, index: at}, via: ref, version: up.versions[i]})
 		}
 	}
+	// A pin moves the package in the lockfile of each project it is for.
+	for i, ref := range up.edited {
+		writer, ok := ref.project.adapter.(ecosystem.LockWriter)
+		pinned := ref.project.project.Dependencies[ref.index].PinsFor
+		if !ok || len(pinned) == 0 {
+			continue
+		}
+		for _, p := range up.sharers {
+			lockfile := p.project.Lockfile
+			if p.adapter != ref.project.adapter || lockfile == "" || !writer.WritesLock(lockfile) || !slices.Contains(pinned, p.project.Manifest) {
+				continue
+			}
+			plan := lockAt[lockfile]
+			if plan == nil {
+				plan = &lockPlan{lockfile: lockfile, writer: writer}
+				lockAt[lockfile] = plan
+				locks = append(locks, plan)
+			}
+			plan.entries = append(plan.entries, lockEntry{ref: ecoRef{project: p, index: -1}, via: ref, version: up.versions[i]})
+		}
+	}
 	up.planDependentLocks(locks, lockAt, func(plan *lockPlan) { locks = append(locks, plan) })
 	up.leaveConflicts(func(ref ecoRef) []ecoRef {
 		refs := []ecoRef{ref}
@@ -814,14 +835,17 @@ func (up *ecoUpdate) touched(projects []*ecoProject, mark func(*ecoProject, int)
 }
 
 // touchedByUpdate returns the projects whose lockfiles an update changes:
-// each edited declaration's project, and every project using a shared
-// catalog entry or property an edit changed. mark, when not nil, receives
+// each edited declaration's project, every project a pin is for, and every
+// project using a shared catalog entry or property an edit changed. mark, when not nil, receives
 // each declaration the update changes.
 func touchedByUpdate(edited []ecoRef, projects []*ecoProject, mark func(*ecoProject, int)) []*ecoProject {
 	var touched []*ecoProject
 	for _, ref := range edited {
 		dep := ref.project.project.Dependencies[ref.index]
 		for _, p := range projects {
+			if slices.Contains(dep.PinsFor, p.project.Manifest) && !slices.Contains(touched, p) {
+				touched = append(touched, p)
+			}
 			for i, other := range p.project.Dependencies {
 				sameEntry := dep.VersionRef != "" && other.Via == dep.Via && other.VersionRef == dep.VersionRef && other.VersionOwner == dep.VersionOwner
 				if sameEntry || (p == ref.project && i == ref.index) {

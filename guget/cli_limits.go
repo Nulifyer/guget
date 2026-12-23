@@ -377,13 +377,18 @@ func (r *cliRuntime) readDependencies(ctx context.Context, snapshot *workspaceSn
 		// say so, and the run is not complete.
 		for _, request := range requests {
 			if err := unreadError(fetched.packages[request.ID]); err != nil {
-				warning := fmt.Sprintf("could not read %s to check what the versions to write need: %v; restore may fail (NU1605)", name(request.ID), err)
-				metadata.warnings = append(metadata.warnings, warning)
+				metadata.warnings = append(metadata.warnings, unreadNeedWarning(name(request.ID), err))
 				metadata.incomplete = true
 			}
 		}
 	}
 	return metadata
+}
+
+// unreadNeedWarning says that what the versions about to be written need of
+// name was not checked.
+func unreadNeedWarning(name string, err error) string {
+	return fmt.Sprintf("could not read %s to check what the versions to write need: %v; restore may fail (NU1605)", name, err)
 }
 
 // withIndirect is metadata with what it takes to follow the dependencies of
@@ -454,8 +459,11 @@ func (m cliMetadata) indirect() *nuget.Indirect {
 
 // consumers are the projects of projects whose version of the package the
 // move sets: its own, as the frameworks the move is for see it, and those
-// sharing its version entry.
+// sharing its version entry. For a pin they are the projects it is for.
 func (move nugetBulkMove) consumers(projects []*msbuild.ParsedProject) []*msbuild.ParsedProject {
+	if len(move.pins) > 0 {
+		return move.pins
+	}
 	consumers := []*msbuild.ParsedProject{cmp.Or(move.view, move.project)}
 	for _, other := range nuget.AffectedProjects(projects, []*msbuild.ParsedProject{move.project}, move.name) {
 		if other != move.project && !sameOwnerFile(other.FilePath, move.project.FilePath) && !slices.Contains(consumers, other) {
@@ -520,7 +528,7 @@ func plannedCompanionMoves(snapshot *workspaceSnapshot, metadata cliMetadata, ta
 // NSubstitute < 6.0.0 only (Common.csproj)". stays are references at
 // their own version, to that version, which a limit keeps from moving at
 // all: "Lib.Top stays at 1.0.0 in App.csproj, not 2.0.0: …". Moves held
-// back are left to settleNuGetBulk's notes.
+// back are left to settleNuGetBulk's notes, and pins to ecoLimitNotes.
 func cappedMoveNotes(snapshot *workspaceSnapshot, metadata cliMetadata, policy UpdateTarget, moves, stays []nugetBulkMove) []string {
 	reader := newCapReader(snapshot, metadata)
 	if reader == nil {
@@ -543,7 +551,7 @@ func cappedMoveNotes(snapshot *workspaceSnapshot, metadata cliMetadata, policy U
 			verb = "stays at"
 		}
 		id := strings.ToLower(move.name)
-		if move.held != nil {
+		if move.held != nil || len(move.pins) > 0 {
 			continue
 		}
 		project := cmp.Or(move.view, move.project)
