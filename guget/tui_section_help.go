@@ -122,7 +122,7 @@ func (s *helpOverlay) refreshView() {
 			title: "Package graph  (T)",
 			rows: []keyHelpRow{
 				{key: "↑↓←→ / hjkl", text: "move to the next package"},
-				{key: "shift+↑↓←→ / HJKL", text: "pan", detail: []string{"or drag with the mouse, and the wheel"}},
+				{key: "HJKL", text: "pan", detail: []string{"shift+↑↓←→ too, or drag with the mouse"}},
 				{key: "pgup / pgdn", text: "pan a screen", detail: []string{"home and end pan to the sides"}},
 				{key: "c", text: "center on the package"},
 				{key: "/", text: "find a package"},
