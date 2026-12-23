@@ -3,6 +3,7 @@ package term
 import (
 	"bufio"
 	"io"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -61,7 +62,16 @@ type KeyReader struct {
 	r           *bufio.Reader
 	pasteSynth  pasteSynthesisController
 	pendingPeek <-chan error
+	// awaitsBackground is set until the terminal answered an OSC 11 query.
+	// afterEsc is set when the last message was an Escape whose follow-up
+	// did not come in time.
+	awaitsBackground, afterEsc bool
 }
+
+// AwaitBackground tells the reader that the terminal was asked for its
+// background color, so that the answer is read as a BackgroundMsg and never
+// as keys.
+func (kr *KeyReader) AwaitBackground(asked bool) { kr.awaitsBackground = asked }
 
 func NewKeyReader(r io.Reader) *KeyReader {
 	kr := &KeyReader{r: bufio.NewReader(r)}
@@ -95,8 +105,16 @@ func (kr *KeyReader) Read() (InputMsg, error) {
 	if err != nil {
 		return nil, err
 	}
+	afterEsc := kr.afterEsc
+	kr.afterEsc = false
 
 	switch {
+	case b == ']' && afterEsc && kr.awaitsBackground:
+		// A slow connection split the answer after its Escape.
+		if msg, ok, err := kr.readBackground(); ok || err != nil {
+			return msg, err
+		}
+		return Key{Kind: KeyRune, Rune: ']'}, nil
 	case b == 0x1b:
 		return kr.readEscape()
 	case b == '\r' || b == '\n':
@@ -152,6 +170,7 @@ func (kr *KeyReader) readEscape() (InputMsg, error) {
 	// sequences to leak in as literal runes. 50ms is well under
 	// perceptible Esc lag and well over typical inter-byte delays.
 	if !kr.peekAvailable(50 * time.Millisecond) {
+		kr.afterEsc = true
 		return Key{Kind: KeyEsc}, nil
 	}
 	b, err := kr.r.ReadByte()
@@ -161,6 +180,12 @@ func (kr *KeyReader) readEscape() (InputMsg, error) {
 	switch b {
 	case '[':
 		return kr.readCSI()
+	case ']':
+		if kr.awaitsBackground {
+			if msg, ok, err := kr.readBackground(); ok || err != nil {
+				return msg, err
+			}
+		}
 	case 'O':
 		// SS3: function keys on some terminals.
 		c, err := kr.r.ReadByte()
@@ -191,6 +216,62 @@ func (kr *KeyReader) readEscape() (InputMsg, error) {
 		return k, nil
 	}
 	return Key{Kind: KeyEsc}, nil
+}
+
+// readBackground reads the rest of an OSC 11 answer after its "ESC ]":
+// "11;rgb:ffff/ffff/ffff" and BEL or ESC \. ok is false when something else
+// follows, which stays unread: the user pressed Alt+].
+func (kr *KeyReader) readBackground() (msg InputMsg, ok bool, err error) {
+	const start, longest = "11;", 64
+	if !kr.peekAvailable(500 * time.Millisecond) {
+		return nil, false, nil
+	}
+	if b, err := kr.r.Peek(1); err != nil || b[0] != start[0] {
+		return nil, false, nil
+	}
+	var answer []byte
+	for len(answer) < longest {
+		b, err := kr.r.ReadByte()
+		if err != nil {
+			return nil, false, err
+		}
+		if b == 0x07 {
+			break
+		}
+		if b == 0x1b {
+			if b, err := kr.r.ReadByte(); err != nil {
+				return nil, false, err
+			} else if b != '\\' {
+				_ = kr.r.UnreadByte()
+			}
+			break
+		}
+		answer = append(answer, b)
+	}
+	kr.awaitsBackground = false
+	if color, ok := parseBackground(strings.TrimPrefix(string(answer), start)); ok {
+		return color, true, nil
+	}
+	return FocusMsg{}, true, nil // an answer without a color: nothing to act on
+}
+
+// parseBackground reads an X color, rgb:RR/GG/BB with one to four hex digits
+// each, or rgba: with a fourth part.
+func parseBackground(s string) (BackgroundMsg, bool) {
+	_, parts, ok := strings.Cut(s, ":")
+	values := strings.Split(parts, "/")
+	if !ok || len(values) < 3 {
+		return BackgroundMsg{}, false
+	}
+	var rgb [3]float64
+	for i := range rgb {
+		n, err := strconv.ParseUint(values[i], 16, 16)
+		if err != nil {
+			return BackgroundMsg{}, false
+		}
+		rgb[i] = float64(n) / float64(uint64(1)<<(4*len(values[i]))-1)
+	}
+	return BackgroundMsg{rgb[0], rgb[1], rgb[2]}, true
 }
 
 func (kr *KeyReader) readCSI() (InputMsg, error) {

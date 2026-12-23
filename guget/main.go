@@ -375,6 +375,9 @@ func main() {
 		root = withStartupSelection(m, manifest)
 	}
 	p := ui.NewRuntime(tuiCtx, root)
+	if strings.EqualFold(builtFlags.Theme, "auto") && !builtFlags.NoColor {
+		p.AskBackground()
+	}
 	// The runtime's context ends when the user quits: every tool guget
 	// started is stopped then, quickly, and keeps the tool-timeout limit
 	// until then.

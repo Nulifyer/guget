@@ -25,9 +25,11 @@ func Color(s string) color.Color {
 	}
 	return NoColor{}
 }
-func HasDarkBackground(_ ...*os.File) bool {
-	// COLORFGBG is supplied by terminals that advertise their background. Keep
-	// detection side-effect free: probing the terminal would race the key reader.
+
+// HasDarkBackground is what COLORFGBG, which some terminals set, says of the
+// background; dark without it. The TUI asks the terminal itself
+// (ui.Runtime.AskBackground).
+func HasDarkBackground() bool {
 	parts := strings.Split(os.Getenv("COLORFGBG"), ";")
 	if n, e := strconv.Atoi(parts[len(parts)-1]); e == nil {
 		return n < 7 || n == 8

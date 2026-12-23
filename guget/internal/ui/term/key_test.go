@@ -2,8 +2,10 @@ package term
 
 import (
 	"bytes"
+	"io"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestFindNavigationFunctionKeyEncodings(t *testing.T) {
@@ -152,5 +154,46 @@ func TestKeyStillDecodesAfterInputMsgSwitch(t *testing.T) {
 	k2 := got[2].(Key)
 	if k2.Kind != KeyEnter {
 		t.Errorf("enter key kind = %v", k2.Kind)
+	}
+}
+
+// The terminal's answer to an OSC 11 query is a message, also when it comes
+// after another key or split after its Escape, and never keys: it holds an r,
+// which restores.
+func TestBackgroundAnswerIsNotKeys(t *testing.T) {
+	light, dark := BackgroundMsg{1, 1, 1}, BackgroundMsg{0, 0, 0}
+	for _, tc := range []struct {
+		name string
+		raw  []string
+		want []InputMsg
+	}{
+		{"ST", []string{"\x1b]11;rgb:ffff/ffff/ffff\x1b\\j"}, []InputMsg{light, Key{Rune: 'j'}}},
+		{"BEL, two digits", []string{"j\x1b]11;rgb:00/00/00\x07k"}, []InputMsg{Key{Rune: 'j'}, dark, Key{Rune: 'k'}}},
+		{"with alpha", []string{"\x1b]11;rgba:ffff/ffff/ffff/ffff\x07"}, []InputMsg{light}},
+		{"split after Escape", []string{"\x1b", "]11;rgb:ff/ff/ff\x07j"}, []InputMsg{Key{Kind: KeyEsc}, light, Key{Rune: 'j'}}},
+		{"split in the middle", []string{"\x1b]11;r", "gb:ff/ff/ff\x07j"}, []InputMsg{light, Key{Rune: 'j'}}},
+		{"no color", []string{"\x1b]11;?\x07j"}, []InputMsg{FocusMsg{}, Key{Rune: 'j'}}},
+		{"Alt+]", []string{"\x1b]j"}, []InputMsg{Key{Rune: ']', Alt: true}, Key{Rune: 'j'}}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			reader, writer := io.Pipe()
+			defer reader.Close()
+			go func() {
+				for i, part := range tc.raw {
+					if i > 0 {
+						time.Sleep(150 * time.Millisecond)
+					}
+					_, _ = writer.Write([]byte(part))
+				}
+				writer.Close()
+			}()
+			kr := NewKeyReader(reader)
+			kr.AwaitBackground(true)
+			for i, want := range tc.want {
+				if got, err := kr.Read(); err != nil || got != want {
+					t.Fatalf("message %d: %+v, %v; want %+v", i, got, err, want)
+				}
+			}
+		})
 	}
 }

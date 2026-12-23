@@ -27,12 +27,19 @@ type Runtime struct {
 	root    Component
 	events  chan Event
 	effects sync.WaitGroup
+	// asksBackground is set by AskBackground.
+	asksBackground bool
 }
 
 func NewRuntime(parent context.Context, root Component) *Runtime {
 	ctx, cancel := context.WithCancel(parent)
 	return &Runtime{ctx: ctx, cancel: cancel, root: root, events: make(chan Event, 256)}
 }
+
+// AskBackground makes Run ask the terminal for its background color as it
+// starts. A terminal that answers sends the root a BackgroundEvent, after the
+// first frame or later on a slow connection. Call it before Run.
+func (r *Runtime) AskBackground() { r.asksBackground = true }
 
 // Context belongs to this runtime, including a user-requested quit. Components
 // use it for background work so shutdown can cancel and drain file recovery.
@@ -89,7 +96,11 @@ func (r *Runtime) Run() (err error) {
 	}
 	defer func() { err = errors.Join(err, terminal.Restore()) }()
 	defer r.shutdown()
-	output, err := newTerminalOutput(r.ctx)
+	enter := enterTerminalScreen
+	if r.asksBackground {
+		enter += askTerminalBackground
+	}
+	output, err := newTerminalOutput(r.ctx, enter)
 	if err != nil {
 		return err
 	}
@@ -110,6 +121,7 @@ func (r *Runtime) Run() (err error) {
 		<-inputDone
 	}()
 	reader := term.NewKeyReader(input)
+	reader.AwaitBackground(r.asksBackground)
 	go func() {
 		defer close(inputDone)
 		for {
@@ -327,6 +339,8 @@ func decodeInput(event term.InputMsg) Event {
 		return KeyPress(k)
 	case term.PasteMsg:
 		return PasteEvent{e.Text}
+	case term.BackgroundMsg:
+		return BackgroundEvent{Dark: e.Dark()}
 	case term.MouseMsg:
 		buttons := map[term.MouseButton]MouseButton{term.MouseButtonLeft: MouseLeft, term.MouseButtonMiddle: MouseMiddle, term.MouseButtonRight: MouseRight, term.MouseButtonWheelUp: MouseWheelUp, term.MouseButtonWheelDown: MouseWheelDown, term.MouseButtonWheelLeft: MouseWheelLeft, term.MouseButtonWheelRight: MouseWheelRight}
 		button, ok := buttons[e.Button]

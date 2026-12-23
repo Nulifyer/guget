@@ -315,6 +315,23 @@ func (m *App) Connect() ui.Effect {
 	return ui.Batch(m.ctx.Spinner.Tick, m.checkForUpdate())
 }
 
+// redrawContent builds the content of the open views again, for a new width
+// or theme.
+func (m *App) redrawContent() {
+	offset := m.detail.vp.YOffset()
+	m.refreshDetail()
+	m.detail.vp.SetYOffset(offset)
+	if m.help.active {
+		m.help.refreshView()
+	}
+	if m.releaseNotes.active {
+		m.releaseNotes.resizeViewport()
+	}
+	if m.depTree.active {
+		m.depTree.refreshContent()
+	}
+}
+
 func (m *App) HandleEvent(msg ui.Event) ui.Effect {
 	previousFooterLines, previousFocus := m.footerLines(), m.focus
 	defer func() {
@@ -351,18 +368,16 @@ func (m *App) HandleEvent(msg ui.Event) ui.Effect {
 
 	case resizeDebounceMsg:
 		if msg.id == m.resizeDebounceID {
-			offset := m.detail.vp.YOffset()
-			m.refreshDetail()
-			m.detail.vp.SetYOffset(offset)
-			if m.help.active {
-				m.help.refreshView()
-			}
-			if m.releaseNotes.active {
-				m.releaseNotes.resizeViewport()
-			}
-			if m.depTree.active {
-				m.depTree.refreshContent()
-			}
+			m.redrawContent()
+		}
+
+	case ui.BackgroundEvent:
+		// Only the auto theme asks (main), and started with the colors
+		// COLORFGBG calls for.
+		if msg.Dark != style.HasDarkBackground() {
+			setTheme(autoTheme(msg.Dark))
+			m.ctx.Spinner.Style = styleAccent
+			m.redrawContent()
 		}
 
 	case spinner.TickMsg:

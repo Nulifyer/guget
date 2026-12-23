@@ -10,12 +10,20 @@ type InputMsg interface {
 	inputMsg()
 }
 
-func (Key) inputMsg()       {}
-func (PasteMsg) inputMsg()  {}
-func (MouseMsg) inputMsg()  {}
-func (FocusMsg) inputMsg()  {}
-func (BlurMsg) inputMsg()   {}
-func (ResizeMsg) inputMsg() {}
+func (Key) inputMsg()           {}
+func (PasteMsg) inputMsg()      {}
+func (MouseMsg) inputMsg()      {}
+func (FocusMsg) inputMsg()      {}
+func (BlurMsg) inputMsg()       {}
+func (ResizeMsg) inputMsg()     {}
+func (BackgroundMsg) inputMsg() {}
+
+// BackgroundMsg is the terminal's background color, its answer to an OSC 11
+// query. Each part runs from 0 to 1.
+type BackgroundMsg struct{ R, G, B float64 }
+
+// Dark reports whether light text reads better than dark on the color.
+func (m BackgroundMsg) Dark() bool { return 0.299*m.R+0.587*m.G+0.114*m.B < 0.5 }
 
 // PasteMsg is a batched paste delivered by bracketed-paste mode. Layers
 // that want paste to behave differently from typed input (e.g. suppress

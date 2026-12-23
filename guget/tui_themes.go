@@ -2,7 +2,6 @@ package main
 
 import (
 	"image/color"
-	"os"
 	"strings"
 
 	"github.com/nulifyer/guget/internal/logging"
@@ -249,6 +248,13 @@ func (t Theme) readable() Theme {
 	return t
 }
 
+func autoTheme(dark bool) string {
+	if dark {
+		return "auto-dark"
+	}
+	return "auto-light"
+}
+
 // resolveTheme is the theme called name. "auto" follows the terminal's
 // background, "karchy" the theme applied by karchy, and an unknown name falls
 // back to auto-dark with a warning.
@@ -258,11 +264,7 @@ func resolveTheme(name string) Theme {
 		return karchyTheme().readable()
 	}
 	if lower == "auto" {
-		if style.HasDarkBackground(os.Stdin, os.Stdout) {
-			lower = "auto-dark"
-		} else {
-			lower = "auto-light"
-		}
+		lower = autoTheme(style.HasDarkBackground())
 	}
 	t, ok := themes[lower]
 	if !ok {
@@ -294,6 +296,11 @@ func initTheme(name string, noColor bool) {
 		return
 	}
 
+	setTheme(name)
+}
+
+// setTheme applies the theme called name to the color and style vars.
+func setTheme(name string) {
 	t := resolveTheme(name)
 
 	colorBorder = t.Border

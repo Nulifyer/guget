@@ -8,6 +8,11 @@ import (
 )
 
 const enterTerminalScreen = "\x1b[?1049h\x1b[?25l\x1b[?2004h"
+
+// askTerminalBackground asks for the background color (OSC 11). The key
+// reader decodes the answer; a terminal that knows no such question does not
+// answer.
+const askTerminalBackground = "\x1b]11;?\x1b\\"
 const leaveTerminalScreen = "\x1b[?2026l\x1b[0m\x1b]8;;\x1b\\\x1b[?1002;1006l\x1b[?2004l\x1b[?25h\x1b[?1049l"
 
 type outputSink interface {
@@ -38,17 +43,22 @@ type frameOutput struct {
 	done       chan struct{}
 }
 
-func newTerminalOutput(parent context.Context) (*frameOutput, error) {
+func newTerminalOutput(parent context.Context, enter string) (*frameOutput, error) {
 	sink, err := openTerminalOutput()
 	if err != nil {
 		return nil, err
 	}
-	return newFrameOutput(parent, sink, restoreTerminalOutput), nil
+	return newFrameOutputEntering(parent, sink, enter, restoreTerminalOutput), nil
 }
 func newFrameOutput(parent context.Context, sink outputSink, cleanup func()) *frameOutput {
+	return newFrameOutputEntering(parent, sink, enterTerminalScreen, cleanup)
+}
+
+// newFrameOutputEntering writes enter before the first frame.
+func newFrameOutputEntering(parent context.Context, sink outputSink, enter string, cleanup func()) *frameOutput {
 	ctx, cancel := context.WithCancel(parent)
 	output := &frameOutput{ctx: ctx, cancel: cancel, sink: sink, wake: make(chan struct{}, 1), commits: make(chan outputCommit, 1), done: make(chan struct{})}
-	go output.run(cleanup)
+	go output.run(enter, cleanup)
 	go func() {
 		select {
 		case <-ctx.Done():
@@ -117,13 +127,13 @@ func (o *frameOutput) notify(commit outputCommit) {
 	default:
 	}
 }
-func (o *frameOutput) run(cleanup func()) {
+func (o *frameOutput) run(enter string, cleanup func()) {
 	defer close(o.done)
 	defer o.sink.Close()
 	if cleanup != nil {
 		defer cleanup()
 	}
-	if _, err := io.WriteString(o.sink, enterTerminalScreen); err != nil {
+	if _, err := io.WriteString(o.sink, enter); err != nil {
 		if o.ctx.Err() == nil {
 			o.notify(outputCommit{err: err})
 		}

@@ -40,6 +40,9 @@ func Quit() Event { return QuitEvent{} }
 type ResizeEvent struct{ Width, Height int }
 type PasteEvent struct{ Text string }
 
+// BackgroundEvent is the terminal's answer to Runtime.AskBackground.
+type BackgroundEvent struct{ Dark bool }
+
 type Modifier uint8
 
 const (
