@@ -41,7 +41,8 @@ guget update --all --ecosystem nuget --dry-run
   them too. A script that updates one package at a time meets this most. See
   [packages that must move too](cli.md#packages-that-must-move-too).
 - A floating version such as `2.8.*` stays as it is. Pass `--include-pinned`
-  to move it.
+  to move it. `update PACKAGE --latest --file` exits 4 without it, where
+  v1.12.0 exited 0.
 - A range with an upper bound moves inside the bound: `[7.0.0,8.0.0)` becomes
   `[7.7.3,8.0.0)`, where v1.12.0 wrote `8.25.0`. See
   [pinned ranges](cli.md#pinned-ranges).
@@ -71,9 +72,8 @@ document. These NuGet values mean something different:
 - `editSupported` is `true` for those versions and for versions per target
   framework. v1.12.0 could not edit them.
 - The implicit `NETStandard.Library` row of a `netstandard` project has
-  `versionOwner`, `ownerPath`, `referenceOwner`, and `privateAssets` set to
-  `null`. v1.12.0 gave the SDK's props file and `All`. The row is still
-  `implicit` and read-only.
+  `versionOwner`, `ownerPath`, and `referenceOwner` set to `null`. v1.12.0
+  gave the SDK's props file. The row is still `implicit` and read-only.
 - `vulnerable` and `advisories` follow the project's `NuGetAuditLevel`, as
   restore does. A project that sets it to `critical` reports a package with
   only high advisories as `vulnerable: false` with no `advisories`. v1.12.0
