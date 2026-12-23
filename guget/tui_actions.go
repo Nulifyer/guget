@@ -30,7 +30,7 @@ func (m *App) updatePackage(useStable bool, scope actionScope) ui.Effect {
 func (m *App) pressUpdate(useStable bool, scope actionScope, repeat bool) ui.Effect {
 	switch {
 	case m.workspaceStale:
-		return m.errorStatus("Workspace is out of date; fix files and Ctrl+R before updating")
+		return m.errorStatus(staleStatus)
 	case m.packages.cursor < 0 || m.packages.cursor >= len(m.packages.rows) || m.packages.rows[m.packages.cursor].eco == nil:
 		if m.actionBusy() {
 			return nil

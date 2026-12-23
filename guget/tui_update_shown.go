@@ -295,7 +295,7 @@ func (m *App) pressUpdateShown(stable bool) ui.Effect {
 	key := shownUpdateKey(stable)
 	switch {
 	case m.workspaceStale:
-		return m.errorStatus("Workspace is out of date; fix files and Ctrl+R before updating")
+		return m.errorStatus(staleStatus)
 	case m.shown != nil:
 		// Short, so the running line has room for it beside the run.
 		if m.shown.key == key {

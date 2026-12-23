@@ -112,10 +112,22 @@ func (s *helpOverlay) refreshView() {
 			},
 		},
 		{
-			title: "Dependency tree  (t / T)",
+			title: "Declared dependencies  (t)",
 			rows: []keyHelpRow{
 				{key: "↑ / ↓ / j / k", text: "scroll"},
-				{key: "esc", text: "close the tree"},
+				{key: "esc / q", text: "close"},
+			},
+		},
+		{
+			title: "Package graph  (T)",
+			rows: []keyHelpRow{
+				{key: "↑↓←→ / hjkl", text: "move to the next package"},
+				{key: "shift+↑↓←→ / HJKL", text: "pan", detail: []string{"or drag with the mouse, and the wheel"}},
+				{key: "pgup / pgdn", text: "pan a screen", detail: []string{"home and end pan to the sides"}},
+				{key: "c", text: "center on the package"},
+				{key: "/", text: "find a package"},
+				{key: "n / N", text: "next or previous vulnerable package"},
+				{key: "esc / q", text: "close the graph"},
 			},
 		},
 		{

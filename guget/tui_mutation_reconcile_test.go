@@ -210,3 +210,41 @@ func TestMutationRejectsSourceConfigurationChangedAfterRecommendation(t *testing
 		t.Fatalf("stale source recommendation changed package: %s", data)
 	}
 }
+
+// A file put back as it was loaded repairs a workspace whose reload failed,
+// and the reload clears what the status row said of it.
+func TestAFilePutBackEndsTheStaleWorkspace(t *testing.T) {
+	m, messages, path := newActionTestApp(t, "")
+	good, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	change := func(content string) {
+		mustWriteFile(t, path, content)
+		state, _, err := readWatchedFileState(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		m.handleWatchedWorkspaceChange(watchedWorkspaceChangeMsg{paths: []string{path}, states: map[string]watchedFileState{path: state}})
+		if !m.ctx.Reloading {
+			t.Fatal("the change did not reload")
+		}
+		finishActionReload(t, m, messages)
+	}
+	for _, press := range []bool{false, true} {
+		change(`<Project`)
+		if !m.workspaceStale || !m.ctx.StatusIsErr {
+			t.Fatalf("a broken file: stale %v, status %q", m.workspaceStale, m.ctx.StatusLine)
+		}
+		if press {
+			m.handleKey(ui.KeyPress(ui.Key{Code: 'u'}))
+			if m.ctx.StatusLine != staleStatus {
+				t.Fatalf("u: status %q", m.ctx.StatusLine)
+			}
+		}
+		change(string(good))
+		if m.workspaceStale || m.ctx.StatusIsErr {
+			t.Errorf("put back: stale %v, status %q", m.workspaceStale, m.ctx.StatusLine)
+		}
+	}
+}

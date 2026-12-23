@@ -103,6 +103,7 @@ type App struct {
 	hasPendingReload bool
 	watchInputs      *workspaceWatchInputs
 	workspaceStale   bool
+	loadFailure      string // the status of the failed load that set workspaceStale
 	// lastWalk is the directory walk of the last snapshot shown, or nil
 	// after a failed reload.
 	lastWalk *workspaceTree

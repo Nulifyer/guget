@@ -223,6 +223,9 @@ func (m *App) noteUnreadableFiles(warnings []string) {
 	}
 }
 
+// staleStatus refuses an update while the last reload failed.
+const staleStatus = "Workspace is out of date; fix files and Ctrl+R before updating"
+
 func (m *App) handleWorkspaceReloaded(msg workspaceReloadedMsg) {
 	if msg.generation != m.workspaceGeneration {
 		return
@@ -233,7 +236,8 @@ func (m *App) handleWorkspaceReloaded(msg workspaceReloadedMsg) {
 		m.ctx.Reloading = false
 		m.workspaceStale = true
 		m.lastWalk = nil
-		m.setStatus(m.loadFailedStatus(msg.err, first), true)
+		m.loadFailure = m.loadFailedStatus(msg.err, first)
+		m.setStatus(m.loadFailure, true)
 		m.maybeStartQueuedReload()
 		return
 	}
@@ -241,6 +245,9 @@ func (m *App) handleWorkspaceReloaded(msg workspaceReloadedMsg) {
 	m.lastWalk = msg.snapshot.walk
 	m.reloadIgnored = msg.snapshot.GitIgnored
 	m.startEcosystemLoad(msg.snapshot)
+	if m.workspaceStale && (m.ctx.StatusLine == staleStatus || m.ctx.StatusLine == m.loadFailure) {
+		m.setStatus("", false) // no longer so
+	}
 	m.workspaceStale = false
 	// Disk state is authoritative now. The projects load and their
 	// packages are assessed in the background.
@@ -467,7 +474,9 @@ func (m *App) handleWatchedWorkspaceChange(msg watchedWorkspaceChangeMsg) {
 	paths := make([]string, 0, len(msg.paths))
 	for _, path := range msg.paths {
 		state, exists := msg.states[path]
-		if m.watchInputs.isAcknowledged(path, state, exists) {
+		// While a load failed, a file put back as it was before is the
+		// repair.
+		if m.watchInputs.isAcknowledged(path, state, exists) && !m.workspaceStale {
 			continue
 		}
 		if m.refreshJob != nil && slices.Contains(m.refreshWrites, path) {
