@@ -68,12 +68,26 @@ type KeyReader struct {
 	// did not come in time. cutOff is set when nothing came after the
 	// answer's "ESC ]" in time: the rest may still come.
 	awaitsBackground, afterEsc, cutOff bool
+	// asked is when the terminal was asked.
+	asked time.Time
+	// queued are keys already read, for the next Reads.
+	queued []InputMsg
 }
+
+// answerTime is how long after the question input can be the terminal's
+// answer. Later on, all of it is keys.
+const answerTime = 10 * time.Second
 
 // AwaitBackground tells the reader that the terminal was asked for its
 // background color, so that the answer is read as a BackgroundMsg and never
 // as keys.
-func (kr *KeyReader) AwaitBackground(asked bool) { kr.awaitsBackground = asked }
+func (kr *KeyReader) AwaitBackground(asked bool) {
+	kr.awaitsBackground, kr.asked = asked, time.Now()
+}
+
+func (kr *KeyReader) mayBeAnswer() bool {
+	return kr.awaitsBackground && time.Since(kr.asked) < answerTime
+}
 
 // AwaitsBackground reports whether the answer has not come yet. Only the
 // goroutine that calls Read may ask.
@@ -100,6 +114,11 @@ type pasteSynthesisController interface {
 // Key, PasteMsg, MouseMsg, FocusMsg, BlurMsg depending on the CSI
 // sequence the terminal emitted.
 func (kr *KeyReader) Read() (InputMsg, error) {
+	if len(kr.queued) > 0 {
+		next := kr.queued[0]
+		kr.queued = kr.queued[1:]
+		return next, nil
+	}
 	if kr.pendingPeek != nil {
 		err := <-kr.pendingPeek
 		kr.pendingPeek = nil
@@ -115,22 +134,12 @@ func (kr *KeyReader) Read() (InputMsg, error) {
 	kr.afterEsc = false
 
 	switch {
-	case b == ']' && afterEsc && kr.awaitsBackground:
+	case b == ']' && afterEsc && kr.mayBeAnswer():
 		// A slow connection split the answer after its Escape.
-		if msg, ok, err := kr.readBackground(); ok || err != nil {
-			return msg, err
-		}
-		return Key{Kind: KeyRune, Rune: ']'}, nil
-	case b == '1' && kr.cutOff:
-		// The rest of an answer cut off after its "ESC ]", unless the user
-		// typed a 1: a key comes alone.
-		kr.cutOff = false
-		if kr.peekAvailable(50 * time.Millisecond) {
-			if next, err := kr.r.Peek(1); err == nil && next[0] == '1' {
-				return kr.readAnswer("1")
-			}
-		}
-		return Key{Kind: KeyRune, Rune: '1'}, nil
+		return kr.readBackground(Key{Kind: KeyRune, Rune: ']'})
+	case b == '1' && kr.cutOff && kr.mayBeAnswer():
+		// The rest of an answer cut off after its "ESC ]", or a typed 1.
+		return kr.readAnswer("1", nil)
 	case b == 0x1b:
 		return kr.readEscape()
 	case b == '\r' || b == '\n':
@@ -197,10 +206,8 @@ func (kr *KeyReader) readEscape() (InputMsg, error) {
 	case '[':
 		return kr.readCSI()
 	case ']':
-		if kr.awaitsBackground {
-			if msg, ok, err := kr.readBackground(); ok || err != nil {
-				return msg, err
-			}
+		if kr.mayBeAnswer() {
+			return kr.readBackground(Key{Kind: KeyRune, Rune: ']', Alt: true})
 		}
 	case 'O':
 		// SS3: function keys on some terminals.
@@ -235,44 +242,53 @@ func (kr *KeyReader) readEscape() (InputMsg, error) {
 }
 
 // readBackground reads the rest of an OSC 11 answer after its "ESC ]":
-// "11;rgb:ffff/ffff/ffff" and BEL or ESC \. ok is false when something else
-// follows, which stays unread: the user pressed Alt+].
-func (kr *KeyReader) readBackground() (msg InputMsg, ok bool, err error) {
+// "11;rgb:ffff/ffff/ffff" and BEL or ESC \. When something else follows,
+// which stays unread, the user pressed typed.
+func (kr *KeyReader) readBackground(typed Key) (InputMsg, error) {
 	if !kr.peekAvailable(500 * time.Millisecond) {
 		kr.cutOff = true
-		return nil, false, nil
+		return typed, nil
 	}
 	if b, err := kr.r.Peek(1); err != nil || b[0] != '1' {
-		return nil, false, nil
+		return typed, nil
 	}
-	msg, err = kr.readAnswer("")
-	return msg, err == nil, err
+	return kr.readAnswer("", []InputMsg{typed})
 }
 
-// readAnswer reads an answer that starts with head to its end.
-func (kr *KeyReader) readAnswer(head string) (InputMsg, error) {
-	const longest = 64
+// readAnswer reads an answer that starts with head to its end. Input that
+// turns out not to be one is keys, after those in typed, and none is lost.
+func (kr *KeyReader) readAnswer(head string, typed []InputMsg) (InputMsg, error) {
+	const start, longest = "11;", 64
+	kr.cutOff = false
 	answer := []byte(head)
-	for len(answer) < longest {
-		b, err := kr.r.ReadByte()
+	for {
+		next, err := kr.r.Peek(1)
 		if err != nil {
 			return nil, err
 		}
-		if b == 0x07 {
+		b := next[0]
+		if len(answer) >= len(start) && (b == 0x07 || b == 0x1b) {
 			break
 		}
-		if b == 0x1b {
-			if b, err := kr.r.ReadByte(); err != nil {
-				return nil, err
-			} else if b != '\\' {
-				_ = kr.r.UnreadByte()
+		if len(answer) < len(start) && b != start[len(answer)] || len(answer) >= len(start) && !strings.ContainsRune("0123456789abcdefABCDEFrg:/?", rune(b)) || len(answer) >= longest {
+			kr.queued = typed
+			for _, c := range answer {
+				kr.queued = append(kr.queued, Key{Kind: KeyRune, Rune: rune(c)})
 			}
-			break
+			return kr.Read()
 		}
 		answer = append(answer, b)
+		_, _ = kr.r.ReadByte()
 	}
-	kr.awaitsBackground, kr.cutOff = false, false
-	if color, ok := parseBackground(strings.TrimPrefix(string(answer), "11;")); ok {
+	if end, _ := kr.r.ReadByte(); end == 0x1b {
+		if b, err := kr.r.ReadByte(); err != nil {
+			return nil, err
+		} else if b != '\\' {
+			_ = kr.r.UnreadByte()
+		}
+	}
+	kr.awaitsBackground = false
+	if color, ok := parseBackground(strings.TrimPrefix(string(answer), start)); ok {
 		return color, nil
 	}
 	return FocusMsg{}, nil // an answer without a color: nothing to act on
