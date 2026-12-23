@@ -548,13 +548,18 @@ func (r *cliRuntime) runUpdateOutdated(ctx context.Context, inv *cliInvocation, 
 			ecoMoves = append(ecoMoves, l)
 		}
 	}
+	if !stable {
+		var notes []string
+		ecoMoves, notes = settleEntries(listed, ecoMoves, policy, args.bools["include-pinned"])
+		warnings = append(warnings, notes...)
+	}
 	ecoHeld := make([]*model.Blocker, len(ecoMoves))
 	if !args.bools["latest-stable"] {
 		// As Ctrl+U: a move that needs another package of its project
 		// first, such as an npm peer, goes ahead only when the run moves
 		// that one far enough.
 		var notes []string
-		ecoHeld, notes = settleEcoBulk(ecoMoves, all, args.bools["include-pinned"])
+		ecoHeld, notes = settleEcoBulk(listed, ecoMoves, all, args.bools["include-pinned"])
 		warnings = append(warnings, notes...)
 		warnings = append(warnings, ecoLimitNotes(listed, ecoMoves, ecoHeld)...)
 	}
@@ -1183,10 +1188,16 @@ func settleNuGetBulk(projects []*msbuild.ParsedProject, metadata cliMetadata, mo
 // its update target, or past its hold with --include-pinned, and needs
 // what the adapter's UpdateBlockers report, such as an npm peer. It
 // returns the need that holds back each move, or nil, and a warning for
-// each move held back.
-func settleEcoBulk(moves []ecoListed, everyProject, pastHolds bool) ([]*model.Blocker, []string) {
+// each move held back. listed are the rows of every project of the run: one
+// that does not move can share a version entry with one that does.
+func settleEcoBulk(listed, moves []ecoListed, everyProject, pastHolds bool) ([]*model.Blocker, []string) {
 	held := make([]*model.Blocker, len(moves))
 	ws := &model.Workspace{}
+	for _, l := range listed {
+		if l.ref.Project != nil && !slices.Contains(ws.Projects, l.ref.Project) {
+			ws.Projects = append(ws.Projects, l.ref.Project)
+		}
+	}
 	var refs []model.Ref
 	var to []string
 	var at []int
@@ -1194,9 +1205,6 @@ func settleEcoBulk(moves []ecoListed, everyProject, pastHolds bool) ([]*model.Bl
 		version := settledVersion(l, pastHolds)
 		if version == "" {
 			continue
-		}
-		if !slices.Contains(ws.Projects, l.ref.Project) {
-			ws.Projects = append(ws.Projects, l.ref.Project)
 		}
 		refs = append(refs, l.ref)
 		to = append(to, version)
@@ -1217,17 +1225,67 @@ func settleEcoBulk(moves []ecoListed, everyProject, pastHolds bool) ([]*model.Bl
 	return held, notes
 }
 
-// settledVersion is the version the run plans for l: its update target, or
-// with pastHolds (--include-pinned) the one past its hold. It is empty when
-// there is none.
+// settledVersion is the version the run plans for l: its entry's
+// (settleEntries), or its update target, or with pastHolds
+// (--include-pinned) the one past its hold. It is empty when there is none.
 func settledVersion(l ecoListed, pastHolds bool) string {
-	switch {
-	case l.model == nil || l.ref.Project == nil:
+	if l.model == nil || l.ref.Project == nil {
 		return ""
-	case pastHolds && l.model.UpdatePastHolds() != "":
-		return l.model.UpdatePastHolds()
 	}
-	return cmp.Or(l.model.Update, l.model.PastHold)
+	return cmp.Or(l.entry, rowSettles(l.model, pastHolds))
+}
+
+func rowSettles(row *model.Row, pastHolds bool) string {
+	if pastHolds && row.UpdatePastHolds() != "" {
+		return row.UpdatePastHolds()
+	}
+	return cmp.Or(row.Update, row.PastHold)
+}
+
+// settleEntries gives the moves that write one shared version entry, such
+// as a pnpm catalog's, the newest version every project of listed that uses
+// it can take (model.EntryTarget), as All Projects does, and leaves out
+// those with none. It returns the moves left, and a warning for each that
+// goes less far than its own project could.
+func settleEntries(listed, moves []ecoListed, policy UpdateTarget, pastHolds bool) (left []ecoListed, notes []string) {
+	for _, l := range moves {
+		own := settledVersion(l, pastHolds)
+		if own == "" || l.ref.Dependency().VersionOwner == "" {
+			left = append(left, l)
+			continue
+		}
+		refs := []model.Ref{l.ref}
+		differs, other := false, ""
+		for _, o := range listed {
+			if o.model == nil || o.ref.Project == nil || !samePackage(l.ref.Project.Ecosystem, o.row.Package, l.row.Package) || !model.SharesEntry(l.ref, o.ref) {
+				continue
+			}
+			refs = append(refs, o.ref)
+			if version := settledVersion(o, pastHolds); version != own {
+				differs = true
+				if other == "" && (version == "" || ecosystem.Newer(l.model.Versioning(), own, version)) {
+					other = o.row.Project
+				}
+			}
+		}
+		if !differs {
+			left = append(left, l)
+			continue
+		}
+		version, _ := model.EntryTarget(refs, policy, func(row model.Row) (string, bool) { return rowSettles(&row, pastHolds), false })
+		if version != own && other != "" {
+			does := "left unchanged in " + l.row.Project
+			if version != "" {
+				does = "stops at " + version + " in " + l.row.Project
+			}
+			notes = append(notes, fmt.Sprintf("%s (%s) %s, not %s: it shares its version with %s", l.row.Package, l.row.Ecosystem, does, own, other))
+		}
+		if version != "" {
+			l.entry = version
+			left = append(left, l)
+		}
+	}
+	return left, notes
 }
 
 // ecoLimitNotes say, for each declaration of listed that another package

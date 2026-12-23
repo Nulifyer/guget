@@ -1,7 +1,6 @@
 package npm
 
 import (
-	"cmp"
 	"hash/maphash"
 	"slices"
 
@@ -206,20 +205,16 @@ func (a *Adapter) workOutReach(project ecosystem.Project, prereleases bool) map[
 		if doc == nil {
 			continue
 		}
-		r := &reach{doc: doc, dep: d, at: cmp.Or(d.Resolved, doc.taken(d.EffectiveSpec))}
+		r := &reach{doc: doc, dep: d, at: cfg.installs(doc, d)}
 		at, err := npmsemver.Parse(r.at)
 		pre := prereleases || err == nil && at.IsPrerelease()
-		var gate *releaseGate
-		if cfg.gate.active() && !cfg.gate.exempt(d.Name, "") {
-			gate = &cfg.gate
-		}
-		through := gateFilter(doc, d.Name, gate, timeNow())
+		through := cfg.through(doc, d.Name)
 		for _, v := range doc.newestFirst() {
 			if err == nil && npmsemver.Compare(v.version, at) <= 0 {
 				break
 			}
 			meta := doc.Versions[v.raw]
-			if v.version.IsPrerelease() && !pre || meta.isDeprecated() || !through(v.raw) {
+			if v.version.IsPrerelease() && !pre || meta.isDeprecated() || through != nil && !through(v.raw) {
 				continue
 			}
 			if node != nil && len(meta.Engines) > 0 {

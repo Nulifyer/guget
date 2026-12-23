@@ -49,9 +49,9 @@ func peerRegistry(t *testing.T) *httptest.Server {
 // A version whose peer the project's own declaration cannot satisfy waits
 // for that declaration: coverage-v8 4.0.18 needs vitest 4.0.18, and
 // vitest ~3.2.4 allows no such version. A peer range the declaration's
-// range can meet, an optional peer, a peer the installed version already
-// satisfies, and a package the project only lists as a peer itself do not
-// block.
+// range can meet, a peer the installed version already satisfies, and a
+// package the project only lists as a peer itself do not block. An optional
+// peer the project declares does: npm refuses it as well.
 func TestBlockersReadPeerDependencies(t *testing.T) {
 	registry := peerRegistry(t)
 	root := t.TempDir()
@@ -88,7 +88,7 @@ func TestBlockersReadPeerDependencies(t *testing.T) {
 	}{
 		{app, "@vitest/coverage-v8", "4.0.18", "vitest ~3.2.4 -> 4.0.18"},
 		{app, "@vitest/ui", "4.0.18", ""},
-		{app, "plugin", "2.0.0", ""},
+		{app, "plugin", "2.0.0", "vitest ~3.2.4 -> ^4.0.0"},
 		// ~3.2.4 allows 3.2.5, which install can take.
 		{app, "patchy", "2.0.0", ""},
 		// lib's consumer provides vitest.

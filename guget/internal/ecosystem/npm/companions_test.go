@@ -63,7 +63,7 @@ func TestCompanionsHaveNoVersionThatWorks(t *testing.T) {
 		{oldNode, "theme", "5.0.0", "ui 3.0.0"},
 		{oldNode, "theme", "3.0.0", ""},
 		{oldNode, "vitest", "3.0.0", ""},
-		{oldNode, "optional", "5.0.0", ""},
+		{oldNode, "optional", "5.0.0", "vitest 3.0.0"}, // installed all the same
 		{oldNode, "base", "2.0.0", ""},
 		{newNode, "ui", "5.0.0", ""},
 		{newNode, "ui", "4.0.0", "vitest 5.0.0"},

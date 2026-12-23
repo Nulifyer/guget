@@ -29,8 +29,8 @@ type indexedVersion struct {
 // peerAsk is what one version asks of a peer.
 type peerAsk struct {
 	indexedVersion
-	// asks is false for a version without the peer, with it optional, or
-	// with a range that does not parse: any version of the peer will do.
+	// asks is false for a version without the peer, or with a range that
+	// does not parse: any version of the peer will do.
 	asks   bool
 	stated string
 	want   npmsemver.Range
@@ -69,7 +69,7 @@ func (d *packument) peerAsks(name string) []peerAsk {
 	for _, v := range d.newestFirst() {
 		ask := peerAsk{indexedVersion: v}
 		m := d.Versions[v.raw]
-		if stated, ok := m.PeerDependencies.strings()[name]; ok && !m.PeerDependenciesMeta[name].Optional {
+		if stated, ok := m.PeerDependencies.strings()[name]; ok {
 			if want, err := npmsemver.ParseRangeLoose(stated); err == nil {
 				ask.asks, ask.stated, ask.want = true, stated, want
 			}
@@ -97,17 +97,19 @@ func (d *packument) askedPeers() map[string]bool {
 	return names
 }
 
-// taken is newestIn(d, spec), worked out once for each spec.
-func (d *packument) taken(spec string) string {
+// taken is newestIn(d, spec, through), worked out once for each spec and
+// gate, which names what through lets by.
+func (d *packument) taken(spec, gate string, through func(string) bool) string {
 	d.index.mu.Lock()
 	defer d.index.mu.Unlock()
-	version, ok := d.index.takes[spec]
+	key := spec + "\x00" + gate
+	version, ok := d.index.takes[key]
 	if !ok {
-		version = newestIn(d, spec)
+		version = newestIn(d, spec, through)
 		if d.index.takes == nil {
 			d.index.takes = make(map[string]string)
 		}
-		d.index.takes[spec] = version
+		d.index.takes[key] = version
 	}
 	return version
 }

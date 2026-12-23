@@ -1,7 +1,6 @@
 package npm
 
 import (
-	"cmp"
 	"maps"
 	"slices"
 
@@ -27,9 +26,11 @@ import (
 // (peerRules): no peer under npm's legacy-peer-deps, and under pnpm the
 // peers allowAny names and the versions allowedVersions names.
 //
-// A peer the version marks optional (peerDependenciesMeta) does not count,
-// nor a package the project only declares as a peer itself (its consumer
-// provides it), nor a declaration that is not a registry range. A
+// A peer the version marks optional (peerDependenciesMeta) counts too: the
+// project declares it, so it is installed, and npm refuses one that does not
+// match like any other. A package the project only declares as a peer itself
+// does not count (its consumer provides it), nor a declaration that is not a
+// registry range. A
 // declaration whose installed version satisfies the peer does not block,
 // nor one whose range allows a published version that does, since an
 // install inside the range can take it.
@@ -81,7 +82,7 @@ func (a *Adapter) peerBlockers(cfg *registryConfig, project ecosystem.Project, d
 			return
 		}
 		for _, name := range slices.Sorted(maps.Keys(peers)) {
-			if name == d.Name || version.PeerDependenciesMeta[name].Optional || rules.accepts(name) {
+			if name == d.Name || rules.accepts(name) {
 				continue
 			}
 			peer := peers[name]
@@ -95,14 +96,13 @@ func (a *Adapter) peerBlockers(cfg *registryConfig, project ecosystem.Project, d
 				continue
 			}
 			decl := project.Dependencies[at]
-			if decl.Resolved != "" {
-				if v, err := npmsemver.Parse(decl.Resolved); err == nil && anySatisfies(want, v) {
-					continue
-				}
-			}
 			peerDoc := a.cachedDocFor(cfg, decl.Source, decl.Name)
-			if peerDoc == nil || allowsSatisfying(peerDoc, decl.EffectiveSpec, want) ||
-				landed && !outgrown(peerDoc, cmp.Or(decl.Resolved, peerDoc.taken(decl.EffectiveSpec)), want) {
+			if peerDoc == nil {
+				continue
+			}
+			installed := cfg.installs(peerDoc, decl)
+			if v, err := npmsemver.Parse(installed); err == nil && anySatisfies(want, v) || allowsSatisfying(peerDoc, decl.EffectiveSpec, want) ||
+				landed && !outgrown(peerDoc, installed, want) {
 				continue
 			}
 			out = append(out, ecosystem.Blocker{Dep: at, Requested: decl.Spec, Minimum: peer})
@@ -124,9 +124,9 @@ func (a *Adapter) peerBlockers(cfg *registryConfig, project ecosystem.Project, d
 // Each comes with the oldest newer version of the declaration whose peer
 // range to matches, as Minimum (">=4.0.18"), or with Limit, the peer
 // range, when no published version has one. The rules of Blockers apply:
-// an optional peer, a peer the configuration accepts, a declaration
-// without a cached document, and one whose range
-// allows a published version that lifts the cap do not block.
+// a peer the configuration accepts, a declaration without a cached
+// document, and one whose range allows a published version that lifts the
+// cap do not block.
 func (a *Adapter) peerLimits(cfg *registryConfig, project ecosystem.Project, dep int, to string) []ecosystem.Blocker {
 	name := project.Dependencies[dep].Name
 	target, err := npmsemver.Parse(to)
@@ -152,7 +152,7 @@ func (a *Adapter) peerLimits(cfg *registryConfig, project ecosystem.Project, dep
 		if asks == nil {
 			continue
 		}
-		at := cmp.Or(other.Resolved, doc.taken(other.EffectiveSpec))
+		at := cfg.installs(doc, other)
 		now := slices.IndexFunc(asks, func(ask peerAsk) bool { return ask.raw == at })
 		if now < 0 || admits(other.Name, asks[now]) {
 			continue
@@ -181,17 +181,18 @@ func (a *Adapter) peerLimits(cfg *registryConfig, project ecosystem.Project, dep
 }
 
 // newestIn is the version of doc an install takes for spec: the latest
-// dist-tag when spec allows it, else the newest it allows.
-func newestIn(doc *packument, spec string) string {
+// dist-tag when spec allows it, else the newest it allows, of those through
+// lets by when it is set.
+func newestIn(doc *packument, spec string, through func(string) bool) string {
 	r, err := npmsemver.ParseRangeLoose(spec)
 	if err != nil {
 		return doc.DistTags[spec]
 	}
-	if latest, err := npmsemver.Parse(doc.DistTags["latest"]); err == nil && r.Satisfies(latest) {
+	if latest, err := npmsemver.Parse(doc.DistTags["latest"]); err == nil && r.Satisfies(latest) && (through == nil || through(doc.DistTags["latest"])) {
 		return doc.DistTags["latest"]
 	}
 	for _, v := range doc.newestFirst() {
-		if r.Satisfies(v.version) {
+		if r.Satisfies(v.version) && (through == nil || through(v.raw)) {
 			return v.raw
 		}
 	}

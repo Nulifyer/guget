@@ -27,6 +27,9 @@ import (
 // is rewritten in its own form. A hold that stays inside itself stays out
 // of the group. Whatever stays out caps the projects it references: none
 // of them moves past the version it ends on.
+// Declarations that take their version from one shared entry, such as a
+// pnpm catalog's or a central package file's, end on one version, linked or
+// not: writing it moves them all (entryTargets).
 func refTargets(refs []Ref, policy updates.Policy, pick UpdatePick, pinsStay bool) refPlan {
 	n := len(refs)
 	p := refPlan{targets: make([]string, n), loading: make([]bool, n), shared: make([]bool, n), capped: make([]int, n), group: make([]int, n)}
@@ -40,6 +43,12 @@ func refTargets(refs []Ref, policy updates.Policy, pick UpdatePick, pinsStay boo
 	if n < 2 {
 		return p
 	}
+	entries := entryGroups(refs)
+	for _, members := range entries {
+		entryTargets(refs, members, policy, pick, &p)
+	}
+	mine := slices.Clone(own)
+	copy(own, targets)
 	linkable := func(i int) bool {
 		d := refs[i].Dependency()
 		if d.Pinned {
@@ -88,7 +97,113 @@ func refTargets(refs []Ref, policy updates.Policy, pick UpdatePick, pinsStay boo
 		linkGroups(refs, policy, pick, find, references, own, &p)
 	}
 	capByStayers(refs, policy, references, pinsStay, &p)
+	for _, members := range entries {
+		levelEntry(refs, members, &p)
+		for _, i := range members {
+			p.shared[i] = p.shared[i] || mine[i] != targets[i]
+		}
+	}
 	return p
+}
+
+// entryGroups are the references of refs, the declarations of one package,
+// that share their version entry with another project's, by index.
+func entryGroups(refs []Ref) [][]int {
+	var groups [][]int
+	seen := make([]bool, len(refs))
+	for i, a := range refs {
+		if seen[i] {
+			continue
+		}
+		members := []int{i}
+		for j := i + 1; j < len(refs); j++ {
+			if !seen[j] && SharesEntry(a, refs[j]) {
+				seen[j] = true
+				members = append(members, j)
+			}
+		}
+		if len(members) > 1 {
+			groups = append(groups, members)
+		}
+	}
+	return groups
+}
+
+// SharesEntry reports whether a and b, declarations of one package in two
+// projects, take their version from one entry of one file.
+func SharesEntry(a, b Ref) bool {
+	da, db := a.Dependency(), b.Dependency()
+	return a.Project.Ecosystem == b.Project.Ecosystem && a.Project.Manifest != b.Project.Manifest && da.VersionOwner != "" && da.VersionOwner == db.VersionOwner &&
+		da.EffectiveSpec == db.EffectiveSpec && da.Condition == db.Condition && sameEntry(a, b)
+}
+
+// EntryTarget is what pick gives refs, the declarations sharing one version
+// entry, together: the newest version every one of their projects can use,
+// or none.
+func EntryTarget(refs []Ref, policy updates.Policy, pick UpdatePick) (target string, loading bool) {
+	// One whose assessment failed says nothing about what it can use.
+	assessed := slices.DeleteFunc(slices.Clone(refs), func(ref Ref) bool {
+		a := ref.Assessment()
+		return a != nil && a.Err != ""
+	})
+	if len(assessed) == 0 {
+		return "", false
+	}
+	row := newRow(assessed, policy, false)
+	if row.Offer.NoCommonVersion {
+		return "", false
+	}
+	return pick(row)
+}
+
+// entryTargets gives members, which share an entry, its version where their
+// own differ.
+func entryTargets(refs []Ref, members []int, policy updates.Policy, pick UpdatePick, p *refPlan) {
+	if slices.ContainsFunc(members, func(i int) bool { return p.loading[i] }) {
+		for _, i := range members {
+			p.loading[i] = true
+		}
+		return
+	}
+	if !slices.ContainsFunc(members, func(i int) bool { return p.targets[i] != p.targets[members[0]] }) {
+		return
+	}
+	group := make([]Ref, len(members))
+	for k, i := range members {
+		group[k] = refs[i]
+	}
+	target, loading := EntryTarget(group, policy, pick)
+	for _, i := range members {
+		p.targets[i], p.loading[i] = target, loading
+	}
+}
+
+// levelEntry keeps members, which share an entry, on one version once
+// linked projects have changed what some of them end on: the oldest.
+func levelEntry(refs []Ref, members []int, p *refPlan) {
+	v := refs[members[0]].Project.Adapter.Versioning()
+	at := func(i int) string { return versionOf(resolvedDependency(refs[i]), v).current }
+	oldest := ""
+	for _, i := range members {
+		final := p.targets[i]
+		if final == "" {
+			final = at(i)
+		}
+		if final == "" || p.loading[i] {
+			return
+		}
+		if oldest == "" || ecosystem.Newer(v, oldest, final) {
+			oldest = final
+		}
+	}
+	for _, i := range members {
+		if p.targets[i] != "" && p.targets[i] != oldest {
+			p.targets[i] = ""
+			if ecosystem.Newer(v, oldest, at(i)) {
+				p.targets[i] = oldest
+			}
+		}
+	}
 }
 
 // refPlan is refTargets' answer: targets[i] is what refs[i] moves to,

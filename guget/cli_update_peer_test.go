@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"fmt"
 	"io"
 	"net/http"
@@ -106,6 +107,8 @@ func TestCLIUpdateOutdatedWritesPeersThatWorkTogether(t *testing.T) {
 		name, before, after string
 		docs                peerDocs
 		warn                string
+		more                map[string]string // other files; the test compares the one of after
+		file                string
 	}{
 		{"a partner stops for Node.js",
 			`{"name":"web","engines":{"node":">=18"},"devDependencies":{"vitest":"^1.0.0","@vitest/ui":"^1.0.0"}}`,
@@ -113,7 +116,7 @@ func TestCLIUpdateOutdatedWritesPeersThatWorkTogether(t *testing.T) {
 			peerDocs{
 				"vitest":     {{"1.6.1", ""}, {"3.2.7", ""}, {"5.1.2", node22}},
 				"@vitest/ui": {exact("1.6.1"), exact("3.2.7"), exact("5.1.2")},
-			}, "@vitest/ui (npm) stops at 3.2.7"},
+			}, "@vitest/ui (npm) stops at 3.2.7", nil, ""},
 		// ^8.1.0 would bring in addon 8.6.0, which needs storybook 8.
 		{"the range brings in a version that does not fit",
 			`{"name":"web","devDependencies":{"storybook":"^11.0.0","addon":"^7.6.0"}}`,
@@ -121,20 +124,69 @@ func TestCLIUpdateOutdatedWritesPeersThatWorkTogether(t *testing.T) {
 			peerDocs{
 				"storybook": {{"7.6.0", ""}, {"8.6.0", ""}, {"11.0.0", ""}},
 				"addon":     {{"7.6.0", ""}, {"7.6.2", ""}, {"8.1.0", ""}, {"8.6.0", `"storybook":"^8.6.0"`}},
-			}, "addon (npm) stops at 7.6.2"},
+			}, "addon (npm) stops at 7.6.2", nil, ""},
+		// 8.6.0 is old enough for the gate.
+		{"the range brings it in past a release-age gate",
+			`{"name":"web","devDependencies":{"storybook":"^11.0.0","addon":"^7.6.0"}}`,
+			`{"name":"web","devDependencies":{"storybook":"^11.0.0","addon":"^7.6.2"}}`,
+			peerDocs{
+				"storybook": {{"7.6.0", ""}, {"8.6.0", ""}, {"11.0.0", ""}},
+				"addon":     {{"7.6.0", ""}, {"7.6.2", ""}, {"8.1.0", ""}, {"8.6.0", `"storybook":"^8.6.0"`}},
+			}, "addon (npm) stops at 7.6.2", map[string]string{".npmrc": "min-release-age=7\n"}, ""},
 		{"one that moves caps another",
 			`{"name":"web","devDependencies":{"typescript":"^5.3.0","typescript-eslint":"^7.0.0"}}`,
 			`{"name":"web","devDependencies":{"typescript":"^5.3.0","typescript-eslint":"^8.7.0"}}`,
 			peerDocs{
 				"typescript":        {{"5.3.0", ""}, {"6.0.0", ""}, {"7.1.0", ""}},
 				"typescript-eslint": {{"7.0.0", ""}, {"8.7.0", `"typescript":">=4.8.4 <6.1.0"`}},
-			}, "typescript (npm) left unchanged in web: typescript-eslint 8.7.0 allows typescript >=4.8.4 <6.1.0 only"},
+			}, "typescript (npm) left unchanged in web: typescript-eslint 8.7.0 allows typescript >=4.8.4 <6.1.0 only", nil, ""},
+		// The lockfile was left at storybook 7, so an install resolves again.
+		{"the range brings it in past a lockfile left behind",
+			`{"name":"web","devDependencies":{"storybook":"^11.0.0","addon":"^7.6.0"}}`,
+			`{"name":"web","devDependencies":{"storybook":"^11.0.0","addon":"^7.6.0"}}`,
+			peerDocs{
+				"storybook": {{"7.6.0", ""}, {"8.6.0", ""}, {"11.0.0", ""}},
+				"addon":     {{"7.6.0", ""}, {"8.1.0", ""}, {"8.6.0", `"storybook":"^8.6.0"`}},
+			}, "addon (npm) left unchanged", map[string]string{
+				"package-lock.json": `{"name":"web","lockfileVersion":3,"requires":true,"packages":{"":{"name":"web","devDependencies":{"storybook":"^7.6.0","addon":"^7.6.0"}},"node_modules/storybook":{"version":"7.6.0","dev":true},"node_modules/addon":{"version":"7.6.0","dev":true}}}`,
+			}, ""},
+		{"an optional peer the project declares",
+			`{"name":"web","devDependencies":{"typescript":"^5.3.0","config":"^16.0.0"}}`,
+			`{"name":"web","devDependencies":{"typescript":"^5.3.0","config":"^16.5.0"}}`,
+			peerDocs{
+				"typescript": {{"5.3.0", ""}, {"7.1.0", ""}},
+				"config":     {{"16.0.0", ""}, {"16.5.0", `"typescript":"<6.1.0"},"peerDependenciesMeta":{"typescript":{"optional":true}`}},
+			}, "typescript (npm) left unchanged in web: config ^16.0.0 allows typescript <6.1.0 only", nil, ""},
+		// The lockfile still has the version before the last update.
+		{"a lockfile left to restore",
+			`{"name":"web","devDependencies":{"typescript":"^5.3.0","typescript-eslint":"^8.7.0"}}`,
+			`{"name":"web","devDependencies":{"typescript":"^5.3.0","typescript-eslint":"^8.7.0"}}`,
+			peerDocs{
+				"typescript":        {{"5.3.0", ""}, {"7.1.0", ""}},
+				"typescript-eslint": {{"7.0.0", ""}, {"8.7.0", `"typescript":"<6.1.0"`}},
+			}, "typescript (npm) left unchanged in web: typescript-eslint ^8.7.0 allows typescript <6.1.0 only", map[string]string{
+				"package-lock.json": `{"name":"web","lockfileVersion":3,"requires":true,"packages":{"":{"name":"web","devDependencies":{"typescript":"^5.3.0","typescript-eslint":"^7.0.0"}},"node_modules/typescript":{"version":"5.3.0","dev":true},"node_modules/typescript-eslint":{"version":"7.0.0","dev":true}}}`,
+			}, ""},
+		{"a catalog entry of two projects, one on an older Node.js",
+			"packages:\n  - a\n  - b\ncatalog:\n  vitest: ^1.0.0\n  '@vitest/ui': ^1.0.0\n",
+			"packages:\n  - a\n  - b\ncatalog:\n  vitest: ^3.2.7\n  '@vitest/ui': ^3.2.7\n",
+			peerDocs{
+				"vitest":     {{"1.6.1", ""}, {"3.2.7", ""}, {"5.1.2", node22}},
+				"@vitest/ui": {exact("1.6.1"), exact("3.2.7"), exact("5.1.2")},
+			}, "vitest (npm) stops at 3.2.7 in new, not 5.1.2: it shares its version with old", map[string]string{
+				"package.json":   `{"name":"root","packageManager":"pnpm@10.24.0"}`,
+				"a/package.json": `{"name":"new","devDependencies":{"vitest":"catalog:","@vitest/ui":"catalog:"}}`,
+				"b/package.json": `{"name":"old","engines":{"node":">=18"},"devDependencies":{"vitest":"catalog:","@vitest/ui":"catalog:"}}`,
+			}, "pnpm-workspace.yaml"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			npmRegistryWith(t, tc.docs)
 			root := t.TempDir()
-			manifest := filepath.Join(root, "package.json")
+			manifest := filepath.Join(root, cmp.Or(tc.file, "package.json"))
 			mustWriteFile(t, manifest, tc.before)
+			for name, content := range tc.more {
+				mustWriteFile(t, filepath.Join(root, name), content)
+			}
 			args := []string{"update", "--all", "--project", root, "--ecosystem", "npm", "--format", "json"}
 			code, planned, stderr := runHermetic(t, append(args, "--dry-run")...)
 			if code != ExitSuccess || !strings.Contains(stderr, tc.warn) {

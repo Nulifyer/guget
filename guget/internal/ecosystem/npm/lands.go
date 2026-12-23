@@ -2,26 +2,65 @@ package npm
 
 import (
 	"cmp"
+	"slices"
+	"strings"
 
 	"github.com/nulifyer/guget/internal/ecosystem"
 	"github.com/nulifyer/guget/internal/ecosystem/npm/npmsemver"
 )
 
 // landsOn is the version an install takes once an update has moved
-// project's declaration d to to. A lockfile records to; without one it is
-// the newest version the written range allows. A release-age gate can keep
-// that one out, so with a gate it is to as well.
+// project's declaration d to to. A lockfile records to; without one, or with
+// one left behind, it is the newest version the written range allows.
 func landsOn(cfg *registryConfig, project ecosystem.Project, d ecosystem.Dependency, doc *packument, to string) string {
-	if !landsPast(cfg, project, d.Name) {
-		return to
+	if lands := cfg.takes(doc, d.Name, writtenSpec(d, to)); lands != "" && lands != to && !recordsMoves(project) {
+		return lands
 	}
-	return cmp.Or(doc.taken(writtenSpec(d, to)), to)
+	return to
 }
 
-// landsPast reports whether an install can take a newer version of name
-// than the one an update writes.
-func landsPast(cfg *registryConfig, project ecosystem.Project, name string) bool {
-	return project.Lockfile == "" && (!cfg.gate.active() || cfg.gate.exempt(name, ""))
+// recordsMoves reports whether project has a lockfile that an update can
+// write its versions to. One that package.json has moved past was left to
+// restore, and so is what comes next: the tool then resolves the ranges.
+func recordsMoves(project ecosystem.Project) bool {
+	return project.Lockfile != "" && !slices.ContainsFunc(project.Dependencies, func(d ecosystem.Dependency) bool {
+		return d.Role != ecosystem.RolePeer && d.Resolved != "" && behind(d)
+	})
+}
+
+// behind reports whether the version locked for d is older than any its
+// declaration allows.
+func behind(d ecosystem.Dependency) bool {
+	v := Versioning{}
+	return ecosystem.Newer(v, v.Floor(d.EffectiveSpec), d.Resolved)
+}
+
+// takes is the version of doc, the document of name, that an install with
+// no version locked takes for spec, past those a release-age gate keeps out.
+func (cfg *registryConfig) takes(doc *packument, name, spec string) string {
+	through := cfg.through(doc, name)
+	if through == nil {
+		return doc.taken(spec, "", nil)
+	}
+	return doc.taken(spec, cfg.gate.min.String()+" "+strings.Join(cfg.gate.exclude, " "), through)
+}
+
+// through reports which versions of doc, the document of name, a
+// release-age gate lets an install take; nil when none holds any back.
+func (cfg *registryConfig) through(doc *packument, name string) func(string) bool {
+	if !cfg.gate.active() || cfg.gate.exempt(name, "") {
+		return nil
+	}
+	return gateFilter(doc, name, &cfg.gate, timeNow())
+}
+
+// installs is the version of d an install takes now: the one locked, unless
+// package.json has moved past it, or with none what the range brings in.
+func (cfg *registryConfig) installs(doc *packument, d ecosystem.Dependency) string {
+	if d.Resolved != "" && !behind(d) {
+		return d.Resolved
+	}
+	return cmp.Or(cfg.takes(doc, d.Name, d.EffectiveSpec), d.Resolved)
 }
 
 // writtenSpec is what d asks for once an update has moved it to to. A
@@ -60,10 +99,14 @@ func outgrown(doc *packument, at string, want []npmsemver.Range) bool {
 func (r *reach) landings(cfg *registryConfig, project ecosystem.Project) []int {
 	out := make([]int, len(r.versions))
 	all := r.doc.newestFirst()
-	past := landsPast(cfg, project, r.dep.Name)
+	past := !recordsMoves(project)
+	through := cfg.through(r.doc, r.dep.Name)
+	if through == nil {
+		through = func(string) bool { return true }
+	}
 	latest := -1
 	for i, v := range all {
-		if v.raw == r.doc.DistTags["latest"] {
+		if v.raw == r.doc.DistTags["latest"] && through(v.raw) {
 			latest = i
 		}
 	}
@@ -84,7 +127,7 @@ func (r *reach) landings(cfg *registryConfig, project ecosystem.Project) []int {
 			out[i] = latest
 			continue
 		}
-		for next < own && !takes.Satisfies(all[next].version) {
+		for next < own && !(takes.Satisfies(all[next].version) && through(all[next].raw)) {
 			next++
 		}
 		out[i] = next

@@ -427,9 +427,10 @@ then runs against a peer it does not support. Guget marks it under every
 tool, because the peer range is the package's own statement of what it
 works with, whichever tool installs it. `Ctrl+U` moves all of them in one
 save. A peer that `peerDependenciesMeta`
-marks optional does not count, nor a package the project lists only in
-`peerDependencies`, which its consumer provides. Neither does a declaration
-whose installed version, or a version its range allows, satisfies the peer.
+marks optional counts as well when the project declares the package, as npm
+refuses that tree too. A package the project lists only in
+`peerDependencies`, which its consumer provides, does not count. Neither does a
+declaration whose installed version, or a version its range allows, satisfies the peer.
 Guget reads peers from the package documents it already fetched and runs
 no package manager. `v` and `a` can still choose the version.
 
@@ -442,6 +443,11 @@ the package that holds it back.
 Without a lockfile, an install takes the newest version the written range
 allows. `^8.1.11` of `@storybook/addon-essentials` brings in 8.6.14, which
 asks for `storybook` ^8.6.14, so with `storybook` 11 `u` offers no 8.x at all.
+With a minimum release age set, it is the newest version old enough.
+
+A catalog entry moves to the newest version that every project using it can
+take when you update all projects. If one of them sets `engines.node` to an
+older Node.js, the others stop there too.
 
 Your project's own settings can accept a peer that does not match, and then
 it holds nothing back:

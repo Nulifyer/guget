@@ -142,3 +142,34 @@ func TestAHoldMovedOnPurposeJoinsItsLinkedProjects(t *testing.T) {
 		t.Fatalf("bulk: targets %v", got)
 	}
 }
+
+// Projects that take the package from one shared entry move it to one
+// version, the newest all of them can use, whichever is listed first and
+// whether or not they are linked.
+func TestChooseUpdateGivesASharedEntryOneVersion(t *testing.T) {
+	v := nugetversion.Versioning{}
+	member := func(name, owner string, list ...string) model.Ref {
+		d := dep("Db", "1.0.0", "1.0.0", "")
+		d.VersionOwner = owner
+		p := project(nugetAdapter, name, d)
+		p.Assessments = []ecosystem.Assessment{{Versions: versions(v, list...)}}
+		return model.Ref{Project: p, Dep: 0}
+	}
+	old := member("Old", "/w/shared", "1.0.0", "2.0.0", "3.0.0~x")
+	recent := member("New", "/w/shared", "1.0.0", "2.0.0", "3.0.0")
+	alone := member("Alone", "/w/Alone/manifest", "1.0.0", "2.0.0", "3.0.0")
+	pick := func(r model.Row) (string, bool) { return r.UpdateTo(false), false }
+	for _, refs := range [][]model.Ref{{old, recent, alone}, {recent, alone, old}} {
+		c := model.ChooseUpdate(refs, model.UpdateOptions{SkipPins: true, Policy: updates.CompatibleStable}, pick)
+		got := map[string]string{}
+		for i, ref := range c.Edited {
+			got[ref.Dependency().VersionOwner] = c.Versions[i]
+		}
+		if len(c.Edited) != 2 || got["/w/shared"] != "2.0.0" || got["/w/Alone/manifest"] != "3.0.0" || len(c.Linked) != 0 {
+			t.Errorf("%s first: targets %v linked %v", refs[0].Project.Name, got, c.Linked)
+		}
+	}
+	if row := model.NewRow([]model.Ref{recent, old}, updates.CompatibleStable); row.Update != "2.0.0" || row.RefUpdates != nil {
+		t.Errorf("row offers %q %v", row.Update, row.RefUpdates)
+	}
+}
