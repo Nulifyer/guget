@@ -169,3 +169,23 @@ func TestDecodeInputMouseDragReleaseAndSidewaysWheel(t *testing.T) {
 		}
 	}
 }
+
+// A quit waits for a terminal that has not answered yet, handing over the
+// keys that come first, but not for one that has had its time.
+func TestQuitWaitsForTheTerminalsAnswer(t *testing.T) {
+	r := NewRuntime(context.Background(), nil)
+	answered, never := make(chan struct{}), make(chan struct{})
+	go func() {
+		for range cap(r.events) + 1 {
+			r.Send(QuitEvent{})
+		}
+		close(answered)
+	}()
+	r.awaitAnswer(answered, never, time.Now().Add(time.Hour))
+	select {
+	case <-answered:
+	default:
+		t.Fatal("did not wait")
+	}
+	r.awaitAnswer(never, never, time.Now().Add(-answerWait))
+}

@@ -115,7 +115,12 @@ func (r *Runtime) Run() (err error) {
 		return err
 	}
 	inputDone := make(chan struct{})
+	// answered is closed once the terminal said what its background is.
+	answered, asked := make(chan struct{}), time.Now()
 	defer func() {
+		if r.asksBackground {
+			r.awaitAnswer(answered, inputDone, asked)
+		}
 		r.cancel()
 		closeInput()
 		<-inputDone
@@ -124,11 +129,16 @@ func (r *Runtime) Run() (err error) {
 	reader.AwaitBackground(r.asksBackground)
 	go func() {
 		defer close(inputDone)
+		waiting := true
 		for {
 			e, err := reader.Read()
 			if err != nil {
 				r.Send(inputClosed{err})
 				return
+			}
+			if r.asksBackground && waiting && !reader.AwaitsBackground() {
+				waiting = false
+				close(answered)
 			}
 			if e := decodeInput(e); e != nil {
 				if probe != nil {
@@ -253,6 +263,30 @@ func (r *Runtime) Run() (err error) {
 		case <-frameTimer.C:
 			pacer.armed = false
 			scheduleDraw()
+		}
+	}
+}
+
+// answerWait is how long after the question a quit waits for the terminal's
+// answer. One that has not answered by then most likely never does.
+const answerWait = time.Second
+
+// awaitAnswer keeps reading the input after a quit until the terminal has
+// answered: an answer that comes later would be typed into the shell.
+func (r *Runtime) awaitAnswer(answered, inputDone <-chan struct{}, asked time.Time) {
+	late := time.NewTimer(answerWait - time.Since(asked))
+	defer late.Stop()
+	for {
+		select {
+		case <-answered:
+			return
+		case <-inputDone:
+			return
+		case <-r.ctx.Done():
+			return
+		case <-late.C:
+			return
+		case <-r.events: // the reader must not wait to hand over a key
 		}
 	}
 }

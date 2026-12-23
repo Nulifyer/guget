@@ -172,6 +172,8 @@ func TestBackgroundAnswerIsNotKeys(t *testing.T) {
 		{"with alpha", []string{"\x1b]11;rgba:ffff/ffff/ffff/ffff\x07"}, []InputMsg{light}},
 		{"split after Escape", []string{"\x1b", "]11;rgb:ff/ff/ff\x07j"}, []InputMsg{Key{Kind: KeyEsc}, light, Key{Rune: 'j'}}},
 		{"split in the middle", []string{"\x1b]11;r", "gb:ff/ff/ff\x07j"}, []InputMsg{light, Key{Rune: 'j'}}},
+		{"cut off after its start", []string{"\x1b]", "", "", "", "11;rgb:ff/ff/ff\x07r"}, []InputMsg{Key{Rune: ']', Alt: true}, light, Key{Rune: 'r'}}},
+		{"cut off, then a typed 1", []string{"\x1b]", "", "", "", "1", "2"}, []InputMsg{Key{Rune: ']', Alt: true}, Key{Rune: '1'}, Key{Rune: '2'}}},
 		{"no color", []string{"\x1b]11;?\x07j"}, []InputMsg{FocusMsg{}, Key{Rune: 'j'}}},
 		{"Alt+]", []string{"\x1b]j"}, []InputMsg{Key{Rune: ']', Alt: true}, Key{Rune: 'j'}}},
 	} {
@@ -195,5 +197,18 @@ func TestBackgroundAnswerIsNotKeys(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// Keys typed before guget asked are not made one paste with the answer.
+func TestKeysBeforeTheTerminalsAnswer(t *testing.T) {
+	for burst, want := range map[string]int{
+		"q\x1b]11;rgb:ffff/ffff/ffff\x1b\\": 1,
+		"pasted text":                       11,
+		"":                                  0,
+	} {
+		if got := keysBeforeAnswer(burst); got != want {
+			t.Errorf("%q: %d, want %d", burst, got, want)
+		}
 	}
 }

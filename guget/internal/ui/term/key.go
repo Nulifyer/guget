@@ -6,6 +6,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 )
 
 // KeyKind is a coarse classification of a keypress.
@@ -64,14 +65,19 @@ type KeyReader struct {
 	pendingPeek <-chan error
 	// awaitsBackground is set until the terminal answered an OSC 11 query.
 	// afterEsc is set when the last message was an Escape whose follow-up
-	// did not come in time.
-	awaitsBackground, afterEsc bool
+	// did not come in time. cutOff is set when nothing came after the
+	// answer's "ESC ]" in time: the rest may still come.
+	awaitsBackground, afterEsc, cutOff bool
 }
 
 // AwaitBackground tells the reader that the terminal was asked for its
 // background color, so that the answer is read as a BackgroundMsg and never
 // as keys.
 func (kr *KeyReader) AwaitBackground(asked bool) { kr.awaitsBackground = asked }
+
+// AwaitsBackground reports whether the answer has not come yet. Only the
+// goroutine that calls Read may ask.
+func (kr *KeyReader) AwaitsBackground() bool { return kr.awaitsBackground }
 
 func NewKeyReader(r io.Reader) *KeyReader {
 	kr := &KeyReader{r: bufio.NewReader(r)}
@@ -115,6 +121,16 @@ func (kr *KeyReader) Read() (InputMsg, error) {
 			return msg, err
 		}
 		return Key{Kind: KeyRune, Rune: ']'}, nil
+	case b == '1' && kr.cutOff:
+		// The rest of an answer cut off after its "ESC ]", unless the user
+		// typed a 1: a key comes alone.
+		kr.cutOff = false
+		if kr.peekAvailable(50 * time.Millisecond) {
+			if next, err := kr.r.Peek(1); err == nil && next[0] == '1' {
+				return kr.readAnswer("1")
+			}
+		}
+		return Key{Kind: KeyRune, Rune: '1'}, nil
 	case b == 0x1b:
 		return kr.readEscape()
 	case b == '\r' || b == '\n':
@@ -222,25 +238,32 @@ func (kr *KeyReader) readEscape() (InputMsg, error) {
 // "11;rgb:ffff/ffff/ffff" and BEL or ESC \. ok is false when something else
 // follows, which stays unread: the user pressed Alt+].
 func (kr *KeyReader) readBackground() (msg InputMsg, ok bool, err error) {
-	const start, longest = "11;", 64
 	if !kr.peekAvailable(500 * time.Millisecond) {
+		kr.cutOff = true
 		return nil, false, nil
 	}
-	if b, err := kr.r.Peek(1); err != nil || b[0] != start[0] {
+	if b, err := kr.r.Peek(1); err != nil || b[0] != '1' {
 		return nil, false, nil
 	}
-	var answer []byte
+	msg, err = kr.readAnswer("")
+	return msg, err == nil, err
+}
+
+// readAnswer reads an answer that starts with head to its end.
+func (kr *KeyReader) readAnswer(head string) (InputMsg, error) {
+	const longest = 64
+	answer := []byte(head)
 	for len(answer) < longest {
 		b, err := kr.r.ReadByte()
 		if err != nil {
-			return nil, false, err
+			return nil, err
 		}
 		if b == 0x07 {
 			break
 		}
 		if b == 0x1b {
 			if b, err := kr.r.ReadByte(); err != nil {
-				return nil, false, err
+				return nil, err
 			} else if b != '\\' {
 				_ = kr.r.UnreadByte()
 			}
@@ -248,11 +271,19 @@ func (kr *KeyReader) readBackground() (msg InputMsg, ok bool, err error) {
 		}
 		answer = append(answer, b)
 	}
-	kr.awaitsBackground = false
-	if color, ok := parseBackground(strings.TrimPrefix(string(answer), start)); ok {
-		return color, true, nil
+	kr.awaitsBackground, kr.cutOff = false, false
+	if color, ok := parseBackground(strings.TrimPrefix(string(answer), "11;")); ok {
+		return color, nil
 	}
-	return FocusMsg{}, true, nil // an answer without a color: nothing to act on
+	return FocusMsg{}, nil // an answer without a color: nothing to act on
+}
+
+// keysBeforeAnswer is how many keys of a burst of input came before the
+// terminal's OSC 11 answer in it, or all of them without one. The answer
+// arrives as many keys at once, as a paste does, and is not one.
+func keysBeforeAnswer(burst string) int {
+	keys, _, _ := strings.Cut(burst, "\x1b]11;")
+	return utf8.RuneCountInString(keys)
 }
 
 // parseBackground reads an X color, rgb:RR/GG/BB with one to four hex digits

@@ -285,7 +285,7 @@ func (c *conInReader) pendingKeyCount() int {
 	if r1 == 0 {
 		return 0
 	}
-	count := 0
+	var burst strings.Builder
 	var prefix strings.Builder
 	prefix.Grow(len(bracketedPasteStart))
 	firstPrintable := true
@@ -308,7 +308,7 @@ func (c *conInReader) pendingKeyCount() int {
 				return pasteEventThreshold
 			}
 		}
-		count++
+		burst.WriteRune(rune(kr.UnicodeChar))
 	}
 	if total < uint32(pasteEventThreshold) {
 		return 0
@@ -316,7 +316,7 @@ func (c *conInReader) pendingKeyCount() int {
 	if startsWithEsc {
 		return 0
 	}
-	return count
+	return keysBeforeAnswer(burst.String())
 }
 
 // readPasteBatch drains pending console input and returns a bracketed
