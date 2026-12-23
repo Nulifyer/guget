@@ -232,3 +232,27 @@ func TestUpdateShownMovesCentralPins(t *testing.T) {
 		t.Fatalf("versions %s, status %q", got, m.ctx.StatusLine)
 	}
 }
+
+// A pin written for some frameworks only is not one guget can edit, so it
+// gets no row and fails no bulk update.
+func TestConditionalCentralPinsHaveNoRow(t *testing.T) {
+	files := centralPinFiles("true", false)
+	const pin = `<PackageVersion Include="Relational" Version="1.0.0"/>`
+	files["Directory.Packages.props"] = strings.Replace(files["Directory.Packages.props"], pin,
+		strings.Replace(pin, "/>", ` Condition="'$(TargetFramework)' == 'net8.0'"/>`, 1), 1)
+	feed := centralPinFeed()
+	feed[0].versions[1].deps = nil // Design 2.0.0 does not need Relational moved
+	root := linkedCLIRoot(t, files, feed)
+	_, stdout, _ := runHermetic(t, "list", "--project", root, "--format", "json")
+	for _, row := range decodeList(t, stdout).Packages {
+		if row.Package == "Relational" {
+			t.Errorf("row %+v", row)
+		}
+	}
+	for range 2 {
+		code, _, stderr := runHermetic(t, "update", "--all", "--project", root)
+		if got := centralVersionsIn(t, root); code != ExitSuccess || got != "Design 2.0.0, Relational 1.0.0" {
+			t.Fatalf("exit %d, versions %s\n%s", code, got, stderr)
+		}
+	}
+}

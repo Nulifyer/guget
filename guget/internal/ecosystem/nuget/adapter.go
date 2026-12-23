@@ -356,8 +356,12 @@ func (a *Adapter) importedProject(file *msbuild.ParsedProject, projects []*msbui
 			Held:          !ref.Locked && nugetversion.Held(ref.Requested),
 			Edit:          ecosystem.EditSupport{Supported: true},
 		}
-		for _, consumer := range PinConsumers(projects, file.FilePath, ref.Name) {
-			dep.PinsFor = append(dep.PinsFor, consumer.FilePath)
+		// A pin whose entry is for some frameworks only, or takes its
+		// version from elsewhere, is not one guget can move.
+		if written := file.Versions[strings.ToLower(ref.Name)]; len(written.Sites) > 0 && written.Unwritten == "" {
+			for _, consumer := range PinConsumers(projects, file.FilePath, ref.Name) {
+				dep.PinsFor = append(dep.PinsFor, consumer.FilePath)
+			}
 		}
 		if ref.Global {
 			dep.Kind = "GlobalPackageReference"
