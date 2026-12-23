@@ -345,6 +345,10 @@ func (a *Adapter) importedProject(file *msbuild.ParsedProject, projects []*msbui
 	sort.Strings(out.Platforms)
 	refs := file.Packages.ToSlice()
 	sort.Slice(refs, func(i, j int) bool { return strings.ToLower(refs[i].Name) < strings.ToLower(refs[j].Name) })
+	entries := map[string]int{}
+	for _, ref := range refs {
+		entries[strings.ToLower(ref.Name)]++
+	}
 	for _, ref := range refs {
 		dep := ecosystem.Dependency{
 			Name:          ref.Name,
@@ -356,9 +360,11 @@ func (a *Adapter) importedProject(file *msbuild.ParsedProject, projects []*msbui
 			Held:          !ref.Locked && nugetversion.Held(ref.Requested),
 			Edit:          ecosystem.EditSupport{Supported: true},
 		}
-		// A pin whose entry is for some frameworks only, or takes its
-		// version from elsewhere, is not one guget can move.
-		if written := file.Versions[strings.ToLower(ref.Name)]; len(written.Sites) > 0 && written.Unwritten == "" {
+		// A pin whose entry is for some frameworks only, takes its version
+		// from elsewhere, or has an Update entry too is not one guget can
+		// move.
+		name := strings.ToLower(ref.Name)
+		if written := file.Versions[name]; entries[name] == 1 && len(written.Sites) == 1 && written.Unwritten == "" {
 			for _, consumer := range PinConsumers(projects, file.FilePath, ref.Name) {
 				dep.PinsFor = append(dep.PinsFor, consumer.FilePath)
 			}
