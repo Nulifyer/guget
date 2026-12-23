@@ -1,0 +1,100 @@
+# Upgrade from 1.12
+
+Guget 2.0 reads npm, LibMan, Go, Cargo, Python, Maven, and Gradle packages
+besides NuGet. It keeps your settings file, and `guget self-update` moves
+1.12 to it. This page lists what works differently from v1.12.0, mostly for
+scripts.
+
+`list`, `show`, `search`, `sources`, `remove`, and `restore` take the flags
+they took in v1.12.0, as do `add --version` and `update --version`. Exact pins
+still stay unless you pass `--include-pinned`, and
+[exit codes](cli.md#read-exit-codes) mean the same.
+
+## Every ecosystem is on
+
+`guget update --all` in a .NET repository now also edits its `package.json`,
+`libman.json`, and other manifests. To keep a script on NuGet, pass
+`--ecosystem nuget`. To turn the others off everywhere, set
+[`ecosystems`](settings.md) to `nuget`, or `GUGET_ECOSYSTEMS=nuget`:
+
+```bash
+guget update --all --ecosystem nuget --dry-run
+```
+
+## Commands that failed and now work
+
+| Command | In v1.12.0 | Now |
+| --- | --- | --- |
+| `update PACKAGE` with no version flag | Exit 1 | Writes the [update target](cli.md#let-guget-choose-the-version), as `--latest` does |
+| `update --all` with no package | Exit 1 | Updates [every outdated package](cli.md#update-every-outdated-package) |
+| `add PACKAGE` with no version flag, or with `--latest` | Exit 1 | Adds the update target |
+| `add PACKAGE --latest-stable` | Exit 4 | Adds the latest stable version |
+| `update` of a version that a property sets, such as one in `Directory.Build.props` | Exit 4 | Edits the property |
+| `update` of a package with one version per target framework | Exit 4 | Edits each to its own target |
+| `update` of a package that no project references directly | Exit 4 | [Fixes a vulnerable one](cli.md#fix-a-vulnerable-transitive-package), or updates the [central version that pins it](cli.md#nuget-transitive-pins) |
+
+## Updates that hold back
+
+- An update that needs other packages moved too no longer writes the one
+  package alone. The TUI asks once and lists them all. The CLI writes nothing,
+  exits 4, and lists them in `alsoUpdates`. Pass `--include-needed` to move
+  them too. A script that updates one package at a time meets this most. See
+  [packages that must move too](cli.md#packages-that-must-move-too).
+- A floating version such as `2.8.*` stays as it is. Pass `--include-pinned`
+  to move it.
+- A range with an upper bound moves inside the bound: `[7.0.0,8.0.0)` becomes
+  `[7.7.3,8.0.0)`, where v1.12.0 wrote `8.25.0`. See
+  [pinned ranges](cli.md#pinned-ranges).
+- The update target skips a version that
+  [dropped its build for your .NET](settings.md#versions-without-a-build-for-your-net).
+  A `net8.0` project gets a 10.x `Microsoft.Extensions` package where v1.12.0
+  offered 11.x.
+- With `--all`, projects linked by `ProjectReference` move to one version they
+  can all use.
+
+## Lockfiles
+
+Guget updates an existing `packages.lock.json` itself, together with the
+project file, and lists it in `changed`. A lockfile it leaves to a restore is
+in the new `lockfilesBehind` array. See
+[lockfiles follow a restore](cli.md#lockfiles-follow-a-restore).
+
+## JSON output
+
+No key was removed or changed type, and new keys can appear on every
+document. These NuGet values mean something different:
+
+- `versionOwner` and `ownerPath` of a version set by a property name the file
+  that defines the property, such as `Directory.Build.props`, because that is
+  the file `update` edits. v1.12.0 named the project file. `referenceOwner`
+  still names the file with the `PackageReference`.
+- `editSupported` is `true` for those versions and for versions per target
+  framework. v1.12.0 could not edit them.
+- The implicit `NETStandard.Library` row of a `netstandard` project has
+  `versionOwner`, `ownerPath`, `referenceOwner`, and `privateAssets` set to
+  `null`. v1.12.0 gave the SDK's props file and `All`. The row is still
+  `implicit` and read-only.
+- `vulnerable` and `advisories` follow the project's `NuGetAuditLevel`, as
+  restore does. A project that sets it to `critical` reports a package with
+  only high advisories as `vulnerable: false` with no `advisories`. v1.12.0
+  reported every advisory whatever the level. `NuGetAudit` and
+  `NuGetAuditSuppress` apply the same way. See
+  [find outdated, vulnerable, and deprecated packages](cli.md#find-outdated-vulnerable-and-deprecated-packages).
+- `list` has a row for each central version that
+  [pins a transitive package](cli.md#nuget-transitive-pins). No project
+  references that package.
+
+Entries in `advisories` gained `id`, `aliases`, `title`, `range`, `fixed`,
+and `informational`. On NuGet rows only `id` is filled, from the GHSA ID in
+the advisory's `url`.
+
+Standard error has more notes than before, for example about linked projects
+and packages left unchanged. Read the `warnings` and `notes` fields instead of
+matching that text.
+
+## Keys
+
+- `Esc` no longer quits. It closes a view, stops a running command, or clears
+  the status row. `q` and `Ctrl+C` quit.
+- `Ctrl+U` and `Ctrl+A` update every outdated package the list shows.
+- `T` draws the [package graph](tui.md#browse-dependencies-and-release-notes).

@@ -93,6 +93,7 @@ and paths with your own.
 ## Guides
 
 - [Install and update Guget](docs/installation.md): installers, pre-releases, the agent skill, source builds, and `self-update`.
+- [Upgrade from 1.12](docs/upgrading.md): what 2.0 does differently, mostly for scripts.
 - [Use the TUI](docs/tui.md): navigate, add, update, remove, restore, and browse package details.
 - [Use the CLI](docs/cli.md): search, add, update, and remove packages in every ecosystem, with JSON output and scripting examples.
 - [Configure package sources](docs/sources.md): public and private sources, source mapping, local sources, and other ecosystems' registries.
