@@ -848,6 +848,16 @@ type UpdateBlockers interface {
 	Blockers(project Project, dep int, to PublishedVersion) []Blocker
 }
 
+// PeerBlockers is an UpdateBlockers adapter whose Blockers are the ranges
+// packages state for one another (npm's peerDependencies). They can be read
+// for a project as an update of several packages would leave it, which says
+// whether the versions that move together work together.
+type PeerBlockers interface {
+	UpdateBlockers
+	// BlockersArePeers does nothing: it marks the adapter.
+	BlockersArePeers()
+}
+
 // LinkedBlockers is an UpdateBlockers adapter whose projects restore with
 // the projects they build against (NuGet's ProjectReference), so an update
 // in one can need a declaration of another moved. Only an update of every

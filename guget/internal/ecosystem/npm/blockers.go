@@ -2,6 +2,7 @@ package npm
 
 import (
 	"cmp"
+	"maps"
 	"slices"
 
 	"github.com/nulifyer/guget/internal/ecosystem"
@@ -36,6 +37,12 @@ import (
 // The reverse counts too (peerLimits): a declaration whose installed
 // version's peer range the move leaves.
 //
+// Without a lockfile an install takes the newest version the written range
+// allows, not to (landsOn), so that version's peers count as well where the
+// project is already past them: ^8.1.11 brings in
+// @storybook/addon-essentials 8.6.14, which asks for storybook ^8.6.14, and
+// the project is on storybook 11.
+//
 // It reads the package documents Assess fetched, from memory, with the
 // configuration Assess read: a version or peer whose document is not
 // cached has no blockers. It makes no request and runs no token helper.
@@ -64,42 +71,46 @@ func (a *Adapter) peerBlockers(cfg *registryConfig, project ecosystem.Project, d
 	if doc == nil {
 		return nil
 	}
-	version, ok := doc.Versions[to]
-	peers := version.PeerDependencies.strings()
-	if !ok || len(peers) == 0 {
-		return nil
-	}
-	names := make([]string, 0, len(peers))
-	for name := range peers {
-		names = append(names, name)
-	}
-	slices.Sort(names)
 	var out []ecosystem.Blocker
-	for _, name := range names {
-		if name == d.Name || version.PeerDependenciesMeta[name].Optional || rules.accepts(name) {
-			continue
+	// ask adds what version's peers ask for. For the version an install
+	// lands on instead of to, that is only what the project is past.
+	ask := func(raw string, landed bool) {
+		version, ok := doc.Versions[raw]
+		peers := version.PeerDependencies.strings()
+		if !ok || len(peers) == 0 {
+			return
 		}
-		peer := peers[name]
-		stated, err := npmsemver.ParseRangeLoose(peer)
-		if err != nil {
-			continue
-		}
-		want := append([]npmsemver.Range{stated}, rules.allowedFor(d.Name, to, name)...)
-		at := peerDeclaration(project, name)
-		if at < 0 {
-			continue
-		}
-		decl := project.Dependencies[at]
-		if decl.Resolved != "" {
-			if v, err := npmsemver.Parse(decl.Resolved); err == nil && anySatisfies(want, v) {
+		for _, name := range slices.Sorted(maps.Keys(peers)) {
+			if name == d.Name || version.PeerDependenciesMeta[name].Optional || rules.accepts(name) {
 				continue
 			}
+			peer := peers[name]
+			stated, err := npmsemver.ParseRangeLoose(peer)
+			if err != nil {
+				continue
+			}
+			want := append([]npmsemver.Range{stated}, rules.allowedFor(d.Name, raw, name)...)
+			at := peerDeclaration(project, name)
+			if at < 0 || slices.ContainsFunc(out, func(b ecosystem.Blocker) bool { return b.Dep == at }) {
+				continue
+			}
+			decl := project.Dependencies[at]
+			if decl.Resolved != "" {
+				if v, err := npmsemver.Parse(decl.Resolved); err == nil && anySatisfies(want, v) {
+					continue
+				}
+			}
+			peerDoc := a.cachedDocFor(cfg, decl.Source, decl.Name)
+			if peerDoc == nil || allowsSatisfying(peerDoc, decl.EffectiveSpec, want) ||
+				landed && !outgrown(peerDoc, cmp.Or(decl.Resolved, peerDoc.taken(decl.EffectiveSpec)), want) {
+				continue
+			}
+			out = append(out, ecosystem.Blocker{Dep: at, Requested: decl.Spec, Minimum: peer})
 		}
-		peerDoc := a.cachedDocFor(cfg, decl.Source, decl.Name)
-		if peerDoc == nil || allowsSatisfying(peerDoc, decl.EffectiveSpec, want) {
-			continue
-		}
-		out = append(out, ecosystem.Blocker{Dep: at, Requested: decl.Spec, Minimum: peer})
+	}
+	ask(to, false)
+	if lands := landsOn(cfg, project, d, doc, to); lands != to {
+		ask(lands, true)
 	}
 	return out
 }
@@ -187,7 +198,11 @@ func newestIn(doc *packument, spec string) string {
 	return ""
 }
 
-var _ ecosystem.UpdateBlockers = (*Adapter)(nil)
+var _ ecosystem.PeerBlockers = (*Adapter)(nil)
+
+// BlockersArePeers marks Blockers as what packages state of one another
+// (ecosystem.PeerBlockers).
+func (*Adapter) BlockersArePeers() {}
 
 // peerDeclaration is the index of project's one declaration of name that
 // installs it from a registry range: not a peer of its own, and not a

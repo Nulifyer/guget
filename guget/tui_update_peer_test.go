@@ -272,6 +272,23 @@ func TestUpdateStopsWhereAPartnerMust(t *testing.T) {
 	}
 }
 
+// Ctrl+U holds back a package that would leave the range a version moving
+// with it states for it, where the installed version states none.
+func TestUpdateShownMindsTheVersionsItWrites(t *testing.T) {
+	m, manifest := newPeerApp(t, `{"name":"web","devDependencies":{"typescript":"^5.3.0","typescript-eslint":"^7.0.0"}}`, peerDocs{
+		"typescript":        {{"5.3.0", ""}, {"7.1.0", ""}},
+		"typescript-eslint": {{"7.0.0", ""}, {"8.7.0", `"typescript":">=4.8.4 <6.1.0"`}},
+	})
+	m.HandleEvent(ctrl('u'))
+	if !m.confirmShown.active || len(m.confirmShown.plan.rows) != 1 || m.confirmShown.plan.limited != 1 {
+		t.Fatalf("plan %+v, status %q", m.confirmShown.plan, m.ctx.StatusLine)
+	}
+	executeActionCmd(t, m, m.HandleEvent(ui.KeyPress(ui.Key{Code: 'y', Text: "y"})))
+	if got, want := readFile(t, manifest), `{"name":"web","devDependencies":{"typescript":"^5.3.0","typescript-eslint":"^8.7.0"}}`; got != want {
+		t.Fatalf("package.json:\n%s\nwant:\n%s", got, want)
+	}
+}
+
 // A package another one needs moves to its own update target, the newest
 // version that works, not to the lowest one that would do: it is what u on
 // its own row writes, so nothing is left outdated afterwards.

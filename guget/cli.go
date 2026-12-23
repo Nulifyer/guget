@@ -429,6 +429,12 @@ type cliRuntime struct {
 	// framework): the nested update writes each its own, and leaves a
 	// definition it has none for where it is.
 	definitionVersions []plannedDefinition
+	// settled, set for one nested run of an update without PACKAGE, are the
+	// versions it settled for the package in the other ecosystems'
+	// projects (settledKey): the nested update writes those. Choosing again
+	// would read the files the run has already written, where what a
+	// package can move to may differ.
+	settled map[string]string
 	// limitMetadata, set for an update without PACKAGE's nested runs, is
 	// the run's metadata of every package that may cap an update
 	// (capReader), so the nested updates need not fetch it again.

@@ -164,6 +164,15 @@ type outdatedPackage struct {
 	// that defines the package once per group of frameworks: a narrowed
 	// update writes each its own, never one version over all of them.
 	definitions []plannedDefinition
+	// settled are, for another ecosystem's package, the versions planned
+	// for its declarations (cliRuntime.settled).
+	settled map[string]string
+}
+
+// settledKey tells the declarations of one package apart: a project can
+// have several, each with a version of its own.
+func settledKey(ref model.Ref) string {
+	return ref.Project.Manifest + "\x00" + ref.Dependency().EffectiveSpec
 }
 
 // runUpdateOutdated is update without PACKAGE: every outdated direct
@@ -545,7 +554,7 @@ func (r *cliRuntime) runUpdateOutdated(ctx context.Context, inv *cliInvocation, 
 		// first, such as an npm peer, goes ahead only when the run moves
 		// that one far enough.
 		var notes []string
-		ecoHeld, notes = settleEcoBulk(ecoMoves, all)
+		ecoHeld, notes = settleEcoBulk(ecoMoves, all, args.bools["include-pinned"])
 		warnings = append(warnings, notes...)
 		warnings = append(warnings, ecoLimitNotes(listed, ecoMoves, ecoHeld)...)
 	}
@@ -563,6 +572,13 @@ func (r *cliRuntime) runUpdateOutdated(ctx context.Context, inv *cliInvocation, 
 		key := l.row.Ecosystem + "\x00" + strings.ToLower(l.row.Package)
 		if ecoNarrowed[key] {
 			byKey[key].narrowed = true
+		}
+		if version := settledVersion(l, args.bools["include-pinned"]); version != "" && !stable {
+			p := byKey[key]
+			if p.settled == nil {
+				p.settled = map[string]string{}
+			}
+			p.settled[settledKey(l.ref)] = version
 		}
 	}
 	notes := warnings
@@ -622,6 +638,8 @@ func (r *cliRuntime) runUpdateOutdated(ctx context.Context, inv *cliInvocation, 
 		}
 		argv = append(argv, common...)
 		sub := &planDocument{}
+		r.settled = p.settled
+		defer func() { r.settled = nil }()
 		code, failure := r.nestedRun(ctx, "update", argv, sub)
 		if deferred != nil {
 			deferred.commit(p.name, code == ExitSuccess || code == ExitPartial)
@@ -1166,20 +1184,14 @@ func settleNuGetBulk(projects []*msbuild.ParsedProject, metadata cliMetadata, mo
 // what the adapter's UpdateBlockers report, such as an npm peer. It
 // returns the need that holds back each move, or nil, and a warning for
 // each move held back.
-func settleEcoBulk(moves []ecoListed, everyProject bool) ([]*model.Blocker, []string) {
+func settleEcoBulk(moves []ecoListed, everyProject, pastHolds bool) ([]*model.Blocker, []string) {
 	held := make([]*model.Blocker, len(moves))
 	ws := &model.Workspace{}
 	var refs []model.Ref
 	var to []string
 	var at []int
 	for i, l := range moves {
-		if l.model == nil || l.ref.Project == nil {
-			continue
-		}
-		version := l.model.Update
-		if version == "" {
-			version = l.model.PastHold
-		}
+		version := settledVersion(l, pastHolds)
 		if version == "" {
 			continue
 		}
@@ -1203,6 +1215,19 @@ func settleEcoBulk(moves []ecoListed, everyProject bool) ([]*model.Blocker, []st
 		notes = append(notes, fmt.Sprintf("%s (%s) left unchanged in %s: %s", moves[i].row.Package, moves[i].row.Ecosystem, moves[i].row.Project, blockerConflict(*need)))
 	}
 	return held, notes
+}
+
+// settledVersion is the version the run plans for l: its update target, or
+// with pastHolds (--include-pinned) the one past its hold. It is empty when
+// there is none.
+func settledVersion(l ecoListed, pastHolds bool) string {
+	switch {
+	case l.model == nil || l.ref.Project == nil:
+		return ""
+	case pastHolds && l.model.UpdatePastHolds() != "":
+		return l.model.UpdatePastHolds()
+	}
+	return cmp.Or(l.model.Update, l.model.PastHold)
 }
 
 // ecoLimitNotes say, for each declaration of listed that another package

@@ -20,9 +20,9 @@ import (
 
 // allLockWorkspace is an npm project declaring alpha and gamma ^1.0.0,
 // locked at 1.0.0, against a registry where both have 2.0.0. With
-// gammaPeer, gamma 2.0.0 asks for alpha ^1.0.0 as a peer, so npm refuses
-// the tree once both move.
-func allLockWorkspace(t *testing.T, gammaPeer bool) (root, lock, before string) {
+// refused, gamma 2.0.0 brings in delta, which the registry does not have, so
+// only writing the lockfile finds out that the tree cannot be installed.
+func allLockWorkspace(t *testing.T, refused bool) (root, lock, before string) {
 	t.Helper()
 	isolateEcosystemHome(t)
 	registry := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -39,11 +39,11 @@ func allLockWorkspace(t *testing.T, gammaPeer bool) (root, lock, before string) 
 		case "alpha":
 			fmt.Fprintf(w, `{"name":"alpha","dist-tags":{"latest":"2.0.0"},"versions":{"1.0.0":%s,"2.0.0":%s}}`, dist("alpha", "1.0.0", ""), dist("alpha", "2.0.0", ""))
 		case "gamma":
-			peer := ""
-			if gammaPeer {
-				peer = `,"peerDependencies":{"alpha":"^1.0.0"}`
+			needs := ""
+			if refused {
+				needs = `,"dependencies":{"delta":"^1.0.0"}`
 			}
-			fmt.Fprintf(w, `{"name":"gamma","dist-tags":{"latest":"2.0.0"},"versions":{"1.0.0":%s,"2.0.0":%s}}`, dist("gamma", "1.0.0", ""), dist("gamma", "2.0.0", peer))
+			fmt.Fprintf(w, `{"name":"gamma","dist-tags":{"latest":"2.0.0"},"versions":{"1.0.0":%s,"2.0.0":%s}}`, dist("gamma", "1.0.0", ""), dist("gamma", "2.0.0", needs))
 		default:
 			http.NotFound(w, r)
 		}

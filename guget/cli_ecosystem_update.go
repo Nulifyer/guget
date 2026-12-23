@@ -109,6 +109,8 @@ func (r *cliRuntime) planEcoUpdateCommand(ctx context.Context, inv *cliInvocatio
 			switch {
 			case !latest:
 				return versionUnlessAt(row, version), false
+			case r.settled[settledKey(row.Refs[0])] != "":
+				return r.settled[settledKey(row.Refs[0])], false
 			case !useStable && args.bools["include-pinned"]:
 				// Past holds too, rewriting each in its form.
 				return row.UpdatePastHolds(), false

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -63,6 +64,92 @@ func TestCLIUpdateOutdatedWaitsForAnNpmPeer(t *testing.T) {
 			}
 			if tc.warn != "" && !strings.Contains(stderr, tc.warn) {
 				t.Errorf("stderr lacks %q:\n%s", tc.warn, stderr)
+			}
+		})
+	}
+}
+
+// npmRegistryWith serves docs to the CLI's npm adapter.
+func npmRegistryWith(t *testing.T, docs peerDocs) {
+	t.Helper()
+	t.Setenv("HOME", t.TempDir())
+	registry := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodPost {
+			io.WriteString(w, `{}`)
+			return
+		}
+		name := strings.NewReplacer("%2f", "/", "%2F", "/").Replace(strings.TrimPrefix(r.URL.Path, "/"))
+		versions, ok := docs[name]
+		if !ok {
+			http.NotFound(w, r)
+			return
+		}
+		var list []string
+		for _, v := range versions {
+			list = append(list, fmt.Sprintf(`%q:{"peerDependencies":{%s}}`, v[0], v[1]))
+		}
+		fmt.Fprintf(w, `{"name":%q,"dist-tags":{"latest":%q},"versions":{%s}}`, name, versions[len(versions)-1][0], strings.Join(list, ","))
+	}))
+	t.Cleanup(registry.Close)
+	t.Setenv("npm_config_registry", registry.URL)
+}
+
+// An update without a package writes the versions it settled, which its dry
+// run shows, and they install together: without a lockfile too, where each
+// write changes what the next package could move to, where an install takes
+// the newest version of the range written, and where a version that moves
+// caps another that moves. Nothing is left for a second run.
+func TestCLIUpdateOutdatedWritesPeersThatWorkTogether(t *testing.T) {
+	const node22 = `},"engines":{"node":">=22"`
+	exact := func(v string) [2]string { return [2]string{v, `"vitest":"` + v + `"`} }
+	for _, tc := range []struct {
+		name, before, after string
+		docs                peerDocs
+		warn                string
+	}{
+		{"a partner stops for Node.js",
+			`{"name":"web","engines":{"node":">=18"},"devDependencies":{"vitest":"^1.0.0","@vitest/ui":"^1.0.0"}}`,
+			`{"name":"web","engines":{"node":">=18"},"devDependencies":{"vitest":"^3.2.7","@vitest/ui":"^3.2.7"}}`,
+			peerDocs{
+				"vitest":     {{"1.6.1", ""}, {"3.2.7", ""}, {"5.1.2", node22}},
+				"@vitest/ui": {exact("1.6.1"), exact("3.2.7"), exact("5.1.2")},
+			}, "@vitest/ui (npm) stops at 3.2.7"},
+		// ^8.1.0 would bring in addon 8.6.0, which needs storybook 8.
+		{"the range brings in a version that does not fit",
+			`{"name":"web","devDependencies":{"storybook":"^11.0.0","addon":"^7.6.0"}}`,
+			`{"name":"web","devDependencies":{"storybook":"^11.0.0","addon":"^7.6.2"}}`,
+			peerDocs{
+				"storybook": {{"7.6.0", ""}, {"8.6.0", ""}, {"11.0.0", ""}},
+				"addon":     {{"7.6.0", ""}, {"7.6.2", ""}, {"8.1.0", ""}, {"8.6.0", `"storybook":"^8.6.0"`}},
+			}, "addon (npm) stops at 7.6.2"},
+		{"one that moves caps another",
+			`{"name":"web","devDependencies":{"typescript":"^5.3.0","typescript-eslint":"^7.0.0"}}`,
+			`{"name":"web","devDependencies":{"typescript":"^5.3.0","typescript-eslint":"^8.7.0"}}`,
+			peerDocs{
+				"typescript":        {{"5.3.0", ""}, {"6.0.0", ""}, {"7.1.0", ""}},
+				"typescript-eslint": {{"7.0.0", ""}, {"8.7.0", `"typescript":">=4.8.4 <6.1.0"`}},
+			}, "typescript (npm) left unchanged in web: typescript-eslint 8.7.0 allows typescript >=4.8.4 <6.1.0 only"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			npmRegistryWith(t, tc.docs)
+			root := t.TempDir()
+			manifest := filepath.Join(root, "package.json")
+			mustWriteFile(t, manifest, tc.before)
+			args := []string{"update", "--all", "--project", root, "--ecosystem", "npm", "--format", "json"}
+			code, planned, stderr := runHermetic(t, append(args, "--dry-run")...)
+			if code != ExitSuccess || !strings.Contains(stderr, tc.warn) {
+				t.Fatalf("dry run: code %d, want %q in: %s", code, tc.warn, stderr)
+			}
+			code, written, stderr := runHermetic(t, args...)
+			if got := readFile(t, manifest); code != ExitSuccess || got != tc.after {
+				t.Fatalf("code %d, package.json:\n%s\nwant:\n%s\n%s", code, got, tc.after, stderr)
+			}
+			rows := func(out string) string { return fmt.Sprint(decodePlan(t, out).Changes) }
+			if rows(planned) != rows(written) {
+				t.Errorf("planned %s, wrote %s", rows(planned), rows(written))
+			}
+			if code, _, stderr = runHermetic(t, args...); code != ExitSuccess || readFile(t, manifest) != tc.after {
+				t.Errorf("second run: code %d, package.json:\n%s\n%s", code, readFile(t, manifest), stderr)
 			}
 		})
 	}

@@ -437,7 +437,11 @@ Under the compatible policies, a package stops where its partner has to. When
 `vitest` 5 needs a newer Node.js than your `engines.node`, `u` offers the
 newest `vitest` that runs on yours, and the same version of `@vitest/ui`, even
 though `@vitest/ui` 5 names no Node.js version itself. The detail panel names
-the package that holds it back. This works with and without a lockfile.
+the package that holds it back.
+
+Without a lockfile, an install takes the newest version the written range
+allows. `^8.1.11` of `@storybook/addon-essentials` brings in 8.6.14, which
+asks for `storybook` ^8.6.14, so with `storybook` 11 `u` offers no 8.x at all.
 
 Your project's own settings can accept a peer that does not match, and then
 it holds nothing back:
@@ -462,7 +466,9 @@ The CLI's `guget update vitest` asks once for all of them, as `u` does; see
 [packages that must move too](../cli.md#packages-that-must-move-too).
 `guget update --all` without a package does the same as `Ctrl+U`: it leaves a
 package unchanged, with a warning, when the run does not move its peer far
-enough.
+enough. It also leaves a package that would leave the peer range of another one
+the run moves: `typescript` stays when `typescript-eslint` moves to a version
+that asks for `typescript` <6.1.0.
 
 Guget follows npm's version rules, which it checks against the node-semver
 that npm ships:

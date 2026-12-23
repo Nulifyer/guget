@@ -40,7 +40,8 @@ func (a *Adapter) Companions(project ecosystem.Project, dep int, to ecosystem.Pu
 	if known {
 		return out
 	}
-	rules := a.client.projectConfig(project).peers
+	cfg := a.client.projectConfig(project)
+	rules, lands := cfg.peers, landsOn(cfg, project, r.dep, r.doc, to.Version)
 	for _, b := range a.Blockers(project, dep, to) {
 		partner := memo.pkgs[project.Dependencies[b.Dep].Name]
 		if b.Minimum == "" || partner == nil {
@@ -50,7 +51,7 @@ func (a *Adapter) Companions(project ecosystem.Project, dep int, to ecosystem.Pu
 		if i := slices.IndexFunc(partner.versions, func(v reachVersion) bool { return !v.gone }); i >= 0 {
 			b.Ceiling = partner.versions[i].raw
 		}
-		if b.Ceiling != "" && !partner.worksWith(rules, r, to.Version) {
+		if b.Ceiling != "" && !(partner.worksWith(rules, r, to.Version) && partner.worksWith(rules, r, lands)) {
 			out = append(out, b)
 		}
 	}
@@ -138,6 +139,7 @@ func (a *Adapter) reachOf(project ecosystem.Project, prereleases bool) *reachMem
 	var h maphash.Hash
 	h.SetSeed(reachSeed)
 	add := func(s string) { h.WriteString(s); h.WriteByte(0) }
+	add(project.Lockfile)
 	for _, platform := range project.Platforms {
 		add(platform)
 	}
@@ -237,10 +239,15 @@ func (a *Adapter) workOutReach(project ecosystem.Project, prereleases bool) map[
 	}
 	var arcs []*peerArc
 	for _, parent := range pkgs {
+		var lands []int
 		for name, peer := range pkgs {
 			if parent != peer && !cfg.peers.accepts(name) && peerDeclaration(project, name) >= 0 {
 				if arc := newPeerArc(cfg.peers, parent, peer); arc != nil {
 					arcs = append(arcs, arc)
+					if lands == nil {
+						lands = parent.landings(cfg, project)
+					}
+					parent.dropOvershooting(cfg.peers, peer, lands)
 				}
 			}
 		}

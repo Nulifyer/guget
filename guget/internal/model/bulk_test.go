@@ -99,3 +99,22 @@ func TestSettleBulkHoldsTheReferencesOfAHeldMove(t *testing.T) {
 		t.Fatalf("Lib's reason %+v", *b)
 	}
 }
+
+// A move that clashes with one going ahead stays, and what needs it stays
+// with it; one that clashes with a move held back goes.
+func TestSettleBulkHoldsBackAClash(t *testing.T) {
+	clash := func(m BulkMove, with int) BulkMove {
+		m.Clashes = append(m.Clashes, Clash{With: with, Why: Blocker{Name: "other", Limit: "limit"}})
+		return m
+	}
+	moves := []BulkMove{
+		bulk("Lint", "8.0.0", []string{"A"}),
+		clash(bulk("Lang", "7.0.0", []string{"A"}), 0),
+		bulk("Tool", "7.0.0", []string{"A"}, need("A", "Lang", ">=7.0.0")),
+		clash(bulk("Free", "2.0.0", []string{"A"}), 2),
+	}
+	held := heldNames(moves, SettleBulk(moves))
+	if len(held) != 2 || held["Lang@A"] != "other" || held["Tool@A"] != "Lang" {
+		t.Fatalf("held %v", held)
+	}
+}
