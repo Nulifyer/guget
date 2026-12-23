@@ -28,7 +28,7 @@ guget remove PKG --project W --dry-run --format json
 guget restore --project W
 ```
 
-- Default scope: every project under `--project`. `--file F` (repeatable, relative to `--project`) narrows.
+- Default scope: every project under `--project`. `--file F` (repeatable) narrows; F = project name from `list`, folder, or manifest path relative to `--project`. Name in several folders: exit 1 with paths.
 - `add`: project in `--project` itself, else only one below; several = exit 1 listing `--file` choices.
 - `remove` from several projects: exit 4 + `removesFrom`; `--all` = yes to all, `--file` = choose. Asked for one project only: `--file`.
 - No version flag: `add`/`update` write update target, newest stable version project's frameworks or platform can use. User gave exact version: `--version`. `--latest-stable` ignores compatibility; only when asked.

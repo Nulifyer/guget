@@ -23,7 +23,7 @@ func init() {
 		Description: "Draw the resolved package graph, the one T shows in the TUI. One project's graph starts at the packages it declares; several projects' graph starts at the projects, and a package at one version is one node, so a package projects share shows which.\nWith PACKAGE, the drawing is PACKAGE and what is --hops steps from it each way: what requires it on the left, what it requires on the right.",
 		Positionals: []cliPositionalSpec{{Name: "PACKAGE", Optional: true}},
 		Flags: joinFlags(workspaceFlags(), []cliFlagSpec{
-			{Name: "file", Value: "PROJECT", Kind: valueFile, Repeatable: true, Description: "only this discovered project or manifest, relative to --project"},
+			{Name: "file", Value: "PROJECT", Kind: valueFile, Repeatable: true, Description: "only this project: its name, folder, or manifest, relative to --project"},
 			flagEcosystem,
 			{Name: "hops", Value: "N", Default: strconv.Itoa(graphDefaultHops), Description: "with PACKAGE, how many steps each way"},
 			{Name: "width", Value: "N", Description: "shorten names to fit the drawing in N columns; default the terminal's width, 0 for no limit"},
@@ -106,6 +106,9 @@ func (r *cliRuntime) runGraph(ctx context.Context, inv *cliInvocation) ExitCode 
 	others, loadWarnings := loadCLIEcoProjects(snapshot, scope, UpdateTargetCompatibleStable)
 	projects = append(projects, others...)
 	warnings = append(warnings, loadWarnings...)
+	if code := resolveFileTargets(inv, scope, projects, snapshot.ParsedProjects, doc.Workspace, everyManifest); code != ExitSuccess {
+		return code
+	}
 	projects, err := graphTargets(projects, doc.Workspace, inv.args.values["file"])
 	if err != nil {
 		return inv.fail(ExitUsage, "%v", err)
@@ -310,7 +313,7 @@ func graphTargets(projects []*ecoProject, root string, files []string) ([]*ecoPr
 			}
 		}
 		if !found {
-			return nil, fmt.Errorf("--file %s is not a discovered project", raw)
+			return nil, fmt.Errorf("--file %s is not a discovered project; guget detect lists them", raw)
 		}
 	}
 	return out, nil

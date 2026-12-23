@@ -235,6 +235,9 @@ func (r *cliRuntime) runUpdateOutdated(ctx context.Context, inv *cliInvocation, 
 	projects, warnings := r.loadEcoProjects(snapshot, scope, policy)
 	// A manifest Guget cannot read is not updated: the run is partial.
 	unreadable := len(unreadableWarnings(warnings)) > 0
+	if code := resolveFileTargets(inv, scope, projects, snapshot.ParsedProjects, doc.Workspace, everyManifest); code != ExitSuccess {
+		return code
+	}
 	matched, rest := ecoFileTargets(projects, doc.Workspace, args.values["file"])
 	var ecoTargets []*ecoProject
 	if all {

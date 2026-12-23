@@ -825,7 +825,7 @@ func mutationTargets(snapshot *workspaceSnapshot, root string, files []string, a
 		abs = filepath.Clean(abs)
 		project, ok := byPath[abs]
 		if !ok {
-			return nil, fmt.Errorf("--file target is not a discovered project in this workspace: %s", raw)
+			return nil, fmt.Errorf("--file target is not a discovered project in this workspace: %s; guget detect lists them", raw)
 		}
 		if !seen[abs] {
 			targets = append(targets, project)

@@ -170,3 +170,78 @@ func TestUpdateAndRestoreCoverEveryProject(t *testing.T) {
 		}
 	}
 }
+
+// --file takes a project's name as guget shows it, or its folder, besides
+// the path of its manifest. A name in several folders is refused.
+func TestFileNamesAProject(t *testing.T) {
+	workspace := func(t *testing.T) string {
+		root := useNPMDirs(t)
+		npm := func(dir, name, dep string) {
+			mustWriteFile(t, filepath.Join(root, dir, "package.json"), `{"name": "`+name+`", "dependencies": {"`+dep+`": "~1.0.0"}}`)
+		}
+		npm("web", "@acme/web", "left-pad")
+		npm("one", "twin", "left-pad")
+		npm("two", "twin", "left-pad")
+		npm("src/Site", "site", "left-pad")
+		for _, name := range []string{"Api", "Site"} {
+			mustWriteFile(t, filepath.Join(root, "src", name, name+".csproj"), `<Project><ItemGroup><PackageReference Include="Example" Version="1.0.0" /></ItemGroup></Project>`)
+		}
+		return root
+	}
+	for _, tc := range []struct {
+		file, pkg, want string
+	}{
+		{"web/package.json", "left-pad", "web/package.json"},
+		{"web", "left-pad", "web/package.json"},
+		{"./web/", "left-pad", "web/package.json"},
+		{"@acme/web", "left-pad", "web/package.json"},
+		{"src/Api", "Example", "src/Api/Api.csproj"},
+		{"Api", "Example", "src/Api/Api.csproj"},
+		{"api", "Example", "src/Api/Api.csproj"},
+		{"Api.csproj", "Example", "src/Api/Api.csproj"},
+		// Two projects in one folder: the one that has the package.
+		{"src/Site", "left-pad", "src/Site/package.json"},
+		{"src/Site", "Example", "src/Site/Site.csproj"},
+		{"twin", "left-pad", "2 projects are named twin; choose one by its path: one/package.json, two/package.json"},
+		{"nowhere", "left-pad", "not a discovered project in this workspace: nowhere"},
+		{"package.json", "left-pad", "not a discovered project"},
+	} {
+		t.Run(tc.file+" "+tc.pkg, func(t *testing.T) {
+			root := workspace(t)
+			code, stdout, stderr := runHermetic(t, "remove", tc.pkg, "--file", tc.file, "--project", root, "--dry-run", "--format", "json")
+			if strings.Contains(tc.want, " ") { // a refusal
+				if code != ExitUsage || !strings.Contains(stderr, tc.want) {
+					t.Errorf("code %d: %s", code, stderr)
+				}
+				return
+			}
+			var paths []string
+			for _, change := range decodePlan(t, stdout).Changes {
+				paths = append(paths, relOrAbs(root, change.Path))
+			}
+			if code != ExitSuccess || strings.Join(paths, " ") != tc.want {
+				t.Errorf("code %d, changes %v, want %s: %s", code, paths, tc.want, stderr)
+			}
+		})
+	}
+	// Every command that takes --file takes a name.
+	for _, tc := range []struct {
+		args []string
+		want string
+	}{
+		{[]string{"restore", "--file", "@acme/web", "--format", "{{.projectPath}}"}, "web/package.json"},
+		{[]string{"restore", "--file", "src/Site", "--ecosystem", "npm", "--format", "{{.projectPath}}"}, "src/Site/package.json"},
+		{[]string{"add", "is-odd", "--file", "@acme/web", "--dry-run", "--format", "{{.path}}"}, "web/package.json"},
+		{[]string{"graph", "--file", "nobody"}, ""},
+	} {
+		root := workspace(t)
+		code, stdout, stderr := runHermetic(t, append(tc.args, "--project", root)...)
+		if tc.want == "" {
+			if code != ExitUsage {
+				t.Errorf("%v: code %d: %s", tc.args, code, stderr)
+			}
+		} else if code != ExitSuccess || !strings.HasSuffix(strings.TrimSpace(filepath.ToSlash(stdout)), tc.want) {
+			t.Errorf("%v: code %d, %s: %s", tc.args, code, stdout, stderr)
+		}
+	}
+}

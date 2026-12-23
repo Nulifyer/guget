@@ -846,8 +846,27 @@ of it:
 | `remove PACKAGE` | The project that references the package. When several do, it lists them and [asks once](#remove-a-package). |
 | `add PACKAGE` | The project in the workspace directory itself, or else the only one below it. When that leaves several, it exits 1 and lists them. |
 
-`--file` names a discovered project,
-relative to the workspace directory, and can be repeated:
+`--file` picks a project instead, and can be repeated. It takes the project's
+name as `guget list` and `guget detect` show it, its folder, or the path of its
+manifest, both relative to the workspace directory:
+
+```bash
+guget update Newtonsoft.Json --file Api
+guget update lodash --file @acme/web
+guget update lodash --file apps/web
+guget update lodash --file apps/web/package.json
+```
+
+- A path to an existing file always means that file. A folder comes before a
+  project of the same name.
+- When projects in different folders have the name, the command exits 1 and
+  lists their paths.
+- When a folder holds several projects, such as `Web.csproj` beside a
+  `package.json`, `update PACKAGE` and `remove` take the ones that declare the
+  package. `update` without a package, `restore`, and `graph` take all of them.
+
+In a script, a path is the safest: a second project with the same name cannot
+change what it means.
 
 ```bash
 guget update Newtonsoft.Json --version 13.0.4 --project ./src --file App/App.csproj --file Worker/Worker.csproj --dry-run --format json
@@ -857,12 +876,7 @@ guget update Newtonsoft.Json --version 13.0.4 --project ./src --file App/App.csp
 `restore` do without it; for `remove` it answers the question in advance.
 Projects without the package are not evaluated, so they cannot stop the plan.
 
-For [other ecosystems](#update-other-ecosystems), `--file` of `update` and
-`restore` also takes a manifest, such as `web/package.json`.
-
-Giving both `--file` and `--all` exits 1. A `--file` value can name a .NET project or another
-ecosystem's manifest, such as `web/package.json`. Changes to a shared central
-version may affect additional projects even when only one reference was
+Giving both `--file` and `--all` exits 1. Changes to a shared central version may affect additional projects even when only one reference was
 selected. See [CPM and shared props](project-support.md). Review the changed
 files afterward.
 

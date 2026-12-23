@@ -144,7 +144,7 @@ func init() {
 		Exits: []helpRow{{Term: "6", Text: "a restore failed"}},
 		Flags: joinFlags(workspaceFlags(), []cliFlagSpec{
 			flagEcosystem,
-			{Name: "file", Value: "PROJECT", Kind: valueFile, Repeatable: true, Description: "restore this discovered project or manifest, relative to --project"},
+			{Name: "file", Value: "PROJECT", Kind: valueFile, Repeatable: true, Description: "restore this project: its name, folder, or manifest, relative to --project"},
 			{Name: "all", Description: "restore every project guget can (the default)"},
 			{Name: "interactive", Description: "let dotnet prompt for package-source authentication"},
 		}, outputFlags(), []cliFlagSpec{timeoutFlag("")}, tailFlags()),
@@ -205,9 +205,9 @@ func exitTimeout(what string) helpRow {
 
 func mutationVerbSpec(verb string, order int) cliVerbSpec {
 	spec := cliVerbSpec{Name: verb, Order: order, Group: verbGroupChange, Positionals: []cliPositionalSpec{{Name: "PACKAGE"}}}
-	scope := []cliFlagSpec{{Name: "file", Value: "PROJECT", Kind: valueFile, Repeatable: true, Description: "edit this discovered project, relative to --project"}}
+	scope := []cliFlagSpec{{Name: "file", Value: "PROJECT", Kind: valueFile, Repeatable: true, Description: "edit this project: its name, folder, or project file, relative to --project"}}
 	if verb == "update" {
-		scope[0].Description = "edit this discovered project or manifest (package.json, Cargo.toml, ...), relative to --project"
+		scope[0].Description = "edit this project: its name, folder, or manifest (package.json, Cargo.toml, ...), relative to --project"
 	}
 	selectors := []cliFlagSpec{
 		{Name: "version", Value: "VERSION", Description: "the version to write; a NuGet version range also works for .NET projects"},
@@ -217,7 +217,7 @@ func mutationVerbSpec(verb string, order int) cliVerbSpec {
 	case "add":
 		spec.Summary = "add a package to a project"
 		spec.Description = "Add PACKAGE to the project in the workspace directory, to the only project below it, or to each --file target: a .NET project, or a manifest of another ecosystem (package.json, Cargo.toml, go.mod, pyproject.toml, pom.xml, build.gradle, libman.json, ...). One add writes to one ecosystem.\nIn a central package management workspace the version goes to Directory.Packages.props. Other ecosystems write the declaration the way their package manager does, such as npm's ^ prefix."
-		scope[0].Description = "add to this discovered project or manifest, relative to --project; needed only when several could take it"
+		scope[0].Description = "add to this project: its name, folder, or manifest, relative to --project; needed only when several could take PACKAGE"
 		selectors = append(selectors, versionSelectorFlags("add")...)
 		extra = append(extra, flagEcosystem, cliFlagSpec{Name: "source", Value: "NAME", Group: groupTarget, Description: "take PACKAGE from this source of another ecosystem's manifest: a LibMan provider (cdnjs, jsdelivr, unpkg) or a Cargo registry; default: the manifest's default source. .NET projects and ecosystems that pick the source from configuration take none"}, cliFlagSpec{Name: "kind", Value: "KIND", Description: "the section of another ecosystem's manifest to add to, in its own words (devDependencies, dev-dependencies, testImplementation, ...); default: the first section the manifest offers, its regular dependencies"})
 		spec.Topics = append(spec.Topics,
@@ -280,7 +280,7 @@ func mutationVerbSpec(verb string, order int) cliVerbSpec {
 		spec.Exits = []helpRow{{Term: "4", Text: "the removal was refused: PACKAGE is declared in several projects and nobody could be asked, or in more than one ecosystem, or a declaration is inherited or vendored and cannot be removed by editing the target's own files"}}
 		spec.Topics = append(spec.Topics, helpTopic{"Several projects", "When several projects declare PACKAGE, remove lists them and asks once before removing it from all of them. It asks only on a terminal and never with --format json or jsonl: there it exits 4 and lists them in removesFrom. --all says yes in advance, and --file chooses. --dry-run lists them without asking."})
 		extra = append(extra, flagEcosystem)
-		scope[0].Description = "remove from this discovered project or manifest, relative to --project"
+		scope[0].Description = "remove from this project: its name, folder, or manifest, relative to --project"
 		scope = append(scope, cliFlagSpec{Name: "all", Description: "every discovered project that references PACKAGE, without asking"})
 		selectors = nil
 	}
@@ -2215,6 +2215,16 @@ func (r *cliRuntime) runRestore(ctx context.Context, inv *cliInvocation) ExitCod
 	all := inv.args.bools["all"]
 	projects, loadWarnings := loadCLIEcoProjects(snapshot, scope, UpdateTargetCompatibleStable)
 	warnings := append(scope.turnedOff(), loadWarnings...)
+	restorable := func(manifests []string) []string {
+		return slices.DeleteFunc(slices.Clone(manifests), func(path string) bool {
+			return slices.ContainsFunc(projects, func(p *ecoProject) bool {
+				return sameOwnerFile(ownManifest(p), path) && ecoRefreshRefusal(p) != ""
+			})
+		})
+	}
+	if code := resolveFileTargets(inv, scope, projects, snapshot.ParsedProjects, doc.Workspace, restorable); code != ExitSuccess {
+		return code
+	}
 	matched, rest := ecoFileTargets(projects, doc.Workspace, inv.args.values["file"])
 	var ecoTargets []*ecoProject
 	if all {

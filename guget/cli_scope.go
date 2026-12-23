@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"fmt"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -31,49 +32,14 @@ func (inv *cliInvocation) defaultScope() error {
 
 // addTarget is the manifest add writes to without --file: the one in the
 // workspace directory itself, or else the only one below it. When that does
-// not leave one, it refuses and lists them. LibMan's is taken only when no
-// other ecosystem has one, since a web project has a libman.json beside its
-// own project file.
+// not leave one, it refuses and lists them.
 func addTarget(inv *cliInvocation, scope cliEcosystemScope, projects []*ecoProject, dotnet []*msbuild.ParsedProject, workspace string) (string, ExitCode) {
-	var manifests, libman []string
-	take := func(list *[]string, path string) {
-		if path = filepath.Clean(path); !slices.Contains(*list, path) {
-			*list = append(*list, path)
-		}
-	}
-	if scope.wants(ecosystem.NuGet) {
-		for _, p := range dotnet {
-			take(&manifests, p.FilePath)
-		}
-	}
-	for _, p := range projects {
-		manifest := p.project.Manifest
-		if p.project.Ecosystem == ecosystem.LibMan {
-			if isProjectFile(filepath.Base(manifest)) {
-				manifest = filepath.Join(filepath.Dir(manifest), "libman.json")
-			}
-			take(&libman, manifest)
-			continue
-		}
-		// A file that takes no dependencies, such as a virtual Cargo
-		// workspace, is not where the package goes.
-		if pm, err := packageManagerOf(p.adapter); err != nil || p.project.Imported || len(pm.AddPlaces(p.project)) == 0 {
-			continue
-		}
-		take(&manifests, manifest)
-	}
-	if len(manifests) == 0 {
-		manifests = libman
-	}
+	manifests := addManifests(scope, projects, dotnet)
 	here := slices.DeleteFunc(slices.Clone(manifests), func(path string) bool { return !sameOwnerFile(filepath.Dir(path), workspace) })
 	if len(here) > 0 {
 		manifests = here
 	}
-	// Of the requirements files in one directory, requirements.txt is the
-	// project's own and the rest are for development or an extra.
-	if plain := filepath.Join(workspace, "requirements.txt"); slices.Contains(here, plain) && !slices.ContainsFunc(here, func(path string) bool { return filepath.Ext(path) != ".txt" }) {
-		manifests = []string{plain}
-	}
+	manifests = mainManifests(manifests)
 	name := inv.args.positionals[0]
 	switch len(manifests) {
 	case 0:
@@ -83,6 +49,152 @@ func addTarget(inv *cliInvocation, scope cliEcosystemScope, projects []*ecoProje
 	}
 	slices.Sort(manifests)
 	return "", inv.fail(ExitUsage, "%d projects here could take %s; choose with --file: %s", len(manifests), name, shownPaths(workspace, manifests, 10))
+}
+
+// addManifests are the manifests that take a new package.
+func addManifests(scope cliEcosystemScope, projects []*ecoProject, dotnet []*msbuild.ParsedProject) []string {
+	var manifests []string
+	take := func(path string) {
+		if path = filepath.Clean(path); !slices.Contains(manifests, path) {
+			manifests = append(manifests, path)
+		}
+	}
+	if scope.wants(ecosystem.NuGet) {
+		for _, p := range dotnet {
+			take(p.FilePath)
+		}
+	}
+	for _, p := range projects {
+		// A file that takes no dependencies, such as a virtual Cargo
+		// workspace, is not where the package goes.
+		if pm, err := packageManagerOf(p.adapter); err == nil && !p.project.Imported && len(pm.AddPlaces(p.project)) > 0 {
+			take(ownManifest(p))
+		}
+	}
+	return manifests
+}
+
+// ownManifest is the manifest of p. A LibMan project of copies in
+// wwwroot/lib has only the project file until add creates its libman.json.
+func ownManifest(p *ecoProject) string {
+	if p.project.Ecosystem == ecosystem.LibMan && isProjectFile(filepath.Base(p.project.Manifest)) {
+		return filepath.Join(filepath.Dir(p.project.Manifest), "libman.json")
+	}
+	return p.project.Manifest
+}
+
+// mainManifests leaves out the manifests that are beside the one a package
+// is added to: a web project's libman.json, and the requirements files next
+// to requirements.txt, which are for development or an extra.
+func mainManifests(manifests []string) []string {
+	isLibMan := func(path string) bool { return strings.EqualFold(filepath.Base(path), "libman.json") }
+	if slices.ContainsFunc(manifests, func(path string) bool { return !isLibMan(path) }) {
+		manifests = slices.DeleteFunc(slices.Clone(manifests), isLibMan)
+	}
+	if len(manifests) > 1 {
+		plain := filepath.Join(filepath.Dir(manifests[0]), "requirements.txt")
+		if slices.Contains(manifests, plain) && !slices.ContainsFunc(manifests, func(path string) bool {
+			return filepath.Ext(path) != ".txt" || filepath.Dir(path) != filepath.Dir(plain)
+		}) {
+			return []string{plain}
+		}
+	}
+	return manifests
+}
+
+// resolveFileTargets rewrites each --file value that is no file into the
+// manifests it stands for: those in the folder it names, or those of the
+// project it names as guget shows it ("Api", "Api.csproj", "@acme/web"). A
+// folder can hold several projects; narrow then chooses among them. A name
+// that projects in different folders have is refused, listing them. A value
+// that stands for nothing stays as it is, for its command to refuse.
+func resolveFileTargets(inv *cliInvocation, scope cliEcosystemScope, projects []*ecoProject, dotnet []*msbuild.ParsedProject, workspace string, narrow func([]string) []string) ExitCode {
+	var out []string
+	for _, raw := range inv.args.values["file"] {
+		path := raw
+		if !filepath.IsAbs(path) {
+			path = filepath.Join(workspace, path)
+		}
+		found := []string{raw}
+		if info, err := os.Stat(path); err != nil || info.IsDir() {
+			manifests := manifestsNamed(raw, path, scope, projects, dotnet)
+			if slices.ContainsFunc(manifests, func(m string) bool { return !sameOwnerFile(filepath.Dir(m), filepath.Dir(manifests[0])) }) {
+				return inv.fail(ExitUsage, "%d projects are named %s; choose one by its path: %s", len(manifests), raw, shownPaths(workspace, manifests, 10))
+			}
+			if len(manifests) > 1 {
+				if chosen := narrow(manifests); len(chosen) > 0 {
+					manifests = chosen
+				}
+			}
+			if len(manifests) > 0 {
+				found = found[:0]
+				for _, manifest := range manifests {
+					found = append(found, relOrAbs(workspace, manifest))
+				}
+			}
+		}
+		for _, file := range found {
+			if !slices.Contains(out, file) {
+				out = append(out, file)
+			}
+		}
+	}
+	if len(out) > 0 {
+		inv.args.values["file"] = out
+	}
+	return ExitSuccess
+}
+
+// manifestsNamed are the manifests a --file value stands for: those in the
+// folder path, else those of the projects named raw, a name in the same
+// letter case before others.
+func manifestsNamed(raw, path string, scope cliEcosystemScope, projects []*ecoProject, dotnet []*msbuild.ParsedProject) []string {
+	var folder, named, folded []string
+	take := func(manifest string, names ...string) {
+		manifest = filepath.Clean(manifest)
+		add := func(list *[]string) {
+			if !slices.Contains(*list, manifest) {
+				*list = append(*list, manifest)
+			}
+		}
+		if sameOwnerFile(manifest, path) || sameOwnerFile(filepath.Dir(manifest), path) {
+			add(&folder)
+		}
+		if slices.Contains(names, raw) {
+			add(&named)
+		}
+		if slices.ContainsFunc(names, func(name string) bool { return strings.EqualFold(name, raw) }) {
+			add(&folded)
+		}
+	}
+	if scope.wants(ecosystem.NuGet) {
+		for _, p := range dotnet {
+			file := filepath.Base(p.FilePath)
+			take(p.FilePath, file, strings.TrimSuffix(file, filepath.Ext(file)))
+		}
+	}
+	for _, p := range projects {
+		if !p.project.Imported && p.project.Ecosystem != ecosystem.NuGet {
+			take(ownManifest(p), ecoProjectName(p))
+		}
+	}
+	for _, list := range [][]string{folder, named, folded} {
+		if len(list) > 0 {
+			slices.Sort(list)
+			return list
+		}
+	}
+	return nil
+}
+
+// everyManifest narrows a folder's projects to all of them.
+func everyManifest(manifests []string) []string { return manifests }
+
+// those keeps the members of list that are in wanted.
+func those(list, wanted []string) []string {
+	return slices.DeleteFunc(slices.Clone(list), func(path string) bool {
+		return !slices.ContainsFunc(wanted, func(want string) bool { return sameOwnerFile(path, want) })
+	})
 }
 
 // shownPaths lists the first most of paths relative to workspace.

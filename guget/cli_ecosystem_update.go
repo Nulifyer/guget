@@ -684,6 +684,26 @@ func (r *cliRuntime) routeMutation(verb string, inv *cliInvocation, snapshot *wo
 		}
 		args.values["file"] = []string{target}
 	}
+	// Among several projects in one folder, the one meant is the one the
+	// command can change.
+	narrow := func(manifests []string) []string {
+		if verb == "add" {
+			return mainManifests(those(manifests, addManifests(scope, projects, snapshot.ParsedProjects)))
+		}
+		var declaring []string
+		for _, ref := range ecoDeclarations(projects, packageID) {
+			declaring = append(declaring, ownManifest(ref.project))
+		}
+		for _, p := range snapshot.ParsedProjects {
+			if referencesPackage(p, packageID) {
+				declaring = append(declaring, p.FilePath)
+			}
+		}
+		return those(manifests, declaring)
+	}
+	if code := resolveFileTargets(inv, scope, projects, snapshot.ParsedProjects, workspace, narrow); code != ExitSuccess {
+		return mutationRoute{}, code
+	}
 	files, all := args.values["file"], args.bools["all"]
 	matched, rest := ecoFileTargets(projects, workspace, files)
 	for _, raw := range rest {
