@@ -15,6 +15,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -148,6 +149,28 @@ func WithOutput(ctx context.Context, output func()) context.Context {
 	return context.WithValue(ctx, outputKey{}, output)
 }
 
+type noColorKey struct{}
+
+// WithNoColor asks the tools run under ctx for output without color, by
+// https://no-color.org. force also overrides FORCE_COLOR in guget's own
+// environment; without it, a FORCE_COLOR the user set wins.
+func WithNoColor(ctx context.Context, force bool) context.Context {
+	return context.WithValue(ctx, noColorKey{}, force)
+}
+
+// noColorEnv is what WithNoColor adds to a tool's environment.
+func noColorEnv(ctx context.Context) []string {
+	force, ok := ctx.Value(noColorKey{}).(bool)
+	_, forced := os.LookupEnv("FORCE_COLOR")
+	switch {
+	case !ok || forced && !force:
+		return nil
+	case forced:
+		return []string{"NO_COLOR=1", "FORCE_COLOR=0"}
+	}
+	return []string{"NO_COLOR=1"}
+}
+
 // quitting reports whether ctx's quit context, if any, has ended.
 func quitting(ctx context.Context) bool {
 	q, ok := ctx.Value(quitKey{}).(context.Context)
@@ -245,8 +268,8 @@ func Run(ctx context.Context, c Command, o Options) Result {
 
 	cmd := exec.CommandContext(runCtx, c.Argv[0], c.Argv[1:]...)
 	cmd.Dir = c.Dir
-	if len(c.Env)+len(c.ShownEnv) > 0 {
-		cmd.Env = append(append(os.Environ(), c.Env...), c.ShownEnv...)
+	if extra := slices.Concat(noColorEnv(ctx), c.Env, c.ShownEnv); len(extra) > 0 {
+		cmd.Env = append(os.Environ(), extra...)
 	}
 	cmd.Stdin = o.Stdin // nil is the null device: a prompt fails instead of waiting
 	cmd.WaitDelay = waitDelay

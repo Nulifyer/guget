@@ -62,7 +62,8 @@ next source instead. When a key appears twice, the later line wins.
 
 `theme`, `sort`, `mouse`, `update-check`, `verbosity`, and `color` apply to the
 TUI. The CLI commands such as `list` and `update` ignore them, except that
-command help uses `theme` and `color` on a terminal. `update-target`
+command help uses `theme` and `color` on a terminal, and with `color` set to
+`false` the tools a restore runs are asked for plain output too. `update-target`
 and `ecosystems` apply to both; see [update target](#update-target) and
 [ecosystems](#ecosystems).
 

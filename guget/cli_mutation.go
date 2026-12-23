@@ -685,6 +685,18 @@ func (r *cliRuntime) planNuGetMutation(ctx context.Context, verb string, inv *cl
 			r.emitWarnings(needs)
 		}
 	}
+	if verb == "update" && args.bools["latest-stable"] && r.collectMoves == nil {
+		// The latest stable version is written past a limit too. The
+		// packages that may set one were read apart.
+		read := metadata
+		if metadata.limits != nil {
+			read = *metadata.limits
+		}
+		if limits := limitWarnings(nugetBulkMoves(snapshot.ParsedProjects, read, writtenMoves(written, rows), args.bools["all"])); len(limits) > 0 {
+			doc.Warnings = append(doc.Warnings, redactAll(limits)...)
+			r.emitWarnings(limits)
+		}
+	}
 	if r.collectMoves == nil && len(written)+len(stays) > 0 {
 		// A move that stops below a limit says what it passed over, as
 		// update without PACKAGE does for its moves (it says so for its

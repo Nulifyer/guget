@@ -49,9 +49,11 @@ guget --project ./src list
 guget list --project ./src
 ```
 
-Without a command, `guget` and `guget ./src` start the TUI. `--no-color` is
-accepted everywhere. It prints help without color, as `NO_COLOR` and the
-`color` setting do; other CLI output is never colored.
+Without a command, `guget` and `guget ./src` start the TUI. Guget's
+own CLI output is never colored, except help on a terminal. `--no-color` is
+accepted everywhere: it turns that off, and asks the tools a restore runs to
+print without color too, as `NO_COLOR` and the `color` setting do. Output that
+does not go to a terminal is plain without the flag.
 
 Every command also covers npm, LibMan, Go, Cargo, Python, and Maven/Gradle
 projects; see [other ecosystems](#other-ecosystems). Each command's help has a
@@ -599,7 +601,8 @@ asks to move that one too; see
 [packages that must move too](#packages-that-must-move-too). With
 `--latest-stable` the update goes ahead alone, with a warning: `Design 2.0.0
 needs Relational >=2.0.0, and Directory.Packages.props has 1.0.0; restore
-fails until it moves too`. With `--version`, Guget reads no metadata and
+fails until it moves too`, or for the other ecosystems `vitest 4.0.18 needs
+@vitest/ui >=4.0.18, not ^3.2.4 (package.json); restore may fail`. With `--version`, Guget reads no metadata and
 cannot tell.
 
 An installed package can allow only some versions of another, such as
@@ -609,7 +612,7 @@ the newest version the range allows, and a warning says what it passed over:
 `Sub stops at 1.5.0 in T.csproj, not 2.0.0: Auto 1.0.0 allows Sub < 2.0.0
 only (T.csproj)`. This holds for `update PACKAGE`, with `--all` or `--file`,
 and for `update` without a package. `--latest-stable` and `--version` go past
-the limit.
+the limit; `--latest-stable` warns when it does.
 
 The same holds when the new version needs a package that the update target
 keeps at a [version with a build for the project's
@@ -768,7 +771,9 @@ in the same run. A package left unchanged in a project also stays in the
 projects it references, where moving it would leave that project below the
 version it gets through the reference (NU1605): `Db left unchanged in
 M.csproj: S6.csproj references it and stays at Db 1.0.0`. With
-`--latest-stable` nothing is held back.
+`--latest-stable` nothing is held back, and a warning names each version that
+does not fit the others: `typescript 7.0.2: typescript-eslint 8.7.0 allows
+typescript >=4.8.4 <6.1.0 only (package.json); restore may fail`.
 
 npm packages with peer dependencies, and Python projects with a uv, Poetry, or
 PDM lockfile, are settled the same way. See

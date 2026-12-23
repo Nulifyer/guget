@@ -109,6 +109,41 @@ func SettleBulk(moves []BulkMove) []*Blocker {
 	}
 }
 
+// UnmetNeeds are, for each move of a run that makes every one of them (the
+// CLI's update --latest-stable), its needs no other move meets and its
+// clashes, one for each package and project. A need's Requested is the
+// version the run leaves that package at.
+func UnmetNeeds(moves []BulkMove) [][]Blocker {
+	key := func(id ecosystem.ID, project, name string) string { return project + "\x00" + nameKey(id, name) }
+	set := map[string]string{}
+	for _, move := range moves {
+		for _, project := range move.Projects {
+			set[key(move.Ecosystem, project, move.Package)] = move.To
+		}
+	}
+	unmet := make([][]Blocker, len(moves))
+	for i, move := range moves {
+		needs := slices.Clone(move.Needs)
+		for _, clash := range move.Clashes {
+			needs = append(needs, clash.Why)
+		}
+		for j, need := range needs {
+			to, moved := set[key(move.Ecosystem, need.Project, need.Name)]
+			if moved && j < len(move.Needs) && MeetsMinimum(move.Versioning, to, need.Minimum) {
+				continue
+			}
+			if moved && !need.OwnPin() {
+				need.Requested = to
+			}
+			// Both packages can state the same need, each in its own words.
+			if !slices.ContainsFunc(unmet[i], func(b Blocker) bool { return b.Name == need.Name && b.Project == need.Project }) {
+				unmet[i] = append(unmet[i], need)
+			}
+		}
+	}
+	return unmet
+}
+
 // stayingReferrer is the reason move must stay too: a move of the same
 // package held back in a project that builds against move's, which stays
 // at an older version than move.To; nil when there is none.

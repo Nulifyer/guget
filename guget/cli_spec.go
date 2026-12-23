@@ -171,7 +171,7 @@ var (
 	flagNoHeaders = cliFlagSpec{Name: "no-headers",
 		Description: "omit the header row of table, tsv, and table template output"}
 	flagNoColor = cliFlagSpec{Name: "no-color",
-		Description: "print this help without color; other CLI output is never colored"}
+		Description: "no color in help or in the output of the tools a restore runs; other CLI output is never colored"}
 	flagHelp         = cliFlagSpec{Name: "help", Short: "h", Description: "show this help"}
 	flagUpdateTarget = cliFlagSpec{Name: "update-target", Value: "TARGET", Kind: valueChoice, Choices: updateTargets, Group: groupFilter,
 		Description: "update-target policy: compatible-stable, compatible, or stable", Default: "the update-target setting"}

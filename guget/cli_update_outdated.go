@@ -490,15 +490,20 @@ func (r *cliRuntime) runUpdateOutdated(ctx context.Context, inv *cliInvocation, 
 			nugetMoves, pinMoves = append(nugetMoves, move), append(pinMoves, l)
 		}
 	}
-	if !args.bools["latest-stable"] {
+	// What the versions about to be written need in turn.
+	known := len(metadata.warnings)
+	if metadata, code = r.readIndirect(ctx, inv, snapshot, metadata, nugetMoves, all); code != ExitSuccess {
+		return code
+	}
+	warnings = append(warnings, metadata.warnings[known:]...)
+	partial = partial || metadata.incomplete
+	if stable {
+		// The latest stable versions are written as asked, also where
+		// they do not work together.
+		warnings = append(warnings, unmetWarnings(nugetBulkMoves(snapshot.ParsedProjects, metadata, nugetMoves, all))...)
+	} else {
 		// As Ctrl+U: a move that needs another package of its project
 		// first goes ahead only when the run moves that one far enough.
-		code, known := ExitSuccess, len(metadata.warnings)
-		if metadata, code = r.readIndirect(ctx, inv, snapshot, metadata, nugetMoves, all); code != ExitSuccess {
-			return code
-		}
-		warnings = append(warnings, metadata.warnings[known:]...)
-		partial = partial || metadata.incomplete
 		warnings = append(warnings, settleNuGetBulk(snapshot.ParsedProjects, metadata, nugetMoves, all)...)
 	}
 	// A move that stops below a limit says what it passed over, as the
@@ -557,7 +562,9 @@ func (r *cliRuntime) runUpdateOutdated(ctx context.Context, inv *cliInvocation, 
 		warnings = append(warnings, notes...)
 	}
 	ecoHeld := make([]*model.Blocker, len(ecoMoves))
-	if !args.bools["latest-stable"] {
+	if stable {
+		warnings = append(warnings, unmetEcoWarnings(listed, ecoMoves, all)...)
+	} else {
 		// As Ctrl+U: a move that needs another package of its project
 		// first, such as an npm peer, goes ahead only when the run moves
 		// that one far enough.
@@ -1062,6 +1069,37 @@ func pinMove(snapshot *workspaceSnapshot, l ecoListed, stable, pastHolds bool) (
 // what the projects that restore with its own must have
 // (nuget.Indirect.LinkedNeeds).
 func settleNuGetBulk(projects []*msbuild.ParsedProject, metadata cliMetadata, moves []nugetBulkMove, everyProject bool) []string {
+	// One note per package and reason: the projects of a shared version
+	// entry are held back by the same need.
+	var order []string
+	held := map[string][]string{}
+	for i, need := range model.SettleBulk(nugetBulkMoves(projects, metadata, moves, everyProject)) {
+		if need == nil {
+			continue
+		}
+		moves[i].held = need
+		key := moves[i].name + "\x00" + blockerConflict(*need)
+		if _, ok := held[key]; !ok {
+			order = append(order, key)
+		}
+		if !slices.Contains(held[key], moves[i].project.FileName) {
+			held[key] = append(held[key], moves[i].project.FileName)
+		}
+	}
+	var notes []string
+	for _, key := range order {
+		name, reason, _ := strings.Cut(key, "\x00")
+		where := held[key][0]
+		if more := len(held[key]) - 1; more > 0 {
+			where += fmt.Sprintf(" and %d other %s", more, map[bool]string{true: "project", false: "projects"}[more == 1])
+		}
+		notes = append(notes, fmt.Sprintf("%s left unchanged in %s: %s", name, where, reason))
+	}
+	return notes
+}
+
+// nugetBulkMoves are moves as model.SettleBulk reads them.
+func nugetBulkMoves(projects []*msbuild.ParsedProject, metadata cliMetadata, moves []nugetBulkMove, everyProject bool) []model.BulkMove {
 	bulk := make([]model.BulkMove, len(moves))
 	graph := nuget.NewProjectGraph(projects, nil)
 	indirect := metadata.indirect()
@@ -1157,33 +1195,7 @@ func settleNuGetBulk(projects []*msbuild.ParsedProject, metadata cliMetadata, mo
 		}
 		bulk[i] = b
 	}
-	// One note per package and reason: the projects of a shared version
-	// entry are held back by the same need.
-	var order []string
-	held := map[string][]string{}
-	for i, need := range model.SettleBulk(bulk) {
-		if need == nil {
-			continue
-		}
-		moves[i].held = need
-		key := moves[i].name + "\x00" + blockerConflict(*need)
-		if _, ok := held[key]; !ok {
-			order = append(order, key)
-		}
-		if !slices.Contains(held[key], moves[i].project.FileName) {
-			held[key] = append(held[key], moves[i].project.FileName)
-		}
-	}
-	var notes []string
-	for _, key := range order {
-		name, reason, _ := strings.Cut(key, "\x00")
-		where := held[key][0]
-		if more := len(held[key]) - 1; more > 0 {
-			where += fmt.Sprintf(" and %d other %s", more, map[bool]string{true: "project", false: "projects"}[more == 1])
-		}
-		notes = append(notes, fmt.Sprintf("%s left unchanged in %s: %s", name, where, reason))
-	}
-	return notes
+	return bulk
 }
 
 // settleEcoBulk settles the moves of the other ecosystems' rows as

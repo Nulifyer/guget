@@ -67,7 +67,7 @@ func (r *cliRuntime) planEcoUpdateCommand(ctx context.Context, inv *cliInvocatio
 		keep := func(id ecosystem.ID, dep ecosystem.Dependency) bool {
 			return samePackage(id, dep.Name, packageID)
 		}
-		if !useStable && r.collectMoves == nil {
+		if r.collectMoves == nil {
 			// Every package that may have to move with it is read too.
 			if scope := neededScope(refs, projects); len(scope) > 0 {
 				assessed, needScope, keep = scope, scope, nil
@@ -169,7 +169,13 @@ func (r *cliRuntime) planEcoUpdateCommand(ctx context.Context, inv *cliInvocatio
 	if refusal := up.holdRefusal(rel); refusal != "" {
 		return mutationPlan{}, inv.fail(ExitRefused, "edit refused: %s", refusal)
 	}
-	if len(needScope) > 0 && len(up.edited) > 0 {
+	if useStable && len(needScope) > 0 {
+		// Written alone, as asked: what does not work with it is named.
+		warnings = append(warnings, unmetUpdateWarnings(up, needScope, !route.explicitFiles)...)
+		if unchecked := uncheckedWarning(needScope, packageID); unchecked != "" && len(up.edited) > 0 {
+			warnings = append(warnings, unchecked)
+		}
+	} else if len(needScope) > 0 && len(up.edited) > 0 {
 		// As u: every other package that must move is asked about once. A
 		// run of several updates has settled this (settleEcoBulk).
 		what := updateNamed(packageID, up.versions)

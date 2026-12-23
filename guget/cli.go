@@ -530,6 +530,11 @@ func (r *cliRuntime) dispatch(ctx context.Context, argv []string) ExitCode {
 		runCtx, cancel = context.WithTimeout(ctx, inv.timeout)
 	}
 	defer cancel()
+	// The tools a restore runs print on stderr: without color when the user
+	// wants none, or when that is no terminal.
+	if plain := inv.args.bools["no-color"] || !settings.Color; plain || !isTerminalWriter(r.stderr) {
+		runCtx = toolrun.WithNoColor(runCtx, plain)
+	}
 	code := ExitInterrupted
 	if ctx.Err() == nil {
 		code = spec.Run(r, runCtx, inv)

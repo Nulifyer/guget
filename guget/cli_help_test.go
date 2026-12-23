@@ -2,7 +2,11 @@ package main
 
 import (
 	"bytes"
+	"io"
+	"os"
+	"path/filepath"
 	"regexp"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -225,5 +229,50 @@ func TestHelpTableGivesALongTermItsOwnLine(t *testing.T) {
 	want := "  short  one\n  " + strings.Repeat("x", helpTermCap+1) + "\n         two (default: three)\n  alone\n"
 	if d.b.String() != want {
 		t.Fatalf("table:\n%s\nwant:\n%s", d.b.String(), want)
+	}
+}
+
+// The tools a restore runs are asked for no color when the user wants none
+// or their output goes to no terminal, unless the user forces color there.
+func TestRestoreToolsPrintNoColorWhenAsked(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("the fake npm is a shell script")
+	}
+	dir := t.TempDir()
+	mustWriteFile(t, filepath.Join(dir, "npm"), "#!/bin/sh\necho \"no=$NO_COLOR force=$FORCE_COLOR.\" >&2\n")
+	if err := os.Chmod(filepath.Join(dir, "npm"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	root := t.TempDir()
+	mustWriteFile(t, filepath.Join(root, "package.json"), `{"name":"web","dependencies":{"a":"^1.0.0"}}`)
+	for _, tc := range []struct {
+		name, force string
+		terminal    bool
+		args        []string
+		want        string
+	}{
+		{"terminal", "", true, nil, "no= force=."},
+		{"terminal, --no-color", "", true, []string{"--no-color"}, "no=1 force=."},
+		{"terminal, --no-color over FORCE_COLOR", "1", true, []string{"--no-color"}, "no=1 force=0."},
+		{"pipe", "", false, nil, "no=1 force=."},
+		{"pipe, FORCE_COLOR", "1", false, nil, "no= force=1."},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			noDotnet(t)
+			t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
+			for name, value := range map[string]string{"NO_COLOR": "", "FORCE_COLOR": tc.force} {
+				t.Setenv(name, value)
+				if value == "" {
+					os.Unsetenv(name)
+				}
+			}
+			writer := isTerminalWriter
+			isTerminalWriter = func(io.Writer) bool { return tc.terminal }
+			t.Cleanup(func() { isTerminalWriter = writer })
+			code, _, stderr := runCLIWith(t, &cliRuntime{}, append([]string{"restore", "--project", root}, tc.args...)...)
+			if code != ExitSuccess || !strings.Contains(stderr, tc.want) {
+				t.Fatalf("code %d, want %q in:\n%s", code, tc.want, stderr)
+			}
+		})
 	}
 }
