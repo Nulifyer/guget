@@ -174,3 +174,36 @@ func TestUpdateWritesEveryLineOfAFile(t *testing.T) {
 		}
 	}
 }
+
+// A build requirement whose range allows the newest version is not
+// outdated, no lockfile lacks it, and an update of everything leaves its
+// floor: the oldest backend the package builds with. One that keeps the
+// newest version out updates as any other, without a word on the lockfile.
+func TestBuildRequirementsUpdateOnlyPastTheirRange(t *testing.T) {
+	root := flaskProject(t, ">=8.0")
+	manifest := filepath.Join(root, "pyproject.toml")
+	project := func(requires string) string {
+		return "[project]\nname = \"app\"\nversion = \"1.0\"\ndependencies = [\"click>=8.0\"]\n\n[build-system]\nrequires = [\"" + requires + "\"]\n"
+	}
+	mustWriteFile(t, filepath.Join(root, "uv.lock"), "version = 1\n\n[[package]]\nname = \"app\"\nversion = \"1.0\"\nsource = { editable = \".\" }\ndependencies = [{ name = \"click\" }]\n\n[package.metadata]\nrequires-dist = [{ name = \"click\", specifier = \">=8.0\" }]\n\n[[package]]\nname = \"click\"\nversion = \"8.1.7\"\nsource = { registry = \"https://pypi.org/simple\" }\n")
+
+	mustWriteFile(t, manifest, project("idna>=3.0"))
+	code, stdout, stderr := runHermetic(t, "list", "--outdated", "--project", root)
+	if code != ExitSuccess || strings.Contains(stdout, "idna") || strings.Contains(stderr, "lacks") {
+		t.Errorf("list --outdated: code %d\n%s%s", code, stdout, stderr)
+	}
+	if code, stdout, _ := runHermetic(t, "list", "--project", root); code != ExitSuccess || !strings.Contains(stdout, "idna") {
+		t.Errorf("list: code %d\n%s", code, stdout)
+	}
+	code, stdout, stderr = runHermetic(t, "update", "--all", "--project", root, "--format", "json")
+	if doc := decodePlan(t, stdout); code != ExitSuccess || len(doc.Changed) != 0 {
+		t.Errorf("update --all: code %d, changed %q\n%s", code, doc.Changed, stderr)
+	}
+
+	mustWriteFile(t, manifest, project("idna==3.0"))
+	code, stdout, stderr = runHermetic(t, "update", "idna", "--include-pinned", "--all", "--project", root, "--format", "json")
+	doc := decodePlan(t, stdout)
+	if code != ExitSuccess || planSummary(doc) != "pyproject.toml update version idna 3.7" {
+		t.Errorf("update idna: code %d, plan %s\n%s", code, planSummary(doc), stderr)
+	}
+}

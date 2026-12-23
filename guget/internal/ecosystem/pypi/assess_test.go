@@ -361,3 +361,36 @@ func TestPublicIndex(t *testing.T) {
 
 // noEnv is an empty environment, so a test never reads the user's.
 func noEnv(string) string { return "" }
+
+// Every build takes the newest version of a [build-system] requirement its
+// range allows, whatever the lockfile has of the package: the project is at
+// that version, and nothing is left to lock.
+func TestABuildRequirementIsAtTheNewestVersionItAllows(t *testing.T) {
+	lock := lockOf(rootPackage("setuptools"), locked("setuptools", "70.0"))
+	for requires, want := range map[string]string{
+		`"setuptools"`:            "80.0",
+		`"setuptools>=61"`:        "80.0",
+		`"setuptools>=61,<75"`:    "70.0",
+		`"setuptools==61.0"`:      "61.0",
+		`"setuptools>=61,!=80.*"`: "70.0",
+	} {
+		index := newWheelIndex(t, map[string][]release{"setuptools": {{version: "61.0"}, {version: "70.0"}, {version: "80.0"}}})
+		_, p, got := assessed(t, context.Background(), index, http.NotFoundHandler(), map[string]string{
+			"pyproject.toml": uvProject(`"setuptools>=61"`, "[build-system]\nrequires = ["+requires+"]\n"), "uv.lock": lock})
+		for i, d := range p.Dependencies {
+			at := d.Resolved
+			if at == "" {
+				at = got[i].Resolved
+			}
+			if d.Kind != "build-system" {
+				if at != "70.0" {
+					t.Errorf("%s: the declared package is at %q, not the locked 70.0", requires, at)
+				}
+				continue
+			}
+			if at != want || got[i].AdvisoryVersion != "" {
+				t.Errorf("%s is at %q, want %q (advisory version %q)", requires, at, want, got[i].AdvisoryVersion)
+			}
+		}
+	}
+}

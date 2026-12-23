@@ -56,6 +56,12 @@ for an extra, `build-system`, or the name of its dependency group, such as
 `dev` or `lint`. Poetry's `[tool.poetry.dev-dependencies]` and uv's
 `[tool.uv.dev-dependencies]` have the kind `dev`.
 
+A `build-system` requirement is in no lockfile: each build installs the
+newest version it allows. Guget treats the project as being at that version,
+also for vulnerabilities. `hatchling>=1.20` is therefore not outdated, and
+updating every package leaves it as written. `setuptools==70.0.0`, which
+keeps the newest version out, updates like any other package.
+
 Guget matches names the way Python tools do, by PEP 503: `Zope.Interface`,
 `zope_interface`, and `zope-interface` are one package.
 

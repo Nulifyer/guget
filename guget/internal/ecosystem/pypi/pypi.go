@@ -704,10 +704,12 @@ func (a *Adapter) dependency(d decl, owner string, ctx depContext) ecosystem.Dep
 	}
 	entry, locked, guessed := lockEntry{}, false, false
 	if ctx.lock != nil {
-		if entry, locked = ctx.lock.resolved(d.name, d.spec); locked {
-			dep.Resolved = entry.version
-		}
-	} else if d.pinned != "" {
+		entry, locked = ctx.lock.resolved(d.name, d.spec)
+	}
+	apart := resolvedApart(dep) // the lockfile's version is not the one it builds with
+	if locked && !apart {
+		dep.Resolved = entry.version
+	} else if d.pinned != "" && (ctx.lock == nil || apart) {
 		dep.Resolved = d.pinned
 	}
 	switch {

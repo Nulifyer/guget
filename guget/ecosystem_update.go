@@ -662,21 +662,22 @@ func (up *ecoUpdate) writeLocks(ctx context.Context, locks []*lockPlan) error {
 			}
 			continue
 		}
-		if change.Path != "" {
-			up.locks = append(up.locks, change)
-		}
 		up.locked = append(up.locked, plan.lockfile)
+		for _, h := range held {
+			if !slices.Contains(up.held, h) {
+				up.held = append(up.held, h)
+			}
+		}
+		if change.Path == "" {
+			continue // as it was: nothing moves in it
+		}
+		up.locks = append(up.locks, change)
 		for _, e := range entries {
 			if e.ref.index < 0 {
 				continue // a dependent's lockfile: nothing of it moves
 			}
 			up.lockRefs = append(up.lockRefs, e.ref)
 			up.lockVersions = append(up.lockVersions, e.version)
-		}
-		for _, h := range held {
-			if !slices.Contains(up.held, h) {
-				up.held = append(up.held, h)
-			}
 		}
 	}
 	return nil

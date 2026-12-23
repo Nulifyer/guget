@@ -605,7 +605,14 @@ func (a *Adapter) assessAll(ctx context.Context, projects []ecosystem.Project) [
 				a.picks.Set(project, dep, ecosystem.NewestMatching(Versioning{}, dep.EffectiveSpec, out[i][j].Versions))
 			}
 			if dep.Resolved == "" && dep.Role != ecosystem.RoleTransitive {
-				out[i][j].AdvisoryVersion = ecosystem.NewestMatching(Versioning{}, dep.EffectiveSpec, out[i][j].Versions)
+				newest := ecosystem.NewestMatching(Versioning{}, dep.EffectiveSpec, out[i][j].Versions)
+				if resolvedApart(dep) {
+					// Every build takes the newest version allowed, so the
+					// project is at it.
+					out[i][j].Resolved = newest
+				} else {
+					out[i][j].AdvisoryVersion = newest
+				}
 			}
 		}
 	}
@@ -969,8 +976,8 @@ func unchecked(dep ecosystem.Dependency, version string, indexes []string) strin
 }
 
 // assessAdvisories asks OSV about the resolved version of every dependency
-// known to come from PyPI, or with unlocked, about the AdvisoryVersion of
-// those without one.
+// known to come from PyPI, or with unlocked, about the version assessAll
+// found for those without one.
 func (a *Adapter) assessAdvisories(ctx context.Context, projects []ecosystem.Project, cands [][][]string, out [][]ecosystem.Assessment, unlocked bool) {
 	type at struct{ i, j int }
 	index := map[osv.Query]int{}
@@ -981,7 +988,7 @@ func (a *Adapter) assessAdvisories(ctx context.Context, projects []ecosystem.Pro
 			if (dep.Resolved == "") != unlocked {
 				continue
 			}
-			version := cmp.Or(dep.Resolved, out[i][j].AdvisoryVersion)
+			version := cmp.Or(dep.Resolved, out[i][j].Resolved, out[i][j].AdvisoryVersion)
 			if reason := unchecked(dep, version, cands[i][j]); reason != "" {
 				out[i][j].AdvisoryErr = reason
 				continue
