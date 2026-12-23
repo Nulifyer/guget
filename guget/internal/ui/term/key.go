@@ -261,7 +261,17 @@ func (kr *KeyReader) readAnswer(head string, typed []InputMsg) (InputMsg, error)
 	const start, longest = "11;", 64
 	kr.cutOff = false
 	answer := []byte(head)
+	typedInstead := func() (InputMsg, error) {
+		kr.queued = typed
+		for _, c := range answer {
+			kr.queued = append(kr.queued, Key{Kind: KeyRune, Rune: rune(c)})
+		}
+		return kr.Read()
+	}
 	for {
+		if len(answer) > 0 && len(answer) < len(start) && !kr.peekAvailable(500*time.Millisecond) {
+			return typedInstead() // a 1 or two, and nothing more
+		}
 		next, err := kr.r.Peek(1)
 		if err != nil {
 			return nil, err
@@ -271,11 +281,7 @@ func (kr *KeyReader) readAnswer(head string, typed []InputMsg) (InputMsg, error)
 			break
 		}
 		if len(answer) < len(start) && b != start[len(answer)] || len(answer) >= len(start) && !strings.ContainsRune("0123456789abcdefABCDEFrg:/?", rune(b)) || len(answer) >= longest {
-			kr.queued = typed
-			for _, c := range answer {
-				kr.queued = append(kr.queued, Key{Kind: KeyRune, Rune: rune(c)})
-			}
-			return kr.Read()
+			return typedInstead()
 		}
 		answer = append(answer, b)
 		_, _ = kr.r.ReadByte()

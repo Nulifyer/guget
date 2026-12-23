@@ -418,10 +418,12 @@ ecosystem has it. The rest are listed by ecosystem.
 Some queries go to one ecosystem only, unless you pass `--ecosystem`:
 
 - A name with only one ecosystem's form, when the workspace has that
-  ecosystem: `@scope/name` goes to npm, `group:artifact` to Maven, and a module
-  path such as `example.com/mod` to Go.
-- A private NuGet package's ID, as package source mapping has it. A warning
-  says so.
+  ecosystem: `@scope/name` goes to npm, `packageid:NAME` to NuGet,
+  `group:artifact` to Maven, and a module path such as `example.com/mod` to Go.
+- A private NuGet package's ID, as package source mapping has it, alone or
+  among other words. A warning says so.
+- Every query where the .NET projects have no source but private ones, since
+  any name can be a private package's. A warning says so.
 - Any query with `--source`, in a workspace with .NET projects: it names a
   NuGet source.
 
@@ -849,7 +851,15 @@ of it:
 | `update PACKAGE` | Every project that references the package, as `U` does in the TUI. |
 | `update`, `restore` | Every project. |
 | `remove PACKAGE` | The project that references the package. When several do, it lists them and [asks once](#remove-a-package). |
-| `add PACKAGE` | The project in the workspace directory itself, or else the only one below it. When that leaves several, it exits 1 and lists them. |
+| `add PACKAGE` | The project in the workspace directory itself, or else the only one below it. When that leaves several, it exits 1 and lists them. So does a `package.json` or another manifest at the root of a repository that also has projects of other ecosystems: `--ecosystem` or `--file` says which is meant. A name such as `@acme/ui`, `com.acme:lib` or `example.com/mod` already says it, and so does one that package source mapping makes a private NuGet package. |
+
+In a member's directory of an npm, pnpm, Yarn, Bun or Cargo workspace, Guget
+finds the workspace above it, and in a .NET project's directory the
+`Directory.Packages.props`, so catalogs, central versions and the shared
+lockfile are read and updated from there too. Projects outside the directory
+are not covered or looked at, though: when `Api.csproj` elsewhere references
+the `Lib.csproj` you update, run the command at the root to update both, or
+restore can refuse `Api` (NU1605).
 
 `--file` picks a project instead, and can be repeated. It takes the project's
 name as `guget list` and `guget detect` show it, its folder, or the path of its

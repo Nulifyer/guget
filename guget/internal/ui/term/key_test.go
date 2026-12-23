@@ -177,6 +177,7 @@ func TestBackgroundAnswerIsNotKeys(t *testing.T) {
 		{"cut off, then typed text", []string{"\x1b]", "", "", "", "/11abc"}, []InputMsg{Key{Rune: ']', Alt: true}, Key{Rune: '/'}, Key{Rune: '1'}, Key{Rune: '1'}, Key{Rune: 'a'}, Key{Rune: 'b'}, Key{Rune: 'c'}}},
 		{"Escape, then typed ]1 and more", []string{"\x1b", "]", "1", "q", "q"}, []InputMsg{Key{Kind: KeyEsc}, Key{Rune: ']'}, Key{Rune: '1'}, Key{Rune: 'q'}, Key{Rune: 'q'}}},
 		{"Alt+], then a typed 1", []string{"\x1b]", "1", "q"}, []InputMsg{Key{Rune: ']', Alt: true}, Key{Rune: '1'}, Key{Rune: 'q'}}},
+		{"cut off, then only a typed 1", []string{"\x1b]", "", "", "", "1", "", "", "", "", "j"}, []InputMsg{Key{Rune: ']', Alt: true}, Key{Rune: '1'}, Key{Rune: 'j'}}},
 		{"no color", []string{"\x1b]11;?\x07j"}, []InputMsg{FocusMsg{}, Key{Rune: 'j'}}},
 		{"Alt+]", []string{"\x1b]j"}, []InputMsg{Key{Rune: ']', Alt: true}, Key{Rune: 'j'}}},
 	} {

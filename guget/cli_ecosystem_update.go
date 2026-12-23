@@ -684,7 +684,7 @@ func (r *cliRuntime) routeMutation(verb string, inv *cliInvocation, snapshot *wo
 	packageID := args.positionals[0]
 	projects, loadWarnings := r.loadEcoProjects(snapshot, scope, cliUpdateTarget(args))
 	if verb == "add" && len(args.values["file"]) == 0 {
-		target, code := addTarget(inv, scope, projects, snapshot.ParsedProjects, workspace)
+		target, code := addTarget(inv, scope, projects, snapshot, workspace)
 		if code != ExitSuccess {
 			return mutationRoute{}, code
 		}

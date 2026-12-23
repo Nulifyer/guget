@@ -194,8 +194,8 @@ func (a *Adapter) workOutReach(project ecosystem.Project, prereleases bool) map[
 	if cfg.peers.legacy {
 		return nil
 	}
-	node := projectNode(project)
-	engines := map[string]bool{} // whether an engines field leaves the project's Node.js out
+	type engineAt struct{ oldest, engines string }
+	engines := map[engineAt]bool{} // whether an engines field leaves that Node.js out
 	pkgs := map[string]*reach{}
 	for _, d := range project.Dependencies {
 		if d.Role == ecosystem.RolePeer || d.Source == "" || pkgs[d.Name] != nil {
@@ -209,6 +209,7 @@ func (a *Adapter) workOutReach(project ecosystem.Project, prereleases bool) map[
 		at, err := npmsemver.Parse(r.at)
 		pre := prereleases || err == nil && at.IsPrerelease()
 		through := cfg.through(doc, d.Name)
+		node := a.nodeFor(project, d)
 		for _, v := range doc.newestFirst() {
 			if err == nil && npmsemver.Compare(v.version, at) <= 0 {
 				break
@@ -218,11 +219,12 @@ func (a *Adapter) workOutReach(project ecosystem.Project, prereleases bool) map[
 				continue
 			}
 			if node != nil && len(meta.Engines) > 0 {
-				out, known := engines[string(meta.Engines)]
+				key := engineAt{node.oldest.String(), string(meta.Engines)}
+				out, known := engines[key]
 				if !known {
 					compat, _ := node.compat(v.raw, nodeEngine(meta.Engines))
 					out = compat == ecosystem.Incompatible
-					engines[string(meta.Engines)] = out
+					engines[key] = out
 				}
 				if out {
 					continue

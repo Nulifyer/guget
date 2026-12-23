@@ -67,6 +67,11 @@ relative to the root, `*` matches within one folder name, `**` matches
 across folders, and a leading `!` leaves matches out. Members share the
 root's lockfile and configuration.
 
+Run in a member's directory, or with `--project` naming it, Guget looks for
+the workspace above it. It then shows and updates that member alone, with the
+workspace's lockfile and catalogs. A catalog entry it moves is also that of
+the other members, so it stays at a version their `engines.node` allows.
+
 A dependency on another member, written as `workspace:*` or as a range, is
 a link to that member. Guget shows the member's version for it, but does
 not update it.

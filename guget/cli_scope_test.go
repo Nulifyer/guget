@@ -73,6 +73,38 @@ func TestAddFindsItsProject(t *testing.T) {
 			t.Errorf("--ecosystem: code %d: %s", code, stderr)
 		}
 	})
+	// A root package.json does not say that a .NET repository's package is
+	// npm's, nor may npm's registry hear a private name.
+	t.Run("a root package.json with .NET projects below", func(t *testing.T) {
+		root := useNPMDirs(t, ".")
+		app := filepath.Join(root, "src", "App", "App.csproj")
+		mustWriteFile(t, app, `<Project Sdk="Microsoft.NET.Sdk"><PropertyGroup><TargetFramework>net8.0</TargetFramework></PropertyGroup></Project>`)
+		add := func(args ...string) (ExitCode, string) {
+			code, _, stderr := runHermetic(t, append([]string{"add", "--project", root}, args...)...)
+			return code, stderr
+		}
+		if code, stderr := add("is-odd"); code != ExitUsage || !strings.Contains(stderr, "2 projects here could take is-odd; choose with --ecosystem or --file") {
+			t.Errorf("is-odd: code %d: %s", code, stderr)
+		}
+		if code, stderr := add("is-odd", "--ecosystem", "npm"); code != ExitSuccess || manifestsWith(t, root, "is-odd", ".") != "." {
+			t.Errorf("--ecosystem npm: code %d: %s", code, stderr)
+		}
+		if _, stderr := add("@acme/ui"); strings.Contains(stderr, "choose with") || !strings.Contains(stderr, "@acme/ui") {
+			t.Errorf("@acme/ui is npm's: %s", stderr)
+		}
+		mustWriteFile(t, filepath.Join(root, "NuGet.Config"), `<configuration><packageSources><clear/><add key="corp" value="http://127.0.0.1:1/index.json"/></packageSources>
+<packageSourceMapping><packageSource key="corp"><package pattern="Contoso.*"/></packageSource></packageSourceMapping></configuration>`)
+		if code, stderr := add("Contoso.Secret", "--version", "1.0.0"); code != ExitSuccess || !strings.Contains(readFile(t, app), "Contoso.Secret") {
+			t.Errorf("Contoso.Secret: code %d: %s", code, stderr)
+		}
+	})
+	t.Run("a .NET project here with npm below", func(t *testing.T) {
+		root := useNPMDirs(t, "ClientApp")
+		app := writeCLIProject(t, root, ".", `<Project Sdk="Microsoft.NET.Sdk"><PropertyGroup><TargetFramework>net8.0</TargetFramework></PropertyGroup></Project>`)
+		if code, _, stderr := runHermetic(t, "add", "Serilog", "--version", "4.0.0", "--project", root); code != ExitSuccess || !strings.Contains(readFile(t, app), "Serilog") {
+			t.Errorf("code %d: %s", code, stderr)
+		}
+	})
 	t.Run("requirements.txt before requirements-dev.txt", func(t *testing.T) {
 		root := useNPMDirs(t)
 		mustWriteFile(t, filepath.Join(root, "requirements.txt"), "a==1.0\n")

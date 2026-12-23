@@ -31,24 +31,53 @@ func (inv *cliInvocation) defaultScope() error {
 }
 
 // addTarget is the manifest add writes to without --file: the one in the
-// workspace directory itself, or else the only one below it. When that does
-// not leave one, it refuses and lists them.
-func addTarget(inv *cliInvocation, scope cliEcosystemScope, projects []*ecoProject, dotnet []*msbuild.ParsedProject, workspace string) (string, ExitCode) {
-	manifests := addManifests(scope, projects, dotnet)
-	here := slices.DeleteFunc(slices.Clone(manifests), func(path string) bool { return !sameOwnerFile(filepath.Dir(path), workspace) })
-	if len(here) > 0 {
-		manifests = here
-	}
-	manifests = mainManifests(manifests)
+// workspace directory itself, or else the only one below it. Only those of
+// the ecosystem that name's form or package source mapping gives it count.
+// A package.json or the like at the root of a repository with projects of
+// other ecosystems does not say which is meant: the name may be another
+// registry's, or private to one. A .NET project file does, as it is never
+// there only for a repository's tools. When that does not leave one
+// manifest, it refuses and lists them.
+func addTarget(inv *cliInvocation, scope cliEcosystemScope, projects []*ecoProject, snapshot *workspaceSnapshot, workspace string) (string, ExitCode) {
+	manifests := addManifests(scope, projects, snapshot.ParsedProjects)
 	name := inv.args.positionals[0]
-	switch len(manifests) {
+	ecosystemOf := func(path string) ecosystem.ID {
+		for _, p := range projects {
+			if sameOwnerFile(ownManifest(p), path) {
+				return p.project.Ecosystem
+			}
+		}
+		return ecosystem.NuGet
+	}
+	of := func(id ecosystem.ID) []string {
+		return slices.DeleteFunc(slices.Clone(manifests), func(path string) bool { return ecosystemOf(path) != id })
+	}
+	only := queryEcosystem(name)
+	if privateNuGetQuery(snapshot, name) {
+		only = ecosystem.NuGet
+	}
+	if fits := of(only); len(fits) > 0 {
+		manifests = fits
+	}
+	here := slices.DeleteFunc(slices.Clone(manifests), func(path string) bool { return !sameOwnerFile(filepath.Dir(path), workspace) })
+	all := mainManifests(manifests)
+	mixed := slices.ContainsFunc(all, func(path string) bool { return ecosystemOf(path) != ecosystemOf(all[0]) })
+	if len(here) > 0 && (!mixed || slices.ContainsFunc(here, func(path string) bool { return ecosystemOf(path) == ecosystem.NuGet })) {
+		all = mainManifests(here)
+		mixed = slices.ContainsFunc(all, func(path string) bool { return ecosystemOf(path) != ecosystemOf(all[0]) })
+	}
+	switch len(all) {
 	case 0:
 		return "", inv.fail(ExitRefused, "no project here takes %s", name)
 	case 1:
-		return manifests[0], ExitSuccess
+		return all[0], ExitSuccess
 	}
-	slices.Sort(manifests)
-	return "", inv.fail(ExitUsage, "%d projects here could take %s; choose with --file: %s", len(manifests), name, shownPaths(workspace, manifests, 10))
+	slices.Sort(all)
+	choose := "--file"
+	if mixed {
+		choose = "--ecosystem or --file"
+	}
+	return "", inv.fail(ExitUsage, "%d projects here could take %s; choose with %s: %s", len(all), name, choose, shownPaths(workspace, all, 10))
 }
 
 // addManifests are the manifests that take a new package.

@@ -118,7 +118,7 @@ func init() {
 			flagInteractiveSignIn,
 		}, outputFlags(), []cliFlagSpec{timeoutFlag("30s")}, tailFlags()),
 		Topics: []helpTopic{
-			{"Which ecosystem is searched", "Without --ecosystem, search covers every ecosystem with a project here, and NuGet when there is none. A QUERY that can only be one ecosystem's package goes to that one: @scope/name to npm, group:artifact to Maven, and a module path such as example.com/mod to Go. One that package source mapping makes a private NuGet package goes to the NuGet sources only. --source without --ecosystem names a NuGet source when there are .NET projects."},
+			{"Which ecosystem is searched", "Without --ecosystem, search covers every ecosystem with a project here, and NuGet when there is none. A QUERY that can only be one ecosystem's package goes to that one: @scope/name to npm, packageid:NAME to NuGet, group:artifact to Maven, and a module path such as example.com/mod to Go. One that package source mapping makes a private NuGet package goes to the NuGet sources only, and so does every QUERY where .NET projects use private sources alone. --source without --ecosystem names a NuGet source when there are .NET projects."},
 			{"Results", "  NuGet\tversion is the newest stable version, or the newest version with --prerelease. downloads and verified are what the source reports (nuget.org reports both) and null when it reports nothing. Local and UNC NuGet sources support restore only and are skipped with a warning.\n" +
 				"  Python\tPyPI has no search service: QUERY is looked up as an exact package name, and the result is that package or nothing.\n" +
 				"  Go\tGo searches pkg.go.dev, except that a QUERY matching GOPRIVATE, GONOSUMDB, or GONOPROXY is looked up as an exact module path through the configured proxies and never sent to pkg.go.dev."},
@@ -216,7 +216,7 @@ func mutationVerbSpec(verb string, order int) cliVerbSpec {
 	switch verb {
 	case "add":
 		spec.Summary = "add a package to a project"
-		spec.Description = "Add PACKAGE to the project in the workspace directory, to the only project below it, or to each --file target: a .NET project, or a manifest of another ecosystem (package.json, Cargo.toml, go.mod, pyproject.toml, pom.xml, build.gradle, libman.json, ...). One add writes to one ecosystem.\nIn a central package management workspace the version goes to Directory.Packages.props. Other ecosystems write the declaration the way their package manager does, such as npm's ^ prefix."
+		spec.Description = "Add PACKAGE to the project in the workspace directory, to the only project below it, or to each --file target. At the root of a repository with projects of several ecosystems, --ecosystem or --file says which is meant. A target is a .NET project, or a manifest of another ecosystem (package.json, Cargo.toml, go.mod, pyproject.toml, pom.xml, build.gradle, libman.json, ...). One add writes to one ecosystem.\nIn a central package management workspace the version goes to Directory.Packages.props. Other ecosystems write the declaration the way their package manager does, such as npm's ^ prefix."
 		scope[0].Description = "add to this project: its name, folder, or manifest, relative to --project; needed only when several could take PACKAGE"
 		selectors = append(selectors, versionSelectorFlags("add")...)
 		extra = append(extra, flagEcosystem, cliFlagSpec{Name: "source", Value: "NAME", Group: groupTarget, Description: "take PACKAGE from this source of another ecosystem's manifest: a LibMan provider (cdnjs, jsdelivr, unpkg) or a Cargo registry; default: the manifest's default source. .NET projects and ecosystems that pick the source from configuration take none"}, cliFlagSpec{Name: "kind", Value: "KIND", Description: "the section of another ecosystem's manifest to add to, in its own words (devDependencies, dev-dependencies, testImplementation, ...); default: the first section the manifest offers, its regular dependencies"})
@@ -226,9 +226,9 @@ func mutationVerbSpec(verb string, order int) cliVerbSpec {
 			helpTopic{"Sources", "--source chooses where another ecosystem's manifest takes PACKAGE from, for ecosystems whose manifest names it: LibMan's providers and Cargo's registries (crates-io for crates.io). The version is checked in that source.\n" +
 				"A name the manifest cannot use exits 1 and lists the ones it can. Other ecosystems pick the source from their configuration and exit 1 for any --source."})
 		spec.Exits = []helpRow{
-			{Term: "1", Text: "--source names a source the manifest cannot use, or the ecosystem takes none"},
+			{Term: "1", Text: "several projects could take PACKAGE and no --file chose one, or --source names a source the manifest cannot use, or the ecosystem takes none"},
 			{Term: "3", Text: "other ecosystems: no registry answered"},
-			{Term: "4", Text: "other ecosystems: the version is not published, or PACKAGE is already declared in that section"},
+			{Term: "4", Text: "no project here takes PACKAGE; other ecosystems: the version is not published, or PACKAGE is already declared in that section"},
 		}
 	case "update":
 		spec.Summary = "update one package, or every outdated package"
@@ -1860,6 +1860,10 @@ func searchEcosystems(scope cliEcosystemScope, snapshot *workspaceSnapshot, proj
 	}
 	if only := queryEcosystem(query); slices.Contains(present, only) {
 		present = []ecosystem.ID{only}
+	} else if only != "" && present[0] == ecosystem.NuGet {
+		// No project here can have it: no registry but NuGet's, whose
+		// search takes any text, hears a name that may be private.
+		present = present[:1]
 	}
 	slices.SortStableFunc(present, func(a, b ecosystem.ID) int {
 		return cmp.Compare(ecosystemRank(string(a)), ecosystemRank(string(b)))
@@ -1875,21 +1879,31 @@ func searchEcosystems(scope cliEcosystemScope, snapshot *workspaceSnapshot, proj
 }
 
 // queryEcosystem is the ecosystem query can only be a package of, by its
-// form: npm's @scope/name, Maven's group:artifact, and a Go module path.
+// form: npm's @scope/name, NuGet's packageid:NAME, Maven's group:artifact,
+// and a Go module path.
 // The other registries have no such package, and a private one's name is
 // not for them. "" for any other query.
 func queryEcosystem(query string) ecosystem.ID {
-	first, _, slash := strings.Cut(query, "/")
-	switch {
-	case strings.HasPrefix(query, "@"):
-		return ecosystem.NPM
-	case strings.Contains(query, ":"):
-		return ecosystem.Maven
-	case slash && strings.Contains(first, "."):
-		return ecosystem.Go
+	for _, word := range strings.Fields(query) {
+		first, _, slash := strings.Cut(word, "/")
+		field, _, colon := strings.Cut(word, ":")
+		switch {
+		case strings.HasPrefix(word, "@"):
+			return ecosystem.NPM
+		case colon && slices.Contains(nugetSearchFields, strings.ToLower(field)):
+			return ecosystem.NuGet
+		case colon:
+			return ecosystem.Maven
+		case slash && strings.Contains(first, "."):
+			return ecosystem.Go
+		}
 	}
 	return ""
 }
+
+// nugetSearchFields are the fields nuget.org's search syntax can filter by,
+// as in packageid:Newtonsoft.Json.
+var nugetSearchFields = []string{"packageid", "id", "version", "title", "tag", "tags", "author", "authors", "description", "summary", "owner", "owners"}
 
 func (r *cliRuntime) runSearch(ctx context.Context, inv *cliInvocation) ExitCode {
 	query := inv.args.positionals[0]
@@ -1913,11 +1927,20 @@ func (r *cliRuntime) runSearch(ctx context.Context, inv *cliInvocation) ExitCode
 	// one source of the ecosystem searched.
 	sourceNames := inv.args.values["source"]
 	searchNuGet, others := searchEcosystems(scope, snapshot, ecoProjects, query, len(sourceNames) > 0)
-	if len(scope.selected) == 0 && searchNuGet && len(others) > 0 && privateNuGetQuery(snapshot, query) {
-		// Package source mapping names a private package: only NuGet's
-		// sources hear of it.
-		others = nil
-		warnings = append(warnings, fmt.Sprintf("searched NuGet only: package source mapping makes %s a private package", query))
+	if len(scope.selected) == 0 && searchNuGet && len(others) > 0 {
+		// A name that may be a private NuGet package's is only for NuGet's
+		// sources.
+		why := ""
+		switch {
+		case privateNuGetQuery(snapshot, query):
+			why = fmt.Sprintf("package source mapping makes %s a private package", query)
+		case privateNuGetSources(snapshot):
+			why = "its sources here are private; --ecosystem searches the others"
+		}
+		if why != "" {
+			others = nil
+			warnings = append(warnings, "searched NuGet only: "+why)
+		}
 	}
 	if len(sourceNames) > 0 && (searchNuGet && len(others) > 0 || len(others) > 1) {
 		return inv.fail(ExitUsage, "--source names a source of one ecosystem; choose that ecosystem with --ecosystem")
@@ -2080,13 +2103,27 @@ func boolRank(b bool) int {
 	return 0
 }
 
-// privateNuGetQuery reports whether package source mapping names query as
-// a package that nuget.org does not supply.
+// privateNuGetQuery reports whether package source mapping names query, or
+// a word of it, as a package that nuget.org does not supply.
 func privateNuGetQuery(snapshot *workspaceSnapshot, query string) bool {
-	return snapshot.SourceMapping.Names(nugetconfig.WorkspaceScope, query) &&
-		!slices.ContainsFunc(snapshot.Sources, func(s nugetconfig.Source) bool {
-			return nuget.PublicSearchSource(s.Name, s.URL) && snapshot.SourceMapping.Allows(s.Name, s.URL, query)
-		})
+	return slices.ContainsFunc(append(strings.Fields(query), query), func(name string) bool {
+		if at := strings.LastIndex(name, ":"); at >= 0 {
+			name = name[at+1:]
+		}
+		name = strings.Trim(name, `"'`)
+		return snapshot.SourceMapping.Names(nugetconfig.WorkspaceScope, name) &&
+			!slices.ContainsFunc(snapshot.Sources, func(s nugetconfig.Source) bool {
+				return nuget.PublicSearchSource(s.Name, s.URL) && snapshot.SourceMapping.Allows(s.Name, s.URL, name)
+			})
+	})
+}
+
+// privateNuGetSources reports whether the workspace gets its NuGet packages
+// from private sources alone, so any package it names may be private.
+func privateNuGetSources(snapshot *workspaceSnapshot) bool {
+	return len(snapshot.Sources) > 0 && !slices.ContainsFunc(snapshot.Sources, func(s nugetconfig.Source) bool {
+		return nuget.PublicSearchSource(s.Name, s.URL)
+	})
 }
 
 // searchableSource lets nuget.SearchServices choose among configured
@@ -2122,6 +2159,9 @@ func (r *cliRuntime) searchNuGet(ctx context.Context, inv *cliInvocation, snapsh
 			return snapshot.SourceMapping.Allows(s.Name, s.URL, id)
 		}) {
 			sources = append(sources, s.Source)
+		}
+		if privateNuGetQuery(snapshot, query) { // also as packageid:NAME, or one word of several
+			sources = slices.DeleteFunc(sources, func(s nugetconfig.Source) bool { return nuget.PublicSearchSource(s.Name, s.URL) })
 		}
 	}
 	for _, source := range sources {

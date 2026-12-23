@@ -131,6 +131,8 @@ const nodePlatform = "node "
 type nodeFloor struct {
 	declared string
 	oldest   npmsemver.Version
+	// of names the project when it is another one (nodeFor).
+	of string
 }
 
 // projectNode reads the project's engines.node from its Platforms ("node
@@ -170,7 +172,7 @@ func (f *nodeFloor) compat(version, engine string) (ecosystem.Compatibility, str
 	if r.Satisfies(f.oldest) {
 		return ecosystem.Compatible, ""
 	}
-	return ecosystem.Incompatible, fmt.Sprintf("%s needs Node.js %s, but this project's engines.node (%s) includes %s.", version, engine, f.declared, f.oldest)
+	return ecosystem.Incompatible, fmt.Sprintf("%s needs Node.js %s, but %s's engines.node (%s) includes %s.", version, engine, cmp.Or(f.of, "this project"), f.declared, f.oldest)
 }
 
 // deprecation is the version's deprecation message, or empty.
@@ -515,7 +517,7 @@ func (a *Adapter) assessAll(ctx context.Context, projects []ecosystem.Project) [
 				doc.peerAsks(other.Name) // for Blockers, which must answer at once
 			}
 			assessFromPackument(&out[jb.i][jb.j], dep, doc)
-			out[jb.i][jb.j].Versions = sharedList(doc, dep.Name, gate, projectNode(project))
+			out[jb.i][jb.j].Versions = sharedList(doc, dep.Name, gate, a.nodeFor(project, dep))
 			out[jb.i][jb.j].Recommended = recommended(doc)
 			if movable(project, dep) {
 				a.picks.Set(project, dep, updatePick(out[jb.i][jb.j].Versions, out[jb.i][jb.j].Recommended, dep.EffectiveSpec))

@@ -29,6 +29,8 @@ type Adapter struct {
 	// members are the projects Load found, by the folder of their
 	// workspace's lockfile.
 	members map[string][]member
+	// outside are those of them Load did not return (outerWorkspace).
+	outside []ecosystem.Project
 
 	reachMu sync.Mutex
 	// reaches are the answers of reachOf since Load.
@@ -111,6 +113,18 @@ func (a *Adapter) Load(root string, files []string) ([]ecosystem.Project, []stri
 		}
 	}
 
+	// root can be inside a workspace: its lockfile, catalogs and members
+	// are then read too, as the package managers do from a member's
+	// directory. Load returns the projects of root alone.
+	outer := outerWorkspace(root, candidates)
+	for _, file := range outer {
+		if filepath.Base(file) == "package.json" {
+			candidates = append(candidates, file)
+		} else {
+			pnpmFiles[filepath.Dir(file)] = file
+		}
+	}
+
 	// Workspace roots, found from package.json workspaces fields and
 	// pnpm-workspace.yaml files.
 	workspaces := map[string]*workspace{}
@@ -183,6 +197,7 @@ func (a *Adapter) Load(root string, files []string) ([]ecosystem.Project, []stri
 	}
 
 	var projects []ecosystem.Project
+	var outside []ecosystem.Project
 	members := map[string][]member{}
 	yarnrcs := map[string]*yamlNode{}             // .yarnrc.yml path -> document
 	overrides := map[string]map[string]override{} // root dir + tool -> overrides
@@ -342,10 +357,14 @@ func (a *Adapter) Load(root string, files []string) ([]ecosystem.Project, []stri
 			}
 		}
 		members[lockDir] = append(members[lockDir], member{project, m.Version, m.optionalPeers()})
+		if len(outer) > 0 && !within(root, path) {
+			outside = append(outside, project)
+			continue
+		}
 		projects = append(projects, project)
 	}
 	a.mu.Lock()
-	a.members = members
+	a.members, a.outside = members, outside
 	a.mu.Unlock()
 	return projects, warnings
 }
