@@ -322,6 +322,10 @@ Guget reads this from what the versions declare: NuGet dependency groups, npm
 `peerDependencies`, and Python requirements. Restore still validates the full
 dependency graph. `v` and `a` write their version without this check.
 
+With All Projects selected, and with `U`, this also counts what .NET projects
+linked by `ProjectReference` declare. An update of one selected project looks
+at that project only.
+
 A requested version marked `pin` is an explicit exact-version pin such as
 `[13.0.1]`. This is separate from a dependency requirement. All Projects shows
 pins beside each affected project's version in the detail panel.

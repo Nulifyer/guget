@@ -310,6 +310,7 @@ func (m *App) pressUpdateShown(stable bool) ui.Effect {
 		ups := make([]ecoUpdate, len(plan.rows))
 		for i, row := range plan.rows {
 			ups[i] = chooseEcoUpdate(row.eco.refs, model.UpdateOptions{SkipPins: true}, shownPick(false))
+			ups[i].everyProject = m.updatesEveryProject(scopeSelected)
 		}
 		again := queuedAction{key: key, name: key, item: m.selectedItemKey(), run: func(m *App) ui.Effect { return m.pressUpdateShown(false) }}
 		if effect, ok := m.readForUpdate(ups, again); ok {
@@ -632,7 +633,7 @@ func (m *App) heldShownMoves(ups []ecoUpdate) map[int]map[int]*model.Blocker {
 			where = append(where, at{i, j})
 		}
 	}
-	held := model.SettleBulk(model.BulkMovesOf(ws, refs, versions))
+	held := model.SettleBulk(model.BulkMovesOf(ws, refs, versions, m.updatesEveryProject(scopeSelected)))
 	drop := map[int]map[int]*model.Blocker{}
 	for k, need := range held {
 		if need == nil {

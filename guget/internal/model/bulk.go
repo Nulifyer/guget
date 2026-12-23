@@ -128,12 +128,13 @@ func MeetsMinimum(v ecosystem.Versioning, version, minimum string) bool {
 // BulkMovesOf are the bulk moves of refs[i]'s declaration to version
 // to[i], in ws: the projects each sets, which are its own and every
 // project of ws sharing its version entry, and what each of them needs
-// first.
-func BulkMovesOf(ws *Workspace, refs []Ref, to []string) []BulkMove {
+// first, with everyProject also of the projects that restore with them
+// (ecosystem.LinkedBlockers).
+func BulkMovesOf(ws *Workspace, refs []Ref, to []string, everyProject bool) []BulkMove {
 	sharers := newSharers(ws)
 	moves := make([]BulkMove, len(refs))
 	for i, ref := range refs {
-		moves[i] = bulkMoveOf(sharers, ref, to[i])
+		moves[i] = bulkMoveOf(sharers, ref, to[i], everyProject)
 		moves[i].At = versionOf(resolvedDependency(ref), ref.Project.Adapter.Versioning()).current
 		for _, p := range ws.Projects {
 			if p.Ecosystem == ref.Project.Ecosystem && slices.ContainsFunc(moves[i].Projects, func(m string) bool { return slices.Contains(p.References, m) }) {
@@ -144,11 +145,10 @@ func BulkMovesOf(ws *Workspace, refs []Ref, to []string) []BulkMove {
 	return moves
 }
 
-func bulkMoveOf(sharers *sharers, ref Ref, to string) BulkMove {
+func bulkMoveOf(sharers *sharers, ref Ref, to string, everyProject bool) BulkMove {
 	dep := ref.Dependency()
 	move := BulkMove{Ecosystem: ref.Project.Ecosystem, Versioning: ref.Project.Adapter.Versioning(), Package: dep.Name, To: to}
 	consumers := append([]Ref{ref}, sharers.of(ref.Project.Ecosystem, dep)...)
-	ub, _ := ref.Project.Adapter.(ecosystem.UpdateBlockers)
 	seen := map[string]bool{}
 	for _, c := range consumers {
 		key := c.Project.Manifest + "\x00" + nameKey(c.Project.Ecosystem, c.Dependency().Name)
@@ -157,10 +157,7 @@ func bulkMoveOf(sharers *sharers, ref Ref, to string) BulkMove {
 		}
 		seen[key] = true
 		move.Projects = append(move.Projects, c.Project.Manifest)
-		if ub == nil {
-			continue
-		}
-		for _, b := range ub.Blockers(c.Project.Project, c.Dep, ecosystem.PublishedVersion{Version: to}) {
+		for _, b := range needsOf(c.Project, c.Project.Project, c.Dep, ecosystem.PublishedVersion{Version: to}, everyProject) {
 			if need, ok := blockerOf(c, b); ok && !slices.Contains(move.Needs, need) {
 				move.Needs = append(move.Needs, need)
 			}

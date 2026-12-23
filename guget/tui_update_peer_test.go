@@ -7,8 +7,10 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/nulifyer/guget/internal/ecosystem"
 	"github.com/nulifyer/guget/internal/ecosystem/npm"
@@ -217,7 +219,108 @@ func TestNpmPeerWaitsForItsPackage(t *testing.T) {
 			history += entry.action.View().Text(m.historyFormat(), 0)
 		}
 	}
-	if !strings.Contains(history, "Saved web/package.json: vitest, @vitest/coverage-v8") {
-		t.Fatalf("vitest did not move first:\n%s", history)
+	if !strings.Contains(history, "Saved web/package.json: @vitest/coverage-v8, vitest") {
+		t.Fatalf("the two did not move in one save:\n%s", history)
+	}
+}
+
+// The newest version of a package can need one its partner cannot take:
+// @vitest/ui 5 asks for vitest 5, which needs a newer Node.js than the
+// project declares, while @vitest/ui says nothing about Node.js. Every row
+// then stops at the newest versions that work together, one press moves
+// them all, and nothing is left on offer.
+func TestUpdateStopsWhereAPartnerMust(t *testing.T) {
+	const node22 = `},"engines":{"node":">=22"`
+	exact := func(v string) [2]string { return [2]string{v, `"vitest":"` + v + `"`} }
+	docs := peerDocs{
+		"vitest":              {{"1.6.1", ""}, {"3.2.7", ""}, {"4.0.18", node22}, {"5.1.2", node22}},
+		"@vitest/coverage-v8": {exact("1.6.1"), exact("3.2.7"), exact("4.0.18"), exact("5.1.2")},
+		"@vitest/ui":          {exact("1.6.1"), exact("3.2.7"), exact("4.0.18"), exact("5.1.2")},
+	}
+	const before = `{"name":"web","engines":{"node":">=18"},"devDependencies":{"@vitest/coverage-v8":"^1.0.0","@vitest/ui":"^1.0.0","vitest":"^1.0.0"}}`
+	after := strings.ReplaceAll(before, "^1.0.0", "^3.2.7")
+	updates := func(m *App) string {
+		var out []string
+		for _, row := range m.packages.rows {
+			if row.eco != nil {
+				out = append(out, row.eco.Name+" "+row.eco.Update)
+			}
+		}
+		slices.Sort(out)
+		return strings.Join(out, ", ")
+	}
+	for _, press := range []string{"vitest", "@vitest/ui", "ctrl+u"} {
+		t.Run(press, func(t *testing.T) {
+			m, manifest := newPeerApp(t, before, docs)
+			if got, want := updates(m), "@vitest/coverage-v8 3.2.7, @vitest/ui 3.2.7, vitest 3.2.7"; got != want {
+				t.Fatalf("offers %q, want %q", got, want)
+			}
+			if press == "ctrl+u" {
+				m.HandleEvent(ctrl('u'))
+			} else if pressUOn(t, m, press); strings.Count(askedNeeded(m), "→ 3.2.7") != 2 {
+				t.Fatalf("asks %q; status %q", askedNeeded(m), m.ctx.StatusLine)
+			}
+			executeActionCmd(t, m, m.HandleEvent(ui.KeyPress(ui.Key{Code: 'y', Text: "y"})))
+			if got := readFile(t, manifest); got != after {
+				t.Fatalf("package.json:\n%s\nwant:\n%s\nstatus %q", got, after, m.ctx.StatusLine)
+			}
+			m, _ = newPeerApp(t, after, docs)
+			if got, want := updates(m), "@vitest/coverage-v8 , @vitest/ui , vitest "; got != want {
+				t.Fatalf("still offers %q, want %q", got, want)
+			}
+		})
+	}
+}
+
+// A package another one needs moves to its own update target, the newest
+// version that works, not to the lowest one that would do: it is what u on
+// its own row writes, so nothing is left outdated afterwards.
+func TestNeededPackageMovesToItsUpdateTarget(t *testing.T) {
+	m, manifest := newPeerApp(t, `{"name":"web","dependencies":{"a":"^1.0.0","b":"^1.0.0"}}`, peerDocs{
+		"a": {{"1.0.0", ""}, {"1.1.0", `"b":">=1.1.0"`}, {"2.0.0", `"b":">=2.0.0"`}},
+		"b": {{"1.0.0", ""}, {"2.0.0", ""}, {"2.5.0", ""}, {"3.0.0", ""}},
+	})
+	pressUOn(t, m, "a")
+	if got := askedNeeded(m); got != "b 1.0.0 → 3.0.0" {
+		t.Fatalf("asks %q; status %q", got, m.ctx.StatusLine)
+	}
+	executeActionCmd(t, m, m.HandleEvent(ui.KeyPress(ui.Key{Code: 'y', Text: "y"})))
+	if got, want := readFile(t, manifest), `{"name":"web","dependencies":{"a":"^2.0.0","b":"^3.0.0"}}`; got != want {
+		t.Fatalf("package.json:\n%s\nwant:\n%s", got, want)
+	}
+}
+
+// Moving the cursor stays quick on a project whose packages are peers of
+// one another. Every move once parsed each published version again, for
+// every package and every set of versions weighed: 10 to 30 s for a React
+// app. The packages here take milliseconds; the limit leaves room for a
+// busy machine, and the old code takes minutes.
+func TestCursorMovesOverCoupledPackagesQuickly(t *testing.T) {
+	docs, deps := peerDocs{}, []string{}
+	const packages, majors, minors = 24, 8, 60
+	for p := range packages {
+		var versions [][2]string
+		for major := 1; major <= majors; major++ {
+			// Each asks for its neighbours at its own major, and nothing
+			// lets the first past major 6.
+			peers := fmt.Sprintf(`"p%d":"^%d.0.0","p%d":"^%d.0.0"`, (p+1)%packages, major, (p+5)%packages, major)
+			if p == 0 && major > 6 {
+				peers += `,"gone":"1.0.0"},"engines":{"node":">=99"`
+			}
+			for minor := range minors {
+				versions = append(versions, [2]string{fmt.Sprintf("%d.%d.0", major, minor), peers})
+			}
+		}
+		docs[fmt.Sprintf("p%d", p)] = versions
+		deps = append(deps, fmt.Sprintf(`"p%d":"^1.0.0"`, p))
+	}
+	m, _ := newPeerApp(t, `{"name":"web","engines":{"node":">=18"},"dependencies":{`+strings.Join(deps, ",")+`}}`, docs)
+	const limit = 2 * time.Second
+	for range 2 * packages {
+		start := time.Now()
+		m.HandleEvent(ui.KeyPress(ui.Key{Code: ui.KeyDown}))
+		if took := time.Since(start); took > limit {
+			t.Fatalf("moving to %s took %s, want less than %s", m.packageSelection().name, took, limit)
+		}
 	}
 }

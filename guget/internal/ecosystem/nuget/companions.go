@@ -102,6 +102,15 @@ func (r *reach) need(m minimum) {
 	}
 }
 
+// at is the version needed of the package with the lower-cased id.
+func (r *reach) at(id string) (nugetversion.SemVer, bool) {
+	i, found := slices.BinarySearchFunc(r.needs, id, func(n minimum, id string) int { return strings.Compare(n.id, id) })
+	if !found {
+		return nugetversion.SemVer{}, false
+	}
+	return r.needs[i].at, true
+}
+
 func (r *reach) skip(id string) {
 	if !slices.Contains(r.unread, id) {
 		r.unread = append(r.unread, id)

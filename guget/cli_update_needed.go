@@ -260,7 +260,7 @@ type nugetNeeded struct {
 // when it cannot tell, and the update only warns (needsWarnings). It
 // contacts sources only when a move needs something newer.
 func (r *cliRuntime) planNuGetNeeded(ctx context.Context, inv *cliInvocation, snapshot *workspaceSnapshot, metadata cliMetadata, packageID string, written []nugetBulkMove) (needed nugetNeeded, known bool, code ExitCode) {
-	if !nugetMoveNeeds(snapshot, metadata, written) {
+	if !nugetMoveNeeds(snapshot, metadata, written, inv.args.bools["all"]) {
 		return nugetNeeded{}, true, ExitSuccess
 	}
 	projects := r.loadCLINuGetFiles(snapshot, cliUpdateTarget(inv.args))
@@ -292,6 +292,7 @@ func (r *cliRuntime) planNuGetNeeded(ctx context.Context, inv *cliInvocation, sn
 	if adapter, ok := projects[0].adapter.(*nuget.Adapter); ok && metadata.limits != nil {
 		adapter.UseDependencies(metadata.limits.packages)
 	}
+	up.everyProject = inv.args.bools["all"]
 	all, stop, waiting := withNeeded(up, projects)
 	// The versions the others move to may need more in turn, through
 	// packages not read yet.
@@ -360,19 +361,24 @@ func (r *cliRuntime) planNuGetNeeded(ctx context.Context, inv *cliInvocation, sn
 func plannedMoves(up ecoUpdate) []ecosystem.PlannedMove {
 	moves := make([]ecosystem.PlannedMove, len(up.edited))
 	for i, ref := range up.edited {
-		moves[i] = ecosystem.PlannedMove{Project: ref.project.project, Dep: ref.index, To: up.versions[i]}
+		moves[i] = ecosystem.PlannedMove{Project: ref.project.project, Dep: ref.index, To: up.versions[i], EveryProject: up.everyProject}
 	}
 	return moves
 }
 
 // nugetMoveNeeds reports whether the version of any move in written asks
 // for a newer version of another package than its projects have, itself or
-// through packages no project declares.
-func nugetMoveNeeds(snapshot *workspaceSnapshot, metadata cliMetadata, written []nugetBulkMove) bool {
+// through packages no project declares, or with everyProject than another
+// project that restores with them has.
+func nugetMoveNeeds(snapshot *workspaceSnapshot, metadata cliMetadata, written []nugetBulkMove, everyProject bool) bool {
 	indirect := metadata.indirect()
+	graph := nuget.NewProjectGraph(snapshot.ParsedProjects, nil)
 	for _, move := range written {
 		want := nugetversion.ParseSemVer(move.to)
 		for _, consumer := range move.consumers(snapshot.ParsedProjects) {
+			if everyProject && len(indirect.LinkedNeeds(graph, consumer, move.name, want)) > 0 {
+				return true
+			}
 			info := metadata.forProject(move.name, consumer.FilePath).Info
 			if info == nil {
 				continue

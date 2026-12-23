@@ -152,6 +152,7 @@ func (m *App) updateEcoPackageAsked(row packageRow, useStable bool, scope action
 		return m.noticeStatus(head + m.statusName(row.name, head+rest) + rest)
 	}
 	up := chooseEcoUpdate(refs, model.UpdateOptions{SkipPins: m.updateSkipsPins(scope)}, ecoKeyPick(useStable, pastHold))
+	up.everyProject = m.updatesEveryProject(scope)
 	if !useStable && len(up.edited) > 0 {
 		// What restore needs moved with it goes along, named in the one
 		// question; u stops when that cannot be. a and v go ahead.
@@ -293,6 +294,7 @@ func (m *App) updatePinsQuestion(row packageRow, useStable bool, scope actionSco
 		return "", nil
 	}
 	up := chooseEcoUpdate(m.ecoScopeRefs(e, scope), model.UpdateOptions{SkipPins: m.updateSkipsPins(scope)}, ecoKeyPick(useStable, pastHold))
+	up.everyProject = m.updatesEveryProject(scope)
 	if !useStable && len(up.edited) > 0 {
 		all, stop, waiting := withNeeded(up, m.eco.projects)
 		if stop != nil || waiting != "" {
@@ -441,6 +443,12 @@ func allReadOnly(refs []ecoRef) bool {
 		}
 	}
 	return true
+}
+
+// updatesEveryProject reports whether an update in scope is of every project
+// rather than the selected one, which leaves the others to the user.
+func (m *App) updatesEveryProject(scope actionScope) bool {
+	return scope == scopeAll || m.selectedEco() == nil
 }
 
 // updateSkipsPins reports whether an update in scope leaves exact pins

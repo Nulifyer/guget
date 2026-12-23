@@ -27,6 +27,9 @@ type ecoUpdate struct {
 	// version from too (a shared Directory.Packages.props). Nil writes
 	// the edited projects' lockfiles only.
 	sharers []*ecoProject
+	// everyProject is set for an update in All Projects or with --all: what
+	// it needs of any project counts, not only of those it edits.
+	everyProject bool
 	// with are the declarations of other packages among edited, which the
 	// update needs moved too (withNeeded).
 	with []ecoRef
@@ -272,7 +275,7 @@ func withNeeded(up ecoUpdate, projects []*ecoProject) (all ecoUpdate, stop *mode
 		}
 		refs = append(refs, model.Ref{Project: mp, Dep: ref.index})
 	}
-	moves, stop, waiting := model.Together(ws, refs, up.versions, "")
+	moves, stop, waiting := model.Together(ws, refs, up.versions, "", up.everyProject)
 	if stop != nil || len(moves) == 0 {
 		return up, stop, waiting
 	}

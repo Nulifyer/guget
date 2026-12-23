@@ -474,7 +474,9 @@ func (m *App) detailNeeded(e *ecoRow, w int) []string {
 	if e.Update == "" {
 		return nil
 	}
-	up, stop, waiting := withNeeded(chooseEcoUpdate(e.refs, model.UpdateOptions{}, ecoKeyPick(false, false)), m.eco.projects)
+	up := chooseEcoUpdate(e.refs, model.UpdateOptions{}, ecoKeyPick(false, false))
+	up.everyProject = m.updatesEveryProject(scopeSelected)
+	up, stop, waiting := withNeeded(up, m.eco.projects)
 	if stop != nil || waiting != "" || len(up.with) == 0 {
 		return nil
 	}

@@ -65,7 +65,7 @@ func (m *App) readForUpdate(ups []ecoUpdate, again queuedAction) (ui.Effect, boo
 				r = &read{reader: reader, prereleases: policy.AlwaysPrerelease()}
 				reads = append(reads, r)
 			}
-			r.moves = append(r.moves, ecosystem.PlannedMove{Project: ref.project.project, Dep: ref.index, To: up.versions[i]})
+			r.moves = append(r.moves, ecosystem.PlannedMove{Project: ref.project.project, Dep: ref.index, To: up.versions[i], EveryProject: up.everyProject})
 		}
 	}
 	var unread []*read

@@ -4,6 +4,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 
 	"github.com/nulifyer/guget/internal/ecosystem"
 	nugetconfig "github.com/nulifyer/guget/internal/ecosystem/nuget/config"
@@ -174,6 +175,8 @@ type limitMemo struct {
 	// and indirectNeeds is each answer, by project, package and version.
 	indirect      *Indirect
 	indirectNeeds map[[3]string][]Need
+	// linkedNeeds is each answer of LinkedBlockers, by the same.
+	linkedNeeds map[[3]string][]Need
 }
 
 // sharerMemo remembers sharersOf for one graph's workspace: it reads only
@@ -313,7 +316,7 @@ var pastEveryBound = nugetversion.ParseSemVer("2147483647.0.0")
 // started afresh when either changed. The caller holds limitMu.
 func (a *Adapter) limitMemoLocked(graph *ProjectGraph, gen uint64) *limitMemo {
 	if a.limits == nil || a.limits.graph != graph || a.limits.gen != gen {
-		a.limits = &limitMemo{graph: graph, gen: gen, bounded: map[[2]string]bool{}, needs: map[[3]string][]Need{}, companions: map[companionAsked][]ecosystem.Blocker{}, indirectNeeds: map[[3]string][]Need{}}
+		a.limits = &limitMemo{graph: graph, gen: gen, bounded: map[[2]string]bool{}, needs: map[[3]string][]Need{}, companions: map[companionAsked][]ecosystem.Blocker{}, indirectNeeds: map[[3]string][]Need{}, linkedNeeds: map[[3]string][]Need{}}
 	}
 	return a.limits
 }
@@ -389,6 +392,11 @@ type ProjectGraph struct {
 	// referencedBy are, by OwnerKey of a project file, the projects that
 	// build against it, directly or through others.
 	referencedBy map[string][]*msbuild.ParsedProject
+	// projects are the workspace's, in order.
+	projects []*msbuild.ParsedProject
+	// bounds is each answer of boundsOf.
+	boundsMu sync.Mutex
+	bounds   map[*msbuild.ParsedProject][]upperBound
 }
 
 // NewProjectGraph indexes projects; references are their
@@ -397,7 +405,7 @@ func NewProjectGraph(projects []*msbuild.ParsedProject, references map[string][]
 	if references == nil {
 		references = ProjectReferences(projects)
 	}
-	g := &ProjectGraph{references: references, byKey: make(map[string]*msbuild.ParsedProject, len(projects)), referencedBy: map[string][]*msbuild.ParsedProject{}}
+	g := &ProjectGraph{references: references, byKey: make(map[string]*msbuild.ParsedProject, len(projects)), referencedBy: map[string][]*msbuild.ParsedProject{}, projects: projects}
 	for _, project := range projects {
 		g.byKey[OwnerKey(filepath.Clean(project.FilePath))] = project
 	}

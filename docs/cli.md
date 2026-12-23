@@ -654,6 +654,11 @@ not declare: `Microsoft.EntityFrameworkCore.Sqlite` reaches
 reads those packages only for an update it is about to write. If a source does
 not supply one, the update goes ahead, warns, and exits 7.
 
+With `--all`, it also includes what projects linked by `ProjectReference`
+declare: when a library's new version needs a newer `Newtonsoft.Json` than the
+app that references the library declares, the question lists the app's
+`Newtonsoft.Json` too. With `--file`, Guget looks at the named projects only.
+
 Guget asks only when stdin and stderr are a terminal, and never with
 `--format json` or `jsonl`. A script, a pipeline, or an agent gets exit 4 at
 once instead, with every package in the error and in the document's

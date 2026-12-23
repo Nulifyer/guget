@@ -146,6 +146,7 @@ func (r *cliRuntime) planEcoUpdateCommand(ctx context.Context, inv *cliInvocatio
 		// As u: every other package that must move is asked about once. A
 		// run of several updates has settled this (settleEcoBulk).
 		what := updateNamed(packageID, up.versions)
+		up.everyProject = !route.explicitFiles
 		all, stop, waiting := withNeeded(up, projects)
 		if stop != nil || waiting != "" {
 			return mutationPlan{}, neededRefusal(inv, needScope, packageID, stop, waiting)

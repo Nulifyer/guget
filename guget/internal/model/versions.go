@@ -141,14 +141,14 @@ func sameList(a, b []ecosystem.PublishedVersion) bool {
 // findVersion finds version in list, by the ecosystem's equality where it
 // can compare them and by spelling otherwise.
 func findVersion(v ecosystem.Versioning, list []ecosystem.PublishedVersion, version string) (ecosystem.PublishedVersion, bool) {
-	for _, pv := range list {
-		if pv.Version == version {
-			return pv, true
+	for i := range list {
+		if list[i].Version == version {
+			return list[i], true
 		}
 	}
-	for _, pv := range list {
-		if c, ok := v.Compare(pv.Version, version); ok && c == 0 {
-			return pv, true
+	for i := range list {
+		if c, ok := v.Compare(list[i].Version, version); ok && c == 0 {
+			return list[i], true
 		}
 	}
 	return ecosystem.PublishedVersion{}, false

@@ -14,7 +14,8 @@ import (
 
 // vitestCLIRoot is a project whose vitest packages move only together:
 // each version of one asks for the same version of vitest, and vitest's
-// optional ones back. The registry has 3.2.4 and 4.0.18 of each.
+// optional ones back. The registry has 3.2.4 and 4.0.18 of each, and only
+// vitest itself says that 4.0.18 needs Node.js 20.
 func vitestCLIRoot(t *testing.T, manifest string, broken ...string) (root, path string) {
 	t.Helper()
 	t.Setenv("HOME", t.TempDir())
@@ -30,10 +31,10 @@ func vitestCLIRoot(t *testing.T, manifest string, broken ...string) (root, path 
 				return
 			}
 		}
-		peers := func(v string) string { return `"vitest":"` + v + `"` }
+		peers, engines := func(v string) string { return `"vitest":"` + v + `"` }, "{}"
 		switch name {
 		case "vitest":
-			peers = func(string) string { return "" }
+			peers, engines = func(string) string { return "" }, `{"node":">=20"}`
 		case "@vitest/ui", "@vitest/coverage-v8":
 		case "left-pad":
 			peers = func(string) string { return "" }
@@ -41,7 +42,7 @@ func vitestCLIRoot(t *testing.T, manifest string, broken ...string) (root, path 
 			http.NotFound(w, r)
 			return
 		}
-		fmt.Fprintf(w, `{"name":%q,"dist-tags":{"latest":"4.0.18"},"versions":{"3.2.4":{"peerDependencies":{%s}},"4.0.18":{"peerDependencies":{%s}}}}`, name, peers("3.2.4"), peers("4.0.18"))
+		fmt.Fprintf(w, `{"name":%q,"dist-tags":{"latest":"4.0.18"},"versions":{"3.2.4":{"peerDependencies":{%s}},"4.0.18":{"peerDependencies":{%s},"engines":%s}}}`, name, peers("3.2.4"), peers("4.0.18"), engines)
 	}))
 	t.Cleanup(registry.Close)
 	t.Setenv("npm_config_registry", registry.URL)
@@ -131,6 +132,25 @@ func TestCLIUpdateAsksOnceForEveryPackageThatMustMove(t *testing.T) {
 				t.Errorf("names a package that need not move:\n%s", stderr)
 			}
 		})
+	}
+}
+
+// On an older Node.js the whole group stays at the newest versions that
+// work together, whichever way it is updated, and nothing is left listed
+// as outdated.
+func TestCLIUpdateStopsWhereAPartnerMust(t *testing.T) {
+	const at = `{"engines":{"node":">=18"},"devDependencies":{"@vitest/coverage-v8":"^3.2.4","@vitest/ui":"^3.2.4","vitest":"^3.2.4"}}`
+	for _, args := range [][]string{{"update"}, {"update", "vitest", "--include-needed"}, {"update", "@vitest/ui", "--include-needed"}} {
+		root, path := vitestCLIRoot(t, at)
+		noDotnet(t)
+		code, _, stderr := runCLIWith(t, &cliRuntime{refresh: hermeticRefresh()}, append(args, "--all", "--project", root)...)
+		if got, _ := os.ReadFile(path); string(got) != at || code != ExitSuccess {
+			t.Errorf("%v: exit %d, package.json %s\n%s", args, code, got, stderr)
+		}
+	}
+	root, _ := vitestCLIRoot(t, at)
+	if code, stdout, stderr := runCLIWith(t, &cliRuntime{refresh: hermeticRefresh()}, "list", "--outdated", "--project", root); code != ExitSuccess || strings.Contains(stdout, "vitest") {
+		t.Errorf("list --outdated: exit %d\n%s%s", code, stdout, stderr)
 	}
 }
 

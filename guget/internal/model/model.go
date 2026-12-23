@@ -431,8 +431,7 @@ func blockersOf(r *Row, sharers *sharers, all bool) []Blocker {
 		return nil
 	}
 	first := r.Refs[0].Project
-	ub, ok := first.Adapter.(ecosystem.UpdateBlockers)
-	if !ok {
+	if _, ok := first.Adapter.(ecosystem.UpdateBlockers); !ok {
 		return nil
 	}
 	v := first.Adapter.Versioning()
@@ -482,7 +481,7 @@ func blockersOf(r *Row, sharers *sharers, all bool) []Blocker {
 	var out []Blocker
 	for _, cr := range consumers {
 		c, to := cr.ref, cr.to
-		for _, b := range ub.Blockers(c.Project.Project, c.Dep, to) {
+		for _, b := range needsOf(c.Project, c.Project.Project, c.Dep, to, all) {
 			if blocker, ok := blockerOf(c, b); ok && !slices.Contains(out, blocker) {
 				out = append(out, blocker)
 			}

@@ -388,11 +388,13 @@ func (r *cliRuntime) readDependencies(ctx context.Context, snapshot *workspaceSn
 
 // withIndirect is metadata with what it takes to follow the dependencies of
 // moves, the versions about to be written, to the references they need
-// newer through packages no project declares (nuget.Indirect).
-func (r *cliRuntime) withIndirect(ctx context.Context, snapshot *workspaceSnapshot, metadata cliMetadata, moves []nugetBulkMove) cliMetadata {
+// newer through packages no project declares (nuget.Indirect), with
+// everyProject also in the restores of other projects.
+func (r *cliRuntime) withIndirect(ctx context.Context, snapshot *workspaceSnapshot, metadata cliMetadata, moves []nugetBulkMove, everyProject bool) cliMetadata {
 	if metadata.packages == nil {
 		return metadata
 	}
+	graph := nuget.NewProjectGraph(snapshot.ParsedProjects, nil)
 	planned := nuget.PlannedVersions{}
 	for _, move := range moves {
 		for _, consumer := range move.consumers(snapshot.ParsedProjects) {
@@ -409,6 +411,16 @@ func (r *cliRuntime) withIndirect(ctx context.Context, snapshot *workspaceSnapsh
 						unread[id] = append(unread[id], consumer.FilePath)
 					}
 				}
+				if !everyProject {
+					continue
+				}
+				for id, roots := range indirect.LinkedUnread(graph, consumer, move.name, nugetversion.ParseSemVer(move.to), planned.Of) {
+					for _, root := range roots {
+						if !slices.Contains(unread[id], root.FilePath) {
+							unread[id] = append(unread[id], root.FilePath)
+						}
+					}
+				}
 			}
 		}
 		return unread, indirect.Name
@@ -416,10 +428,10 @@ func (r *cliRuntime) withIndirect(ctx context.Context, snapshot *workspaceSnapsh
 }
 
 // readIndirect is withIndirect within the command's time limit.
-func (r *cliRuntime) readIndirect(ctx context.Context, inv *cliInvocation, snapshot *workspaceSnapshot, metadata cliMetadata, moves []nugetBulkMove) (cliMetadata, ExitCode) {
+func (r *cliRuntime) readIndirect(ctx context.Context, inv *cliInvocation, snapshot *workspaceSnapshot, metadata cliMetadata, moves []nugetBulkMove, everyProject bool) (cliMetadata, ExitCode) {
 	metaCtx, cancel := metadataContext(ctx, inv)
 	defer cancel()
-	metadata = r.withIndirect(metaCtx, snapshot, metadata, moves)
+	metadata = r.withIndirect(metaCtx, snapshot, metadata, moves, everyProject)
 	switch {
 	case ctx.Err() != nil:
 		return metadata, ExitInterrupted

@@ -423,12 +423,12 @@ func (r *cliRuntime) runUpdateOutdated(ctx context.Context, inv *cliInvocation, 
 		// As Ctrl+U: a move that needs another package of its project
 		// first goes ahead only when the run moves that one far enough.
 		code, known := ExitSuccess, len(metadata.warnings)
-		if metadata, code = r.readIndirect(ctx, inv, snapshot, metadata, nugetMoves); code != ExitSuccess {
+		if metadata, code = r.readIndirect(ctx, inv, snapshot, metadata, nugetMoves, all); code != ExitSuccess {
 			return code
 		}
 		warnings = append(warnings, metadata.warnings[known:]...)
 		partial = partial || metadata.incomplete
-		warnings = append(warnings, settleNuGetBulk(snapshot.ParsedProjects, metadata, nugetMoves)...)
+		warnings = append(warnings, settleNuGetBulk(snapshot.ParsedProjects, metadata, nugetMoves, all)...)
 	}
 	// A move that stops below a limit says what it passed over, as the
 	// TUI's detail panel does.
@@ -495,7 +495,7 @@ func (r *cliRuntime) runUpdateOutdated(ctx context.Context, inv *cliInvocation, 
 		// first, such as an npm peer, goes ahead only when the run moves
 		// that one far enough.
 		var notes []string
-		ecoHeld, notes = settleEcoBulk(ecoMoves)
+		ecoHeld, notes = settleEcoBulk(ecoMoves, all)
 		warnings = append(warnings, notes...)
 		warnings = append(warnings, ecoLimitNotes(listed, ecoMoves, ecoHeld)...)
 	}
@@ -952,8 +952,10 @@ type nugetBulkMove struct {
 // declares, as far as withIndirect read those. A move held back also holds back the
 // moves of its package in the projects its project builds against, where
 // they would end newer (NU1605). It returns a warning for each move held
-// back.
-func settleNuGetBulk(projects []*msbuild.ParsedProject, metadata cliMetadata, moves []nugetBulkMove) []string {
+// back. everyProject is an update of all of them, where a move also needs
+// what the projects that restore with its own must have
+// (nuget.Indirect.LinkedNeeds).
+func settleNuGetBulk(projects []*msbuild.ParsedProject, metadata cliMetadata, moves []nugetBulkMove, everyProject bool) []string {
 	bulk := make([]model.BulkMove, len(moves))
 	graph := nuget.NewProjectGraph(projects, nil)
 	indirect := metadata.indirect()
@@ -1009,6 +1011,11 @@ func settleNuGetBulk(projects []*msbuild.ParsedProject, metadata cliMetadata, mo
 		want := nugetversion.ParseSemVer(move.to)
 		for _, consumer := range consumers {
 			b.Projects = append(b.Projects, consumer.FilePath)
+			if everyProject {
+				for _, need := range indirect.LinkedNeeds(graph, consumer, move.name, want) {
+					b.Needs = append(b.Needs, model.Blocker{Name: need.Name, Requested: need.Requested, Minimum: need.Minimum, Project: need.Project})
+				}
+			}
 			info := metadata.forProject(move.name, consumer.FilePath).Info
 			if info == nil {
 				info = metadata.forProject(move.name, move.project.FilePath).Info
@@ -1084,7 +1091,7 @@ func settleNuGetBulk(projects []*msbuild.ParsedProject, metadata cliMetadata, mo
 // what the adapter's UpdateBlockers report, such as an npm peer. It
 // returns the need that holds back each move, or nil, and a warning for
 // each move held back.
-func settleEcoBulk(moves []ecoListed) ([]*model.Blocker, []string) {
+func settleEcoBulk(moves []ecoListed, everyProject bool) ([]*model.Blocker, []string) {
 	held := make([]*model.Blocker, len(moves))
 	ws := &model.Workspace{}
 	var refs []model.Ref
@@ -1112,7 +1119,7 @@ func settleEcoBulk(moves []ecoListed) ([]*model.Blocker, []string) {
 		return held, nil
 	}
 	var notes []string
-	for k, need := range model.SettleBulk(model.BulkMovesOf(ws, refs, to)) {
+	for k, need := range model.SettleBulk(model.BulkMovesOf(ws, refs, to, everyProject)) {
 		if need == nil {
 			continue
 		}

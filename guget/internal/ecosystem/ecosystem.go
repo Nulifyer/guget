@@ -842,6 +842,17 @@ type UpdateBlockers interface {
 	Blockers(project Project, dep int, to PublishedVersion) []Blocker
 }
 
+// LinkedBlockers is an UpdateBlockers adapter whose projects restore with
+// the projects they build against (NuGet's ProjectReference), so an update
+// in one can need a declaration of another moved. Only an update of every
+// project asks: one of a single project leaves the others to the user.
+type LinkedBlockers interface {
+	// LinkedBlockers are the declarations of other projects, by
+	// Blocker.Project and Name, that must move before
+	// project.Dependencies[dep] can move to to.
+	LinkedBlockers(project Project, dep int, to PublishedVersion) []Blocker
+}
+
 // UpdateLimiter is an UpdateBlockers adapter that tells apart the
 // blockers no version lifts: another installed package's dependency
 // range allows only older versions, or the version needs one the project's
@@ -873,6 +884,9 @@ type PlannedMove struct {
 	Project Project
 	Dep     int
 	To      string
+	// EveryProject is set for an update of every project, which also needs
+	// what LinkedBlockers reads.
+	EveryProject bool
 }
 
 // UpdateReader is an UpdateBlockers and CompanionLimiter that can read what

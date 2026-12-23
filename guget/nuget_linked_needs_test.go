@@ -1,0 +1,164 @@
+package main
+
+import (
+	"path/filepath"
+	"strings"
+	"testing"
+
+	ui "github.com/nulifyer/guget/internal/ui"
+)
+
+// linkedNeedsFeed: Top 2.0.0 needs Base 2.0.0 through Mid, and Base 2.0.0
+// needs Extra 2.0.0.
+func linkedNeedsFeed() []goldenFeedPackage {
+	v := func(version string, deps ...string) goldenFeedVersion {
+		out := goldenFeedVersion{version: version, frameworks: []string{"net8.0"}, deps: map[string]string{}}
+		for _, dep := range deps {
+			id, at, _ := strings.Cut(dep, " ")
+			out.deps[id] = "[" + at + ", )"
+		}
+		return out
+	}
+	return []goldenFeedPackage{
+		{id: "Top", versions: []goldenFeedVersion{v("1.0.0", "Mid 1.0.0"), v("2.0.0", "Mid 2.0.0")}},
+		{id: "Mid", versions: []goldenFeedVersion{v("1.0.0", "Base 1.0.0"), v("2.0.0", "Base 2.0.0")}},
+		{id: "Base", versions: []goldenFeedVersion{v("1.0.0"), v("2.0.0", "Extra 2.0.0")}},
+		{id: "Extra", versions: []goldenFeedVersion{v("1.0.0"), v("2.0.0")}},
+	}
+}
+
+func linkedNeedsProject(references []string, refs ...string) string {
+	text := `<Project Sdk="Microsoft.NET.Sdk"><PropertyGroup><TargetFramework>net8.0</TargetFramework></PropertyGroup><ItemGroup>`
+	for _, name := range references {
+		text += `<ProjectReference Include="../` + name + `/` + name + `.csproj"/>`
+	}
+	for _, ref := range refs {
+		id, version, _ := strings.Cut(ref, " ")
+		version, private := strings.CutSuffix(version, " private")
+		text += `<PackageReference Include="` + id + `" Version="` + version + `"`
+		if private {
+			text += ` PrivateAssets="all"`
+		}
+		text += `/>`
+	}
+	return text + `</ItemGroup></Project>`
+}
+
+// A project that builds against the updated one restores its packages too,
+// so what it declares itself counts: restore refuses one older than the
+// update needs (NU1605), or one it allows no newer (NU1608). In All
+// Projects, and with --all, the one question names those as well. An update
+// of one project leaves the others alone.
+func TestUpdateAsksForPackagesLinkedProjectsDeclare(t *testing.T) {
+	// App builds against Lib through Mid; Far builds against neither.
+	files := map[string]string{
+		"Lib/Lib.csproj":   linkedNeedsProject(nil, "Top 1.0.0"),
+		"Core/Core.csproj": linkedNeedsProject([]string{"Lib"}),
+		"App/App.csproj":   linkedNeedsProject([]string{"Core"}, "Base 1.0.0"),
+		"Web/Web.csproj":   linkedNeedsProject([]string{"App"}, "Extra 1.0.0"),
+		"Far/Far.csproj":   linkedNeedsProject(nil, "Base 1.0.0"),
+	}
+	versions := func(root string) string {
+		var out []string
+		for _, name := range []string{"Lib", "App", "Web", "Far"} {
+			out = append(out, name+": "+versionsIn(t, filepath.Join(root, name, name+".csproj")))
+		}
+		return strings.Join(out, "; ")
+	}
+	const (
+		before = "Lib: Top 1.0.0; App: Base 1.0.0; Web: Extra 1.0.0; Far: Base 1.0.0"
+		alone  = "Lib: Top 2.0.0; App: Base 1.0.0; Web: Extra 1.0.0; Far: Base 1.0.0"
+		all    = "Lib: Top 2.0.0; App: Base 2.0.0; Web: Extra 2.0.0; Far: Base 1.0.0"
+	)
+	for _, tc := range []struct {
+		name, project, asked, want string
+	}{
+		{"All Projects", "", "Base 1.0.0 → 2.0.0, Extra 1.0.0 → 2.0.0", all},
+		{"one project", "Lib.csproj", "", alone},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			m, _, root := newActionTestAppFiles(t, files, linkedNeedsFeed())
+			m.selectProjectByKey("")
+			if tc.project != "" {
+				selectProjectFile(t, m, filepath.Join(root, "Lib", tc.project))
+			}
+			m.rebuildPackageRows()
+			m.selectPackageByName("Top")
+			executeActionCmd(t, m, m.HandleEvent(ui.KeyPress(ui.Key{Code: 'u', Text: "u"})))
+			if asked := askedNeeded(m); asked != tc.asked {
+				t.Fatalf("asks %q, want %q, status %q", asked, tc.asked, m.ctx.StatusLine)
+			}
+			if tc.asked != "" {
+				if got := versions(root); got != before {
+					t.Fatalf("wrote before the answer: %s", got)
+				}
+				executeActionCmd(t, m, m.HandleEvent(ui.KeyPress(ui.Key{Code: 'y', Text: "y"})))
+			}
+			if got := versions(root); got != tc.want {
+				t.Fatalf("versions %s, want %s, status %q", got, tc.want, m.ctx.StatusLine)
+			}
+		})
+	}
+	for _, tc := range []struct {
+		name, want string
+		args       []string
+		code       ExitCode
+	}{
+		{"cli refuses", before, []string{"update", "Top", "--all"}, ExitRefused},
+		{"cli --include-needed", all, []string{"update", "Top", "--all", "--include-needed"}, ExitSuccess},
+		{"cli --file", alone, []string{"update", "Top", "--file", "Lib/Lib.csproj"}, ExitSuccess},
+		{"cli bulk --file", alone, []string{"update", "--file", "Lib/Lib.csproj"}, ExitSuccess},
+		{"cli bulk", strings.Replace(all, "Far: Base 1", "Far: Base 2", 1), []string{"update", "--all"}, ExitSuccess},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			root := linkedCLIRoot(t, files, linkedNeedsFeed())
+			code, _, stderr := runHermetic(t, append(tc.args, "--project", root)...)
+			if got := versions(root); code != tc.code || got != tc.want {
+				t.Fatalf("exit %d, versions %s\nwant %d, %s\n%s", code, got, tc.code, tc.want, stderr)
+			}
+		})
+	}
+}
+
+// A run that leaves a pin where it is also leaves the packages that need it
+// newer in the projects that restore with it, whichever builds against the
+// other.
+func TestBulkUpdateMindsPinsOfLinkedProjects(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		lib, app []string
+		want     string
+	}{
+		{"the project above pins", []string{"Top 1.0.0"}, []string{"Base [1.0.0]"}, "Top 1.0.0; Base [1.0.0]"},
+		{"the project below pins", []string{"Base [1.0.0]"}, []string{"Top 1.0.0"}, "Base [1.0.0]; Top 1.0.0"},
+		{"the project below bounds", []string{"Base [1.0.0,2.0.0)"}, []string{"Top 1.0.0"}, "Base [1.0.0,2.0.0); Top 1.0.0"},
+		{"the pin is private", []string{"Base [1.0.0] private"}, []string{"Top 1.0.0"}, "Base [1.0.0]; Top 2.0.0"},
+		{"the package is private", []string{"Top 1.0.0 private"}, []string{"Base [1.0.0]"}, "Top 2.0.0; Base [1.0.0]"},
+	} {
+		files := map[string]string{
+			"Lib/Lib.csproj": linkedNeedsProject(nil, tc.lib...),
+			"App/App.csproj": linkedNeedsProject([]string{"Lib"}, tc.app...),
+		}
+		versions := func(root string) string {
+			return versionsIn(t, filepath.Join(root, "Lib", "Lib.csproj")) + "; " + versionsIn(t, filepath.Join(root, "App", "App.csproj"))
+		}
+		t.Run(tc.name, func(t *testing.T) {
+			root := linkedCLIRoot(t, files, linkedNeedsFeed())
+			code, _, stderr := runHermetic(t, "update", "--all", "--project", root)
+			if got := versions(root); code != ExitSuccess || got != tc.want {
+				t.Errorf("exit %d, versions %s, want %s\n%s", code, got, tc.want, stderr)
+			}
+			m, messages, root := newActionTestAppFiles(t, files, linkedNeedsFeed())
+			m.selectProjectByKey("")
+			m.rebuildPackageRows()
+			executeActionCmd(t, m, m.HandleEvent(ui.KeyPress(ui.Key{Code: 'u', Mod: ui.ModCtrl})))
+			if m.confirmShown.active {
+				executeActionCmd(t, m, m.HandleEvent(ui.KeyPress(ui.Key{Code: 'y', Text: "y"})))
+				finishActionReload(t, m, messages)
+			}
+			if got := versions(root); got != tc.want {
+				t.Errorf("Ctrl+U: versions %s, want %s, status %q", got, tc.want, m.ctx.StatusLine)
+			}
+		})
+	}
+}

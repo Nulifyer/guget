@@ -617,7 +617,7 @@ func (r *cliRuntime) planNuGetMutation(ctx context.Context, verb string, inv *cl
 	if latest && r.collectMoves == nil && r.definitionVersions == nil {
 		// What the versions about to be written need in turn.
 		code, known := ExitSuccess, len(metadata.warnings)
-		if metadata, code = r.readIndirect(ctx, inv, snapshot, metadata, writtenMoves(written, rows)); code != ExitSuccess {
+		if metadata, code = r.readIndirect(ctx, inv, snapshot, metadata, writtenMoves(written, rows), args.bools["all"]); code != ExitSuccess {
 			return mutationPlan{}, code
 		}
 		if notes := metadata.warnings[known:]; len(notes) > 0 {

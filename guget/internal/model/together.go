@@ -21,12 +21,14 @@ const togetherTries = 200
 // Each takes u's own version when that fits, else the newest usable
 // version that does. When none fits, or a declaration cannot be edited,
 // stop is the need that is left unmet. waiting names a package needed
-// whose versions have not arrived.
-func Together(ws *Workspace, refs []Ref, to []string, policy updates.Policy) (moves []Move, stop *Blocker, waiting string) {
+// whose versions have not arrived. With everyProject, an update of all
+// projects, what the ones that restore with refs' need counts too
+// (ecosystem.LinkedBlockers).
+func Together(ws *Workspace, refs []Ref, to []string, policy updates.Policy, everyProject bool) (moves []Move, stop *Blocker, waiting string) {
 	if len(refs) == 0 {
 		return nil, nil, ""
 	}
-	t := &coupling{ws: ws, sharers: newSharers(ws), policy: policy}
+	t := &coupling{ws: ws, sharers: newSharers(ws), policy: policy, everyProject: everyProject}
 	set := moveSet{}
 	for i, ref := range refs {
 		t.set(set, ref, to[i])
@@ -67,8 +69,66 @@ type coupling struct {
 	ws      *Workspace
 	sharers *sharers
 	policy  updates.Policy
-	tries   int
-	waiting string
+	// everyProject is Together's.
+	everyProject bool
+	tries        int
+	waiting      string
+	// offers are what each declaration can move to, worked out once: the
+	// search asks again for every set of versions it weighs.
+	offers map[Ref]*offers
+}
+
+// offers is one declaration's row and the versions it can move to.
+type offers struct {
+	row       Row
+	consumers []Ref
+	// newest are the versions that are not left out for themselves
+	// (unlisted, deprecated, a prerelease), newest first.
+	newest []string
+	usable map[string]bool
+}
+
+func (t *coupling) offersOf(ref Ref) *offers {
+	if o := t.offers[ref]; o != nil {
+		return o
+	}
+	o := &offers{row: NewRow([]Ref{ref}, t.policy), consumers: t.consumers(ref), usable: map[string]bool{}}
+	if t.offers == nil {
+		t.offers = map[Ref]*offers{}
+	}
+	t.offers[ref] = o
+	if o.row.State == Loading || o.row.Assessment == nil {
+		return o
+	}
+	v, list := o.row.Versioning(), o.row.Assessment.Versions
+	prerelease := o.row.Offer.Prerelease
+	if at, ok := findVersion(v, list, o.row.Current); ok && at.Prerelease {
+		prerelease = true
+	}
+	for i := range list {
+		if p := &list[i]; !p.Unlisted && p.Deprecated == "" && (!p.Prerelease || prerelease) {
+			o.newest = append(o.newest, p.Version)
+		}
+	}
+	slices.SortStableFunc(o.newest, func(a, b string) int {
+		c, _ := v.Compare(b, a)
+		return c
+	})
+	return o
+}
+
+// usableBy reports whether every project the entry gives a version to can
+// use version.
+func (o *offers) usableBy(version string) bool {
+	usable, ok := o.usable[version]
+	if !ok {
+		usable = !slices.ContainsFunc(o.consumers, func(c Ref) bool {
+			p := publishedAs(c, version)
+			return p.Compat == ecosystem.Incompatible || p.Compat == ecosystem.Dropped
+		})
+		o.usable[version] = usable
+	}
+	return usable
 }
 
 // consumers are ref and every declaration sharing its version entry.
@@ -133,11 +193,7 @@ func (t *coupling) solve(moves []Move, set moveSet) ([]Move, *Blocker, bool) {
 func (t *coupling) unmet(moves []Move, set moveSet) (Blocker, int, bool) {
 	for _, move := range moves {
 		for _, c := range t.consumers(move.Ref) {
-			ub, ok := c.Project.Adapter.(ecosystem.UpdateBlockers)
-			if !ok {
-				continue
-			}
-			for _, b := range ub.Blockers(t.after(c.Project, set), c.Dep, publishedAs(c, move.To)) {
+			for _, b := range needsOf(c.Project, t.after(c.Project, set), c.Dep, publishedAs(c, move.To), t.everyProject) {
 				need, ok := blockerOf(c, b)
 				if !ok {
 					continue
@@ -154,6 +210,20 @@ func (t *coupling) unmet(moves []Move, set moveSet) (Blocker, int, bool) {
 		}
 	}
 	return Blocker{}, -1, false
+}
+
+// needsOf are what the declaration dep of p, as after has it, needs moved
+// before it can move to to: by the adapter's UpdateBlockers, and with
+// everyProject by its LinkedBlockers.
+func needsOf(p *Project, after ecosystem.Project, dep int, to ecosystem.PublishedVersion, everyProject bool) []ecosystem.Blocker {
+	var out []ecosystem.Blocker
+	if ub, ok := p.Adapter.(ecosystem.UpdateBlockers); ok {
+		out = ub.Blockers(after, dep, to)
+	}
+	if lb, ok := p.Adapter.(ecosystem.LinkedBlockers); ok && everyProject {
+		out = append(slices.Clip(out), lb.LinkedBlockers(after, dep, to)...)
+	}
+	return out
 }
 
 // after is p as set leaves it: each package moved is asked for, and
@@ -241,7 +311,8 @@ func (t *coupling) candidates(ref Ref, need Blocker, moves []Move) []string {
 	if !d.Edit.Supported || need.Minimum == "" || need.Ceiling != "" {
 		return nil
 	}
-	row := NewRow([]Ref{ref}, t.policy)
+	o := t.offersOf(ref)
+	row := &o.row
 	if row.State == Loading {
 		t.waiting = d.Name
 		return nil
@@ -257,37 +328,22 @@ func (t *coupling) candidates(ref Ref, need Blocker, moves []Move) []string {
 			out = append(out, version)
 		}
 	}
-	// Every project the entry gives a version to must be able to use it.
-	consumers := t.consumers(ref)
-	usable := func(version string) bool {
-		return !slices.ContainsFunc(consumers, func(c Ref) bool {
-			p := publishedAs(c, version)
-			return p.Compat == ecosystem.Incompatible || p.Compat == ecosystem.Dropped
-		})
-	}
 	for _, move := range moves {
-		if _, ok := findVersion(v, row.Assessment.Versions, move.To); ok && usable(move.To) && SamePackage(ref.Project.Ecosystem, move.Ref.Dependency().Name, d.Name) {
+		if !SamePackage(ref.Project.Ecosystem, move.Ref.Dependency().Name, d.Name) {
+			continue
+		}
+		if _, ok := findVersion(v, row.Assessment.Versions, move.To); ok && o.usableBy(move.To) {
 			add(move.To)
 		}
 	}
 	for _, own := range []string{row.UpdatePastHolds(), row.PastHold} {
-		if len(consumers) == 1 || own != "" && usable(own) {
+		if len(o.consumers) == 1 || own != "" && o.usableBy(own) {
 			add(own)
 		}
 	}
-	prerelease := false
-	if at, ok := findVersion(v, row.Assessment.Versions, row.Current); ok {
-		prerelease = at.Prerelease
-	}
-	newest := slices.Clone(row.Assessment.Versions)
-	slices.SortStableFunc(newest, func(a, b ecosystem.PublishedVersion) int {
-		c, _ := v.Compare(b.Version, a.Version)
-		return c
-	})
-	for _, p := range newest {
-		if !p.Unlisted && p.Deprecated == "" && (!p.Prerelease || prerelease || row.Offer.Prerelease) &&
-			usable(p.Version) {
-			add(p.Version)
+	for _, version := range o.newest {
+		if MeetsMinimum(v, version, need.Minimum) && o.usableBy(version) {
+			add(version)
 		}
 	}
 	return out
