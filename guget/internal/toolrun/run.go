@@ -269,7 +269,8 @@ func Run(ctx context.Context, c Command, o Options) Result {
 	cmd := exec.CommandContext(runCtx, c.Argv[0], c.Argv[1:]...)
 	cmd.Dir = c.Dir
 	if extra := slices.Concat(noColorEnv(ctx), c.Env, c.ShownEnv); len(extra) > 0 {
-		cmd.Env = append(os.Environ(), extra...)
+		// cmd.Environ, not os.Environ: it sets PWD to c.Dir.
+		cmd.Env = append(cmd.Environ(), extra...)
 	}
 	cmd.Stdin = o.Stdin // nil is the null device: a prompt fails instead of waiting
 	cmd.WaitDelay = waitDelay

@@ -32,7 +32,7 @@ type authExec func(ctx context.Context, dir string, argv []string, stdin string,
 func runAuthExec(ctx context.Context, dir string, argv []string, stdin string, env []string) ([]byte, error) {
 	cmd := exec.CommandContext(ctx, argv[0], argv[1:]...)
 	cmd.Dir = dir
-	cmd.Env = append(os.Environ(), env...)
+	cmd.Env = append(cmd.Environ(), env...)
 	cmd.Stdin = strings.NewReader(stdin)
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr

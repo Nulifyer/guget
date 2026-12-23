@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"sync"
@@ -45,6 +46,9 @@ func fakeTool(mode string) int {
 		return 0
 	case "env":
 		fmt.Printf("shown %s\n", os.Getenv("GUGET_TOOLRUN_SHOWN"))
+		return 0
+	case "pwd":
+		fmt.Printf("%s no=%s\n", os.Getenv("PWD"), os.Getenv("NO_COLOR"))
 		return 0
 	case "stdin":
 		data, err := io.ReadAll(os.Stdin)
@@ -377,6 +381,25 @@ func TestToolName(t *testing.T) {
 // ShownEnv reaches the tool like Env, and the log and the action's step
 // write it before the command, so that the line can be run as it is. Env
 // stays out of both.
+// A tool gets its folder in PWD also when its environment is added to: it
+// reports paths as the user wrote them, not through a symlink (macOS's
+// /var), and never guget's own folder.
+func TestRunSetsPWDWithAnAddedEnvironment(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Windows has no PWD")
+	}
+	dir := filepath.Join(t.TempDir(), "link")
+	if err := os.Symlink(t.TempDir(), dir); err != nil {
+		t.Fatal(err)
+	}
+	tool := fake("pwd")
+	tool.Dir = dir
+	result := Run(WithNoColor(context.Background(), true), tool, Options{Capture: true})
+	if got := strings.Join(result.Tail, "|"); result.Err != nil || got != dir+" no=1" {
+		t.Fatalf("tail %q, want %q; err %v", got, dir+" no=1", result.Err)
+	}
+}
+
 func TestRunShowsTheEnvironmentThatChangesTheResult(t *testing.T) {
 	log := captureLog(t, logging.LevelDebug)
 	tool := fake("env")
