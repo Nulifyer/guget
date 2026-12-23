@@ -720,6 +720,11 @@ without its check for a newer pnpm (`updateNotifier`), and Yarn 2 and later
 without telemetry (`YARN_ENABLE_TELEMETRY=0`). None of these changes what
 the tool resolves or writes.
 
+In CI, pnpm and Yarn 2 and later refuse to install when the lockfile is
+behind `package.json`. `guget restore` updates it there too: it runs
+`pnpm install --no-frozen-lockfile`, and Yarn with
+`YARN_ENABLE_IMMUTABLE_INSTALLS=0`.
+
 ## Dependency trees
 
 `t` in the TUI lists what one version of a package declares, from its

@@ -50,7 +50,8 @@ func (a *Adapter) Restore(req ecosystem.RestoreRequest) []ecosystem.RestoreStep 
 // (Yarn 1 and 2+ alike), or bun install. It fills node_modules (or Yarn's
 // cache and Plug'n'Play files), updates the lockfile when the manifests
 // changed, and runs the packages' install scripts, as the tool does on its
-// own. It runs once for a workspace, in its root, and creates the lockfile
+// own. In CI, pnpm and Yarn 2+ refuse to update a lockfile that is behind
+// unless told to, which is what a restore is for. It runs once for a workspace, in its root, and creates the lockfile
 // of a project that has none. A Deno project, or a packageManager guget
 // does not know, has no command.
 func installCommands(project ecosystem.Project) ([]ecosystem.Command, bool) {
@@ -84,7 +85,14 @@ func installCommands(project ecosystem.Project) ([]ecosystem.Command, bool) {
 	default:
 		return nil, false
 	}
-	return []ecosystem.Command{{Dir: dir, Argv: []string{toolName(tool), "install"}, Env: quietEnv(tool)}}, true
+	c := ecosystem.Command{Dir: dir, Argv: []string{toolName(tool), "install"}, Env: quietEnv(tool)}
+	switch tool {
+	case "pnpm":
+		c.Argv = append(c.Argv, "--no-frozen-lockfile")
+	case "yarn":
+		c.Env = append(c.Env, "YARN_ENABLE_IMMUTABLE_INSTALLS=0") // Yarn 1 has no such setting, nor the flag
+	}
+	return []ecosystem.Command{c}, true
 }
 
 // LookPath finds a tool on PATH, for the restore of a package-lock.json

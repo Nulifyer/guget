@@ -1913,6 +1913,11 @@ jq -r '.changes[] | "\(.operation)\t\(.path)"' plan.json
 guget update Newtonsoft.Json --version 13.0.4 --project ./src --all --format json
 ```
 
+`guget restore` and `--restore` update a lockfile that is behind, also where
+`CI` is set and the package manager alone would refuse to. To check that a
+lockfile is current, run the package manager's own frozen install, such as
+`npm ci` or `pnpm install --frozen-lockfile`.
+
 Guget never waits for an answer here: an update that needs other packages
 moved exits 4 and lists them in `alsoUpdates`, and `--include-needed` moves
 them too. See [packages that must move too](#packages-that-must-move-too).

@@ -41,7 +41,7 @@ func TestRestorePlansTheToolsInstall(t *testing.T) {
 		{"npm", npm.New(npm.Options{}), ecosystem.Project{Name: "web", Tool: "npm", Manifest: file("npm/package.json", "{}"), Lockfile: file("npm/package-lock.json", "{}")},
 			want{"npm: npm install --no-audit --no-fund", "npm: npm install --package-lock-only --ignore-scripts --no-audit --no-fund", true}},
 		{"pnpm", npm.New(npm.Options{}), ecosystem.Project{Name: "web", Tool: "pnpm", Manifest: file("pnpm/package.json", "{}"), Lockfile: file("pnpm/pnpm-lock.yaml", "lockfileVersion: '9.0'\n")},
-			want{"pnpm: pnpm install", "pnpm: pnpm install --lockfile-only", true}},
+			want{"pnpm: pnpm install --no-frozen-lockfile", "pnpm: pnpm install --lockfile-only", true}},
 		{"yarn classic", npm.New(npm.Options{}), ecosystem.Project{Name: "web", Tool: "yarn", Manifest: file("yarn1/package.json", "{}"), Lockfile: file("yarn1/yarn.lock", "# yarn lockfile v1\n")},
 			want{"yarn1: yarn install", "yarn1: yarn install --ignore-scripts", true}},
 		{"yarn berry", npm.New(npm.Options{}), ecosystem.Project{Name: "web", Tool: "yarn", Manifest: file("berry/package.json", "{}"), Lockfile: file("berry/yarn.lock", "__metadata:\n  version: 8\n")},
