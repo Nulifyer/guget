@@ -592,3 +592,45 @@ func linkedNotes(packageID string, linked, capped []string) []string {
 	}
 	return notes
 }
+
+// linkedNeedsWarnings are the warnings of update --file whose moves are
+// moves for each package a linked project needs newer than it has, so its
+// restore fails (NU1605), and that planned, the rows of the other packages
+// the update moves, leaves behind. The update goes ahead: --file is the
+// user's choice of projects.
+func linkedNeedsWarnings(snapshot *workspaceSnapshot, metadata cliMetadata, moves []nugetBulkMove, planned map[string][]nuget.PlanRow) []string {
+	var warnings []string
+	indirect := metadata.indirect()
+	graph := nuget.NewProjectGraph(snapshot.ParsedProjects, nil)
+	v := nugetversion.Versioning{}
+	// movesToo reports whether planned gives need's project what it needs.
+	movesToo := func(need nuget.Need) bool {
+		owner := need.Project
+		if i := slices.IndexFunc(snapshot.ParsedProjects, func(p *msbuild.ParsedProject) bool { return p.FilePath == need.Project }); i >= 0 {
+			owner = snapshot.ParsedProjects[i].SourceFileForPackage(need.Name)
+		}
+		for name, rows := range planned {
+			for _, row := range rows {
+				if c, ok := v.Compare(v.Floor(row.Version), v.Floor(need.Minimum)); ok && c >= 0 && strings.EqualFold(name, need.Name) && nuget.OwnerKey(outputPathIdentity(row.Path)) == nuget.OwnerKey(outputPathIdentity(owner)) {
+					return true
+				}
+			}
+		}
+		return false
+	}
+	for _, move := range moves {
+		for _, consumer := range move.consumers(snapshot.ParsedProjects) {
+			for _, need := range indirect.LinkedNeeds(graph, consumer, move.name, nugetversion.ParseSemVer(move.to)) {
+				if need.Minimum == "" || need.Limit != "" || movesToo(need) {
+					continue
+				}
+				warning := fmt.Sprintf("%s has %s %s, and %s %s needs %s there, or restore fails; without --file, the update includes it",
+					filepath.Base(need.Project), need.Name, need.Requested, move.name, move.to, need.Minimum)
+				if !slices.Contains(warnings, warning) {
+					warnings = append(warnings, warning)
+				}
+			}
+		}
+	}
+	return warnings
+}

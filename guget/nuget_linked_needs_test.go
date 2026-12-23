@@ -105,6 +105,7 @@ func TestUpdateAsksForPackagesLinkedProjectsDeclare(t *testing.T) {
 		code       ExitCode
 	}{
 		{"cli refuses", before, []string{"update", "Top", "--all"}, ExitRefused},
+		{"cli alone covers every project", before, []string{"update", "Top"}, ExitRefused},
 		{"cli --include-needed", all, []string{"update", "Top", "--all", "--include-needed"}, ExitSuccess},
 		{"cli --file", alone, []string{"update", "Top", "--file", "Lib/Lib.csproj"}, ExitSuccess},
 		{"cli bulk --file", alone, []string{"update", "--file", "Lib/Lib.csproj"}, ExitSuccess},
@@ -115,6 +116,11 @@ func TestUpdateAsksForPackagesLinkedProjectsDeclare(t *testing.T) {
 			code, _, stderr := runHermetic(t, append(tc.args, "--project", root)...)
 			if got := versions(root); code != tc.code || got != tc.want {
 				t.Fatalf("exit %d, versions %s\nwant %d, %s\n%s", code, got, tc.code, tc.want, stderr)
+			}
+			// --file names what a linked project now needs too.
+			warned := strings.Contains(stderr, "App.csproj has Base 1.0.0, and Top 2.0.0 needs >=2.0.0 there") && strings.Contains(stderr, "Web.csproj has Extra 1.0.0")
+			if want := tc.name == "cli --file"; warned != want {
+				t.Errorf("warned %v, want %v:\n%s", warned, want, stderr)
 			}
 		})
 	}

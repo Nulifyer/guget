@@ -78,7 +78,6 @@ func TestUpdateWithoutPackageUpdatesEveryOutdatedPackage(t *testing.T) {
 		for _, args := range [][]string{
 			{"update", "--all", "--version", "2.0.0"},
 			{"update", "--file", projects["Behind"], "--all"},
-			{"update"},
 			{"update", "--file", filepath.Join(root, "Nowhere", "Nowhere.csproj")},
 		} {
 			code, _, stderr := runHermetic(t, append(args, "--project", root)...)

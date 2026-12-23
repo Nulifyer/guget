@@ -79,16 +79,16 @@ packages, `u` to update the selected one, or `Ctrl+U` to update everything
 shown. Press `?` for keyboard help. The TUI needs a terminal of at least
 70 columns by 12 rows and supports both keyboard and mouse navigation.
 
-For scripts and agents, inspect packages or preview an update without opening
-the TUI:
+The same without the TUI, in your project's directory:
 
 ```bash
-guget list --project ./src --format json
-guget update Newtonsoft.Json --version 13.0.4 --project ./src --file App/App.csproj --dry-run --format json
+guget outdated
+guget update --dry-run
+guget update
 ```
 
-The example assumes `src/App/App.csproj` exists. Replace the package, version,
-and paths with your own.
+Scripts and agents add `--format json`. See [the CLI](docs/cli.md) for the
+other commands.
 
 ## Guides
 

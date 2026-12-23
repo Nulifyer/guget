@@ -259,10 +259,9 @@ exact package name, so `search djang` finds nothing while `search django`
 finds the package. Go search uses pkg.go.dev; a query that matches your
 `GOPRIVATE`, `GONOSUMDB`, or `GONOPROXY` patterns is never sent there, and
 is looked up as an exact module path through your proxies instead. In a
-workspace with
-projects in several ecosystems, `guget search` searches NuGet, or the only
-other ecosystem, unless `--ecosystem` names one; in the TUI, `/` searches the
-selected project's ecosystem.
+workspace with projects in several ecosystems, `guget search` searches all of
+them unless `--ecosystem` names some; in the TUI, `/` searches the selected
+project's ecosystem.
 
 ## Adding or removing another ecosystem's package is refused
 

@@ -66,7 +66,7 @@ func TestTUIHelpIsDeterministicAndNamesCommands(t *testing.T) {
 // flags, and none is a verb of its own.
 func TestCLIAliasesRouteToTheirVerbs(t *testing.T) {
 	want := map[string]string{
-		"ls": "list", "outdated": "list --outdated", "audit": "list --vulnerable", "info": "show",
+		"ls": "list", "outdated": "list --outdated", "audit": "list --vulnerable --include-transitive", "info": "show",
 		"upgrade": "update", "uninstall": "remove", "rm": "remove", "install": "restore",
 	}
 	if len(cliAliases) != len(want) {

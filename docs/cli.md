@@ -1,6 +1,26 @@
 # Manage packages from the CLI
 
-Use a command after `guget` to run without opening the TUI. The examples below
+Use a command after `guget` to run without opening the TUI. In your project's
+directory, the everyday commands need no flags:
+
+```bash
+guget list                 # what the project uses
+guget outdated             # what has an update
+guget audit                # what is vulnerable, transitive packages included
+guget update               # update everything that is outdated
+guget update vitest        # update one package
+guget add zod              # add the newest version that works here
+guget remove zod
+guget restore              # npm install, dotnet restore, uv sync, ...
+```
+
+Each covers the directory you run it in and everything below it: one project
+in that project's directory, and all of them at the root of a repository.
+[Choose project scope](#choose-project-scope) says how to narrow that. Add
+`--dry-run` to see an edit first. The rest of this page is what the flags are
+for.
+
+The examples below
 assume `./src` is your workspace and `src/App/App.csproj` is a project inside it.
 Replace package IDs, versions, and paths with your own.
 
@@ -43,12 +63,12 @@ Guget uses one word for each action, in every ecosystem and in the TUI:
 
 | Command | Does | Aliases |
 | --- | --- | --- |
-| `list` | List the packages of every project. | `ls`; `outdated` is `list --outdated`; `audit` is `list --vulnerable` |
+| `list` | List the packages of every project. | `ls`; `outdated` is `list --outdated`; `audit` is `list --vulnerable --include-transitive` |
 | `show PACKAGE` | Show one package across projects. | `info` |
 | `why PACKAGE` | Show the paths from direct packages to a package. | |
 | `graph [PACKAGE]` | Draw the package graph: what requires what. | |
 | `search QUERY` | Search the workspace's sources. | |
-| `add PACKAGE` | Add a package to projects or manifests. | |
+| `add PACKAGE` | Add a package to a project. | |
 | `update [PACKAGE]` | Update one package, or every outdated package. | `upgrade` |
 | `remove PACKAGE` | Remove a package. | `uninstall`, `rm` |
 | `restore` | Make projects ready to build, as `dotnet restore` and `npm install` do. | `install` |
@@ -387,16 +407,21 @@ guget search bootstrap --project ./src --ecosystem libman --source unpkg --forma
 ```
 
 `sources` lists the NuGet sources from NuGet.Config, and the registries the
-projects of [other ecosystems](#other-ecosystems) use. `search` searches one
-ecosystem's sources:
+projects of [other ecosystems](#other-ecosystems) use. `search` searches every
+ecosystem the workspace has a project of, and NuGet when it has none.
+`--ecosystem` limits it to the ones you name: repeat it, or give a comma list.
+A package with exactly the name you searched for comes first, whichever
+ecosystem has it. The rest are listed by ecosystem.
 
-- With `--ecosystem`, the ecosystems it names. Repeat it, or give a comma
-  list, to search several.
-- Without it, NuGet when the workspace has .NET projects, or else the one
-  other ecosystem the workspace has. A workspace with several other
-  ecosystems and no .NET projects exits 4 and asks for `--ecosystem`. When
-  NuGet is searched in a workspace that also has other ecosystems, a warning
-  names the `--ecosystem` value that searches them.
+Some queries go to one ecosystem only, unless you pass `--ecosystem`:
+
+- A name with only one ecosystem's form, when the workspace has that
+  ecosystem: `@scope/name` goes to npm, `group:artifact` to Maven, and a module
+  path such as `example.com/mod` to Go.
+- A private NuGet package's ID, as package source mapping has it. A warning
+  says so.
+- Any query with `--source`, in a workspace with .NET projects: it names a
+  NuGet source.
 
 Another ecosystem's search uses the registries and credentials its projects
 use, once for each distinct set of registries. PyPI has no search service, so
@@ -510,8 +535,8 @@ ecosystem that declares the package.
 Without `--version`, `update` chooses each project's version:
 
 ```bash
-guget update Newtonsoft.Json --project ./src --all --dry-run --format json
-guget update Newtonsoft.Json --latest-stable --project ./src --all
+guget update Newtonsoft.Json --project ./src --dry-run --format json
+guget update Newtonsoft.Json --latest-stable --project ./src
 ```
 
 | Flag | Writes | TUI key |
@@ -635,7 +660,7 @@ other packages that your project declares at a newer version, it asks once,
 listing every one:
 
 ```text
-$ guget update vitest --all
+$ guget update vitest
 vitest 5.1.2 also updates:
   @vitest/browser      4.1.12 -> 5.1.2
   @vitest/coverage-v8  4.1.12 -> 5.1.2
@@ -654,10 +679,13 @@ not declare: `Microsoft.EntityFrameworkCore.Sqlite` reaches
 reads those packages only for an update it is about to write. If a source does
 not supply one, the update goes ahead, warns, and exits 7.
 
-With `--all`, it also includes what projects linked by `ProjectReference`
+It also includes what projects linked by `ProjectReference`
 declare: when a library's new version needs a newer `Newtonsoft.Json` than the
 app that references the library declares, the question lists the app's
-`Newtonsoft.Json` too. With `--file`, Guget looks at the named projects only.
+`Newtonsoft.Json` too. With `--file`, Guget moves the named projects only, and
+a warning names the app: `App.csproj has Newtonsoft.Json 12.0.1, and Lib 2.0.0
+needs >=13.0.1 there, or restore fails; without --file, the update includes
+it`.
 
 Guget asks only when stdin and stderr are a terminal, and never with
 `--format json` or `jsonl`. A script, a pipeline, or an agent gets exit 4 at
@@ -666,8 +694,8 @@ once instead, with every package in the error and in the document's
 `--include-needed`:
 
 ```bash
-guget update vitest --project ./src --all --dry-run --format json | jq '.alsoUpdates'
-guget update vitest --project ./src --all --include-needed --format json
+guget update vitest --project ./src --dry-run --format json | jq '.alsoUpdates'
+guget update vitest --project ./src --include-needed --format json
 ```
 
 Each `alsoUpdates` entry has `package`, `from`, `to`, `pinned`, and `path`,
@@ -690,13 +718,13 @@ the package, Guget treats the entry as a declaration of
 
 - `list` and `show` have a row for it, with `Directory.Packages.props` as the
   project and `PackageVersion` as its `kind`.
-- `update --all` moves it with the other packages.
-- `update PACKAGE --all` moves it by name, and asks about [packages that must
+- `update` moves it with the other packages.
+- `update PACKAGE` moves it by name, and asks about [packages that must
   move too](#packages-that-must-move-too). `--file Directory.Packages.props`
   does the same for one central file.
 
 ```bash
-guget update Microsoft.EntityFrameworkCore.Relational --all
+guget update Microsoft.EntityFrameworkCore.Relational
 ```
 
 `update --file App.csproj` leaves pins alone, since other projects share them,
@@ -705,20 +733,20 @@ in App.csproj: Update Relational first: 1.0.0 -> >=2.0.0
 (Directory.Packages.props)`.
 
 Without transitive pinning, an entry no project references has no effect. It
-gets no row, but `update PACKAGE --version X --all` still changes it.
+gets no row, but `update PACKAGE --version X` still changes it.
 
 ### Update every outdated package
 
 Leave out the package to update everything that is outdated:
 
 ```bash
-guget update --project ./src --all --dry-run
+guget update --project ./src --dry-run
 guget update --project ./src --file App/App.csproj
-guget update --latest-stable --project ./src --all --restore
+guget update --latest-stable --project ./src --restore
 ```
 
 `update` without a package moves every outdated direct package of the
-`--file` targets, or of the whole workspace with `--all`, to its update
+workspace, or of the `--file` targets, to its update
 target, or to the latest stable version with `--latest-stable`. A package is
 outdated when `list --outdated --direct` would list it. `--ecosystem` limits
 the run to some ecosystems. Exact pins are skipped with a warning unless you
@@ -751,7 +779,7 @@ the result document holds every change. When one package fails, for example
 because its edit is refused, a warning names it and the others still go on;
 the command then exits 7. A failed write, a timeout, or an interrupt stops
 the run. With `--restore`, one restore runs at the end, as `guget restore`
-would, and makes the moves inside declared ranges. After `--all` it restores
+would, and makes the moves inside declared ranges. Without `--file` it restores
 every project of the edited ecosystems. After `--file` it restores the named
 projects, those that share their lockfile or a file the run changed, and for
 .NET every project the edit affects. Without `--restore` the run changes
@@ -807,26 +835,32 @@ going past it is refused, and the message says to edit the range by hand.
 
 ## Choose project scope
 
-`--project` is the workspace directory. `--file` names a discovered project,
-relative to that directory, and can be repeated:
+The workspace is the directory you run guget in, or the one `--project` names,
+with everything below it. Without `--file`, a command covers these projects
+of it:
+
+| Command | Projects |
+| --- | --- |
+| `update PACKAGE` | Every project that references the package, as `U` does in the TUI. |
+| `update`, `restore` | Every project. |
+| `remove PACKAGE` | The project that references the package. When several do, it lists them and [asks once](#remove-a-package). |
+| `add PACKAGE` | The project in the workspace directory itself, or else the only one below it. When that leaves several, it exits 1 and lists them. |
+
+`--file` names a discovered project,
+relative to the workspace directory, and can be repeated:
 
 ```bash
 guget update Newtonsoft.Json --version 13.0.4 --project ./src --file App/App.csproj --file Worker/Worker.csproj --dry-run --format json
 ```
 
-`update` and `remove` also accept `--all`, which selects every discovered
-project that references the package. Projects without the package are not
-evaluated, so they cannot stop the plan:
-
-```bash
-guget update Newtonsoft.Json --version 13.0.4 --project ./src --all --dry-run --format json
-```
+`update`, `remove`, and `restore` also accept `--all`. It is what `update` and
+`restore` do without it; for `remove` it answers the question in advance.
+Projects without the package are not evaluated, so they cannot stop the plan.
 
 For [other ecosystems](#update-other-ecosystems), `--file` of `update` and
 `restore` also takes a manifest, such as `web/package.json`.
 
-Choose either `--file` or `--all`; both or neither exits 1. `add` requires one
-or more `--file` values. A `--file` value can name a .NET project or another
+Giving both `--file` and `--all` exits 1. A `--file` value can name a .NET project or another
 ecosystem's manifest, such as `web/package.json`. Changes to a shared central
 version may affect additional projects even when only one reference was
 selected. See [CPM and shared props](project-support.md). Review the changed
@@ -877,6 +911,7 @@ The CLI does not offer the TUI's choice of add locations.
 ### Add to other ecosystems
 
 ```bash
+guget add zod --project ./src/web
 guget add zod --version 3.23.8 --project ./src --file web/package.json --dry-run --format json
 guget add vitest --version 2.1.0 --kind devDependencies --project ./src --file web/package.json --restore
 guget add serde --version 1.0.210 --project ./src --file crates/api/Cargo.toml
@@ -941,12 +976,28 @@ reference that a project inherits from an imported props file, and for a
 `GlobalPackageReference`. Remove those in the TUI from All Projects, or edit
 the shared file.
 
+When several projects reference the package, `remove` lists them and asks once:
+
+```text
+$ guget remove left-pad
+left-pad is in 2 projects:
+  api/package.json
+  web/package.json
+Remove it from all 2? [y/N]
+```
+
+`--all` says yes in advance, and `--file` chooses. As with
+[packages that must move too](#packages-that-must-move-too), Guget asks only on
+a terminal and never with `--format json` or `jsonl`: there it exits 4, writes
+nothing, and lists the projects in the document's `removesFrom`. A dry run
+lists them too and plans all of them.
+
 `remove` works on whichever ecosystem declares the package, as `update`
 does. When more than one ecosystem declares it, the command exits 4 until
 `--ecosystem` chooses one:
 
 ```bash
-guget remove left-pad --project ./src --all --ecosystem npm --dry-run --format json
+guget remove left-pad --project ./src --ecosystem npm --dry-run --format json
 guget remove left-pad --project ./src --file web/package.json --restore
 ```
 
@@ -981,8 +1032,8 @@ plain, such as `Npgsql: linked projects share 8.0.9`.
 ## Restore projects
 
 ```bash
-guget restore --project ./src --file App/App.csproj
-guget restore --project ./src --all --format json
+guget restore
+guget restore --project ./src --file App/App.csproj --format json
 ```
 
 `guget install` is the same command. Restore makes each project ready to
@@ -1292,7 +1343,7 @@ manifest, and `--all` covers every declaration of the package in that
 ecosystem:
 
 ```bash
-guget update react --project ./src --all --dry-run --format json
+guget update react --project ./src --dry-run --format json
 guget update serde --latest-stable --project ./src --file tool/Cargo.toml
 guget update left-pad --version 1.3.0 --project ./src --file web/package.json --restore
 ```
@@ -1360,14 +1411,14 @@ exits 7.
 ### Fix a vulnerable transitive package
 
 `update PACKAGE` on a package that no project declares, but one resolves,
-plans its fix instead of refusing. It takes the projects of `--all` or
+plans its fix instead of refusing. It takes every project, or those of
 `--file`, finds the package in each one's resolved graph, and moves each
 installed version past its known vulnerabilities, or to `--version`:
 
 ```bash
 guget list --project ./src --include-transitive --vulnerable --format json
-guget update qs --project ./src --all --dry-run --format json
-guget update qs --project ./src --all
+guget update qs --project ./src --dry-run --format json
+guget update qs --project ./src
 ```
 
 The plan lists every way to move the package, best first:
@@ -1506,7 +1557,7 @@ version.
 prints one summary for the run, dry run or not:
 
 ```text
-Guget runs no package manager: 2 lockfiles are behind and 1 project without a lockfile needs a restore; pass --restore, or run guget restore --all later
+Guget runs no package manager: 2 lockfiles are behind and 1 project without a lockfile needs a restore; pass --restore, or run guget restore later
 3 updates inside the declared range move only the lockfile and did not change: a 1.2, b 3.4, c 5.6; run the command again with --restore to make them
 ```
 
@@ -1559,9 +1610,9 @@ requests; see [npm](ecosystems/npm.md#restore-and-update-the-lockfile).
 package managers, as each tool's users would:
 
 ```bash
-guget restore --project ./src --all
+guget restore --project ./src
 guget restore --project ./src --file web/package.json
-guget install --project ./src --all --ecosystem npm,cargo --format json
+guget install --project ./src --ecosystem npm,cargo --format json
 ```
 
 | Ecosystem | Command |
@@ -1577,7 +1628,7 @@ The npm-family and Python installs run code from the packages and the
 project, as `npm install` and `uv sync` do on their own; run `restore` on a
 project you trust. Opening a workspace runs none of them.
 
-`--all` restores every project Guget can, as `R` does in the TUI. `--file` with
+`restore` restores every project Guget can, as `R` does in the TUI. `--file` with
 a manifest restores that project, as `r` does. Members of a workspace share
 one run, in the root's directory. `--ecosystem` keeps only the named
 ecosystems. .NET projects are restored first, then the others, and the package
@@ -1646,7 +1697,7 @@ leave out, such as `paths`, is `null` on those rows. Type `\t` for a tab.
 guget list --project ./src --format '{{.package}} {{.requestedExpression}}'
 guget list --project ./src --format '{{.package}}@{{.resolvedVersion}}'
 guget search Serilog --project ./src --format '{{.package}}{{"\t"}}{{.version}}'
-guget restore --project ./src --all --format '{{.project}} {{.status}}'
+guget restore --project ./src --format '{{.project}} {{.status}}'
 ```
 
 A `table ` prefix aligns the columns and adds a header row of the field names
@@ -1729,7 +1780,7 @@ The rows sit under a key named for the command:
 | `graph` | `nodes` | `workspace`, `package`, `hops`, `warnings` |
 | `sources` | `sources` | `workspace`, `warnings` |
 | `search` | `results` | `workspace`, `query`, `warnings` |
-| `add`, `update`, `remove` | `changes` | `workspace`, `dryRun`, `updateTarget`, `skipped`, `changed`, `restore`, `rolledBack`, `conflicting`, `unrecovered`, `warnings`, `lockfilesBehind`, `notes` (when there is one), `alsoUpdates` (for [packages that must move too](#packages-that-must-move-too)), `fixes` (for a [transitive fix](#fix-a-vulnerable-transitive-package)) |
+| `add`, `update`, `remove` | `changes` | `workspace`, `dryRun`, `updateTarget`, `skipped`, `changed`, `restore`, `rolledBack`, `conflicting`, `unrecovered`, `warnings`, `lockfilesBehind`, `notes` (when there is one), `alsoUpdates` (for [packages that must move too](#packages-that-must-move-too)), `removesFrom` (when a [removal](#remove-a-package) asks), `fixes` (for a [transitive fix](#fix-a-vulnerable-transitive-package)) |
 | `restore` | `projects` | `workspace`, `warnings` |
 | `detect` | `projects` | `workspace`, `ecosystems`, `manifestNames`, `manifestPatterns`, `elapsedMs`, `warnings` |
 | `config show` | `settings` | `path`, `warnings` |
@@ -1803,10 +1854,10 @@ guget update Example --project ./src --file App/App.csproj --version 2.0.0 --for
 | Code | Meaning |
 | --- | --- |
 | `0` | Success, including no change needed, an empty search, an unreferenced `show` package, or an update inside the declared range without `--restore`, which changes nothing. |
-| `1` | Usage or invalid input: unknown flag, conflicting flags, invalid version string or template, unknown `--source` name, or a `--file` that is not a discovered project. |
+| `1` | Usage or invalid input: unknown flag, conflicting flags, invalid version string or template, unknown `--source` name, a `--file` that is not a discovered project, or an `add` that several projects could take. |
 | `2` | Workspace failure: bad `--project`, no projects, or a project file Guget cannot read. |
 | `3` | Source, authentication, or metadata failure. |
-| `4` | Refused: an edit refused by ownership, pin, or version-selection policy; a package that more than one ecosystem declares, without `--ecosystem`; an update that needs other packages moved, without a yes or `--include-needed`; nothing to restore; or a command or `--ecosystem` that the [`ecosystems` setting](settings.md#ecosystems) turns off. |
+| `4` | Refused: an edit refused by ownership, pin, or version-selection policy; a package that more than one ecosystem declares, without `--ecosystem`; an update that needs other packages moved, without a yes or `--include-needed`; a removal from several projects, without a yes or `--all`; nothing to restore; or a command or `--ecosystem` that the [`ecosystems` setting](settings.md#ecosystems) turns off. |
 | `5` | File write or rollback failure, or an unusable `--output`. Inspect changed files before retrying. |
 | `6` | Restore failure. An edit may already be present. |
 | `7` | Partial result: some requested data could not be produced. Inspect warnings before using it. |
@@ -1871,8 +1922,8 @@ service. Each row's `advisoryError` or `metadataError` in
 Preview every available update, then apply them:
 
 ```bash
-guget update --project ./src --all --dry-run --format json
-guget update --project ./src --all --format json
+guget update --project ./src --dry-run --format json
+guget update --project ./src --format json
 ```
 
 Fail a pipeline when an edit is refused, and keep the refusal for the log:

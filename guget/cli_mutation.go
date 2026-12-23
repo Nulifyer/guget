@@ -60,6 +60,10 @@ type planDocument struct {
 	// PACKAGE must move too: planned, made, or, when the command was
 	// refused, what --include-needed makes. Left out when none.
 	AlsoUpdates []alsoUpdateRow `json:"alsoUpdates,omitempty"`
+	// RemovesFrom are the projects remove PACKAGE, given neither --file nor
+	// --all, takes it from when they are several: what it asks about, or
+	// what --all does. Left out otherwise.
+	RemovesFrom []string `json:"removesFrom,omitempty"`
 	// LockfilesBehind are the projects whose lockfiles the command left
 	// behind, with the moves inside declared specs that did not run.
 	LockfilesBehind []lockfileBehindRow `json:"lockfilesBehind"`
@@ -147,6 +151,11 @@ func (r *cliRuntime) runMutation(ctx context.Context, verb string, inv *cliInvoc
 	route, code := r.routeMutation(verb, inv, snapshot, doc.Workspace, scope)
 	if code != ExitSuccess {
 		return code
+	}
+	if verb == "remove" {
+		if code := r.confirmRemoval(ctx, inv, doc, snapshot, route); code != ExitSuccess {
+			return code
+		}
 	}
 	var plan mutationPlan
 	switch {
@@ -617,7 +626,7 @@ func (r *cliRuntime) planNuGetMutation(ctx context.Context, verb string, inv *cl
 	if latest && r.collectMoves == nil && r.definitionVersions == nil {
 		// What the versions about to be written need in turn.
 		code, known := ExitSuccess, len(metadata.warnings)
-		if metadata, code = r.readIndirect(ctx, inv, snapshot, metadata, writtenMoves(written, rows), args.bools["all"]); code != ExitSuccess {
+		if metadata, code = r.readIndirect(ctx, inv, snapshot, metadata, writtenMoves(written, rows), true); code != ExitSuccess {
 			return mutationPlan{}, code
 		}
 		if notes := metadata.warnings[known:]; len(notes) > 0 {
@@ -661,6 +670,13 @@ func (r *cliRuntime) planNuGetMutation(ctx context.Context, verb string, inv *cl
 		if warning := behindLinkedWarning(snapshot, metadata, packageID, rows); warning != "" {
 			doc.Warnings = append(doc.Warnings, redactAll([]string{warning})...)
 			r.emitWarnings([]string{warning})
+		}
+		if latest {
+			// The same for what a linked project needs newer.
+			if needs := linkedNeedsWarnings(snapshot, metadata, writtenMoves(written, rows), neededRows); len(needs) > 0 {
+				doc.Warnings = append(doc.Warnings, redactAll(needs)...)
+				r.emitWarnings(needs)
+			}
 		}
 	}
 	if verb == "update" && r.collectMoves == nil && !needsKnown {

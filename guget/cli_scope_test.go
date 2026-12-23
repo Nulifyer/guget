@@ -1,0 +1,172 @@
+package main
+
+import (
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+// useNPMDirs is a workspace of npm projects in dirs, each with left-pad.
+func useNPMDirs(t *testing.T, dirs ...string) string {
+	t.Helper()
+	t.Setenv("HOME", t.TempDir())
+	resetEcosystemsAfter(t)
+	useFakeManagers(t, npmManager)
+	root := t.TempDir()
+	for _, dir := range dirs {
+		mustWriteFile(t, filepath.Join(root, dir, "package.json"), `{"name": "p", "dependencies": {"left-pad": "~1.0.0"}}`)
+	}
+	return root
+}
+
+// manifestsWith are the projects under root whose manifest names text.
+func manifestsWith(t *testing.T, root, text string, dirs ...string) string {
+	t.Helper()
+	var out []string
+	for _, dir := range dirs {
+		data, err := os.ReadFile(filepath.Join(root, dir, "package.json"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if strings.Contains(string(data), text) {
+			out = append(out, dir)
+		}
+	}
+	return strings.Join(out, " ")
+}
+
+// add without --file writes to the project in the workspace directory, or
+// to the only one below it, and otherwise lists the choices.
+func TestAddFindsItsProject(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		dirs []string
+		want string // the projects with is-odd afterwards
+		says string // for a refusal
+	}{
+		{"the project here", []string{"."}, ".", ""},
+		{"the project here, not one below", []string{".", "web"}, ".", ""},
+		{"the only project below", []string{"web"}, "web", ""},
+		{"several below", []string{"api", "web"}, "", "2 projects here could take is-odd; choose with --file: api/package.json, web/package.json"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			root := useNPMDirs(t, tc.dirs...)
+			code, _, stderr := runHermetic(t, "add", "is-odd", "--project", root)
+			want := ExitSuccess
+			if tc.says != "" {
+				want = ExitUsage
+			}
+			if got := manifestsWith(t, root, "is-odd", tc.dirs...); code != want || got != tc.want || !strings.Contains(stderr, tc.says) {
+				t.Errorf("code %d, added to %q, want %d %q: %s", code, got, want, tc.want, stderr)
+			}
+		})
+	}
+	t.Run("two ecosystems here", func(t *testing.T) {
+		root := useNPMDirs(t, ".")
+		writeCLIProject(t, root, ".", `<Project Sdk="Microsoft.NET.Sdk"><PropertyGroup><TargetFramework>net8.0</TargetFramework></PropertyGroup></Project>`)
+		if code, _, stderr := runHermetic(t, "add", "is-odd", "--project", root); code != ExitUsage || !strings.Contains(stderr, "2 projects here") {
+			t.Errorf("code %d: %s", code, stderr)
+		}
+		if code, _, stderr := runHermetic(t, "add", "is-odd", "--project", root, "--ecosystem", "npm"); code != ExitSuccess || manifestsWith(t, root, "is-odd", ".") != "." {
+			t.Errorf("--ecosystem: code %d: %s", code, stderr)
+		}
+	})
+	t.Run("requirements.txt before requirements-dev.txt", func(t *testing.T) {
+		root := useNPMDirs(t)
+		mustWriteFile(t, filepath.Join(root, "requirements.txt"), "a==1.0\n")
+		mustWriteFile(t, filepath.Join(root, "requirements-dev.txt"), "-r requirements.txt\nb==1.0\n")
+		_, stdout, stderr := runHermetic(t, "add", "c", "--version", "1.0", "--project", root, "--dry-run")
+		if strings.Contains(stderr, "choose with --file") {
+			t.Errorf("%s%s", stdout, stderr)
+		}
+	})
+	t.Run("a libman.json does not compete with the project", func(t *testing.T) {
+		root := useNPMDirs(t, ".")
+		mustWriteFile(t, filepath.Join(root, "libman.json"), `{"version":"1.0","defaultProvider":"cdnjs","libraries":[]}`)
+		if code, _, stderr := runHermetic(t, "add", "is-odd", "--project", root); code != ExitSuccess {
+			t.Errorf("code %d: %s", code, stderr)
+		}
+	})
+}
+
+// remove without a scope takes the package from the one project that
+// declares it. From several it asks once, or refuses and lists them where
+// nobody can answer; --all says yes in advance.
+func TestRemoveAsksBeforeSeveralProjects(t *testing.T) {
+	both := []string{"api", "web"}
+	left := func(t *testing.T, root string, dirs ...string) string {
+		return manifestsWith(t, root, "left-pad", dirs...)
+	}
+	t.Run("one project", func(t *testing.T) {
+		root := useNPMDirs(t, "web")
+		if code, _, stderr := runHermetic(t, "remove", "left-pad", "--project", root); code != ExitSuccess || left(t, root, "web") != "" {
+			t.Errorf("code %d: %s", code, stderr)
+		}
+	})
+	for _, tc := range []struct {
+		name, answer, left string
+		args               []string
+		code               ExitCode
+		asks               bool
+	}{
+		{"yes", "y\n", "", nil, ExitSuccess, true},
+		{"no", "\n", "api web", nil, ExitRefused, true},
+		{"--all", "", "", []string{"--all"}, ExitSuccess, false},
+		{"--file", "", "web", []string{"--file", "api/package.json"}, ExitSuccess, false},
+		{"json never asks", "y\n", "api web", []string{"--format", "json"}, ExitRefused, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			root := useNPMDirs(t, both...)
+			code, _, stderr := runCLIWith(t, answerOnTerminal(t, tc.answer), append([]string{"remove", "left-pad", "--project", root}, tc.args...)...)
+			if got := left(t, root, both...); code != tc.code || got != tc.left || strings.Contains(stderr, "Remove it from all 2? [y/N]") != tc.asks {
+				t.Errorf("code %d, left in %q, want %d %q: %s", code, got, tc.code, tc.left, stderr)
+			}
+		})
+	}
+	for _, args := range [][]string{nil, {"--dry-run"}} {
+		root := useNPMDirs(t, both...)
+		code, stdout, stderr := runHermetic(t, append([]string{"remove", "left-pad", "--project", root, "--format", "json"}, args...)...)
+		var doc planDocument
+		if err := json.Unmarshal([]byte(stdout), &doc); err != nil {
+			t.Fatal(err)
+		}
+		want := ExitRefused
+		if args != nil {
+			want = ExitSuccess
+		}
+		if code != want || strings.Join(doc.RemovesFrom, " ") != "api/package.json web/package.json" || !strings.Contains(stderr, "pass --all") || left(t, root, both...) != "api web" {
+			t.Errorf("%v: code %d, removesFrom %q: %s", args, code, doc.RemovesFrom, stderr)
+		}
+	}
+}
+
+// update and restore without a scope cover every project; --file with --all
+// is a contradiction.
+func TestUpdateAndRestoreCoverEveryProject(t *testing.T) {
+	root, projects := latestWorkspace(t)
+	code, _, stderr := runHermetic(t, "update", "Example", "--project", root)
+	if code != ExitSuccess || projectVersion(t, projects["Behind"]) != "2.0.0" || projectVersion(t, projects["Pinned"]) != "[1.0.0]" {
+		t.Errorf("update Example: code %d, %s: %s", code, projectVersion(t, projects["Behind"]), stderr)
+	}
+	root, projects = latestWorkspace(t)
+	code, _, stderr = runHermetic(t, "update", "--project", root)
+	if code != ExitSuccess || projectVersion(t, projects["Behind"]) != "2.0.0" {
+		t.Errorf("update: code %d, %s: %s", code, projectVersion(t, projects["Behind"]), stderr)
+	}
+	npm := useNPMDirs(t, "api", "web")
+	code, stdout, stderr := runHermetic(t, "restore", "--project", npm, "--format", "{{.projectPath}}")
+	if code != ExitSuccess || strings.Count(stdout, "package.json") != 2 {
+		t.Errorf("restore: code %d, %s: %s", code, stdout, stderr)
+	}
+	for _, verb := range []string{"update", "remove", "restore"} {
+		args := []string{verb, "left-pad", "--all", "--file", "web/package.json", "--project", npm}
+		if verb == "restore" {
+			args = append(args[:1], args[2:]...)
+		}
+		if code, _, stderr := runHermetic(t, args...); code != ExitUsage || !strings.Contains(stderr, "not both") {
+			t.Errorf("%s: code %d: %s", verb, code, stderr)
+		}
+	}
+}

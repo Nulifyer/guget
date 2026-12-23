@@ -212,19 +212,14 @@ func TestDispatchCLI_MutationRejectsUnusedInteractiveFlag(t *testing.T) {
 	}
 }
 
-func TestDispatchCLI_UpdateAndRemoveRequireExplicitScope(t *testing.T) {
+func TestDispatchCLI_UpdateAndRemove(t *testing.T) {
 	root := t.TempDir()
 	project := writeCLIProject(t, root, "App", `<Project Sdk="Microsoft.NET.Sdk">
   <ItemGroup><PackageReference Include="Example.Core" Version="1.0.0" /></ItemGroup>
 </Project>
 `)
 
-	code, _, stderr := runCLIForTest(t, "update", "Example.Core", "--version", "2.0.0", "--project", root)
-	if code != ExitUsage || !strings.Contains(stderr, "exactly one mutation scope") {
-		t.Fatalf("code = %d, stderr = %q", code, stderr)
-	}
-
-	code, _, stderr = runCLIForTest(t, "update", "--file", project, "Example.Core", "--version", "2.0.0", "--project", root)
+	code, _, stderr := runCLIForTest(t, "update", "--file", project, "Example.Core", "--version", "2.0.0", "--project", root)
 	if code != ExitSuccess {
 		t.Fatalf("update code = %d, stderr = %q", code, stderr)
 	}

@@ -24,13 +24,13 @@ type cliAlias struct {
 var cliAliases = []cliAlias{
 	{Name: "ls", Verb: "list"},
 	{Name: "outdated", Verb: "list", Args: []string{"--outdated"}},
-	{Name: "audit", Verb: "list", Args: []string{"--vulnerable"}},
+	{Name: "audit", Verb: "list", Args: []string{"--vulnerable", "--include-transitive"}},
 	{Name: "info", Verb: "show"},
 	{Name: "upgrade", Verb: "update"},
 	{Name: "uninstall", Verb: "remove"},
 	{Name: "rm", Verb: "remove"},
 	{Name: "install", Verb: "restore",
-		Hint: "guget install is guget restore: it makes projects ready to build, as dotnet restore, npm install, or uv sync do. To add a package, run guget add PACKAGE --file MANIFEST."},
+		Hint: "guget install is guget restore: it makes projects ready to build, as dotnet restore, npm install, or uv sync do. To add a package, run guget add PACKAGE."},
 }
 
 func lookupCLIAlias(name string) *cliAlias {

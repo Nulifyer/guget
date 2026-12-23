@@ -109,7 +109,7 @@ func init() {
 	})
 	registerCLIVerb(cliVerbSpec{
 		Name: "search", Order: 40, Group: verbGroupInspect, Summary: "search the workspace's package sources",
-		Description: "Search the workspace's HTTP NuGet sources for QUERY, or the registries the projects of another ecosystem use.",
+		Description: "Search for QUERY in the registries of every ecosystem the workspace has: its HTTP NuGet sources, and those the other projects use. A package named exactly QUERY comes first.",
 		Positionals: []cliPositionalSpec{{Name: "QUERY"}},
 		Flags: joinFlags(workspaceFlags(), []cliFlagSpec{
 			flagEcosystem,
@@ -118,14 +118,13 @@ func init() {
 			flagInteractiveSignIn,
 		}, outputFlags(), []cliFlagSpec{timeoutFlag("30s")}, tailFlags()),
 		Topics: []helpTopic{
-			{"Which ecosystem is searched", "Without --ecosystem, search covers NuGet when the workspace has .NET projects, or else the one ecosystem it has. A workspace with several other ecosystems needs --ecosystem."},
+			{"Which ecosystem is searched", "Without --ecosystem, search covers every ecosystem with a project here, and NuGet when there is none. A QUERY that can only be one ecosystem's package goes to that one: @scope/name to npm, group:artifact to Maven, and a module path such as example.com/mod to Go. One that package source mapping makes a private NuGet package goes to the NuGet sources only. --source without --ecosystem names a NuGet source when there are .NET projects."},
 			{"Results", "  NuGet\tversion is the newest stable version, or the newest version with --prerelease. downloads and verified are what the source reports (nuget.org reports both) and null when it reports nothing. Local and UNC NuGet sources support restore only and are skipped with a warning.\n" +
 				"  Python\tPyPI has no search service: QUERY is looked up as an exact package name, and the result is that package or nothing.\n" +
 				"  Go\tGo searches pkg.go.dev, except that a QUERY matching GOPRIVATE, GONOSUMDB, or GONOPROXY is looked up as an exact module path through the configured proxies and never sent to pkg.go.dev."},
 		},
 		Exits: []helpRow{
 			{Term: "3", Text: "every searched source failed"},
-			{Term: "4", Text: "the workspace has several ecosystems and --ecosystem does not choose"},
 			{Term: "7", Text: "some sources failed and the results come from the rest"},
 		},
 		Row: func(*cliInvocation) any { return searchRow{} },
@@ -136,7 +135,7 @@ func init() {
 	registerCLIVerb(mutationVerbSpec("remove", 70))
 	registerCLIVerb(cliVerbSpec{
 		Name: "restore", Order: 80, Group: verbGroupChange, Summary: "make projects ready to build, as dotnet restore and npm install do",
-		Description: "Make each target project ready to build with its own package manager, as r and R do in the TUI. Workspace members share one run at their root. A failure does not stop the others.",
+		Description: "Make every project ready to build with its own package manager, as r and R do in the TUI. Workspace members share one run at their root. A failure does not stop the others. --file restores some projects only.",
 		Topics: []helpTopic{{"What runs", "  .NET\tdotnet restore\n" +
 			"  npm, Python\tnpm, pnpm, Yarn, or Bun install, and uv sync, poetry install, or pdm install, which also run the packages' install scripts and builds\n" +
 			"  Cargo, Go\tcargo fetch and go mod download, after the lockfile update\n" +
@@ -146,14 +145,11 @@ func init() {
 		Flags: joinFlags(workspaceFlags(), []cliFlagSpec{
 			flagEcosystem,
 			{Name: "file", Value: "PROJECT", Kind: valueFile, Repeatable: true, Description: "restore this discovered project or manifest, relative to --project"},
-			{Name: "all", Description: "restore every project guget can"},
+			{Name: "all", Description: "restore every project guget can (the default)"},
 			{Name: "interactive", Description: "let dotnet prompt for package-source authentication"},
 		}, outputFlags(), []cliFlagSpec{timeoutFlag("")}, tailFlags()),
 		Validate: func(inv *cliInvocation) error {
-			if inv.args.bools["all"] == (len(inv.args.values["file"]) > 0) {
-				return errors.New("choose exactly one restore scope: repeatable --file or --all")
-			}
-			return nil
+			return inv.defaultScope()
 		},
 		Row: func(*cliInvocation) any { return restoreRow{} },
 		Run: (*cliRuntime).runRestore,
@@ -219,9 +215,9 @@ func mutationVerbSpec(verb string, order int) cliVerbSpec {
 	var extra []cliFlagSpec
 	switch verb {
 	case "add":
-		spec.Summary = "add a package to explicit --file targets"
-		spec.Description = "Add PACKAGE to each --file target: a .NET project, or a manifest of another ecosystem (package.json, Cargo.toml, go.mod, pyproject.toml, pom.xml, build.gradle, libman.json, ...). One add writes to one ecosystem.\nIn a central package management workspace the version goes to Directory.Packages.props. Other ecosystems write the declaration the way their package manager does, such as npm's ^ prefix."
-		scope[0].Description = "add to this discovered project or manifest, relative to --project"
+		spec.Summary = "add a package to a project"
+		spec.Description = "Add PACKAGE to the project in the workspace directory, to the only project below it, or to each --file target: a .NET project, or a manifest of another ecosystem (package.json, Cargo.toml, go.mod, pyproject.toml, pom.xml, build.gradle, libman.json, ...). One add writes to one ecosystem.\nIn a central package management workspace the version goes to Directory.Packages.props. Other ecosystems write the declaration the way their package manager does, such as npm's ^ prefix."
+		scope[0].Description = "add to this discovered project or manifest, relative to --project; needed only when several could take it"
 		selectors = append(selectors, versionSelectorFlags("add")...)
 		extra = append(extra, flagEcosystem, cliFlagSpec{Name: "source", Value: "NAME", Group: groupTarget, Description: "take PACKAGE from this source of another ecosystem's manifest: a LibMan provider (cdnjs, jsdelivr, unpkg) or a Cargo registry; default: the manifest's default source. .NET projects and ecosystems that pick the source from configuration take none"}, cliFlagSpec{Name: "kind", Value: "KIND", Description: "the section of another ecosystem's manifest to add to, in its own words (devDependencies, dev-dependencies, testImplementation, ...); default: the first section the manifest offers, its regular dependencies"})
 		spec.Topics = append(spec.Topics,
@@ -235,9 +231,9 @@ func mutationVerbSpec(verb string, order int) cliVerbSpec {
 			{Term: "4", Text: "other ecosystems: the version is not published, or PACKAGE is already declared in that section"},
 		}
 	case "update":
-		spec.Summary = "update one package, or every outdated package, in --file targets or --all"
+		spec.Summary = "update one package, or every outdated package"
 		spec.Positionals[0].Optional = true
-		spec.Description = "Update the version of PACKAGE where it is owned, in whichever ecosystem declares it: NuGet, or npm, LibMan, Go, Cargo, Python, and Maven/Gradle. Without PACKAGE, update every outdated direct package.\nWithout a version selector each declaration moves to its update target under the update-target policy, as u does in the TUI. One with nothing newer is left unchanged."
+		spec.Description = "Update the version of PACKAGE where it is owned, in whichever ecosystem declares it: NuGet, or npm, LibMan, Go, Cargo, Python, and Maven/Gradle. Without PACKAGE, update every outdated direct package. Every project of the workspace is covered unless --file names some.\nWithout a version selector each declaration moves to its update target under the update-target policy, as u does in the TUI. One with nothing newer is left unchanged."
 		selectors = append(selectors, versionSelectorFlags("update")...)
 		spec.Topics = append(spec.Topics,
 			helpTopic{"The version written", "--latest does the same as no selector, as in earlier releases. --latest-stable moves each declaration to the latest stable version, as a does in the TUI, even when the project's frameworks or platform cannot use it.\n" +
@@ -245,11 +241,11 @@ func mutationVerbSpec(verb string, order int) cliVerbSpec {
 			helpTopic{"Packages that must move too", "When the new version needs another declared package newer, as @vitest packages need vitest, update asks once, listing every one, and writes them all in one edit or none.\n" +
 				"It asks only on a terminal and never with --format json or jsonl: there it exits 4 and lists them in alsoUpdates. --include-needed says yes in advance, with --include-pinned when one is pinned. --dry-run lists them without asking.\n" +
 				"--version and --latest-stable write PACKAGE alone."},
-			helpTopic{"Scope", "--all covers only projects that reference PACKAGE. When more than one ecosystem declares PACKAGE, choose one with --ecosystem."},
-			helpTopic{"Without PACKAGE", "update moves every outdated direct package of the targets (--file) or of the workspace (--all) to its update target, or with --latest-stable to the latest stable version: the packages guget list --outdated --direct reports.\n" +
+			helpTopic{"Scope", "Without --file, update covers every project that references PACKAGE, as U does in the TUI. The workspace is the current directory or --project, so running it in one project's directory covers that project. --all says the same. When more than one ecosystem declares PACKAGE, choose one with --ecosystem."},
+			helpTopic{"Without PACKAGE", "update moves every outdated direct package of the workspace, or of the --file targets, to its update target, or with --latest-stable to the latest stable version: the packages guget list --outdated --direct reports.\n" +
 				"Exact pins are skipped, and a pinned range moves only inside itself and is skipped when nothing newer is inside it, unless --include-pinned is given.\n" +
-				"Each package is planned and written on its own; with --restore, one restore runs at the end: of every project of the edited ecosystems with --all, or of the --file targets and the projects their edits affect."},
-			helpTopic{"Exact pins", "--all skips exact pins, and one named with --file is refused (exit 4), unless --include-pinned is given, which moves it keeping its form.\n" +
+				"Each package is planned and written on its own; with --restore, one restore runs at the end: of every project of the edited ecosystems, or of the --file targets and the projects their edits affect."},
+			helpTopic{"Exact pins", "Exact pins are skipped, and one in a manifest named with --file is refused (exit 4), unless --include-pinned is given, which moves it keeping its form.\n" +
 				"  NuGet, Maven\t[1.2.3]\n" +
 				"  Gradle\tstrictly or 1.2.3!!\n" +
 				"  Cargo\t=1.2.3\n" +
@@ -261,7 +257,7 @@ func mutationVerbSpec(verb string, order int) cliVerbSpec {
 				"  Python\t~=1.4, ==1.4.*, or an upper bound\n" +
 				"  NuGet\t1.2.* or a range with an upper bound\n" +
 				"  Gradle\t1.2.+\n" +
-				"Each moves only inside its range, keeping its form. A version past it, from --latest-stable, --version, or nothing newer inside, is skipped by --all and exits 4 with --file, unless --include-pinned is given, which rewrites the range in its own form (~5.4.2 to ~7.0.2).\n" +
+				"Each moves only inside its range, keeping its form. A version past it, from --latest-stable, --version, or nothing newer inside, is skipped, or exits 4 with --file, unless --include-pinned is given, which rewrites the range in its own form (~5.4.2 to ~7.0.2).\n" +
 				"A range with an explicit upper bound cannot be rewritten past it: edit it by hand."},
 			helpTopic{"Packages no project declares", "A PACKAGE that no project in scope declares but one resolves gets a fix plan instead, in every ecosystem but LibMan: every way to move it past its known vulnerabilities, or to --version, best first.\n" +
 				"  1.\ta lockfile move\n" +
@@ -275,16 +271,17 @@ func mutationVerbSpec(verb string, order int) cliVerbSpec {
 			{Term: "7", Text: "some sources failed and the version was chosen from the rest, or, without PACKAGE, some packages were updated and others failed"},
 			exitTimeout("fetching package metadata"),
 		}
-		scope = append(scope, cliFlagSpec{Name: "all", Description: "every discovered project that references PACKAGE; without PACKAGE, every project"})
+		scope = append(scope, cliFlagSpec{Name: "all", Description: "every discovered project that references PACKAGE; without PACKAGE, every project (the default)"})
 		extra = append(extra, flagEcosystem, cliFlagSpec{Name: "include-pinned", Description: "also update exact pins, such as NuGet [x.y.z], Cargo =x.y.z, or Python ===x.y.z, and move pinned ranges, such as npm ~x.y.z or Python ~=x.y, past themselves"},
 			cliFlagSpec{Name: includeNeededFlag, Description: "also update the other packages the new version of PACKAGE needs newer, without asking"})
 	case "remove":
-		spec.Summary = "remove a package from --file targets or --all"
-		spec.Description = "Remove PACKAGE from each target, in whichever ecosystem declares it: the reference in a .NET project, or the declaration in another ecosystem's manifest. A shared central version, catalog entry, or version property that other declarations still use stays in place. When more than one ecosystem declares PACKAGE, choose one with --ecosystem."
-		spec.Exits = []helpRow{{Term: "4", Text: "the removal was refused: PACKAGE is declared in more than one ecosystem, or a declaration is inherited or vendored and cannot be removed by editing the target's own files"}}
+		spec.Summary = "remove a package"
+		spec.Description = "Remove PACKAGE from the project that declares it, in whichever ecosystem that is: the reference in a .NET project, or the declaration in another ecosystem's manifest. A shared central version, catalog entry, or version property that other declarations still use stays in place. When more than one ecosystem declares PACKAGE, choose one with --ecosystem."
+		spec.Exits = []helpRow{{Term: "4", Text: "the removal was refused: PACKAGE is declared in several projects and nobody could be asked, or in more than one ecosystem, or a declaration is inherited or vendored and cannot be removed by editing the target's own files"}}
+		spec.Topics = append(spec.Topics, helpTopic{"Several projects", "When several projects declare PACKAGE, remove lists them and asks once before removing it from all of them. It asks only on a terminal and never with --format json or jsonl: there it exits 4 and lists them in removesFrom. --all says yes in advance, and --file chooses. --dry-run lists them without asking."})
 		extra = append(extra, flagEcosystem)
 		scope[0].Description = "remove from this discovered project or manifest, relative to --project"
-		scope = append(scope, cliFlagSpec{Name: "all", Description: "every discovered project that references PACKAGE"})
+		scope = append(scope, cliFlagSpec{Name: "all", Description: "every discovered project that references PACKAGE, without asking"})
 		selectors = nil
 	}
 	spec.Flags = joinFlags(workspaceFlags(), scope, selectors, extra, []cliFlagSpec{
@@ -325,12 +322,10 @@ func versionSelectorFlags(verb string) []cliFlagSpec {
 
 func validateMutation(verb string, inv *cliInvocation) error {
 	args := inv.args
-	files := args.values["file"]
-	if verb == "add" && len(files) == 0 {
-		return errors.New("guget add requires one or more explicit --file targets")
-	}
-	if args.bools["all"] == (len(files) > 0) {
-		return errors.New("choose exactly one mutation scope: repeatable --file or --all")
+	if verb != "add" { // add has no --all: without --file it finds its one target
+		if err := inv.defaultScope(); err != nil {
+			return err
+		}
 	}
 	// add and update read package metadata, so a credential provider may
 	// prompt even without --restore; remove contacts no source.
@@ -1059,14 +1054,19 @@ func (row *cliPackageRow) setOwners(reference, version string) {
 }
 
 // restoreCommand is the guget command that restores one project of the
-// workspace at root.
+// workspace at root, which it names only when it is not the directory the
+// command runs in.
 func restoreCommand(root, project string) string {
 	file := project
 	if rel, err := filepath.Rel(root, project); err == nil {
 		// Relative paths use forward slashes, as relOrAbs writes them.
 		file = filepath.ToSlash(rel)
 	}
-	return "guget restore --project " + nuget.QuoteShellArg(root) + " --file " + nuget.QuoteShellArg(file)
+	command := "guget restore"
+	if here, err := os.Getwd(); err != nil || !sameOwnerFile(here, root) {
+		command += " --project " + nuget.QuoteShellArg(root)
+	}
+	return command + " --file " + nuget.QuoteShellArg(file)
 }
 
 // nugetTransitiveEditReason says why a NuGet transitive row cannot be
@@ -1822,10 +1822,12 @@ type searchDocument struct {
 var searchColumns = []cliColumn{{"PACKAGE", "package"}, {"VERSION", "version"}, {"SOURCE", "source"}, {"DESCRIPTION", "description"}}
 
 // searchEcosystems decides what search covers: the ecosystems --ecosystem
-// names that have projects here, or else NuGet when it has projects, or
-// else the one ecosystem that does. Several without NuGet is ambiguous.
-func searchEcosystems(scope cliEcosystemScope, snapshot *workspaceSnapshot, projects []*ecoProject) (nuget bool, others []ecosystem.ID, err error) {
-	present := []ecosystem.ID{}
+// names that have projects here, or else every one that has some. A query
+// only one of those can have a package for (queryEcosystem) goes there
+// alone, and --source without --ecosystem names a NuGet source where NuGet
+// has projects. A workspace of no projects searches NuGet.
+func searchEcosystems(scope cliEcosystemScope, snapshot *workspaceSnapshot, projects []*ecoProject, query string, bySource bool) (nuget bool, others []ecosystem.ID) {
+	var present []ecosystem.ID
 	if scope.wants(ecosystem.NuGet) && len(snapshot.ParsedProjects) > 0 {
 		present = append(present, ecosystem.NuGet)
 	}
@@ -1834,8 +1836,7 @@ func searchEcosystems(scope cliEcosystemScope, snapshot *workspaceSnapshot, proj
 			present = append(present, p.project.Ecosystem)
 		}
 	}
-	switch {
-	case len(scope.selected) > 0:
+	if len(scope.selected) > 0 {
 		for _, id := range ecosystemChoices {
 			eco := ecosystem.ID(id)
 			if !scope.wants(eco) {
@@ -1847,19 +1848,42 @@ func searchEcosystems(scope cliEcosystemScope, snapshot *workspaceSnapshot, proj
 				others = append(others, eco)
 			}
 		}
-	case len(present) == 0 || present[0] == ecosystem.NuGet:
-		nuget = ecosystemEnabled(ecosystem.NuGet)
-	case len(present) == 1:
-		others = present
-	default:
-		names := make([]string, len(present))
-		for i, id := range present {
-			names[i] = string(id)
-		}
-		sort.Slice(names, func(i, j int) bool { return ecosystemRank(names[i]) < ecosystemRank(names[j]) })
-		return false, nil, fmt.Errorf("this workspace has projects in more than one ecosystem (%s); choose which to search with --ecosystem", strings.Join(names, ", "))
+		return nuget, others
 	}
-	return nuget, others, nil
+	if len(present) == 0 || bySource && present[0] == ecosystem.NuGet {
+		return ecosystemEnabled(ecosystem.NuGet), nil
+	}
+	if only := queryEcosystem(query); slices.Contains(present, only) {
+		present = []ecosystem.ID{only}
+	}
+	slices.SortStableFunc(present, func(a, b ecosystem.ID) int {
+		return cmp.Compare(ecosystemRank(string(a)), ecosystemRank(string(b)))
+	})
+	for _, id := range present {
+		if id == ecosystem.NuGet {
+			nuget = true
+		} else {
+			others = append(others, id)
+		}
+	}
+	return nuget, others
+}
+
+// queryEcosystem is the ecosystem query can only be a package of, by its
+// form: npm's @scope/name, Maven's group:artifact, and a Go module path.
+// The other registries have no such package, and a private one's name is
+// not for them. "" for any other query.
+func queryEcosystem(query string) ecosystem.ID {
+	first, _, slash := strings.Cut(query, "/")
+	switch {
+	case strings.HasPrefix(query, "@"):
+		return ecosystem.NPM
+	case strings.Contains(query, ":"):
+		return ecosystem.Maven
+	case slash && strings.Contains(first, "."):
+		return ecosystem.Go
+	}
+	return ""
 }
 
 func (r *cliRuntime) runSearch(ctx context.Context, inv *cliInvocation) ExitCode {
@@ -1880,24 +1904,16 @@ func (r *cliRuntime) runSearch(ctx context.Context, inv *cliInvocation) ExitCode
 	ecoProjects, warnings := loadCLIEcoProjects(snapshot, scope, cliUpdateTarget(inv.args))
 	warnings = append(scope.turnedOff(), warnings...)
 	warnings = append(warnings, missingEcosystemWarnings(scope, snapshot, ecoProjects)...)
-	searchNuGet, others, err := searchEcosystems(scope, snapshot, ecoProjects)
-	if err != nil {
-		return inv.fail(ExitRefused, "%v", err)
-	}
-	if len(scope.selected) == 0 && searchNuGet {
-		var also []string
-		for _, p := range ecoProjects {
-			if id := string(p.project.Ecosystem); !slices.Contains(also, id) {
-				also = append(also, id)
-			}
-		}
-		if len(also) > 0 {
-			warnings = append(warnings, fmt.Sprintf("searched NuGet; pass --ecosystem %s to search the registries of the other projects here", strings.Join(also, ",")))
-		}
-	}
 	// --source names a NuGet source when NuGet is searched, and otherwise
 	// one source of the ecosystem searched.
 	sourceNames := inv.args.values["source"]
+	searchNuGet, others := searchEcosystems(scope, snapshot, ecoProjects, query, len(sourceNames) > 0)
+	if len(scope.selected) == 0 && searchNuGet && len(others) > 0 && privateNuGetQuery(snapshot, query) {
+		// Package source mapping names a private package: only NuGet's
+		// sources hear of it.
+		others = nil
+		warnings = append(warnings, fmt.Sprintf("searched NuGet only: package source mapping makes %s a private package", query))
+	}
 	if len(sourceNames) > 0 && (searchNuGet && len(others) > 0 || len(others) > 1) {
 		return inv.fail(ExitUsage, "--source names a source of one ecosystem; choose that ecosystem with --ecosystem")
 	}
@@ -1918,6 +1934,45 @@ func (r *cliRuntime) runSearch(ctx context.Context, inv *cliInvocation) ExitCode
 			}
 		}
 	}
+	// Every ecosystem's registries answer at once.
+	searches := make([]*ecoSearch, len(others))
+	for i, id := range others {
+		search := &ecoSearch{id: id}
+		for _, p := range ecoProjects {
+			if p.project.Ecosystem == id {
+				search.projects = append(search.projects, p)
+			}
+		}
+		if len(sourceNames) > 0 {
+			// Search from the projects that offer the source.
+			var offering []*ecoProject
+			var problem error
+			for _, p := range search.projects {
+				chosen, err := chooseSource(p, sourceNames[0])
+				if err != nil {
+					problem = cmp.Or(problem, err)
+					continue
+				}
+				search.source = chosen
+				offering = append(offering, p)
+			}
+			if len(offering) == 0 {
+				return inv.fail(ExitUsage, "invalid --source: %v", problem)
+			}
+			search.projects = offering
+		}
+		searches[i] = search
+	}
+	metaCtx, cancel := metadataContext(ctx, inv)
+	defer cancel()
+	var searching sync.WaitGroup
+	for _, search := range searches {
+		searching.Add(1)
+		go func() {
+			defer searching.Done()
+			search.results, search.failures, search.searched = ecoSearchFrom(metaCtx, search.projects, search.source, query, 50)
+		}()
+	}
 	attempted, failed, nugetAttempted := 0, 0, 0
 	if searchNuGet {
 		rows, nugetWarnings, searched, nugetFailed := r.searchNuGet(ctx, inv, snapshot, query)
@@ -1926,51 +1981,23 @@ func (r *cliRuntime) runSearch(ctx context.Context, inv *cliInvocation) ExitCode
 		warnings = append(warnings, nugetWarnings...)
 		attempted, failed = searched, nugetFailed
 	}
-	for _, id := range others {
-		var projects []*ecoProject
-		for _, p := range ecoProjects {
-			if p.project.Ecosystem == id {
-				projects = append(projects, p)
-			}
-		}
-		source := ""
-		if len(sourceNames) > 0 {
-			// Search from the projects that offer the source.
-			var offering []*ecoProject
-			var problem error
-			for _, p := range projects {
-				chosen, err := chooseSource(p, sourceNames[0])
-				if err != nil {
-					problem = cmp.Or(problem, err)
-					continue
-				}
-				source = chosen
-				offering = append(offering, p)
-			}
-			if len(offering) == 0 {
-				return inv.fail(ExitUsage, "invalid --source: %v", problem)
-			}
-			projects = offering
-		}
-		metaCtx, cancel := metadataContext(ctx, inv)
-		results, failures, searched := ecoSearchFrom(metaCtx, projects, source, query, 50)
-		timedOut := metadataTimedOut(ctx, metaCtx)
-		cancel()
-		if ctx.Err() != nil {
-			return ExitInterrupted
-		}
-		if timedOut {
-			return inv.fail(ExitTimeout, "timed out after %s searching registries; pass --timeout to allow longer", defaultMetadataTimeout)
-		}
-		attempted += searched
-		failed += len(failures)
-		for _, err := range failures {
-			warnings = append(warnings, fmt.Sprintf("%s search failed: %v", id, err))
+	searching.Wait()
+	if ctx.Err() != nil {
+		return ExitInterrupted
+	}
+	if metadataTimedOut(ctx, metaCtx) && !searchNuGet && len(searches) == 1 {
+		return inv.fail(ExitTimeout, "timed out after %s searching registries; pass --timeout to allow longer", defaultMetadataTimeout)
+	}
+	for _, search := range searches {
+		attempted += search.searched
+		failed += len(search.failures)
+		for _, err := range search.failures {
+			warnings = append(warnings, fmt.Sprintf("%s search failed: %v", search.id, err))
 		}
 		// Where the versions come from, when that is not the registry the
 		// projects install from (Go's search reads pkg.go.dev).
 		var notes []string
-		for _, p := range projects {
+		for _, p := range search.projects {
 			if noter, ok := p.adapter.(interface {
 				SearchNote(ecosystem.Project) string
 			}); ok {
@@ -1980,9 +2007,9 @@ func (r *cliRuntime) runSearch(ctx context.Context, inv *cliInvocation) ExitCode
 			}
 		}
 		warnings = append(warnings, notes...)
-		for _, result := range results {
+		for _, result := range search.results {
 			row := searchRow{
-				Ecosystem: string(id), Package: result.Name, Version: result.Latest, Description: result.Description, Authors: []string{},
+				Ecosystem: string(search.id), Package: result.Name, Version: result.Latest, Description: result.Description, Authors: []string{},
 				Source: model.SourceLabel(result.project.adapter, ecosystem.Dependency{Source: result.Source}),
 			}
 			if result.Source == "" {
@@ -1993,6 +2020,13 @@ func (r *cliRuntime) runSearch(ctx context.Context, inv *cliInvocation) ExitCode
 			}
 			doc.Results = append(doc.Results, row)
 		}
+	}
+	if len(searches) > 0 {
+		// A package of the exact name comes first, whichever ecosystem
+		// has it.
+		slices.SortStableFunc(doc.Results, func(a, b searchRow) int {
+			return cmp.Compare(boolRank(strings.EqualFold(b.Package, query)), boolRank(strings.EqualFold(a.Package, query)))
+		})
 	}
 	doc.Warnings = redactAll(warnings)
 	r.emitWarnings(warnings)
@@ -2021,6 +2055,33 @@ func (r *cliRuntime) runSearch(ctx context.Context, inv *cliInvocation) ExitCode
 		return ExitPartial
 	}
 	return code
+}
+
+// ecoSearch is one ecosystem's part of a search, other than NuGet's.
+type ecoSearch struct {
+	id       ecosystem.ID
+	projects []*ecoProject
+	source   string
+	results  []ecoSearchResult
+	failures []error
+	searched int
+}
+
+// boolRank orders false before true.
+func boolRank(b bool) int {
+	if b {
+		return 1
+	}
+	return 0
+}
+
+// privateNuGetQuery reports whether package source mapping names query as
+// a package that nuget.org does not supply.
+func privateNuGetQuery(snapshot *workspaceSnapshot, query string) bool {
+	return snapshot.SourceMapping.Names(nugetconfig.WorkspaceScope, query) &&
+		!slices.ContainsFunc(snapshot.Sources, func(s nugetconfig.Source) bool {
+			return nuget.PublicSearchSource(s.Name, s.URL) && snapshot.SourceMapping.Allows(s.Name, s.URL, query)
+		})
 }
 
 // searchableSource lets nuget.SearchServices choose among configured

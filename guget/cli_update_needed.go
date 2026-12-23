@@ -115,8 +115,7 @@ func (r *cliRuntime) confirmNeeded(ctx context.Context, inv *cliInvocation, doc 
 		fmt.Fprintln(r.stderr, "guget: "+note)
 		return ExitSuccess
 	}
-	json := inv.format.kind == formatJSON || inv.format.kind == formatJSONL
-	if json || !isTerminalReader(r.stdin) || !isTerminalWriter(r.stderr) {
+	if !r.canAsk(inv) {
 		return inv.fail(ExitRefused, "edit refused: %s needs %s: %s; pass %s to make %s too", what, more, strings.Join(texts, ", "), flags, them)
 	}
 	fmt.Fprintf(r.stderr, "%s also updates:\n", what)
@@ -137,15 +136,7 @@ func (r *cliRuntime) confirmNeeded(ctx context.Context, inv *cliInvocation, doc 
 		fmt.Fprintln(r.stderr, line)
 	}
 	fmt.Fprintf(r.stderr, "Update all %d? [y/N] ", len(rows)+1)
-	yes, ok := readYes(ctx, r.stdin)
-	switch {
-	case !ok:
-		fmt.Fprintln(r.stderr)
-		return ExitInterrupted
-	case !yes:
-		return inv.fail(ExitRefused, "nothing changed: %s needs %s", what, more)
-	}
-	return ExitSuccess
+	return r.answered(ctx, inv, fmt.Sprintf("nothing changed: %s needs %s", what, more))
 }
 
 // readYes reads one line from in and reports whether it says yes. ok is

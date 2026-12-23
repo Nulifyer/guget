@@ -54,20 +54,66 @@ func TestSearchAndSourcesCoverOtherEcosystems(t *testing.T) {
 	}
 }
 
-func TestSearchWithSeveralEcosystemsNeedsAChoice(t *testing.T) {
+// Without --ecosystem, search asks every ecosystem with projects here, and
+// puts a package of the exact name first.
+func TestSearchCoversEveryEcosystem(t *testing.T) {
 	t.Setenv("HOME", t.TempDir())
-	t.Setenv("GUGET_ECOSYSTEMS", "npm,go")
+	t.Setenv("GUGET_ECOSYSTEMS", "npm,cargo")
 	resetEcosystemsAfter(t)
-	useFakeManagers(t, npmManager)
+	crates := &fakeManager{search: map[string][]ecosystem.SearchResult{"odd": {{Name: "odd-rs", Latest: "1.0.0"}}, "@corp/odd": {{Name: "leak", Latest: "1.0.0"}}}}
+	useFakeManagers(t, func(a ecosystem.Adapter) ecosystem.Adapter {
+		if a.ID() == ecosystem.Cargo {
+			crates.Adapter = a
+			return crates
+		}
+		return npmManager(a)
+	})
 	root := mixedWorkspace(t)
-	mustWriteFile(t, filepath.Join(root, "svc", "go.mod"), "module example.com/svc\n\ngo 1.22\n")
-	code, _, stderr := runHermetic(t, "search", "odd", "--project", root)
-	if code != ExitRefused || !strings.Contains(stderr, "more than one ecosystem (npm, go); choose which to search with --ecosystem") {
-		t.Errorf("code %d: %s", code, stderr)
+	mustWriteFile(t, filepath.Join(root, "svc", "Cargo.toml"), "[package]\nname = \"svc\"\nversion = \"0.1.0\"\n")
+	for _, tc := range []struct{ query, want string }{
+		{"odd", "npm odd\nnpm is-odd\ncargo odd-rs\n"},
+		{"@corp/odd", ""}, // only npm has such names, and it finds none
+	} {
+		code, stdout, stderr := runHermetic(t, "search", tc.query, "--project", root, "--format", "{{.ecosystem}} {{.package}}")
+		if code != ExitSuccess || stdout != tc.want {
+			t.Errorf("search %s: code %d, %q, want %q: %s", tc.query, code, stdout, tc.want, stderr)
+		}
+	}
+	// One registry that fails leaves the others' results.
+	crates.searchErr = errors.New("crates.io is down")
+	code, stdout, stderr := runHermetic(t, "search", "odd", "--project", root, "--format", "{{.package}}")
+	if code != ExitPartial || stdout != "odd\nis-odd\n" || !strings.Contains(stderr, "crates.io is down") {
+		t.Errorf("code %d, %q: %s", code, stdout, stderr)
 	}
 	// NuGet is off: the other ecosystems' commands still work.
-	if code, _, stderr := runHermetic(t, "remove", "left-pad", "--project", root, "--all", "--dry-run"); code != ExitSuccess {
+	if code, _, stderr := runHermetic(t, "remove", "left-pad", "--project", root, "--dry-run"); code != ExitSuccess {
 		t.Errorf("remove with NuGet off: code %d: %s", code, stderr)
+	}
+}
+
+// A name package source mapping keeps from nuget.org reaches no other
+// ecosystem's registry.
+func TestSearchKeepsPrivateNuGetNamesFromOtherRegistries(t *testing.T) {
+	isolateNuGetUser(t)
+	resetEcosystemsAfter(t)
+	npm := &fakeManager{search: map[string][]ecosystem.SearchResult{"Contoso.Secret": {{Name: "leak"}}, "shared": {{Name: "shared"}}}}
+	useFakeManagers(t, func(a ecosystem.Adapter) ecosystem.Adapter {
+		if a.ID() != ecosystem.NPM {
+			return a
+		}
+		npm.Adapter = a
+		return npm
+	})
+	root := mixedWorkspace(t)
+	feed := newGoldenFeed(t, linkedFeed(), false)
+	mustWriteFile(t, filepath.Join(root, "NuGet.Config"), `<configuration><packageSources><clear/><add key="corp" value="`+feed.indexURL()+`"/></packageSources>
+<packageSourceMapping><packageSource key="corp"><package pattern="Contoso.*"/><package pattern="*"/></packageSource></packageSourceMapping></configuration>`)
+	_, _, stderr := runHermetic(t, "search", "Contoso.Secret", "--project", root)
+	if npm.searched != 0 || !strings.Contains(stderr, "searched NuGet only") {
+		t.Errorf("npm searched %d times: %s", npm.searched, stderr)
+	}
+	if runHermetic(t, "search", "shared", "--project", root); npm.searched != 1 {
+		t.Errorf("npm searched %d times for a public name", npm.searched)
 	}
 }
 

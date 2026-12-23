@@ -451,7 +451,7 @@ func workspaceRestoreHint(workspace string, changes []edit.Change, touched, proj
 		}
 	}
 	if len(steps) > 3 {
-		restore = "guget restore --all --ecosystem nuget"
+		restore = "guget restore --ecosystem nuget"
 	}
 	if len(names) > 3 {
 		names = []string{plural(len(names), "project")}
@@ -550,7 +550,7 @@ func lockfileWarnings(workspace string, rows []lockfileBehindRow, moves []pendin
 	if edited && len(lockfiles) > 0 {
 		command := "guget restore " + strings.Join(restore, " ")
 		if len(restore) > 3 {
-			command = "guget restore --all"
+			command = "guget restore"
 		}
 		warnings = append(warnings, fmt.Sprintf("Guget runs no package manager; to bring %s up to date, pass --restore, or run %s later",
 			strings.Join(lockfiles, ", "), command))
@@ -676,8 +676,15 @@ func (r *cliRuntime) centralEntries(snapshot *workspaceSnapshot, workspace, pack
 func (r *cliRuntime) routeMutation(verb string, inv *cliInvocation, snapshot *workspaceSnapshot, workspace string, scope cliEcosystemScope) (mutationRoute, ExitCode) {
 	args := inv.args
 	packageID := args.positionals[0]
-	files, all := args.values["file"], args.bools["all"]
 	projects, loadWarnings := r.loadEcoProjects(snapshot, scope, cliUpdateTarget(args))
+	if verb == "add" && len(args.values["file"]) == 0 {
+		target, code := addTarget(inv, scope, projects, snapshot.ParsedProjects, workspace)
+		if code != ExitSuccess {
+			return mutationRoute{}, code
+		}
+		args.values["file"] = []string{target}
+	}
+	files, all := args.values["file"], args.bools["all"]
 	matched, rest := ecoFileTargets(projects, workspace, files)
 	for _, raw := range rest {
 		if owner := readsFile(projects, workspace, raw); owner != nil {

@@ -12,21 +12,27 @@ still stay unless you pass `--include-pinned`, and
 
 ## Every ecosystem is on
 
-`guget update --all` in a .NET repository now also edits its `package.json`,
+`guget update` in a .NET repository now also edits its `package.json`,
 `libman.json`, and other manifests. To keep a script on NuGet, pass
 `--ecosystem nuget`. To turn the others off everywhere, set
 [`ecosystems`](settings.md) to `nuget`, or `GUGET_ECOSYSTEMS=nuget`:
 
 ```bash
-guget update --all --ecosystem nuget --dry-run
+guget update --ecosystem nuget --dry-run
 ```
+
+`guget search` asks the registries of those ecosystems too, and its table then
+has an `ECOSYSTEM` column first.
 
 ## Commands that failed and now work
 
 | Command | In v1.12.0 | Now |
 | --- | --- | --- |
 | `update PACKAGE` with no version flag | Exit 1 | Writes the [update target](cli.md#let-guget-choose-the-version), as `--latest` does |
-| `update --all` with no package | Exit 1 | Updates [every outdated package](cli.md#update-every-outdated-package) |
+| `update PACKAGE` and `restore` with no `--file` or `--all` | Exit 1 | Cover [every project](cli.md#choose-project-scope) |
+| `add PACKAGE` with no `--file` | Exit 1 | Adds to the project in the directory, or the only one below it |
+| `remove PACKAGE` with no `--file` or `--all` | Exit 1 | Removes it from the project that has it; asks first when several do |
+| `update` with no package | Exit 1 | Updates [every outdated package](cli.md#update-every-outdated-package) |
 | `add PACKAGE` with no version flag, or with `--latest` | Exit 1 | Adds the update target |
 | `add PACKAGE --latest-stable` | Exit 4 | Adds the latest stable version |
 | `update` of a version that a property sets, such as one in `Directory.Build.props` | Exit 4 | Edits the property |
@@ -50,7 +56,7 @@ guget update --all --ecosystem nuget --dry-run
   [dropped its build for your .NET](settings.md#versions-without-a-build-for-your-net).
   A `net8.0` project gets a 10.x `Microsoft.Extensions` package where v1.12.0
   offered 11.x.
-- With `--all`, projects linked by `ProjectReference` move to one version they
+- Without `--file`, projects linked by `ProjectReference` move to one version they
   can all use.
 
 ## Lockfiles

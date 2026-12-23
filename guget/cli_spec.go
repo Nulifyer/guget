@@ -337,6 +337,9 @@ type cliInvocation struct {
 	noHeaders  bool
 	outputPath string
 	timeout    time.Duration
+	// impliedAll is set when neither --file nor --all was given and the
+	// command takes the scope of --all (defaultScope).
+	impliedAll bool
 
 	runtime  *cliRuntime
 	document cliDocument

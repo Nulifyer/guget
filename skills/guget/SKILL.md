@@ -17,21 +17,23 @@ Always `--project <workspace>` and `--format json`.
 ```bash
 guget list --project W --format json                  # declared packages, every ecosystem
 guget list --project W --outdated --format json       # updateTarget filled
-guget list --project W --vulnerable --include-transitive --format json
+guget audit --project W --format json                 # vulnerable, transitive included
 guget show PKG --project W --versions --format json   # published versions
 guget why PKG --project W --format json               # paths to a transitive package
 guget graph [PKG] --project W --format json          # nodes + requires; which projects share a package
-guget add PKG --project W --file F --dry-run --format json
-guget update PKG --project W --all --dry-run --format json
-guget update --project W --all --dry-run --format json   # every outdated package
-guget remove PKG --project W --file F --dry-run --format json
-guget restore --project W --file F
+guget add PKG --project W/app --dry-run --format json
+guget update PKG --project W --dry-run --format json
+guget update --project W --dry-run --format json      # every outdated package
+guget remove PKG --project W --dry-run --format json
+guget restore --project W
 ```
 
-- `--file F` (repeatable, relative to `--project`) or `--all` picks projects. `add` takes `--file` only.
+- Default scope: every project under `--project`. `--file F` (repeatable, relative to `--project`) narrows.
+- `add`: project in `--project` itself, else only one below; several = exit 1 listing `--file` choices.
+- `remove` from several projects: exit 4 + `removesFrom`; `--all` = yes to all, `--file` = choose. Asked for one project only: `--file`.
 - No version flag: `add`/`update` write update target, newest stable version project's frameworks or platform can use. User gave exact version: `--version`. `--latest-stable` ignores compatibility; only when asked.
 - `--ecosystem ID` (`nuget`, `npm`, `libman`, `go`, `cargo`, `pypi`, `maven`) narrows. Package declared in several ecosystems: required for `update`/`remove`.
-- Vulnerable transitive package: `update PKG --all --dry-run` plans fix (`fixes` best first, `chosen` = applied). Report `major` or `override` fix before applying.
+- Vulnerable transitive package: `update PKG --dry-run` plans fix (`fixes` best first, `chosen` = applied). Report `major` or `override` fix before applying.
 
 ## Change safely
 
@@ -43,10 +45,10 @@ Judgment calls:
 
 - **Restore.** Edits write existing lockfiles too (package-lock, pnpm, bun.lock, yarn.lock, deno.lock, Cargo.lock, go.sum, uv/poetry/pdm/pip-compile, gradle.lockfile, packages.lock.json): `update lockfile` rows, not in `lockfilesBehind`. Never creates one. Can't match tool → stderr "X is left to restore: why"; without `--restore` it stays behind (`lockfilesBehind` names each + fixing command). In-range update in a left lockfile changes nothing without `--restore`, exits 0. That move is the asked update/fix: pass `--restore` for Cargo, Go (restore runs no package code). npm-family, Python: restore runs install scripts and builds; only when user asked to install or update lockfiles, else report move not made.
 - **Must move together.** `update PKG` exits 4 when new version needs other declared packages newer (vitest + `@vitest/*`); JSON `alsoUpdates` lists each `from`/`to`/`pinned`, in dry run too. Never prompts under `--format json` or without terminal. Tell user the set; asked for the update and set is related: rerun with `--include-needed` (`pinned: true` also needs `--include-pinned`, see Pins).
-- **Pins.** Exact pins (`[1.2.3]`, `=1.2.3`, `===1.2.3`) and narrowed ranges (`held: true`, e.g. `~1.2.3`) set on purpose. `update --all` skips, `--file` refuses. `--include-pinned` only when user asked to move them.
-- **Linked .NET projects.** `--file` moves only named projects; warning names `ProjectReference`-linked projects left lower, restore can refuse (NU1605). Tell user, suggest `--all`.
+- **Pins.** Exact pins (`[1.2.3]`, `=1.2.3`, `===1.2.3`) and narrowed ranges (`held: true`, e.g. `~1.2.3`) set on purpose. `update` skips, `--file` refuses. `--include-pinned` only when user asked to move them.
+- **Linked .NET projects.** `--file` moves only named projects; warning names `ProjectReference`-linked projects left lower, restore can refuse (NU1605). Tell user, suggest leaving out `--file`.
 - **Refusals.** Exit 4 = guget declined unsafe edit. Report; no hand-editing around it unless user asks.
-- **Partial.** Exit 7 = some sources/files failed, warnings say which; rest usable. `update --all` leaves package with failed source unchanged.
+- **Partial.** Exit 7 = some sources/files failed, warnings say which; rest usable. `update` leaves package with failed source unchanged.
 - **Credentials, settings.** `--interactive` lets credential providers prompt: only when user authorized and terminal attached. Change `guget config` only when asked.
 
 ## Exit codes
