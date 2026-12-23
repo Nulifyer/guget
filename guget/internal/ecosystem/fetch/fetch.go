@@ -271,9 +271,6 @@ func (c *Client) do(ctx context.Context, method string, r Request) (*Response, e
 		if !errors.As(err, &fe) {
 			return nil, err
 		}
-		if fe.unreachable {
-			memo.markDead(at, fe)
-		}
 		delay := c.backoff(attempt)
 		switch {
 		case fe.retryAfter >= 0:
@@ -373,7 +370,7 @@ func acquire(ctx context.Context, sem chan struct{}) error {
 
 // once sends one attempt. A request that waited for a slot while another
 // found its host dead (memo, at) fails as that one did.
-func (c *Client) once(ctx context.Context, method string, r Request, memo *Memo, at string) (*Response, error) {
+func (c *Client) once(ctx context.Context, method string, r Request, memo *Memo, at string) (_ *Response, err error) {
 	if sem := c.hostSem(Host(r.URL)); sem != nil {
 		if err := acquire(ctx, sem); err != nil {
 			return nil, err
@@ -389,6 +386,12 @@ func (c *Client) once(ctx context.Context, method string, r Request, memo *Memo,
 	if e := memo.deadHost(at); e != nil {
 		return nil, e
 	}
+	// Before the slot is free: the next request must find the host dead.
+	defer func() {
+		if fe := (*Error)(nil); errors.As(err, &fe) && fe.unreachable {
+			memo.markDead(at, fe)
+		}
+	}()
 	// The watchdog cancels the attempt after c.timeout without progress;
 	// response headers and each body read reset it.
 	attemptCtx, cancel := context.WithCancelCause(ctx)
