@@ -228,14 +228,14 @@ func TestBlockersReadInstalledPeerRanges(t *testing.T) {
 		}
 	}
 	want := `@vitest/coverage-v8 3.2.4 -> ">=4.0.18" limit ""; capper 1.0.0 -> "" limit "vitest ^3.0.0"`
-	// The same holds without a lockfile, for the versions an install takes,
-	// but coverage-v8 4.0.18 waits for vitest, which then comes first.
+	// The same holds without a lockfile, for the versions an install takes:
+	// coverage-v8 waits for vitest too, so they move together or not at all.
 	unlocked := app
 	unlocked.Dependencies = slices.Clone(app.Dependencies)
 	for i := range unlocked.Dependencies {
 		unlocked.Dependencies[i].Resolved = ""
 	}
-	for project, want := range map[*ecosystem.Project]string{&app: want, &unlocked: `capper 1.0.0 -> "" limit "vitest ^3.0.0"`} {
+	for _, project := range []*ecosystem.Project{&app, &unlocked} {
 		var got []string
 		for _, b := range a.Blockers(*project, vitest, ecosystem.PublishedVersion{Version: "4.0.18"}) {
 			got = append(got, fmt.Sprintf("%s %s -> %q limit %q", app.Dependencies[b.Dep].Name, b.Requested, b.Minimum, b.Limit))

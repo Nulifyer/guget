@@ -48,7 +48,6 @@ const (
 )
 
 var (
-	fullRe  = regexp.MustCompile(`^` + fullPlain + `$`)
 	looseRe = regexp.MustCompile(`^` + loosePlain + `$`)
 	digits  = regexp.MustCompile(`^[0-9]+$`)
 )
@@ -75,7 +74,75 @@ func Parse(s string) (Version, error) {
 
 // parseStrict is node-semver's SemVer constructor (loose=false): an optional
 // leading "v" and no other prefix.
-func parseStrict(s string) (Version, error) { return parseWith(fullRe, s) }
+//
+// It reads the text itself: guget parses every published version of a
+// package, thousands for some, where a regular expression takes most of
+// the time. fullPlain is the same grammar.
+func parseStrict(s string) (Version, error) {
+	s = strings.TrimSpace(s)
+	if len(s) > maxLength {
+		return Version{}, fmt.Errorf("%w: longer than %d characters", ErrInvalidVersion, maxLength)
+	}
+	invalid := func() (Version, error) { return Version{}, fmt.Errorf("%w: %q", ErrInvalidVersion, s) }
+	rest, build, hasBuild := strings.Cut(strings.TrimPrefix(s, "v"), "+")
+	rest, pre, hasPre := strings.Cut(rest, "-")
+	var v Version
+	parts := [3]*uint64{&v.Major, &v.Minor, &v.Patch}
+	var numbers [3]string
+	for i := range parts {
+		var more bool
+		numbers[i], rest, more = strings.Cut(rest, ".")
+		if !numeric(numbers[i]) || more != (i < 2) {
+			return invalid()
+		}
+	}
+	if hasPre {
+		v.Prerelease = strings.Split(pre, ".")
+		for _, id := range v.Prerelease {
+			if !identifier(id) || allDigits(id) && !numeric(id) {
+				return invalid()
+			}
+		}
+	}
+	if hasBuild {
+		v.Build = strings.Split(build, ".")
+		for _, id := range v.Build {
+			if !identifier(id) {
+				return invalid()
+			}
+		}
+	}
+	for i, part := range parts {
+		n, err := strconv.ParseUint(numbers[i], 10, 64)
+		if err != nil || n > maxSafeInteger {
+			return Version{}, fmt.Errorf("%w: %q exceeds the largest safe integer", ErrInvalidVersion, numbers[i])
+		}
+		*part = n
+	}
+	return v, nil
+}
+
+// numeric is a numericIdentifier: digits without a leading zero.
+func numeric(s string) bool { return allDigits(s) && (len(s) == 1 || s[0] != '0') }
+
+func allDigits(s string) bool {
+	for i := range len(s) {
+		if s[i] < '0' || s[i] > '9' {
+			return false
+		}
+	}
+	return s != ""
+}
+
+// identifier is a buildIdentifier: letters, digits, and hyphens.
+func identifier(s string) bool {
+	for i := range len(s) {
+		if c := s[i]; c != '-' && (c < '0' || c > '9') && (c < 'A' || c > 'Z') && (c < 'a' || c > 'z') {
+			return false
+		}
+	}
+	return s != ""
+}
 
 // parseLoose is node-semver's SemVer constructor with loose=true: any run of
 // "v", "=", and spaces may lead, numbers may have leading zeros, and the

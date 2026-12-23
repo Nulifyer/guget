@@ -425,13 +425,19 @@ must move with it (see
 (`ERESOLVE`); pnpm, yarn, and bun install it with a warning, and the package
 then runs against a peer it does not support. Guget marks it under every
 tool, because the peer range is the package's own statement of what it
-works with, whichever tool installs it. `Ctrl+U` moves `vitest` first when its own update reaches the peer
-range, and then `@vitest/coverage-v8`. A peer that `peerDependenciesMeta`
+works with, whichever tool installs it. `Ctrl+U` moves all of them in one
+save. A peer that `peerDependenciesMeta`
 marks optional does not count, nor a package the project lists only in
 `peerDependencies`, which its consumer provides. Neither does a declaration
 whose installed version, or a version its range allows, satisfies the peer.
 Guget reads peers from the package documents it already fetched and runs
 no package manager. `v` and `a` can still choose the version.
+
+Under the compatible policies, a package stops where its partner has to. When
+`vitest` 5 needs a newer Node.js than your `engines.node`, `u` offers the
+newest `vitest` that runs on yours, and the same version of `@vitest/ui`, even
+though `@vitest/ui` 5 names no Node.js version itself. The detail panel names
+the package that holds it back. This works with and without a lockfile.
 
 Your project's own settings can accept a peer that does not match, and then
 it holds nothing back:

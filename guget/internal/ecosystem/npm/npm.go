@@ -29,6 +29,10 @@ type Adapter struct {
 	// members are the projects Load found, by the folder of their
 	// workspace's lockfile.
 	members map[string][]member
+
+	reachMu sync.Mutex
+	// reaches are the answers of reachOf since Load.
+	reaches map[reachKey]*reachMemo
 }
 
 // Options configures an Adapter. The zero value uses the real registries.
@@ -79,6 +83,9 @@ func (a *Adapter) Load(root string, files []string) ([]ecosystem.Project, []stri
 	// Registry settings and credentials may have changed since the last
 	// load; read them again.
 	a.client.resetConfig()
+	a.reachMu.Lock()
+	a.reaches = nil
+	a.reachMu.Unlock()
 	var warnings []string
 	manifests := map[string]*manifest{}
 	load := func(path string) *manifest {

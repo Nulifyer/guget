@@ -7,6 +7,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"sync"
 )
 
 // The range regular expressions of node-semver's internal/re.js. Only
@@ -98,8 +99,40 @@ func ParseRange(s string) (Range, error) { return parseRange(s, strictGrammar) }
 // npm does when it picks a version for a dependency: versions may carry
 // leading zeros, a leading "v" or "=", and a prerelease without its hyphen
 // ("1.2.3beta"), and comparators that still do not parse are dropped
-// instead of failing the range.
-func ParseRangeLoose(s string) (Range, error) { return parseRange(s, looseGrammar) }
+// instead of failing the range. The answers for the texts asked last are
+// kept: checking a package's peers asks for the same few ranges for every
+// version it has.
+func ParseRangeLoose(s string) (Range, error) {
+	looseRanges.RLock()
+	kept, ok := looseRanges.of[s]
+	looseRanges.RUnlock()
+	if ok {
+		return kept.r, kept.err
+	}
+	r, err := parseRange(s, looseGrammar)
+	looseRanges.Lock()
+	defer looseRanges.Unlock()
+	if looseRanges.of == nil || len(looseRanges.of) >= maxLooseRanges {
+		looseRanges.of = make(map[string]looseRange)
+	}
+	looseRanges.of[strings.Clone(s)] = looseRange{r, err}
+	return r, err
+}
+
+// maxLooseRanges bounds the kept ranges; past it they start over.
+const maxLooseRanges = 8192
+
+type looseRange struct {
+	r   Range
+	err error
+}
+
+// looseRanges are the ranges ParseRangeLoose read. A Range never changes
+// once parsed, so callers share them.
+var looseRanges struct {
+	sync.RWMutex
+	of map[string]looseRange
+}
 
 func parseRange(s string, g *grammar) (Range, error) {
 	raw := whitespaceRe.ReplaceAllString(strings.TrimSpace(s), " ")

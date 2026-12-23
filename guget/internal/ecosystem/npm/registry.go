@@ -12,6 +12,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/nulifyer/guget/internal/ecosystem"
@@ -48,6 +49,13 @@ type registryClient struct {
 	// docs holds package documents by request (registry, name, abbreviated
 	// or full, credential).
 	docs *fetch.Cache[*packument]
+	// docKeys are the keys in docs by docID: cachedDoc asks for hundreds
+	// on each check of a project's peers, and building one takes a parsed
+	// URL.
+	docKeys sync.Map
+	// fetched counts the documents read, so that what was worked out from
+	// them knows when there are more.
+	fetched atomic.Int64
 	// manifests holds version manifests and full documents read whole,
 	// for the lockfiles guget writes (lockRegistry).
 	manifests *fetch.Cache[*arbor.Object]
@@ -74,6 +82,8 @@ type packument struct {
 	Repository  json.RawMessage `json:"repository"`
 	Author      json.RawMessage `json:"author"`
 	Maintainers json.RawMessage `json:"maintainers"`
+
+	index packumentIndex
 }
 
 // packumentVersion is one version's manifest in a package document. Both
@@ -288,6 +298,7 @@ func (c *registryClient) packument(ctx context.Context, cfg *registryConfig, reg
 		if err != nil {
 			return nil, fmt.Errorf("%s: unreadable answer for %s", fetch.Host(registry), name)
 		}
+		c.fetched.Add(1)
 		return doc, nil
 	})
 	if err != nil {
@@ -322,11 +333,22 @@ func (c *registryClient) resetConfig() {
 	c.mu.Unlock()
 }
 
+// docID is what docRequest makes a request of.
+type docID struct {
+	registry, auth, name string
+	full                 bool
+}
+
 // cachedDoc returns a document already fetched for name from registry with
 // auth, or nil. It does not wait for a fetch in flight.
 func (c *registryClient) cachedDoc(registry, auth, name string) *packument {
 	for _, full := range []bool{false, true} {
-		if doc, ok := c.docs.Peek(fetch.Key(docRequest(registry, auth, name, full))); ok && doc != nil {
+		id := docID{registry, auth, name, full}
+		key, ok := c.docKeys.Load(id)
+		if !ok {
+			key, _ = c.docKeys.LoadOrStore(id, fetch.Key(docRequest(registry, auth, name, full)))
+		}
+		if doc, ok := c.docs.Peek(key.(string)); ok && doc != nil {
 			return doc
 		}
 	}
@@ -488,6 +510,9 @@ func (a *Adapter) assessAll(ctx context.Context, projects []ecosystem.Project) [
 			if err != nil {
 				out[jb.i][jb.j].Err = err.Error()
 				return
+			}
+			for _, other := range project.Dependencies {
+				doc.peerAsks(other.Name) // for Blockers, which must answer at once
 			}
 			assessFromPackument(&out[jb.i][jb.j], dep, doc)
 			out[jb.i][jb.j].Versions = sharedList(doc, dep.Name, gate, projectNode(project))

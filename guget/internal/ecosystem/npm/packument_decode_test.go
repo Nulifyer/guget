@@ -21,8 +21,8 @@ func checkDecode(t *testing.T, data []byte) bool {
 	if err != nil {
 		return false
 	}
-	if !reflect.DeepEqual(*got, want) {
-		t.Fatalf("decoded\n%#v\njson.Unmarshal\n%#v\n%s", *got, want, data)
+	if !reflect.DeepEqual(got, &want) {
+		t.Fatalf("decoded\n%#v\njson.Unmarshal\n%#v\n%s", got, &want, data)
 	}
 	_, scanned := scanPackument(data)
 	return json.Valid(data) && scanned

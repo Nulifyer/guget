@@ -122,16 +122,9 @@ func (a *Adapter) peerLimits(cfg *registryConfig, project ecosystem.Project, dep
 	if err != nil || cfg.peers.accepts(name) {
 		return nil
 	}
-	admits := func(parent, version string, manifest packumentVersion) bool {
-		peer, ok := manifest.PeerDependencies.strings()[name]
-		if !ok || manifest.PeerDependenciesMeta[name].Optional {
-			return true
-		}
-		stated, err := npmsemver.ParseRangeLoose(peer)
-		if err != nil {
-			return true
-		}
-		return anySatisfies(append([]npmsemver.Range{stated}, cfg.peers.allowedFor(parent, version, name)...), target)
+	// admits reports whether a version of parent works with target.
+	admits := func(parent string, ask peerAsk) bool {
+		return !ask.asks || ask.want.Satisfies(target) || anySatisfies(cfg.peers.allowedFor(parent, ask.raw, name), target)
 	}
 	var out []ecosystem.Blocker
 	seen := map[string]bool{name: true}
@@ -144,44 +137,32 @@ func (a *Adapter) peerLimits(cfg *registryConfig, project ecosystem.Project, dep
 		if doc == nil {
 			continue
 		}
-		at := cmp.Or(other.Resolved, newestIn(doc, other.EffectiveSpec))
-		installed, err := npmsemver.Parse(at)
-		if err != nil {
+		asks := doc.peerAsks(name)
+		if asks == nil {
 			continue
 		}
-		manifest, ok := doc.Versions[at]
-		if !ok || admits(other.Name, at, manifest) {
+		at := cmp.Or(other.Resolved, doc.taken(other.EffectiveSpec))
+		now := slices.IndexFunc(asks, func(ask peerAsk) bool { return ask.raw == at })
+		if now < 0 || admits(other.Name, asks[now]) {
 			continue
 		}
-		var lifts []npmsemver.Version
-		for raw, m := range doc.Versions {
-			v, err := npmsemver.Parse(raw)
-			if err != nil || npmsemver.Compare(v, installed) <= 0 || v.IsPrerelease() && !installed.IsPrerelease() || !admits(other.Name, raw, m) {
-				continue
-			}
-			lifts = append(lifts, v)
-		}
-		allowed := false
-		for _, v := range lifts {
-			if m, ok := (Versioning{}).Matches(other.EffectiveSpec, v.String()); ok && m {
-				allowed = true // an install inside the range can take it
+		installed := asks[now].version
+		var lifts []npmsemver.Version // newest first
+		for _, ask := range asks {
+			if npmsemver.Compare(ask.version, installed) <= 0 {
 				break
 			}
-		}
-		if allowed {
-			continue
-		}
-		if other.Resolved == "" && len(lifts) > 0 {
-			// Nothing is installed, so when the version that lifts the cap
-			// waits for this very move, this move comes first.
-			oldest := slices.MinFunc(lifts, npmsemver.Compare).String()
-			if slices.ContainsFunc(a.peerBlockers(cfg, project, other, oldest), func(b ecosystem.Blocker) bool { return b.Dep == dep }) {
+			if ask.version.IsPrerelease() && !installed.IsPrerelease() || !admits(other.Name, ask) {
 				continue
 			}
+			lifts = append(lifts, ask.version)
 		}
-		b := ecosystem.Blocker{Dep: i, Requested: other.Spec, Limit: name + " " + manifest.PeerDependencies.strings()[name]}
+		if spec, err := npmsemver.ParseRangeLoose(other.EffectiveSpec); err == nil && slices.ContainsFunc(lifts, spec.Satisfies) {
+			continue // an install inside the range can take it
+		}
+		b := ecosystem.Blocker{Dep: i, Requested: other.Spec, Limit: name + " " + asks[now].stated}
 		if len(lifts) > 0 {
-			b.Minimum, b.Limit = ">="+slices.MinFunc(lifts, npmsemver.Compare).String(), ""
+			b.Minimum, b.Limit = ">="+lifts[len(lifts)-1].String(), ""
 		}
 		out = append(out, b)
 	}
@@ -195,22 +176,15 @@ func newestIn(doc *packument, spec string) string {
 	if err != nil {
 		return doc.DistTags[spec]
 	}
-	fits := func(raw string) (npmsemver.Version, bool) {
-		v, err := npmsemver.Parse(raw)
-		return v, err == nil && r.Satisfies(v)
+	if latest, err := npmsemver.Parse(doc.DistTags["latest"]); err == nil && r.Satisfies(latest) {
+		return doc.DistTags["latest"]
 	}
-	if latest := doc.DistTags["latest"]; latest != "" {
-		if _, ok := fits(latest); ok {
-			return latest
+	for _, v := range doc.newestFirst() {
+		if r.Satisfies(v.version) {
+			return v.raw
 		}
 	}
-	best, newest := "", npmsemver.Version{}
-	for raw := range doc.Versions {
-		if v, ok := fits(raw); ok && (best == "" || npmsemver.Compare(v, newest) > 0) {
-			best, newest = raw, v
-		}
-	}
-	return best
+	return ""
 }
 
 var _ ecosystem.UpdateBlockers = (*Adapter)(nil)
@@ -252,16 +226,10 @@ func anySatisfies(ranges []npmsemver.Range, v npmsemver.Version) bool {
 // matches both spec, a declaration's range, and one of want, the ranges
 // of a peer that count as matching.
 func allowsSatisfying(doc *packument, spec string, want []npmsemver.Range) bool {
-	for raw := range doc.Versions {
-		v, err := npmsemver.Parse(raw)
-		if err != nil || !anySatisfies(want, v) {
-			continue
-		}
-		if m, ok := (Versioning{}).Matches(spec, raw); ok && m {
-			return true
-		}
-	}
-	return false
+	r, err := npmsemver.ParseRangeLoose(spec)
+	return err == nil && slices.ContainsFunc(doc.newestFirst(), func(v indexedVersion) bool {
+		return anySatisfies(want, v.version) && r.Satisfies(v.version)
+	})
 }
 
 // cachedDocFor is the document Assess fetched for name from registry,
