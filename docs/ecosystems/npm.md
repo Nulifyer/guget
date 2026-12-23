@@ -70,7 +70,10 @@ root's lockfile and configuration.
 Run in a member's directory, or with `--project` naming it, Guget looks for
 the workspace above it. It then shows and updates that member alone, with the
 workspace's lockfile and catalogs. A catalog entry it moves is also that of
-the other members, so it stays at a version their `engines.node` allows.
+the other members, so it stays at a version that their `engines.node` and the
+peers of their packages allow. `--latest-stable` moves it past that, with a
+warning. With `sharedWorkspaceLockfile: false`, each member's versions come
+from its own `pnpm-lock.yaml`, which an update leaves to restore.
 
 A dependency on another member, written as `workspace:*` or as a range, is
 a link to that member. Guget shows the member's version for it, but does

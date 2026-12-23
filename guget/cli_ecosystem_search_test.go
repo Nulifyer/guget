@@ -6,11 +6,13 @@ import (
 	"errors"
 	"io"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/nulifyer/guget/internal/ecosystem"
+	nugetconfig "github.com/nulifyer/guget/internal/ecosystem/nuget/config"
 	"github.com/nulifyer/guget/internal/ecosystem/nuget/msbuild"
 )
 
@@ -109,7 +111,7 @@ func TestSearchKeepsPrivateNuGetNamesFromOtherRegistries(t *testing.T) {
 	feed := newGoldenFeed(t, linkedFeed(), false)
 	mustWriteFile(t, filepath.Join(root, "NuGet.Config"), `<configuration><packageSources><clear/><add key="corp" value="`+feed.indexURL()+`"/><add key="nuget.org" value="`+feed.indexURL()+`"/></packageSources>
 <packageSourceMapping><packageSource key="corp"><package pattern="Contoso.*"/></packageSource><packageSource key="nuget.org"><package pattern="*"/></packageSource></packageSourceMapping></configuration>`)
-	for _, query := range []string{"Contoso.Secret", "auth contoso.secret", `title:"Contoso.Secret"`, "packageid:Other"} {
+	for _, query := range []string{"Contoso.Secret", "auth contoso.secret", `title:"Contoso.Secret"`, "auth,Contoso.Secret", "(Contoso.Secret)", "packageid:Other"} {
 		_, _, stderr := runHermetic(t, "search", query, "--project", root)
 		if npm.searched != 0 || query != "packageid:Other" && !strings.Contains(stderr, "searched NuGet only") && !strings.HasPrefix(query, "title:") {
 			t.Errorf("%s: npm searched %d times: %s", query, npm.searched, stderr)
@@ -128,6 +130,50 @@ func TestSearchKeepsPrivateNuGetNamesFromOtherRegistries(t *testing.T) {
 	}
 }
 
+// A directory without .NET projects still goes by the NuGet.Config above it.
+func TestAPrivateNuGetNameStaysHomeWithoutDotnetProjects(t *testing.T) {
+	isolateNuGetUser(t)
+	root := useNPMDirs(t, "web")
+	mustWriteFile(t, filepath.Join(root, "NuGet.Config"), `<configuration><packageSources><clear/><add key="corp" value="http://127.0.0.1:1/index.json"/></packageSources>
+<packageSourceMapping><packageSource key="corp"><package pattern="Contoso.*"/></packageSource></packageSourceMapping></configuration>`)
+	for _, command := range []string{"add", "search"} {
+		if code, _, stderr := runHermetic(t, command, "Contoso.Secret", "--project", filepath.Join(root, "web")); code != ExitRefused || !strings.Contains(stderr, "Contoso.Secret") {
+			t.Errorf("%s: code %d: %s", command, code, stderr)
+		}
+	}
+	if got := manifestsWith(t, root, "Contoso", "web"); got != "" {
+		t.Errorf("added to %s", got)
+	}
+}
+
+// Where one ecosystem has private registries only, a name may be private to
+// it: the public registries of the others do not hear it, but nuget.org,
+// which hears every query.
+func TestPrivateSearch(t *testing.T) {
+	fake := func(id ecosystem.ID, registries ...ecosystem.Registry) *ecoProject {
+		return &ecoProject{adapter: &fakeManager{registries: registries}, project: ecosystem.Project{Ecosystem: id}}
+	}
+	public, private := ecosystem.Registry{Public: true, Scope: "all"}, ecosystem.Registry{Scope: "all"}
+	scoped := ecosystem.Registry{Public: true, Scope: "@types/*"}
+	snapshot := &workspaceSnapshot{ParsedProjects: []*msbuild.ParsedProject{{}}, Sources: []nugetconfig.Source{{Name: "nuget.org", URL: "https://api.nuget.org/v3/index.json"}}}
+	for _, tc := range []struct {
+		name     string
+		projects []*ecoProject
+		want     []ecosystem.ID
+		says     string
+	}{
+		{"all public", []*ecoProject{fake(ecosystem.NPM, public), fake(ecosystem.Cargo, public)}, []ecosystem.ID{ecosystem.NPM, ecosystem.Cargo}, ""},
+		{"npm private", []*ecoProject{fake(ecosystem.NPM, private, scoped), fake(ecosystem.Cargo, public)}, []ecosystem.ID{ecosystem.NPM}, "searched NuGet, npm only: the npm sources"},
+		{"both private", []*ecoProject{fake(ecosystem.NPM, private), fake(ecosystem.Cargo, private)}, []ecosystem.ID{ecosystem.NPM, ecosystem.Cargo}, ""},
+		{"a private one beside the public", []*ecoProject{fake(ecosystem.NPM, private, public), fake(ecosystem.Cargo, public)}, []ecosystem.ID{ecosystem.NPM, ecosystem.Cargo}, ""},
+	} {
+		got, note := privateSearch(snapshot, tc.projects, "x", true, []ecosystem.ID{ecosystem.NPM, ecosystem.Cargo})
+		if !slices.Equal(got, tc.want) || !strings.HasPrefix(note, tc.says) || (note == "") != (tc.says == "") {
+			t.Errorf("%s: %v, %q", tc.name, got, note)
+		}
+	}
+}
+
 // A name whose form is another registry's goes to none that cannot have it.
 func TestQueryEcosystem(t *testing.T) {
 	for query, want := range map[string]ecosystem.ID{
@@ -138,10 +184,25 @@ func TestQueryEcosystem(t *testing.T) {
 			t.Errorf("%s: %q, want %q", query, got, want)
 		}
 	}
-	dotnetAndCargo := []*ecoProject{{project: ecosystem.Project{Ecosystem: ecosystem.Cargo}}}
-	snapshot := &workspaceSnapshot{ParsedProjects: []*msbuild.ParsedProject{{}}}
-	if nuget, others := searchEcosystems(cliEcosystemScope{}, snapshot, dotnetAndCargo, "@contoso/ui", false); !nuget || len(others) > 0 {
-		t.Errorf("@contoso/ui without an npm project: NuGet %v, %v", nuget, others)
+	for _, tc := range []struct {
+		query  string
+		nuget  bool
+		others []ecosystem.ID
+		want   ecosystem.ID
+	}{
+		{"@contoso/ui", false, []ecosystem.ID{ecosystem.NPM}, ""},
+		{"@contoso/ui", true, nil, ecosystem.NPM},
+		{"@contoso/ui", false, []ecosystem.ID{ecosystem.Cargo}, ecosystem.NPM},
+		{"@contoso/ui", false, []ecosystem.ID{ecosystem.LibMan}, ""},
+		{"packageid:A.B", false, []ecosystem.ID{ecosystem.Cargo}, ecosystem.NuGet},
+		{"packageid:A.B", true, nil, ""},
+		{"example.com/a", true, nil, ""},
+		{"example.com/a", false, []ecosystem.ID{ecosystem.Cargo}, ecosystem.Go},
+		{"json", false, []ecosystem.ID{ecosystem.Cargo}, ""},
+	} {
+		if got := absentEcosystem(tc.query, tc.nuget, tc.others); got != tc.want {
+			t.Errorf("%s with NuGet %v, %v: %q, want %q", tc.query, tc.nuget, tc.others, got, tc.want)
+		}
 	}
 }
 

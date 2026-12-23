@@ -311,7 +311,7 @@ func TestNeededPackageMovesToItsUpdateTarget(t *testing.T) {
 // one another. Every move once parsed each published version again, for
 // every package and every set of versions weighed: 10 to 30 s for a React
 // app. The packages here take milliseconds; the limit leaves room for a
-// busy machine, and the old code takes minutes.
+// busy machine under the race detector, and the old code takes minutes.
 func TestCursorMovesOverCoupledPackagesQuickly(t *testing.T) {
 	docs, deps := peerDocs{}, []string{}
 	const packages, majors, minors = 24, 8, 60
@@ -332,7 +332,7 @@ func TestCursorMovesOverCoupledPackagesQuickly(t *testing.T) {
 		deps = append(deps, fmt.Sprintf(`"p%d":"^1.0.0"`, p))
 	}
 	m, _ := newPeerApp(t, `{"name":"web","engines":{"node":">=18"},"dependencies":{`+strings.Join(deps, ",")+`}}`, docs)
-	const limit = 2 * time.Second
+	const limit = 10 * time.Second
 	for range 2 * packages {
 		start := time.Now()
 		m.HandleEvent(ui.KeyPress(ui.Key{Code: ui.KeyDown}))

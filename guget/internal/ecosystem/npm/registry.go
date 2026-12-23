@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -485,6 +486,7 @@ func (a *Adapter) assessAll(ctx context.Context, projects []ecosystem.Project) [
 		}
 		return list
 	}
+	a.fetchBeside(ctx, projects, sem)
 	for _, jb := range jobs {
 		select {
 		case sem <- struct{}{}:
@@ -518,6 +520,15 @@ func (a *Adapter) assessAll(ctx context.Context, projects []ecosystem.Project) [
 			}
 			assessFromPackument(&out[jb.i][jb.j], dep, doc)
 			out[jb.i][jb.j].Versions = sharedList(doc, dep.Name, gate, a.nodeFor(project, dep))
+			if refuses := a.besideRefuses(project, dep, doc); refuses != nil {
+				out[jb.i][jb.j].Versions = slices.Clone(out[jb.i][jb.j].Versions)
+				for i := range out[jb.i][jb.j].Versions {
+					v := &out[jb.i][jb.j].Versions[i]
+					if why := refuses(v.Version); why != "" && v.Compat != ecosystem.Incompatible {
+						v.Compat, v.Reason, v.WarnOnly = ecosystem.Incompatible, why, true
+					}
+				}
+			}
 			out[jb.i][jb.j].Recommended = recommended(doc)
 			if movable(project, dep) {
 				a.picks.Set(project, dep, updatePick(out[jb.i][jb.j].Versions, out[jb.i][jb.j].Recommended, dep.EffectiveSpec))
@@ -530,6 +541,36 @@ func (a *Adapter) assessAll(ctx context.Context, projects []ecosystem.Project) [
 	wg.Wait()
 	a.assessAdvisories(ctx, projects, out)
 	return out
+}
+
+// fetchBeside reads the documents besideRefuses needs, as many at once as
+// sem lets. One that cannot be read limits nothing.
+func (a *Adapter) fetchBeside(ctx context.Context, projects []ecosystem.Project, sem chan struct{}) {
+	seen := map[[2]string]bool{}
+	var wg sync.WaitGroup
+	defer wg.Wait()
+	for _, project := range projects {
+		for _, dep := range project.Dependencies {
+			for _, b := range a.beside(project, dep) {
+				if key := [2]string{b.dep.Source, b.dep.Name}; seen[key] {
+					continue
+				} else {
+					seen[key] = true
+				}
+				select {
+				case sem <- struct{}{}:
+				case <-ctx.Done():
+					return
+				}
+				wg.Add(1)
+				go func() {
+					defer wg.Done()
+					defer func() { <-sem }()
+					_, _ = a.client.packument(ctx, a.client.projectConfig(b.project), b.dep.Source, b.dep.Name, false)
+				}()
+			}
+		}
+	}
 }
 
 // assessFromPackument fills Deprecated, the resolved version's deprecation.

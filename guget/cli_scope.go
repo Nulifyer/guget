@@ -53,14 +53,18 @@ func addTarget(inv *cliInvocation, scope cliEcosystemScope, projects []*ecoProje
 		return slices.DeleteFunc(slices.Clone(manifests), func(path string) bool { return ecosystemOf(path) != id })
 	}
 	only := queryEcosystem(name)
-	if privateNuGetQuery(snapshot, name) {
+	private := privateNuGetQuery(snapshot, name)
+	if private {
 		only = ecosystem.NuGet
 	}
 	if fits := of(only); len(fits) > 0 {
 		manifests = fits
+	} else if len(scope.selected) == 0 && (private || only == ecosystem.NPM && len(of(ecosystem.LibMan)) < len(manifests)) {
+		// The other registries cannot have it, and it may be private.
+		return "", inv.fail(ExitRefused, "no %s project here takes %s", only, name)
 	}
-	here := slices.DeleteFunc(slices.Clone(manifests), func(path string) bool { return !sameOwnerFile(filepath.Dir(path), workspace) })
 	all := mainManifests(manifests)
+	here := slices.DeleteFunc(slices.Clone(all), func(path string) bool { return !sameOwnerFile(filepath.Dir(path), workspace) })
 	mixed := slices.ContainsFunc(all, func(path string) bool { return ecosystemOf(path) != ecosystemOf(all[0]) })
 	if len(here) > 0 && (!mixed || slices.ContainsFunc(here, func(path string) bool { return ecosystemOf(path) == ecosystem.NuGet })) {
 		all = mainManifests(here)

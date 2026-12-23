@@ -14,6 +14,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode"
 
 	"github.com/nulifyer/guget/internal/atomicfile"
 	"github.com/nulifyer/guget/internal/ecosystem"
@@ -118,13 +119,14 @@ func init() {
 			flagInteractiveSignIn,
 		}, outputFlags(), []cliFlagSpec{timeoutFlag("30s")}, tailFlags()),
 		Topics: []helpTopic{
-			{"Which ecosystem is searched", "Without --ecosystem, search covers every ecosystem with a project here, and NuGet when there is none. A QUERY that can only be one ecosystem's package goes to that one: @scope/name to npm, packageid:NAME to NuGet, group:artifact to Maven, and a module path such as example.com/mod to Go. One that package source mapping makes a private NuGet package goes to the NuGet sources only, and so does every QUERY where .NET projects use private sources alone. --source without --ecosystem names a NuGet source when there are .NET projects."},
+			{"Which ecosystem is searched", "Without --ecosystem, search covers every ecosystem with a project here, and NuGet when there is none. A QUERY that can only be one ecosystem's package goes to that one: @scope/name to npm, packageid:NAME to NuGet, group:artifact to Maven, and a module path such as example.com/mod to Go. With no project here for it, it is refused. One that package source mapping makes a private NuGet package goes to the NuGet sources only. Where an ecosystem here has private sources alone, only such ecosystems are searched, and NuGet. --source without --ecosystem names a NuGet source when there are .NET projects."},
 			{"Results", "  NuGet\tversion is the newest stable version, or the newest version with --prerelease. downloads and verified are what the source reports (nuget.org reports both) and null when it reports nothing. Local and UNC NuGet sources support restore only and are skipped with a warning.\n" +
 				"  Python\tPyPI has no search service: QUERY is looked up as an exact package name, and the result is that package or nothing.\n" +
 				"  Go\tGo searches pkg.go.dev, except that a QUERY matching GOPRIVATE, GONOSUMDB, or GONOPROXY is looked up as an exact module path through the configured proxies and never sent to pkg.go.dev."},
 		},
 		Exits: []helpRow{
 			{Term: "3", Text: "every searched source failed"},
+			{Term: "4", Text: "QUERY is a name of an ecosystem with no project here, or a private NuGet package's; --ecosystem searches anyway"},
 			{Term: "7", Text: "some sources failed and the results come from the rest"},
 		},
 		Row: func(*cliInvocation) any { return searchRow{} },
@@ -1901,6 +1903,69 @@ func queryEcosystem(query string) ecosystem.ID {
 	return ""
 }
 
+// absentEcosystem is the ecosystem query can only be a package of when none
+// of those searched is it: the others have no such package, and its name
+// may be private. NuGet's search takes any text, but for an @scope/name.
+// LibMan alone takes that too, as its CDNs serve npm's packages.
+func absentEcosystem(query string, nuget bool, others []ecosystem.ID) ecosystem.ID {
+	only := queryEcosystem(query)
+	switch {
+	case only == "", slices.Contains(others, only):
+		return ""
+	case only == ecosystem.NPM && (nuget || !slices.Equal(others, []ecosystem.ID{ecosystem.LibMan})), only != ecosystem.NPM && !nuget:
+		return only
+	}
+	return ""
+}
+
+// privateSearch leaves out of others the ecosystems that must not hear
+// query, as it may be the name of a private package of another one, and
+// says so. A name that package source mapping keeps from nuget.org is for
+// NuGet alone. Where an ecosystem here gets its packages from private
+// registries only, any name may be private to it: then only such
+// ecosystems are searched, and NuGet, whose public source hears every
+// query (nuget.SearchServices).
+func privateSearch(snapshot *workspaceSnapshot, projects []*ecoProject, query string, nuget bool, others []ecosystem.ID) ([]ecosystem.ID, string) {
+	if len(others) == 0 {
+		return others, ""
+	}
+	if nuget && privateNuGetQuery(snapshot, query) {
+		return nil, fmt.Sprintf("searched NuGet only: package source mapping makes %s a private package", query)
+	}
+	private := slices.DeleteFunc(slices.Clone(others), func(id ecosystem.ID) bool {
+		return !slices.ContainsFunc(projects, func(p *ecoProject) bool { return p.project.Ecosystem == id && privateRegistries(p) })
+	})
+	nugetPrivate := nuget && privateNuGetSources(snapshot)
+	if len(private) == len(others) || len(private) == 0 && !nugetPrivate {
+		return others, ""
+	}
+	var searched, because []string
+	if nuget {
+		searched = append(searched, "NuGet")
+	}
+	if nugetPrivate {
+		because = append(because, "NuGet")
+	}
+	for _, id := range private {
+		searched, because = append(searched, string(id)), append(because, string(id))
+	}
+	return private, fmt.Sprintf("searched %s only: the %s sources here are private; --ecosystem searches the others", strings.Join(searched, ", "), strings.Join(because, ", "))
+}
+
+// privateRegistries reports whether p gets its packages from private
+// registries alone, but for names a scope or prefix sends to a public one.
+// LibMan's are its CDNs or folders.
+func privateRegistries(p *ecoProject) bool {
+	pm, err := packageManagerOf(p.adapter)
+	if err != nil || p.project.Ecosystem == ecosystem.LibMan {
+		return false
+	}
+	registries := pm.Registries(p.project)
+	return len(registries) > 0 && !slices.ContainsFunc(registries, func(r ecosystem.Registry) bool {
+		return r.Public && !strings.HasSuffix(r.Scope, "/*") && !strings.HasSuffix(r.Scope, ":")
+	})
+}
+
 // nugetSearchFields are the fields nuget.org's search syntax can filter by,
 // as in packageid:Newtonsoft.Json.
 var nugetSearchFields = []string{"packageid", "id", "version", "title", "tag", "tags", "author", "authors", "description", "summary", "owner", "owners"}
@@ -1927,19 +1992,16 @@ func (r *cliRuntime) runSearch(ctx context.Context, inv *cliInvocation) ExitCode
 	// one source of the ecosystem searched.
 	sourceNames := inv.args.values["source"]
 	searchNuGet, others := searchEcosystems(scope, snapshot, ecoProjects, query, len(sourceNames) > 0)
-	if len(scope.selected) == 0 && searchNuGet && len(others) > 0 {
-		// A name that may be a private NuGet package's is only for NuGet's
-		// sources.
-		why := ""
-		switch {
-		case privateNuGetQuery(snapshot, query):
-			why = fmt.Sprintf("package source mapping makes %s a private package", query)
-		case privateNuGetSources(snapshot):
-			why = "its sources here are private; --ecosystem searches the others"
+	if len(scope.selected) == 0 && len(sourceNames) == 0 {
+		if eco := absentEcosystem(query, searchNuGet, others); eco != "" {
+			return inv.fail(ExitRefused, "%s is a name for %s, which has no project here; choose where to search with --ecosystem", query, eco)
 		}
-		if why != "" {
-			others = nil
-			warnings = append(warnings, "searched NuGet only: "+why)
+		if !searchNuGet && privateNuGetQuery(snapshot, query) {
+			return inv.fail(ExitRefused, "package source mapping makes %s a private NuGet package; choose where to search with --ecosystem", query)
+		}
+		var note string
+		if others, note = privateSearch(snapshot, ecoProjects, query, searchNuGet, others); note != "" {
+			warnings = append(warnings, note)
 		}
 	}
 	if len(sourceNames) > 0 && (searchNuGet && len(others) > 0 || len(others) > 1) {
@@ -2104,16 +2166,24 @@ func boolRank(b bool) int {
 }
 
 // privateNuGetQuery reports whether package source mapping names query, or
-// a word of it, as a package that nuget.org does not supply.
+// a word of it, as a package that nuget.org does not supply. Without a .NET
+// project here it goes by the NuGet.Config files one here would use: the
+// directory can be a crate's in a repository that has .NET projects.
 func privateNuGetQuery(snapshot *workspaceSnapshot, query string) bool {
-	return slices.ContainsFunc(append(strings.Fields(query), query), func(name string) bool {
-		if at := strings.LastIndex(name, ":"); at >= 0 {
-			name = name[at+1:]
+	sources, mapping := snapshot.Sources, snapshot.SourceMapping
+	if len(snapshot.ParsedProjects) == 0 {
+		if config, err := nugetconfig.ResolveWorkspace([]nugetconfig.Project{{Path: filepath.Join(snapshot.ProjectDir, "_.csproj")}}); err == nil {
+			sources, mapping = config.Sources, config.Mapping
 		}
-		name = strings.Trim(name, `"'`)
-		return snapshot.SourceMapping.Names(nugetconfig.WorkspaceScope, name) &&
-			!slices.ContainsFunc(snapshot.Sources, func(s nugetconfig.Source) bool {
-				return nuget.PublicSearchSource(s.Name, s.URL) && snapshot.SourceMapping.Allows(s.Name, s.URL, name)
+	}
+	words := strings.FieldsFunc(query, func(r rune) bool { // at what no package ID has
+		return !unicode.IsLetter(r) && !unicode.IsDigit(r) && !strings.ContainsRune("._-", r)
+	})
+	return slices.ContainsFunc(words, func(name string) bool {
+		name = strings.Trim(name, ".-")
+		return mapping.Names(nugetconfig.WorkspaceScope, name) &&
+			!slices.ContainsFunc(sources, func(s nugetconfig.Source) bool {
+				return nuget.PublicSearchSource(s.Name, s.URL) && mapping.Allows(s.Name, s.URL, name)
 			})
 	})
 }

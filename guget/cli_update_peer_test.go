@@ -206,3 +206,45 @@ func TestCLIUpdateOutdatedWritesPeersThatWorkTogether(t *testing.T) {
 		})
 	}
 }
+
+// In a member's directory a catalog entry moves only as far as the members
+// outside it allow, by the peers of what they install beside it.
+func TestUpdateInAMemberMindsTheOthersOfItsCatalog(t *testing.T) {
+	const typescript, plugin = "typescript 7.0.2 does not work with typescript-eslint 8.7.0 in b, which shares this version and allows >=4.8.4 <6.1.0 only", "plugin 2.0.0 needs host ^2.0.0, but b, which shares this version, has 1.0.0"
+	for _, tc := range []struct {
+		name, entry, from string
+		b                 string
+		args              []string
+		want              string
+		warns             string
+	}{
+		{"a package beside it caps it", "typescript", "^5.3.0", `"typescript-eslint":"^8.0.0"`, nil, "^6.0.3", ""},
+		{"latest stable says so", "typescript", "^5.3.0", `"typescript-eslint":"^8.0.0"`, []string{"--latest-stable"}, "^7.0.2", typescript},
+		{"one package too", "typescript", "^5.3.0", `"typescript-eslint":"^8.0.0"`, []string{"typescript", "--latest-stable"}, "^7.0.2", typescript},
+		{"it needs a package beside it", "plugin", "^1.0.0", `"host":"~1.0.0"`, nil, "^1.5.0", ""},
+		{"latest stable says that too", "plugin", "^1.0.0", `"host":"~1.0.0"`, []string{"--latest-stable"}, "^2.0.0", plugin},
+		{"nothing in the way", "typescript", "^5.3.0", `"host":"~1.0.0"`, nil, "^7.0.2", ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			root := t.TempDir()
+			workspace := filepath.Join(root, "pnpm-workspace.yaml")
+			mustWriteFile(t, workspace, "packages:\n  - a\n  - b\ncatalog:\n  "+tc.entry+": "+tc.from+"\n")
+			mustWriteFile(t, filepath.Join(root, "package.json"), `{"name":"root"}`)
+			mustWriteFile(t, filepath.Join(root, "a", "package.json"), `{"name":"a","dependencies":{"`+tc.entry+`":"catalog:"}}`)
+			mustWriteFile(t, filepath.Join(root, "b", "package.json"), `{"name":"b","dependencies":{"`+tc.entry+`":"catalog:",`+tc.b+`}}`)
+			npmRegistryWith(t, peerDocs{
+				"typescript":        {{"5.3.0", ""}, {"6.0.3", ""}, {"7.0.2", ""}},
+				"typescript-eslint": {{"8.0.0", `"typescript":">=4.8.4 <5.9.0"`}, {"8.7.0", `"typescript":">=4.8.4 <6.1.0"`}},
+				"plugin":            {{"1.0.0", ""}, {"1.5.0", `"host":"^1.0.0"`}, {"2.0.0", `"host":"^2.0.0"`}},
+				"host":              {{"1.0.0", ""}, {"2.0.0", ""}},
+			})
+			code, _, stderr := runHermetic(t, append(append([]string{"update"}, tc.args...), "--project", filepath.Join(root, "a"))...)
+			if got := readFile(t, workspace); code != ExitSuccess || !strings.Contains(got, tc.entry+": "+tc.want) {
+				t.Errorf("code %d, %s\n%s", code, got, stderr)
+			}
+			if says := strings.Contains(stderr, "shares this version"); says != (tc.warns != "") || !strings.Contains(stderr, tc.warns) {
+				t.Errorf("stderr %s\nwant %q", stderr, tc.warns)
+			}
+		})
+	}
+}

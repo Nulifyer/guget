@@ -417,13 +417,18 @@ ecosystem has it. The rest are listed by ecosystem.
 
 Some queries go to one ecosystem only, unless you pass `--ecosystem`:
 
-- A name with only one ecosystem's form, when the workspace has that
-  ecosystem: `@scope/name` goes to npm, `packageid:NAME` to NuGet,
-  `group:artifact` to Maven, and a module path such as `example.com/mod` to Go.
+- A name with only one ecosystem's form: `@scope/name` goes to npm,
+  `packageid:NAME` to NuGet, `group:artifact` to Maven, and a module path such
+  as `example.com/mod` to Go. When the workspace has no project of that
+  ecosystem, `search` sends the name nowhere and exits 4. Only NuGet's search
+  still takes the last two.
 - A private NuGet package's ID, as package source mapping has it, alone or
-  among other words. A warning says so.
-- Every query where the .NET projects have no source but private ones, since
-  any name can be a private package's. A warning says so.
+  among other words. A warning says so. In a directory without .NET projects,
+  such a query exits 4.
+- Every query where the projects of one ecosystem have no source but private
+  ones, such as an `.npmrc` with a private `registry`, since any name can be a
+  private package's. Only the ecosystems with private sources are searched
+  then, and NuGet when there are .NET projects. A warning says so.
 - Any query with `--source`, in a workspace with .NET projects: it names a
   NuGet source.
 
@@ -851,7 +856,7 @@ of it:
 | `update PACKAGE` | Every project that references the package, as `U` does in the TUI. |
 | `update`, `restore` | Every project. |
 | `remove PACKAGE` | The project that references the package. When several do, it lists them and [asks once](#remove-a-package). |
-| `add PACKAGE` | The project in the workspace directory itself, or else the only one below it. When that leaves several, it exits 1 and lists them. So does a `package.json` or another manifest at the root of a repository that also has projects of other ecosystems: `--ecosystem` or `--file` says which is meant. A name such as `@acme/ui`, `com.acme:lib` or `example.com/mod` already says it, and so does one that package source mapping makes a private NuGet package. |
+| `add PACKAGE` | The project in the workspace directory itself, or else the only one below it. When that leaves several, it exits 1 and lists them. So does a `package.json` or another manifest at the root of a repository that also has projects of other ecosystems: `--ecosystem` or `--file` says which is meant. A name such as `@acme/ui`, `com.acme:lib` or `example.com/mod` already says it, and so does one that package source mapping makes a private NuGet package: without a project that can take it, `add` exits 4. |
 
 In a member's directory of an npm, pnpm, Yarn, Bun or Cargo workspace, Guget
 finds the workspace above it, and in a .NET project's directory the

@@ -210,12 +210,13 @@ func (a *Adapter) workOutReach(project ecosystem.Project, prereleases bool) map[
 		pre := prereleases || err == nil && at.IsPrerelease()
 		through := cfg.through(doc, d.Name)
 		node := a.nodeFor(project, d)
+		refuses := a.besideRefuses(project, d, doc)
 		for _, v := range doc.newestFirst() {
 			if err == nil && npmsemver.Compare(v.version, at) <= 0 {
 				break
 			}
 			meta := doc.Versions[v.raw]
-			if v.version.IsPrerelease() && !pre || meta.isDeprecated() || through != nil && !through(v.raw) {
+			if v.version.IsPrerelease() && !pre || meta.isDeprecated() || through != nil && !through(v.raw) || refuses != nil && refuses(v.raw) != "" {
 				continue
 			}
 			if node != nil && len(meta.Engines) > 0 {

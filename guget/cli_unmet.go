@@ -87,7 +87,30 @@ func unmetEcoWarnings(listed, moves []ecoListed, everyProject bool) []string {
 			refs, to = append(refs, l.ref), append(to, version)
 		}
 	}
-	return unmetWarnings(model.BulkMovesOf(ws, refs, to, everyProject))
+	return append(unmetWarnings(model.BulkMovesOf(ws, refs, to, everyProject)), refusedWarnings(refs, to)...)
+}
+
+// refusedWarnings say why the update target passes over a version written
+// that the package manager installs all the same: an npm package for a
+// newer Node.js, or one that another member sharing its catalog entry
+// does not work with.
+func refusedWarnings(refs []model.Ref, to []string) []string {
+	var out []string
+	for i, ref := range refs {
+		a := ref.Assessment()
+		if a == nil {
+			continue
+		}
+		for _, v := range a.Versions {
+			if v.Version != to[i] || !v.WarnOnly || v.Reason == "" {
+				continue
+			}
+			if text := ref.Project.Dependencies[ref.Dep].Name + " " + strings.TrimSuffix(v.Reason, "."); !slices.Contains(out, text) {
+				out = append(out, text)
+			}
+		}
+	}
+	return out
 }
 
 // unmetUpdateWarnings are the unmetWarnings of up, which moves its package
@@ -106,5 +129,5 @@ func unmetUpdateWarnings(up ecoUpdate, projects []*ecoProject, everyProject bool
 			refs, to = append(refs, model.Ref{Project: mp, Dep: ref.index}), append(to, up.versions[i])
 		}
 	}
-	return unmetWarnings(model.BulkMovesOf(ws, refs, to, everyProject))
+	return append(unmetWarnings(model.BulkMovesOf(ws, refs, to, everyProject)), refusedWarnings(refs, to)...)
 }

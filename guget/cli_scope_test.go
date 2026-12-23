@@ -114,6 +114,17 @@ func TestAddFindsItsProject(t *testing.T) {
 			t.Errorf("%s%s", stdout, stderr)
 		}
 	})
+	t.Run("a root libman.json does not take a name for a project below", func(t *testing.T) {
+		root := useNPMDirs(t)
+		mustWriteFile(t, filepath.Join(root, "libman.json"), `{"version":"1.0","defaultProvider":"cdnjs","libraries":[]}`)
+		app := writeCLIProject(t, root, "App", `<Project Sdk="Microsoft.NET.Sdk"><PropertyGroup><TargetFramework>net8.0</TargetFramework></PropertyGroup></Project>`)
+		if code, _, stderr := runHermetic(t, "add", "Serilog", "--version", "4.0.0", "--project", root); code != ExitSuccess || !strings.Contains(readFile(t, app), "Serilog") {
+			t.Errorf("code %d: %s", code, stderr)
+		}
+		if code, _, stderr := runHermetic(t, "add", "@acme/ui", "--project", root); code != ExitRefused || !strings.Contains(stderr, "no npm project here takes @acme/ui") {
+			t.Errorf("@acme/ui: code %d: %s", code, stderr)
+		}
+	})
 	t.Run("a libman.json does not compete with the project", func(t *testing.T) {
 		root := useNPMDirs(t, ".")
 		mustWriteFile(t, filepath.Join(root, "libman.json"), `{"version":"1.0","defaultProvider":"cdnjs","libraries":[]}`)

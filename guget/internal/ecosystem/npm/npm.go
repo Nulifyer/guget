@@ -79,6 +79,8 @@ type workspace struct {
 	tool     string
 	lockPath string
 	lock     lockfile
+	// ownLocks is set when each member has a lockfile of its own.
+	ownLocks bool
 }
 
 func (a *Adapter) Load(root string, files []string) ([]ecosystem.Project, []string) {
@@ -172,6 +174,7 @@ func (a *Adapter) Load(root string, files []string) ([]ecosystem.Project, []stri
 			ws.tool = "pnpm"
 		}
 		ws.lock, warnings = openLock(ws.lockPath, warnings)
+		ws.ownLocks = a.ownLockfiles(ws.dir, ws.pnpm)
 		for _, member := range ws.members {
 			if member == filepath.Join(ws.dir, "package.json") {
 				continue
@@ -227,6 +230,10 @@ func (a *Adapter) Load(root string, files []string) ([]ecosystem.Project, []stri
 				project.WorkspaceRoot = ws.pnpmPath
 			}
 			project.Tool, project.Lockfile, lock, lockDir = ws.tool, ws.lockPath, ws.lock, ws.dir
+			if own := filepath.Join(dir, "pnpm-lock.yaml"); ws.ownLocks && fileExists(own) {
+				project.Lockfile = own
+				lock, warnings = openLock(own, warnings)
+			}
 		case workspaces[dir] != nil:
 			self := workspaces[dir]
 			project.Tool, project.Lockfile, lock = self.tool, self.lockPath, self.lock
@@ -237,7 +244,7 @@ func (a *Adapter) Load(root string, files []string) ([]ecosystem.Project, []stri
 		}
 		rel, _ := filepath.Rel(lockDir, dir)
 		rel = filepath.ToSlash(rel)
-		if rel == "." {
+		if rel == "." || lock != nil && filepath.Dir(project.Lockfile) == dir {
 			rel = ""
 		}
 		registries := a.client.projectConfig(project)

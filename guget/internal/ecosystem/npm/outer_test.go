@@ -1,6 +1,7 @@
 package npm
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 	"testing"
@@ -69,5 +70,32 @@ func TestLoadFindsTheWorkspaceAbove(t *testing.T) {
 		if p := load(dir); p.WorkspaceRoot != "" || p.Lockfile != "" {
 			t.Errorf("%s: workspace %q, lockfile %q", dir, p.WorkspaceRoot, p.Lockfile)
 		}
+	}
+}
+
+// With sharedWorkspaceLockfile: false each member's versions come from its
+// own lockfile, from the root as from its directory; guget leaves it to
+// pnpm, as the catalogs and overrides are the workspace's.
+func TestMembersCanHaveTheirOwnLockfiles(t *testing.T) {
+	root := writeTree(t, map[string]string{
+		"pnpm-workspace.yaml": "packages:\n  - a\nsharedWorkspaceLockfile: false\n",
+		"package.json":        `{"name":"root"}`,
+		"pnpm-lock.yaml":      "lockfileVersion: '9.0'\nimporters:\n  .: {}\n",
+		"a/package.json":      `{"name":"a","dependencies":{"ms":"^1.0.0"}}`,
+		"a/pnpm-lock.yaml":    "lockfileVersion: '9.0'\nimporters:\n  .:\n    dependencies:\n      ms:\n        specifier: ^1.0.0\n        version: 1.0.0\n",
+	})
+	a, own := New(Options{Home: t.TempDir(), Env: envMap(nil)}), filepath.Join(root, "a", "pnpm-lock.yaml")
+	for dir, files := range map[string][]string{root: {"package.json", "pnpm-workspace.yaml"}, filepath.Join(root, "a"): {"package.json"}} {
+		for i := range files {
+			files[i] = filepath.Join(dir, files[i])
+		}
+		projects, warnings := a.Load(dir, files)
+		p := projects[0] // a/package.json comes before package.json
+		if len(warnings) > 0 || p.Name != "a" || p.Lockfile != own || p.Dependencies[0].Resolved != "1.0.0" {
+			t.Errorf("%s: %+v, %q", dir, p, warnings)
+		}
+	}
+	if _, _, ok, why, err := writePnpmLock(context.Background(), a, own, os.ReadFile, nil); ok || err != nil || why != "pnpm-workspace.yaml sets sharedWorkspaceLockfile" {
+		t.Errorf("written %v, %q, %v", ok, why, err)
 	}
 }

@@ -94,6 +94,10 @@ func writePnpmLock(ctx context.Context, a *Adapter, lockfile string, read func(s
 	}
 	dir := filepath.Dir(lockfile)
 	rootManifest := filepath.Join(dir, "package.json")
+	if len(outerWorkspace(dir, []string{rootManifest})) > 0 {
+		// Its catalogs and overrides are the workspace's.
+		return nil, nil, false, "pnpm-workspace.yaml sets sharedWorkspaceLockfile", nil
+	}
 	rootData, err := read(rootManifest)
 	if err != nil {
 		return nil, nil, false, "the workspace root has no package.json", nil
