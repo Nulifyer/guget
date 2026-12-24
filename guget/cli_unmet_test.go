@@ -186,7 +186,7 @@ func TestLatestStableNamesEachProjectOfAnEntry(t *testing.T) {
 			t.Fatalf("%v: code %d: %s %s", args, code, stderr, manifest)
 		}
 		checkUnusable(t, decodePlan(t, stdout).Warnings, stderr, []string{
-			"vitest 4.0.18 needs Node.js >=20, but this project's engines.node (>=18) includes 18.0.0 (" + filepath.Join("b", "package.json") + ")",
+			"vitest 4.0.18 needs Node.js >=20, but this project's engines.node (>=18) includes 18.0.0 (b/package.json)",
 		})
 	}
 }
