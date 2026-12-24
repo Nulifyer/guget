@@ -30,7 +30,7 @@ has an `ECOSYSTEM` column first.
 | --- | --- | --- |
 | `update PACKAGE` with no version flag | Exit 1 | Writes the [update target](cli.md#let-guget-choose-the-version), as `--latest` does |
 | `update PACKAGE` and `restore` with no `--file` or `--all` | Exit 1 | Cover [every project](cli.md#choose-project-scope) |
-| `add PACKAGE` with no `--file` | Exit 1 | Adds to the project in the directory, or the only one below it |
+| `add PACKAGE` with no `--file` | Exit 1 | Adds to the project in the directory, or the only one below it; asks when several could take it |
 | `remove PACKAGE` with no `--file` or `--all` | Exit 1 | Removes it from the project that has it; asks first when several do |
 | `update` with no package | Exit 1 | Updates [every outdated package](cli.md#update-every-outdated-package) |
 | `add PACKAGE` with no version flag, or with `--latest` | Exit 1 | Adds the update target |

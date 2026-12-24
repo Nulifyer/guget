@@ -218,7 +218,7 @@ func mutationVerbSpec(verb string, order int) cliVerbSpec {
 	switch verb {
 	case "add":
 		spec.Summary = "add a package to a project"
-		spec.Description = "Add PACKAGE to the project in the workspace directory, to the only project below it, or to each --file target. At the root of a repository with projects of several ecosystems, --ecosystem or --file says which is meant. A target is a .NET project, or a manifest of another ecosystem (package.json, Cargo.toml, go.mod, pyproject.toml, pom.xml, build.gradle, libman.json, ...). One add writes to one ecosystem.\nIn a central package management workspace the version goes to Directory.Packages.props. Other ecosystems write the declaration the way their package manager does, such as npm's ^ prefix."
+		spec.Description = "Add PACKAGE to the project in the workspace directory, to the only project below it, or to each --file target. At the root of a repository with projects of several ecosystems, --ecosystem or --file says which is meant. When several could take it, add asks on a terminal, and exits 1 and lists them otherwise or with --format json or jsonl. A target is a .NET project, or a manifest of another ecosystem (package.json, Cargo.toml, go.mod, pyproject.toml, pom.xml, build.gradle, libman.json, ...). One add writes to one ecosystem.\nIn a central package management workspace the version goes to Directory.Packages.props. Other ecosystems write the declaration the way their package manager does, such as npm's ^ prefix."
 		scope[0].Description = "add to this project: its name, folder, or manifest, relative to --project; needed only when several could take PACKAGE"
 		selectors = append(selectors, versionSelectorFlags("add")...)
 		extra = append(extra, flagEcosystem, cliFlagSpec{Name: "source", Value: "NAME", Group: groupTarget, Description: "take PACKAGE from this source of another ecosystem's manifest: a LibMan provider (cdnjs, jsdelivr, unpkg) or a Cargo registry; default: the manifest's default source. .NET projects and ecosystems that pick the source from configuration take none"}, cliFlagSpec{Name: "kind", Value: "KIND", Description: "the section of another ecosystem's manifest to add to, in its own words (devDependencies, dev-dependencies, testImplementation, ...); default: the first section the manifest offers, its regular dependencies"})
@@ -228,7 +228,7 @@ func mutationVerbSpec(verb string, order int) cliVerbSpec {
 			helpTopic{"Sources", "--source chooses where another ecosystem's manifest takes PACKAGE from, for ecosystems whose manifest names it: LibMan's providers and Cargo's registries (crates-io for crates.io). The version is checked in that source.\n" +
 				"A name the manifest cannot use exits 1 and lists the ones it can. Other ecosystems pick the source from their configuration and exit 1 for any --source."})
 		spec.Exits = []helpRow{
-			{Term: "1", Text: "several projects could take PACKAGE and no --file chose one, or --source names a source the manifest cannot use, or the ecosystem takes none"},
+			{Term: "1", Text: "several projects could take PACKAGE and neither --file nor an answer chose one, or --source names a source the manifest cannot use, or the ecosystem takes none"},
 			{Term: "3", Text: "other ecosystems: no registry answered"},
 			{Term: "4", Text: "no project here takes PACKAGE; other ecosystems: the version is not published, or PACKAGE is already declared in that section"},
 		}
@@ -238,7 +238,7 @@ func mutationVerbSpec(verb string, order int) cliVerbSpec {
 		spec.Description = "Update the version of PACKAGE where it is owned, in whichever ecosystem declares it: NuGet, or npm, LibMan, Go, Cargo, Python, and Maven/Gradle. Without PACKAGE, update every outdated direct package. Every project of the workspace is covered unless --file names some.\nWithout a version selector each declaration moves to its update target under the update-target policy, as u does in the TUI. One with nothing newer is left unchanged."
 		selectors = append(selectors, versionSelectorFlags("update")...)
 		spec.Topics = append(spec.Topics,
-			helpTopic{"The version written", "--latest does the same as no selector, as in earlier releases. --latest-stable moves each declaration to the latest stable version, as a does in the TUI, even when the project's frameworks or platform cannot use it.\n" +
+			helpTopic{"The version written", "--latest does the same as no selector, as in earlier releases. --latest-stable moves each declaration to the latest stable version, as a does in the TUI, even when the project's frameworks or platform cannot use it; a warning says so.\n" +
 				"Other ecosystems keep the declaration's style: ^1.2.3 updated to 2.0.0 becomes ^2.0.0."},
 			helpTopic{"Packages that must move too", "When the new version needs another declared package newer, as @vitest packages need vitest, update asks once, listing every one, and writes them all in one edit or none.\n" +
 				"It asks only on a terminal and never with --format json or jsonl: there it exits 4 and lists them in alsoUpdates. --include-needed says yes in advance, with --include-pinned when one is pinned. --dry-run lists them without asking.\n" +

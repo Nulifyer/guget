@@ -148,7 +148,7 @@ func (r *cliRuntime) runMutation(ctx context.Context, verb string, inv *cliInvoc
 	if code != ExitSuccess {
 		return code
 	}
-	route, code := r.routeMutation(verb, inv, snapshot, doc.Workspace, scope)
+	route, code := r.routeMutation(ctx, verb, inv, snapshot, doc.Workspace, scope)
 	if code != ExitSuccess {
 		return code
 	}
@@ -453,6 +453,16 @@ func (r *cliRuntime) planNuGetMutation(ctx context.Context, verb string, inv *cl
 		}
 		explicitVersion = version
 		partialMetadata = metadata.incomplete
+		if !policy.ChecksCompatibility() {
+			moves := make([]nugetBulkMove, len(targets))
+			for i, target := range targets {
+				moves[i] = nugetBulkMove{project: target, name: packageID, to: version}
+			}
+			if notes := nugetUnusableWarnings(snapshot.ParsedProjects, metadata, moves); len(notes) > 0 {
+				doc.Warnings = append(doc.Warnings, redactAll(notes)...)
+				r.emitWarnings(notes)
+			}
+		}
 	}
 	if checkShared {
 		for _, owner := range owners {
@@ -695,6 +705,12 @@ func (r *cliRuntime) planNuGetMutation(ctx context.Context, verb string, inv *cl
 		if limits := limitWarnings(nugetBulkMoves(snapshot.ParsedProjects, read, writtenMoves(written, rows), args.bools["all"])); len(limits) > 0 {
 			doc.Warnings = append(doc.Warnings, redactAll(limits)...)
 			r.emitWarnings(limits)
+		}
+	}
+	if latest && r.collectMoves == nil && !cliUpdateTarget(args).ChecksCompatibility() {
+		if notes := nugetUnusableWarnings(snapshot.ParsedProjects, metadata, writtenMoves(written, rows)); len(notes) > 0 {
+			doc.Warnings = append(doc.Warnings, redactAll(notes)...)
+			r.emitWarnings(notes)
 		}
 	}
 	if r.collectMoves == nil && len(written)+len(stays) > 0 {

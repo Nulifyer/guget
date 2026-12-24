@@ -44,6 +44,23 @@ func (p *PackageInfo) CompatibilityAt(i int, targets set.Set[framework.TargetFra
 	return level
 }
 
+// IncompatibleTargets are the targets that can use nothing of p.Versions[i],
+// by name.
+func (p *PackageInfo) IncompatibleTargets(i int, targets set.Set[framework.TargetFramework]) []string {
+	frameworks := p.Versions[i].Frameworks
+	if len(frameworks) == 0 {
+		return nil
+	}
+	var out []string
+	for target := range targets {
+		if !target.IsUnsupported() && target.CompatibilityWith(frameworks) == framework.FrameworkIncompatible {
+			out = append(out, target.String())
+		}
+	}
+	slices.Sort(out)
+	return out
+}
+
 // DroppedTargets are the targets p.Versions[i] dropped, by name.
 func (p *PackageInfo) DroppedTargets(i int, targets set.Set[framework.TargetFramework]) []string {
 	var out []string

@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/nulifyer/guget/internal/ecosystem"
@@ -30,15 +31,16 @@ func (inv *cliInvocation) defaultScope() error {
 	return nil
 }
 
-// addTarget is the manifest add writes to without --file: the one in the
+// addTargets are the manifests add writes to without --file: the one in the
 // workspace directory itself, or else the only one below it. Only those of
 // the ecosystem that name's form or package source mapping gives it count.
 // A package.json or the like at the root of a repository with projects of
 // other ecosystems does not say which is meant: the name may be another
 // registry's, or private to one. A .NET project file does, as it is never
 // there only for a repository's tools. When that does not leave one
-// manifest, it refuses and lists them.
-func addTarget(inv *cliInvocation, scope cliEcosystemScope, projects []*ecoProject, snapshot *workspaceSnapshot, workspace string) (string, ExitCode) {
+// manifest, it asks which, as the TUI does, or refuses and lists them when
+// nobody can answer.
+func (r *cliRuntime) addTargets(ctx context.Context, inv *cliInvocation, scope cliEcosystemScope, projects []*ecoProject, snapshot *workspaceSnapshot, workspace string) ([]string, ExitCode) {
 	manifests := addManifests(scope, projects, snapshot.ParsedProjects)
 	name := inv.args.positionals[0]
 	ecosystemOf := func(path string) ecosystem.ID {
@@ -61,7 +63,7 @@ func addTarget(inv *cliInvocation, scope cliEcosystemScope, projects []*ecoProje
 		manifests = fits
 	} else if len(scope.selected) == 0 && (private || only == ecosystem.NPM && len(of(ecosystem.LibMan)) < len(manifests)) {
 		// The other registries cannot have it, and it may be private.
-		return "", inv.fail(ExitRefused, "no %s project here takes %s", only, name)
+		return nil, inv.fail(ExitRefused, "no %s project here takes %s", only, name)
 	}
 	all := mainManifests(manifests)
 	here := slices.DeleteFunc(slices.Clone(all), func(path string) bool { return !sameOwnerFile(filepath.Dir(path), workspace) })
@@ -72,16 +74,60 @@ func addTarget(inv *cliInvocation, scope cliEcosystemScope, projects []*ecoProje
 	}
 	switch len(all) {
 	case 0:
-		return "", inv.fail(ExitRefused, "no project here takes %s", name)
+		return nil, inv.fail(ExitRefused, "no project here takes %s", name)
 	case 1:
-		return all[0], ExitSuccess
+		return all, ExitSuccess
 	}
 	slices.Sort(all)
+	if r.canAsk(inv) {
+		return r.askAddTargets(ctx, inv, projects, snapshot, workspace, all)
+	}
 	choose := "--file"
 	if mixed {
 		choose = "--ecosystem or --file"
 	}
-	return "", inv.fail(ExitUsage, "%d projects here could take %s; choose with %s: %s", len(all), name, choose, shownPaths(workspace, all, 10))
+	return nil, inv.fail(ExitUsage, "%d projects here could take %s; choose with %s: %s", len(all), name, choose, shownPaths(workspace, all, 10))
+}
+
+// askAddTargets asks which of manifests add writes to, by number. It marks
+// those that already have the package. Anything but numbers of the list
+// changes nothing.
+func (r *cliRuntime) askAddTargets(ctx context.Context, inv *cliInvocation, projects []*ecoProject, snapshot *workspaceSnapshot, workspace string, manifests []string) ([]string, ExitCode) {
+	name := inv.args.positionals[0]
+	has := func(path string) bool {
+		return slices.ContainsFunc(projects, func(p *ecoProject) bool { return sameOwnerFile(ownManifest(p), path) && declares(p, name) }) ||
+			slices.ContainsFunc(snapshot.ParsedProjects, func(p *msbuild.ParsedProject) bool {
+				return sameOwnerFile(p.FilePath, path) && referencesPackage(p, name)
+			})
+	}
+	fmt.Fprintf(r.stderr, "Add %s to which project?\n", name)
+	for i, path := range manifests {
+		line := fmt.Sprintf("  %*d  %s", len(strconv.Itoa(len(manifests))), i+1, relOrAbs(workspace, path))
+		if has(path) {
+			line += "  has it"
+		}
+		fmt.Fprintln(r.stderr, line)
+	}
+	fmt.Fprint(r.stderr, "Number, or several such as 1,2: ")
+	line, ok := readAnswer(ctx, r.stdin)
+	if !ok {
+		fmt.Fprintln(r.stderr)
+		return nil, ExitInterrupted
+	}
+	var chosen []string
+	for _, answer := range strings.FieldsFunc(line, func(c rune) bool { return c == ',' || c == ' ' || c == '\t' }) {
+		n, err := strconv.Atoi(answer)
+		if err != nil || n < 1 || n > len(manifests) {
+			return nil, inv.fail(ExitUsage, "nothing changed: %s is not a number from 1 to %d", answer, len(manifests))
+		}
+		if !slices.Contains(chosen, manifests[n-1]) {
+			chosen = append(chosen, manifests[n-1])
+		}
+	}
+	if len(chosen) == 0 {
+		return nil, inv.fail(ExitRefused, "nothing changed: no project chosen for %s", name)
+	}
+	return chosen, ExitSuccess
 }
 
 // addManifests are the manifests that take a new package.

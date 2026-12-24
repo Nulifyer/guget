@@ -142,16 +142,24 @@ func (r *cliRuntime) confirmNeeded(ctx context.Context, inv *cliInvocation, doc 
 // readYes reads one line from in and reports whether it says yes. ok is
 // false when ctx ended first.
 func readYes(ctx context.Context, in io.Reader) (yes, ok bool) {
+	line, ok := readAnswer(ctx, in)
+	line = strings.ToLower(line)
+	return line == "y" || line == "yes", ok
+}
+
+// readAnswer reads one line from in, without the space around it. ok is
+// false when ctx ended first.
+func readAnswer(ctx context.Context, in io.Reader) (line string, ok bool) {
 	answer := make(chan string, 1)
 	go func() {
 		line, _ := bufio.NewReader(in).ReadString('\n')
-		answer <- strings.ToLower(strings.TrimSpace(line))
+		answer <- strings.TrimSpace(line)
 	}()
 	select {
 	case line := <-answer:
-		return line == "y" || line == "yes", true
+		return line, true
 	case <-ctx.Done():
-		return false, false
+		return "", false
 	}
 }
 

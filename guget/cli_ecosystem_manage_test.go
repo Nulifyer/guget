@@ -351,6 +351,10 @@ func TestAddWithoutVersionSuitsEveryTarget(t *testing.T) {
 			} else if plan := decodePlan(t, stdout); len(plan.Changes) != len(tt.targets) || plan.Changes[0].Version != tt.want {
 				t.Errorf("%v %s: changes %+v, want %s", tt.targets, tt.flag, plan.Changes, tt.want)
 			}
+			// Only --latest-stable writes one the platform cannot use.
+			if warns := strings.Contains(stderr, "limited 2.0.0 does not support node >=10 (package.json)"); warns != (tt.flag != "") {
+				t.Errorf("%v %s: warns %v: %s", tt.targets, tt.flag, warns, stderr)
+			}
 			continue
 		}
 		if code != ExitRefused {

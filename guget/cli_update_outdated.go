@@ -506,6 +506,9 @@ func (r *cliRuntime) runUpdateOutdated(ctx context.Context, inv *cliInvocation, 
 		// first goes ahead only when the run moves that one far enough.
 		warnings = append(warnings, settleNuGetBulk(snapshot.ParsedProjects, metadata, nugetMoves, all)...)
 	}
+	if !policy.ChecksCompatibility() {
+		warnings = append(warnings, nugetUnusableWarnings(snapshot.ParsedProjects, metadata, nugetMoves)...)
+	}
 	// A move that stops below a limit says what it passed over, as the
 	// TUI's detail panel does.
 	warnings = append(warnings, cappedMoveNotes(snapshot, metadata, policy, nugetMoves, stays)...)
@@ -572,6 +575,20 @@ func (r *cliRuntime) runUpdateOutdated(ctx context.Context, inv *cliInvocation, 
 		ecoHeld, notes = settleEcoBulk(listed, ecoMoves, all, args.bools["include-pinned"])
 		warnings = append(warnings, notes...)
 		warnings = append(warnings, ecoLimitNotes(listed, ecoMoves, ecoHeld)...)
+	}
+	if !policy.ChecksCompatibility() {
+		var refs []model.Ref
+		var to []string
+		for i, l := range ecoMoves {
+			version := settledVersion(l, args.bools["include-pinned"])
+			if stable && l.model != nil {
+				version = l.model.UpdateTo(true)
+			}
+			if ecoHeld[i] == nil && l.ref.Project != nil && version != "" {
+				refs, to = append(refs, l.ref), append(to, version)
+			}
+		}
+		warnings = append(warnings, unusableWarnings(refs, to)...)
 	}
 	ecoNarrowed := map[string]bool{}
 	for i, l := range ecoMoves {

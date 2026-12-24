@@ -196,6 +196,9 @@ func (r *cliRuntime) planEcoUpdateCommand(ctx context.Context, inv *cliInvocatio
 			warnings = append(warnings, unchecked)
 		}
 	}
+	if latest && r.collectMoves == nil && !cliUpdateTarget(args).ChecksCompatibility() {
+		warnings = append(warnings, updateUnusableWarnings(up)...)
+	}
 	if !latest {
 		pickWarnings, ok := assessToolPicks(ctx, inv, packageID, up)
 		if !ok {
@@ -679,16 +682,16 @@ func (r *cliRuntime) centralEntries(snapshot *workspaceSnapshot, workspace, pack
 // add goes to the ecosystem of its --file targets. update and remove go to
 // the one ecosystem that declares the package in scope, and are refused
 // when several do and --ecosystem does not choose.
-func (r *cliRuntime) routeMutation(verb string, inv *cliInvocation, snapshot *workspaceSnapshot, workspace string, scope cliEcosystemScope) (mutationRoute, ExitCode) {
+func (r *cliRuntime) routeMutation(ctx context.Context, verb string, inv *cliInvocation, snapshot *workspaceSnapshot, workspace string, scope cliEcosystemScope) (mutationRoute, ExitCode) {
 	args := inv.args
 	packageID := args.positionals[0]
 	projects, loadWarnings := r.loadEcoProjects(snapshot, scope, cliUpdateTarget(args))
 	if verb == "add" && len(args.values["file"]) == 0 {
-		target, code := addTarget(inv, scope, projects, snapshot, workspace)
+		chosen, code := r.addTargets(ctx, inv, scope, projects, snapshot, workspace)
 		if code != ExitSuccess {
 			return mutationRoute{}, code
 		}
-		args.values["file"] = []string{target}
+		args.values["file"] = chosen
 	}
 	// Among several projects in one folder, the one meant is the one the
 	// command can change.

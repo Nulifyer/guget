@@ -144,6 +144,13 @@ func (r *cliRuntime) planEcoAddCommand(ctx context.Context, inv *cliInvocation, 
 		if version = offer.Update; version == "" {
 			return mutationPlan{}, inv.fail(ExitRefused, "edit refused: %s", noAddVersion(name, policy, targets, infos, offer))
 		}
+		if !policy.ChecksCompatibility() {
+			var notes projectNotes
+			for i, p := range targets {
+				notes.addUnusable(p.adapter, p.project, name, version, infos[i].Versions)
+			}
+			warnings = append(warnings, notes.lines()...)
+		}
 	}
 	// The version must exist where each target installs from.
 	deprecated := false

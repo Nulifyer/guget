@@ -552,7 +552,7 @@ guget update Newtonsoft.Json --latest-stable --project ./src
 | --- | --- | --- |
 | none | The update target: the version `list --outdated` shows as `updateTarget`, under the [update target](settings.md#update-target) setting or `--update-target`. | `u` |
 | `--latest` | The same as no flag: the update target, the newest version every framework of the project can use under the default setting. `--update-target` works with it. | `u` |
-| `--latest-stable` | The latest stable version, even when the project's frameworks cannot use it. This is what `dotnet package update` chooses. | `a` |
+| `--latest-stable` | The latest stable version, even when the project's frameworks cannot use it, with a warning. This is what `dotnet package update` chooses. | `a` |
 | `--latest-compatible` | The update target under `compatible-stable`, the same as `--update-target compatible-stable`. | `u` |
 | `--version VERSION` | That version. | |
 
@@ -611,6 +611,13 @@ needs Relational >=2.0.0, and Directory.Packages.props has 1.0.0; restore
 fails until it moves too`, or for the other ecosystems `vitest 4.0.18 needs
 @vitest/ui >=4.0.18, not ^3.2.4 (package.json); restore may fail`. With `--version`, Guget reads no metadata and
 cannot tell.
+
+`--latest-stable` and `--update-target stable` also warn about a version that a
+project's platform cannot use, for `update` and `add` in every ecosystem:
+`Microsoft.EntityFrameworkCore 11.0.1 does not support net10.0 (App.csproj);
+restore may fail`. A version that stopped building for a target framework, so
+that restore falls back to its .NET Standard build, gives `C 11.0.0 has no
+net8.0 build (App.csproj)`.
 
 An installed package can allow only some versions of another, such as
 `Auto 1.0.0 allows Sub < 2.0.0 only`. Restore checks that range in every
@@ -848,7 +855,8 @@ going past it is refused, and the message says to edit the range by hand.
 ## Choose project scope
 
 The workspace is the directory you run guget in, or the one `--project` names,
-with everything below it. Without `--file`, a command covers these projects
+with everything below it, Git submodules and other nested repositories
+included. Without `--file`, a command covers these projects
 of it:
 
 | Command | Projects |
@@ -856,7 +864,7 @@ of it:
 | `update PACKAGE` | Every project that references the package, as `U` does in the TUI. |
 | `update`, `restore` | Every project. |
 | `remove PACKAGE` | The project that references the package. When several do, it lists them and [asks once](#remove-a-package). |
-| `add PACKAGE` | The project in the workspace directory itself, or else the only one below it. When that leaves several, it exits 1 and lists them. So does a `package.json` or another manifest at the root of a repository that also has projects of other ecosystems: `--ecosystem` or `--file` says which is meant. A name such as `@acme/ui`, `com.acme:lib` or `example.com/mod` already says it, and so does one that package source mapping makes a private NuGet package: without a project that can take it, `add` exits 4. |
+| `add PACKAGE` | The project in the workspace directory itself, or else the only one below it. When that leaves several, it [asks which](#add-a-package). So does a `package.json` or another manifest at the root of a repository that also has projects of other ecosystems: `--ecosystem` or `--file` says which is meant. A name such as `@acme/ui`, `com.acme:lib` or `example.com/mod` already says it, and so does one that package source mapping makes a private NuGet package: without a project that can take it, `add` exits 4. |
 
 In a member's directory of an npm, pnpm, Yarn, Bun or Cargo workspace, Guget
 finds the workspace above it, and in a .NET project's directory the
@@ -907,6 +915,20 @@ guget add Newtonsoft.Json --project ./src --file App/App.csproj --dry-run --form
 guget add Newtonsoft.Json --version 13.0.4 --project ./src --file App/App.csproj --restore
 guget show Newtonsoft.Json --project ./src --format json
 ```
+
+When several projects could take the package, `add` lists them and asks for the
+number of one, or of several (`1,2`):
+
+```text
+Add is-odd to which project?
+  1  api/package.json  has it
+  2  web/package.json
+Number, or several such as 1,2:
+```
+
+It asks only when stdin and stderr are a terminal, and never with
+`--format json` or `jsonl`. Otherwise it exits 1 at once and lists the
+projects, and `--file` or `--ecosystem` chooses.
 
 Without `--version`, `add` writes the update target of a new reference: under
 the default `compatible-stable` policy, the newest stable version that every
@@ -1386,7 +1408,7 @@ guget update left-pad --version 1.3.0 --project ./src --file web/package.json --
 | --- | --- | --- |
 | none, `--latest` | The newest version the project's platform can use, past the declared range if need be, or the latest under the `stable` [update target](settings.md#other-ecosystems) or `--update-target stable`. | `u` |
 | `--latest-compatible` | The newest version the project's platform can use, under the `compatible-stable` update target. | `u` |
-| `--latest-stable` | The latest version, even when the project's platform cannot use it. | `a` |
+| `--latest-stable` | The latest version, even when the project's platform cannot use it, with a warning. | `a` |
 | `--version VERSION` | That version, checked against the ecosystem's version syntax. | |
 
 The range keeps its style: `^1.2.3` becomes `^2.0.0`, and an exact npm

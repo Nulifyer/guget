@@ -1,11 +1,15 @@
 package main
 
 import (
+	"cmp"
 	"fmt"
 	"path/filepath"
 	"slices"
 	"strings"
 
+	"github.com/nulifyer/guget/internal/ecosystem"
+	"github.com/nulifyer/guget/internal/ecosystem/nuget/msbuild"
+	nugetversion "github.com/nulifyer/guget/internal/ecosystem/nuget/version"
 	"github.com/nulifyer/guget/internal/model"
 )
 
@@ -14,23 +18,36 @@ import (
 // "vitest 5.1.2 needs vite ^7.0.0, not 6.0.0 (package.json); restore may
 // fail". The projects with the same need share one line.
 func unmetWarnings(moves []model.BulkMove) []string {
-	type note struct {
-		text     string
-		projects []string
-	}
-	var notes []*note
+	var notes projectNotes
 	for i, needs := range model.UnmetNeeds(moves) {
 		for _, need := range needs {
-			text := unmetText(moves[i].Package+" "+moves[i].To, need)
-			n := slices.IndexFunc(notes, func(n *note) bool { return n.text == text })
-			if n < 0 {
-				notes, n = append(notes, &note{text: text}), len(notes)
-			}
-			if !slices.Contains(notes[n].projects, need.Project) {
-				notes[n].projects = append(notes[n].projects, need.Project)
-			}
+			notes.add(unmetText(moves[i].Package+" "+moves[i].To, need), "; restore may fail", need.Project)
 		}
 	}
+	return notes.lines()
+}
+
+// projectNotes are warnings that each name the projects they are about.
+type projectNotes []*projectNote
+
+type projectNote struct {
+	text, then string // then follows the projects
+	projects   []string
+}
+
+func (notes *projectNotes) add(text, then, project string) {
+	i := slices.IndexFunc(*notes, func(n *projectNote) bool { return n.text == text && n.then == then })
+	if i < 0 {
+		*notes, i = append(*notes, &projectNote{text: text, then: then}), len(*notes)
+	}
+	if n := (*notes)[i]; !slices.Contains(n.projects, project) {
+		n.projects = append(n.projects, project)
+	}
+}
+
+// lines are the notes as shown: "TEXT (App.csproj)THEN", or with the number
+// of projects when there are more than 3.
+func (notes projectNotes) lines() []string {
 	out := make([]string, len(notes))
 	for i, n := range notes {
 		where := fmt.Sprintf("%d projects", len(n.projects))
@@ -44,7 +61,7 @@ func unmetWarnings(moves []model.BulkMove) []string {
 			}
 			where = strings.Join(names, ", ")
 		}
-		out[i] = fmt.Sprintf("%s (%s); restore may fail", n.text, where)
+		out[i] = fmt.Sprintf("%s (%s)%s", n.text, where, n.then)
 	}
 	return out
 }
@@ -87,30 +104,91 @@ func unmetEcoWarnings(listed, moves []ecoListed, everyProject bool) []string {
 			refs, to = append(refs, l.ref), append(to, version)
 		}
 	}
-	return append(unmetWarnings(model.BulkMovesOf(ws, refs, to, everyProject)), refusedWarnings(refs, to)...)
+	return unmetWarnings(model.BulkMovesOf(ws, refs, to, everyProject))
 }
 
-// refusedWarnings say why the update target passes over a version written
-// that the package manager installs all the same: an npm package for a
-// newer Node.js, or one that another member sharing its catalog entry
-// does not work with.
-func refusedWarnings(refs []model.Ref, to []string) []string {
-	var out []string
+// unusableWarnings say why the compatible update target passes over a
+// version written that is not for a project's platform: a Python package
+// for a newer Python, an npm one for a newer Node.js, or one that another
+// member sharing its catalog entry does not work with. to are the versions
+// written to refs.
+func unusableWarnings(refs []model.Ref, to []string) []string {
+	var notes projectNotes
 	for i, ref := range refs {
 		a := ref.Assessment()
 		if a == nil {
 			continue
 		}
-		for _, v := range a.Versions {
-			if v.Version != to[i] || !v.WarnOnly || v.Reason == "" {
+		notes.addUnusable(ref.Project.Adapter, ref.Project.Project, ref.Dependency().Name, to[i], a.Versions)
+	}
+	return notes.lines()
+}
+
+// addUnusable notes that version of name is not for project's platform, when
+// versions, as judged for it, say so.
+func (notes *projectNotes) addUnusable(adapter ecosystem.Adapter, project ecosystem.Project, name, version string, versions []ecosystem.PublishedVersion) {
+	v := adapter.Versioning()
+	i := slices.IndexFunc(versions, func(pv ecosystem.PublishedVersion) bool {
+		c, ok := v.Compare(pv.Version, version)
+		return ok && c == 0
+	})
+	if i < 0 || versions[i].Compat != ecosystem.Incompatible {
+		return
+	}
+	text := strings.TrimSuffix(versions[i].Reason, ".")
+	if text == "" {
+		text = version + " does not support " + cmp.Or(model.PlatformLabel(project), "the project's platform")
+	}
+	notes.add(name+" "+text, "", project.Manifest)
+}
+
+// updateUnusableWarnings are the unusableWarnings of up.
+func updateUnusableWarnings(up ecoUpdate) []string {
+	refs := make([]model.Ref, len(up.edited))
+	for i, ref := range up.edited {
+		refs[i] = model.Ref{Project: ref.project.modelProject(), Dep: ref.index}
+	}
+	return unusableWarnings(refs, up.versions)
+}
+
+// nugetUnusableWarnings are the unusableWarnings of .NET projects: a
+// version with no assets for a target framework, which fails restore
+// (NU1202), or one that stopped building for it, so that restore falls back
+// to its .NET Standard build. A project on such a version already is not
+// told again.
+func nugetUnusableWarnings(projects []*msbuild.ParsedProject, metadata cliMetadata, moves []nugetBulkMove) []string {
+	var notes projectNotes
+	for _, move := range moves {
+		if move.held != nil {
+			continue
+		}
+		for _, project := range move.consumers(projects) {
+			info := metadata.forProject(move.name, project.FilePath).Info
+			if info == nil {
 				continue
 			}
-			if text := ref.Project.Dependencies[ref.Dep].Name + " " + strings.TrimSuffix(v.Reason, "."); !slices.Contains(out, text) {
-				out = append(out, text)
+			at := info.IndexOf(nugetversion.ParseSemVer(move.to))
+			if at < 0 {
+				continue
+			}
+			named := move.name + " " + move.to
+			if unusable := info.IncompatibleTargets(at, project.TargetFrameworks); len(unusable) > 0 {
+				notes.add(named+" does not support "+joinAnd(unusable), "; restore may fail", project.FilePath)
+				continue
+			}
+			dropped := info.DroppedTargets(at, project.TargetFrameworks)
+			for ref := range project.Packages {
+				if from := info.IndexOf(ref.Version); from >= 0 && strings.EqualFold(ref.Name, move.name) {
+					gone := info.DroppedTargets(from, project.TargetFrameworks)
+					dropped = slices.DeleteFunc(dropped, func(target string) bool { return slices.Contains(gone, target) })
+				}
+			}
+			if len(dropped) > 0 {
+				notes.add(named+" has no "+strings.Join(dropped, " or ")+" build", "", project.FilePath)
 			}
 		}
 	}
-	return out
+	return notes.lines()
 }
 
 // unmetUpdateWarnings are the unmetWarnings of up, which moves its package
@@ -129,5 +207,5 @@ func unmetUpdateWarnings(up ecoUpdate, projects []*ecoProject, everyProject bool
 			refs, to = append(refs, model.Ref{Project: mp, Dep: ref.index}), append(to, up.versions[i])
 		}
 	}
-	return append(unmetWarnings(model.BulkMovesOf(ws, refs, to, everyProject)), refusedWarnings(refs, to)...)
+	return unmetWarnings(model.BulkMovesOf(ws, refs, to, everyProject))
 }

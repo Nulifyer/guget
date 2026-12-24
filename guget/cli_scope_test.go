@@ -288,3 +288,49 @@ func TestFileNamesAProject(t *testing.T) {
 		}
 	}
 }
+
+// On a terminal, add asks which of several projects it writes to, by
+// number. Anything else changes nothing, and JSON output never asks.
+func TestAddAsksWhichProject(t *testing.T) {
+	const listed = "Add is-odd to which project?\n  1  api/package.json  has it\n  2  site/package.json\n  3  web/package.json\n"
+	for _, tc := range []struct {
+		name, answer string
+		args         []string
+		code         ExitCode
+		want, says   string
+	}{
+		{"one", "2\n", nil, ExitSuccess, "site", listed},
+		{"several", "2, 3\n", nil, ExitSuccess, "site web", listed},
+		{"a dry run", "3\n", []string{"--dry-run"}, ExitSuccess, "", listed},
+		{"enter", "\n", nil, ExitRefused, "", "nothing changed"},
+		{"end of input", "", nil, ExitRefused, "", "nothing changed"},
+		{"no such number", "2,4\n", nil, ExitUsage, "", "4 is not a number from 1 to 3"},
+		{"no number", "web\n", nil, ExitUsage, "", "web is not a number from 1 to 3"},
+		{"json", "2\n", []string{"--format", "json"}, ExitUsage, "", "choose with --file"},
+		{"named", "", []string{"--file", "web"}, ExitSuccess, "web", ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			root := useNPMDirs(t, "site", "web")
+			mustWriteFile(t, filepath.Join(root, "api", "package.json"), `{"name": "p", "dependencies": {"is-odd": "~1.0.0"}}`)
+			code, _, stderr := runCLIWith(t, answerOnTerminal(t, tc.answer), append([]string{"add", "is-odd", "--project", root}, tc.args...)...)
+			if got := manifestsWith(t, root, "is-odd", "site", "web"); code != tc.code || got != tc.want {
+				t.Errorf("code %d, added to %q, want %d %q", code, got, tc.code, tc.want)
+			}
+			if !strings.Contains(filepath.ToSlash(stderr), tc.says) {
+				t.Errorf("stderr %s\nwant %q", stderr, tc.says)
+			}
+			if asked := strings.Contains(stderr, "which project?"); asked != (len(tc.args) == 0 || tc.args[0] == "--dry-run") {
+				t.Errorf("asked %v:\n%s", asked, stderr)
+			}
+		})
+	}
+	// A root package.json does not say that npm is meant.
+	t.Run("two ecosystems", func(t *testing.T) {
+		root := useNPMDirs(t, ".")
+		mustWriteFile(t, filepath.Join(root, "src", "App", "App.csproj"), `<Project Sdk="Microsoft.NET.Sdk"><PropertyGroup><TargetFramework>net8.0</TargetFramework></PropertyGroup></Project>`)
+		code, _, stderr := runCLIWith(t, answerOnTerminal(t, "1\n"), "add", "is-odd", "--project", root)
+		if code != ExitSuccess || manifestsWith(t, root, "is-odd", ".") != "." || !strings.Contains(filepath.ToSlash(stderr), "  2  src/App/App.csproj\n") {
+			t.Errorf("code %d: %s", code, stderr)
+		}
+	})
+}
