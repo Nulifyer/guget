@@ -119,7 +119,7 @@ func init() {
 			flagInteractiveSignIn,
 		}, outputFlags(), []cliFlagSpec{timeoutFlag("30s")}, tailFlags()),
 		Topics: []helpTopic{
-			{"Which ecosystem is searched", "--ecosystem names it. Without it, search covers the ecosystem the workspace has projects of, NuGet where a .NET project is in the workspace directory itself, and NuGet when there are no projects. A QUERY that can only be one ecosystem's package goes to that one: @scope/name to npm, packageid:NAME and what package source mapping makes a private NuGet package to NuGet, group:artifact to Maven, and a module path such as example.com/mod to Go. With no project here for it, it is refused. When that leaves several ecosystems, search asks which on a terminal, and exits 1 and lists them otherwise or with --format json or jsonl. --source without --ecosystem names a NuGet source when there are .NET projects."},
+			{"Which ecosystem is searched", "--ecosystem names it. Without it, search covers the ecosystem the workspace has projects of, and NuGet when there are no projects. With a .NET project in the workspace directory itself, only the projects in that directory count. A QUERY that can only be one ecosystem's package goes to that one: @scope/name to npm, packageid:NAME and what package source mapping makes a private NuGet package to NuGet, group:artifact to Maven, and a module path such as example.com/mod to Go. With no project here for it, it is refused. When that leaves several ecosystems, search asks which on a terminal, and exits 1 and lists them otherwise or with --format json or jsonl. --source without --ecosystem names a NuGet source when there are .NET projects."},
 			{"Results", "  NuGet\tversion is the newest stable version, or the newest version with --prerelease. downloads and verified are what the source reports (nuget.org reports both) and null when it reports nothing. Local and UNC NuGet sources support restore only and are skipped with a warning.\n" +
 				"  Python\tPyPI has no search service: QUERY is looked up as an exact package name, and the result is that package or nothing.\n" +
 				"  Go\tGo searches pkg.go.dev, except that a QUERY matching GOPRIVATE, GONOSUMDB, or GONOPROXY is looked up as an exact module path through the configured proxies and never sent to pkg.go.dev."},
@@ -1833,8 +1833,9 @@ var searchColumns = []cliColumn{{"PACKAGE", "package"}, {"VERSION", "version"}, 
 // hear query. --ecosystem names it, or else, in this order: --source, a
 // NuGet source where NuGet has projects; what query can only be a package
 // of (queryEcosystem, or a private NuGet package by source mapping); the
-// .NET project in the workspace directory; the only ecosystem with projects
-// here, where a libman.json counts only by itself. A workspace of no
+// only ecosystem with projects here, where a libman.json counts only by
+// itself, and with a .NET project in the workspace directory itself only
+// the projects there count, as for add (addTargets). A workspace of no
 // projects searches NuGet. When that leaves several, it asks which, or
 // refuses and lists them when nobody can answer. It is "" for one that
 // --ecosystem names and nothing here uses.
@@ -1870,11 +1871,14 @@ func (r *cliRuntime) searchEcosystem(ctx context.Context, inv *cliInvocation, sc
 			return "", ExitSuccess
 		case len(present) == 0:
 			return ecosystem.NuGet, ExitSuccess
-		case slices.ContainsFunc(snapshot.ParsedProjects, func(p *msbuild.ParsedProject) bool {
-			return dotnet && sameOwnerFile(filepath.Dir(p.FilePath), snapshot.ProjectDir)
-		}):
-			return ecosystem.NuGet, ExitSuccess
-		case len(present) > 1:
+		}
+		here := func(path string) bool { return sameOwnerFile(filepath.Dir(path), snapshot.ProjectDir) }
+		if dotnet && slices.ContainsFunc(snapshot.ParsedProjects, func(p *msbuild.ParsedProject) bool { return here(p.FilePath) }) {
+			present = slices.DeleteFunc(present, func(id ecosystem.ID) bool {
+				return id != ecosystem.NuGet && !slices.ContainsFunc(projects, func(p *ecoProject) bool { return p.project.Ecosystem == id && here(ownManifest(p)) })
+			})
+		}
+		if len(present) > 1 {
 			present = slices.DeleteFunc(present, func(id ecosystem.ID) bool { return id == ecosystem.LibMan })
 		}
 	}

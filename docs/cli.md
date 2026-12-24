@@ -423,9 +423,10 @@ applies decides:
    the workspace has no project of that ecosystem, `search` sends the query
    nowhere and exits 4. Where all projects are .NET, NuGet's search still takes
    the last two forms.
-3. A .NET project in the workspace directory itself: NuGet.
-4. The only ecosystem the workspace has projects of, or NuGet when it has no
-   projects. A `libman.json` counts only when there is nothing else.
+3. The only ecosystem the workspace has projects of, or NuGet when it has no
+   projects. A `libman.json` counts only when there is nothing else. When a
+   .NET project is in the workspace directory itself, only the projects in that
+   directory count, so a `package.json` further down does not raise a question.
 
 When several ecosystems are left, `search` asks which one on a terminal. With
 no terminal, or with `--format json` or `jsonl`, it lists them and exits 1. Run

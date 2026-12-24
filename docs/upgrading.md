@@ -22,8 +22,9 @@ guget update --ecosystem nuget --dry-run
 ```
 
 `guget search` searches [one ecosystem at a
-time](cli.md#search-configured-sources). It searches NuGet as before when a .NET
-project is in the workspace directory or only .NET projects are found. In a
+time](cli.md#search-configured-sources). It searches NuGet as before when only
+.NET projects are found, or when the workspace directory itself has a .NET
+project and no other. In a
 script for a repository with other projects too, pass `--ecosystem nuget`: when
 several ecosystems could be meant, `search` asks, or exits 1 with no terminal.
 

@@ -126,33 +126,36 @@ func TestSearchEcosystem(t *testing.T) {
 	for _, tc := range []struct {
 		query, dotnet string
 		others        []ecosystem.ID
+		at            string // the directory of others
 		want          ecosystem.ID
 	}{
-		{"json", "", nil, ecosystem.NuGet},
-		{"json", "", []ecosystem.ID{cargo}, cargo},
-		{"json", "src/A.csproj", nil, ecosystem.NuGet},
-		{"json", "src/A.csproj", []ecosystem.ID{npm}, ask},
-		{"json", "A.csproj", []ecosystem.ID{npm}, ecosystem.NuGet},
-		{"json", "", []ecosystem.ID{npm, cargo}, ask},
-		{"json", "", []ecosystem.ID{libman}, libman},
-		{"json", "", []ecosystem.ID{libman, cargo}, cargo},
-		{"json", "src/A.csproj", []ecosystem.ID{libman}, ecosystem.NuGet},
-		{"@contoso/ui", "", nil, refuse},
-		{"@contoso/ui", "A.csproj", nil, refuse},
-		{"@contoso/ui", "A.csproj", []ecosystem.ID{npm}, npm},
-		{"@contoso/ui", "", []ecosystem.ID{cargo}, refuse},
-		{"@contoso/ui", "", []ecosystem.ID{libman}, libman},
-		{"packageid:A.B", "", nil, ecosystem.NuGet},
-		{"packageid:A.B", "", []ecosystem.ID{cargo}, refuse},
-		{"packageid:A.B", "src/A.csproj", []ecosystem.ID{npm}, ecosystem.NuGet},
-		{"example.com/a", "A.csproj", nil, ecosystem.NuGet},
-		{"example.com/a", "A.csproj", []ecosystem.ID{npm}, refuse},
-		{"example.com/a", "A.csproj", []ecosystem.ID{golang}, golang},
-		{"example.com/a", "", []ecosystem.ID{cargo}, refuse},
+		{"json", "", nil, "web", ecosystem.NuGet},
+		{"json", "", []ecosystem.ID{cargo}, "web", cargo},
+		{"json", "src/A.csproj", nil, "web", ecosystem.NuGet},
+		{"json", "src/A.csproj", []ecosystem.ID{npm}, "web", ask},
+		{"json", "A.csproj", []ecosystem.ID{npm}, "web", ecosystem.NuGet},
+		{"json", "A.csproj", []ecosystem.ID{npm}, "", ask},
+		{"json", "A.csproj", []ecosystem.ID{libman}, "", ecosystem.NuGet},
+		{"json", "", []ecosystem.ID{npm, cargo}, "web", ask},
+		{"json", "", []ecosystem.ID{libman}, "web", libman},
+		{"json", "", []ecosystem.ID{libman, cargo}, "web", cargo},
+		{"json", "src/A.csproj", []ecosystem.ID{libman}, "web", ecosystem.NuGet},
+		{"@contoso/ui", "", nil, "web", refuse},
+		{"@contoso/ui", "A.csproj", nil, "web", refuse},
+		{"@contoso/ui", "A.csproj", []ecosystem.ID{npm}, "web", npm},
+		{"@contoso/ui", "", []ecosystem.ID{cargo}, "web", refuse},
+		{"@contoso/ui", "", []ecosystem.ID{libman}, "web", libman},
+		{"packageid:A.B", "", nil, "web", ecosystem.NuGet},
+		{"packageid:A.B", "", []ecosystem.ID{cargo}, "web", refuse},
+		{"packageid:A.B", "src/A.csproj", []ecosystem.ID{npm}, "web", ecosystem.NuGet},
+		{"example.com/a", "A.csproj", nil, "web", ecosystem.NuGet},
+		{"example.com/a", "A.csproj", []ecosystem.ID{npm}, "web", refuse},
+		{"example.com/a", "A.csproj", []ecosystem.ID{golang}, "web", golang},
+		{"example.com/a", "", []ecosystem.ID{cargo}, "web", refuse},
 	} {
 		var others []*ecoProject
 		for _, id := range tc.others {
-			others = append(others, &ecoProject{project: ecosystem.Project{Ecosystem: id}})
+			others = append(others, &ecoProject{project: ecosystem.Project{Ecosystem: id, Manifest: filepath.Join(dir, tc.at, "manifest")}})
 		}
 		r := &cliRuntime{stdin: strings.NewReader(""), stdout: io.Discard, stderr: io.Discard}
 		inv := &cliInvocation{runtime: r, args: cliArgs{positionals: []string{tc.query}}}
