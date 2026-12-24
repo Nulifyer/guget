@@ -273,11 +273,24 @@ func TestRegistriesMavenMirror(t *testing.T) {
 	if err := os.WriteFile(settings, []byte(`<settings><mirrors><mirror><id>nexus</id><mirrorOf>*</mirrorOf><url>https://nexus.corp.example/maven/</url></mirror></mirrors></settings>`), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	a := New(Options{MavenSettings: settings})
+	a := New(Options{MavenSettings: settings, HTTP: noNetwork{t}})
 	root := writeTree(t, map[string]string{"pom.xml": `<project><groupId>g</groupId><artifactId>m</artifactId><version>1</version></project>`})
-	got := a.Registries(loadTree(t, a, root)[0])
+	project := loadTree(t, a, root)[0]
+	got := a.Registries(project)
 	want := []ecosystem.Registry{{Name: "nexus", URL: "https://nexus.corp.example/maven/", Scope: "all", ConfiguredIn: settings}}
 	if fmt.Sprint(got) != fmt.Sprint(want) {
 		t.Errorf("registries\n%+v\nwant\n%+v", got, want)
 	}
+	// The search text may name a private package: Central does not hear it.
+	if _, err := a.Search(context.Background(), project, "internal lib", 10); err == nil || !strings.Contains(err.Error(), "does not use Maven Central") {
+		t.Errorf("search: %v", err)
+	}
+}
+
+// noNetwork fails the test for any request.
+type noNetwork struct{ t *testing.T }
+
+func (n noNetwork) Do(r *http.Request) (*http.Response, error) {
+	n.t.Errorf("request to %s", r.URL)
+	return nil, errors.New("no network")
 }

@@ -16,15 +16,16 @@ import (
 // unmetWarnings say which of moves, all of them written, do not work with
 // the versions the run leaves the other packages at (model.UnmetNeeds):
 // "vitest 5.1.2 needs vite ^7.0.0, not 6.0.0 (package.json); restore may
-// fail". The projects with the same need share one line.
-func unmetWarnings(moves []model.BulkMove) []string {
+// fail". The projects with the same need share one line. manifests are the
+// workspace's.
+func unmetWarnings(moves []model.BulkMove, manifests []string) []string {
 	var notes projectNotes
 	for i, needs := range model.UnmetNeeds(moves) {
 		for _, need := range needs {
 			notes.add(unmetText(moves[i].Package+" "+moves[i].To, need), "; restore may fail", need.Project)
 		}
 	}
-	return notes.lines()
+	return notes.lines(manifests)
 }
 
 // projectNotes are warnings that each name the projects they are about.
@@ -46,8 +47,9 @@ func (notes *projectNotes) add(text, then, project string) {
 }
 
 // lines are the notes as shown: "TEXT (App.csproj)THEN", or with the number
-// of projects when there are more than 3.
-func (notes projectNotes) lines() []string {
+// of projects when there are more than 3. A file name that several of
+// manifests have, such as package.json, gets its path in the workspace.
+func (notes projectNotes) lines(manifests []string) []string {
 	out := make([]string, len(notes))
 	for i, n := range notes {
 		where := fmt.Sprintf("%d projects", len(n.projects))
@@ -57,11 +59,32 @@ func (notes projectNotes) lines() []string {
 				names[j] = filepath.Base(project)
 				if len(n.projects) > 1 {
 					names[j] = filepath.Join(filepath.Base(filepath.Dir(project)), names[j])
+				} else if slices.ContainsFunc(manifests, func(m string) bool { return m != project && filepath.Base(m) == names[j] }) {
+					names[j] = relOrAbs(commonDir(manifests), project)
 				}
 			}
 			where = strings.Join(names, ", ")
 		}
 		out[i] = fmt.Sprintf("%s (%s)%s", n.text, where, n.then)
+	}
+	return out
+}
+
+// commonDir is the deepest directory that holds every one of paths.
+func commonDir(paths []string) string {
+	dir := filepath.Dir(paths[0])
+	for _, path := range paths[1:] {
+		for dir != filepath.Dir(dir) && !strings.HasPrefix(path, dir+string(filepath.Separator)) {
+			dir = filepath.Dir(dir)
+		}
+	}
+	return dir
+}
+
+func ecoManifests(projects []*ecoProject) []string {
+	out := make([]string, len(projects))
+	for i, p := range projects {
+		out[i] = p.project.Manifest
 	}
 	return out
 }
@@ -81,13 +104,13 @@ func limitWarnings(moves []model.BulkMove) []string {
 	for i := range moves {
 		moves[i].Needs = slices.DeleteFunc(moves[i].Needs, func(need model.Blocker) bool { return need.Limit == "" })
 	}
-	return unmetWarnings(moves)
+	return unmetWarnings(moves, nil)
 }
 
 // unmetEcoWarnings are the unmetWarnings of an update --latest-stable
 // without PACKAGE that makes every one of moves. listed are the rows of
-// every project of the run.
-func unmetEcoWarnings(listed, moves []ecoListed, everyProject bool) []string {
+// every project of the run, and projects the workspace's.
+func unmetEcoWarnings(projects []*ecoProject, listed, moves []ecoListed, everyProject bool) []string {
 	ws := &model.Workspace{}
 	for _, l := range listed {
 		if l.ref.Project != nil && !slices.Contains(ws.Projects, l.ref.Project) {
@@ -104,15 +127,15 @@ func unmetEcoWarnings(listed, moves []ecoListed, everyProject bool) []string {
 			refs, to = append(refs, l.ref), append(to, version)
 		}
 	}
-	return unmetWarnings(model.BulkMovesOf(ws, refs, to, everyProject))
+	return unmetWarnings(model.BulkMovesOf(ws, refs, to, everyProject), ecoManifests(projects))
 }
 
 // unusableWarnings say why the compatible update target passes over a
 // version written that is not for a project's platform: a Python package
 // for a newer Python, an npm one for a newer Node.js, or one that another
 // member sharing its catalog entry does not work with. to are the versions
-// written to refs.
-func unusableWarnings(refs []model.Ref, to []string) []string {
+// written to refs, and manifests the workspace's.
+func unusableWarnings(refs []model.Ref, to, manifests []string) []string {
 	var notes projectNotes
 	for i, ref := range refs {
 		a := ref.Assessment()
@@ -121,7 +144,7 @@ func unusableWarnings(refs []model.Ref, to []string) []string {
 		}
 		notes.addUnusable(ref.Project.Adapter, ref.Project.Project, ref.Dependency().Name, to[i], a.Versions)
 	}
-	return notes.lines()
+	return notes.lines(manifests)
 }
 
 // addUnusable notes that version of name is not for project's platform, when
@@ -142,13 +165,28 @@ func (notes *projectNotes) addUnusable(adapter ecosystem.Adapter, project ecosys
 	notes.add(name+" "+text, "", project.Manifest)
 }
 
-// updateUnusableWarnings are the unusableWarnings of up.
-func updateUnusableWarnings(up ecoUpdate) []string {
-	refs := make([]model.Ref, len(up.edited))
-	for i, ref := range up.edited {
-		refs[i] = model.Ref{Project: ref.project.modelProject(), Dep: ref.index}
+// updateUnusableWarnings are the unusableWarnings of up, for every one of
+// refs, the declarations updated, that takes a version up writes: up edits
+// an entry they share once.
+func updateUnusableWarnings(up ecoUpdate, refs []ecoRef, projects []*ecoProject) []string {
+	models := map[*ecoProject]*model.Project{}
+	refOf := func(ref ecoRef) model.Ref {
+		if models[ref.project] == nil {
+			models[ref.project] = ref.project.modelProject()
+		}
+		return model.Ref{Project: models[ref.project], Dep: ref.index}
 	}
-	return unusableWarnings(refs, up.versions)
+	var takes []model.Ref
+	var to []string
+	for i, edited := range up.edited {
+		takes, to = append(takes, refOf(edited)), append(to, up.versions[i])
+		for _, ref := range refs {
+			if ref != edited && model.SharesEntry(refOf(edited), refOf(ref)) {
+				takes, to = append(takes, refOf(ref)), append(to, up.versions[i])
+			}
+		}
+	}
+	return unusableWarnings(takes, to, ecoManifests(projects))
 }
 
 // nugetUnusableWarnings are the unusableWarnings of .NET projects: a
@@ -188,15 +226,15 @@ func nugetUnusableWarnings(projects []*msbuild.ParsedProject, metadata cliMetada
 			}
 		}
 	}
-	return notes.lines()
+	return notes.lines(nil)
 }
 
 // unmetUpdateWarnings are the unmetWarnings of up, which moves its package
-// alone. projects are those whose other packages were read.
-func unmetUpdateWarnings(up ecoUpdate, projects []*ecoProject, everyProject bool) []string {
+// alone. read are those of projects whose other packages were read.
+func unmetUpdateWarnings(up ecoUpdate, projects, read []*ecoProject, everyProject bool) []string {
 	ws := &model.Workspace{}
-	byProject := make(map[*ecoProject]*model.Project, len(projects))
-	for _, p := range projects {
+	byProject := make(map[*ecoProject]*model.Project, len(read))
+	for _, p := range read {
 		byProject[p] = p.modelProject()
 		ws.Projects = append(ws.Projects, byProject[p])
 	}
@@ -207,5 +245,5 @@ func unmetUpdateWarnings(up ecoUpdate, projects []*ecoProject, everyProject bool
 			refs, to = append(refs, model.Ref{Project: mp, Dep: ref.index}), append(to, up.versions[i])
 		}
 	}
-	return unmetWarnings(model.BulkMovesOf(ws, refs, to, everyProject))
+	return unmetWarnings(model.BulkMovesOf(ws, refs, to, everyProject), ecoManifests(projects))
 }

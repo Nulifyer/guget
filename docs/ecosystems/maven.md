@@ -287,7 +287,8 @@ Package names are `groupId:artifactId`.
   search APIs, but Guget does not use them yet, so look up a private
   artifact by its exact `group:artifact`.
 - A Gradle build that does not declare `mavenCentral()` or Central's URL
-  has no search service. Guget refuses free-text queries there and asks for the exact
+  has no search service, and neither does a Maven project whose
+  `settings.xml` mirrors Central with a private repository. Guget refuses free-text queries there and asks for the exact
   `group:artifact`.
 
 In the TUI, press `/` to search and add.

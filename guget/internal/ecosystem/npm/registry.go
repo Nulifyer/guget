@@ -486,7 +486,7 @@ func (a *Adapter) assessAll(ctx context.Context, projects []ecosystem.Project) [
 		}
 		return list
 	}
-	a.fetchBeside(ctx, projects, sem)
+	unread := a.fetchBeside(ctx, projects, sem)
 	for _, jb := range jobs {
 		select {
 		case sem <- struct{}{}:
@@ -520,6 +520,15 @@ func (a *Adapter) assessAll(ctx context.Context, projects []ecosystem.Project) [
 			}
 			assessFromPackument(&out[jb.i][jb.j], dep, doc)
 			out[jb.i][jb.j].Versions = sharedList(doc, dep.Name, gate, a.nodeFor(project, dep))
+			if len(unread) > 0 {
+				for _, b := range a.beside(project, dep) {
+					if err := unread[[2]string{b.dep.Source, b.dep.Name}]; err != nil {
+						out[jb.i][jb.j].Unanswered = append(out[jb.i][jb.j].Unanswered, ecosystem.SourceProblem{
+							Source: b.dep.Source, Err: fmt.Sprintf("%v (%s, beside it in %s)", err, b.dep.Name, b.project.Name)})
+						break
+					}
+				}
+			}
 			if refuses := a.besideRefuses(project, dep, doc); refuses != nil {
 				out[jb.i][jb.j].Versions = slices.Clone(out[jb.i][jb.j].Versions)
 				for i := range out[jb.i][jb.j].Versions {
@@ -544,33 +553,42 @@ func (a *Adapter) assessAll(ctx context.Context, projects []ecosystem.Project) [
 }
 
 // fetchBeside reads the documents besideRefuses needs, as many at once as
-// sem lets. One that cannot be read limits nothing.
-func (a *Adapter) fetchBeside(ctx context.Context, projects []ecosystem.Project, sem chan struct{}) {
+// sem lets, and returns why it could not read some, by source and name.
+func (a *Adapter) fetchBeside(ctx context.Context, projects []ecosystem.Project, sem chan struct{}) map[[2]string]error {
 	seen := map[[2]string]bool{}
+	unread := map[[2]string]error{}
+	var mu sync.Mutex
 	var wg sync.WaitGroup
-	defer wg.Wait()
 	for _, project := range projects {
 		for _, dep := range project.Dependencies {
 			for _, b := range a.beside(project, dep) {
-				if key := [2]string{b.dep.Source, b.dep.Name}; seen[key] {
+				key := [2]string{b.dep.Source, b.dep.Name}
+				cfg := a.client.projectConfig(b.project)
+				if seen[key] || cfg.peers.legacy {
 					continue
-				} else {
-					seen[key] = true
 				}
+				seen[key] = true
 				select {
 				case sem <- struct{}{}:
 				case <-ctx.Done():
-					return
+					wg.Wait()
+					return unread
 				}
 				wg.Add(1)
 				go func() {
 					defer wg.Done()
 					defer func() { <-sem }()
-					_, _ = a.client.packument(ctx, a.client.projectConfig(b.project), b.dep.Source, b.dep.Name, false)
+					if _, err := a.client.packument(ctx, cfg, b.dep.Source, b.dep.Name, false); err != nil {
+						mu.Lock()
+						unread[key] = err
+						mu.Unlock()
+					}
 				}()
 			}
 		}
 	}
+	wg.Wait()
+	return unread
 }
 
 // assessFromPackument fills Deprecated, the resolved version's deprecation.

@@ -164,6 +164,7 @@ func TestPrivateSearch(t *testing.T) {
 	}{
 		{"all public", []*ecoProject{fake(ecosystem.NPM, public), fake(ecosystem.Cargo, public)}, []ecosystem.ID{ecosystem.NPM, ecosystem.Cargo}, ""},
 		{"npm private", []*ecoProject{fake(ecosystem.NPM, private, scoped), fake(ecosystem.Cargo, public)}, []ecosystem.ID{ecosystem.NPM}, "searched NuGet, npm only: the npm sources"},
+		{"public for build plugins alone", []*ecoProject{fake(ecosystem.NPM, private, ecosystem.Registry{Public: true, Scope: "plugins"}), fake(ecosystem.Cargo, public)}, []ecosystem.ID{ecosystem.NPM}, "searched NuGet, npm only: the npm sources"},
 		{"both private", []*ecoProject{fake(ecosystem.NPM, private), fake(ecosystem.Cargo, private)}, []ecosystem.ID{ecosystem.NPM, ecosystem.Cargo}, ""},
 		{"a private one beside the public", []*ecoProject{fake(ecosystem.NPM, private, public), fake(ecosystem.Cargo, public)}, []ecosystem.ID{ecosystem.NPM, ecosystem.Cargo}, ""},
 	} {

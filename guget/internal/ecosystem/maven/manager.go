@@ -123,11 +123,14 @@ func latestOf(versions []ecosystem.PublishedVersion) string {
 }
 
 // usesCentral reports whether project resolves libraries from Maven
-// Central: every Maven project does, through the super POM; a Gradle build
-// does when it declares mavenCentral() or Central's URL.
+// Central: a Maven project does, through the super POM, unless a private
+// mirror or repository stands in for it; a Gradle build does when it
+// declares mavenCentral() or Central's URL.
 func (a *Adapter) usesCentral(project ecosystem.Project) bool {
 	if project.Tool != "gradle" {
-		return true
+		return slices.ContainsFunc(a.Registries(project), func(r ecosystem.Registry) bool {
+			return r.Public && !strings.HasPrefix(r.Scope, "plugins")
+		})
 	}
 	a.mu.Lock()
 	pr := a.repos[project.Manifest]

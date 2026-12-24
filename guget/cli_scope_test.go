@@ -125,6 +125,17 @@ func TestAddFindsItsProject(t *testing.T) {
 			t.Errorf("@acme/ui: code %d: %s", code, stderr)
 		}
 	})
+	t.Run("a name of an ecosystem that is not here", func(t *testing.T) {
+		root := useNPMDirs(t, "web")
+		mustWriteFile(t, filepath.Join(root, "libs", "libman.json"), `{"version":"1.0","defaultProvider":"cdnjs","libraries":[]}`)
+		for _, dir := range []string{"web", "libs", "."} {
+			for name, eco := range map[string]string{"com.contoso:lib": "maven", "corp.contoso.example/lib": "go"} {
+				if code, _, stderr := runHermetic(t, "add", name, "--project", filepath.Join(root, dir)); code != ExitRefused || !strings.Contains(stderr, "no "+eco+" project here takes "+name) {
+					t.Errorf("%s in %s: code %d: %s", name, dir, code, stderr)
+				}
+			}
+		}
+	})
 	t.Run("a libman.json does not compete with the project", func(t *testing.T) {
 		root := useNPMDirs(t, ".")
 		mustWriteFile(t, filepath.Join(root, "libman.json"), `{"version":"1.0","defaultProvider":"cdnjs","libraries":[]}`)
@@ -331,6 +342,9 @@ func TestAddAsksWhichProject(t *testing.T) {
 		code, _, stderr := runCLIWith(t, answerOnTerminal(t, "1\n"), "add", "is-odd", "--project", root)
 		if code != ExitSuccess || manifestsWith(t, root, "is-odd", ".") != "." || !strings.Contains(filepath.ToSlash(stderr), "  2  src/App/App.csproj\n") {
 			t.Errorf("code %d: %s", code, stderr)
+		}
+		if code, _, stderr := runCLIWith(t, answerOnTerminal(t, "1,2\n"), "add", "ms", "--project", root); code != ExitUsage || !strings.Contains(stderr, "are of different ecosystems") {
+			t.Errorf("both: code %d: %s", code, stderr)
 		}
 	})
 }

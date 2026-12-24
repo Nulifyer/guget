@@ -453,16 +453,6 @@ func (r *cliRuntime) planNuGetMutation(ctx context.Context, verb string, inv *cl
 		}
 		explicitVersion = version
 		partialMetadata = metadata.incomplete
-		if !policy.ChecksCompatibility() {
-			moves := make([]nugetBulkMove, len(targets))
-			for i, target := range targets {
-				moves[i] = nugetBulkMove{project: target, name: packageID, to: version}
-			}
-			if notes := nugetUnusableWarnings(snapshot.ParsedProjects, metadata, moves); len(notes) > 0 {
-				doc.Warnings = append(doc.Warnings, redactAll(notes)...)
-				r.emitWarnings(notes)
-			}
-		}
 	}
 	if checkShared {
 		for _, owner := range owners {
@@ -476,6 +466,16 @@ func (r *cliRuntime) planNuGetMutation(ctx context.Context, verb string, inv *cl
 			default:
 				return mutationPlan{}, inv.fail(ExitRefused, "edit refused: %s", problem)
 			}
+		}
+	}
+	if chooseForAdd && !cliUpdateTarget(args).ChecksCompatibility() {
+		moves := make([]nugetBulkMove, len(targets))
+		for i, target := range targets {
+			moves[i] = nugetBulkMove{project: target, name: packageID, to: explicitVersion}
+		}
+		if notes := nugetUnusableWarnings(snapshot.ParsedProjects, metadata, moves); len(notes) > 0 {
+			doc.Warnings = append(doc.Warnings, redactAll(notes)...)
+			r.emitWarnings(notes)
 		}
 	}
 	var sharedWarnings []string

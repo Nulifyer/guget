@@ -858,6 +858,16 @@ type PeerBlockers interface {
 	BlockersArePeers()
 }
 
+// SharedVersions is an adapter whose projects can take a version from one
+// entry of a file they share, such as a pnpm catalog. An update of some of
+// them moves it for the others too.
+type SharedVersions interface {
+	// LeaveOut names the loaded projects an update does not cover. Assess
+	// then marks the versions of a shared entry that they cannot take, as
+	// it does for those outside the directory Load read.
+	LeaveOut(projects []Project)
+}
+
 // LinkedBlockers is an UpdateBlockers adapter whose projects restore with
 // the projects they build against (NuGet's ProjectReference), so an update
 // in one can need a declaration of another moved. Only an update of every

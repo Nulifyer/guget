@@ -173,6 +173,24 @@ func TestLatestStableWarnsWhatAPlatformCannotUse(t *testing.T) {
 	}
 }
 
+// Every project of a shared entry is named, by its path where the
+// workspace has several of that file name.
+func TestLatestStableNamesEachProjectOfAnEntry(t *testing.T) {
+	for _, args := range [][]string{{"update"}, {"update", "vitest"}} {
+		root, manifest := vitestCLIRoot(t, `{"name":"root"}`)
+		mustWriteFile(t, filepath.Join(root, "pnpm-workspace.yaml"), "packages:\n  - a\n  - b\ncatalog:\n  vitest: ^3.2.4\n")
+		mustWriteFile(t, filepath.Join(root, "a", "package.json"), `{"name":"a","dependencies":{"vitest":"catalog:"}}`)
+		mustWriteFile(t, filepath.Join(root, "b", "package.json"), `{"name":"b","engines":{"node":">=18"},"dependencies":{"vitest":"catalog:"}}`)
+		code, stdout, stderr := runHermetic(t, append(args, "--latest-stable", "--project", root, "--format", "json")...)
+		if code != ExitSuccess {
+			t.Fatalf("%v: code %d: %s %s", args, code, stderr, manifest)
+		}
+		checkUnusable(t, decodePlan(t, stdout).Warnings, stderr, []string{
+			"vitest 4.0.18 needs Node.js >=20, but this project's engines.node (>=18) includes 18.0.0 (" + filepath.Join("b", "package.json") + ")",
+		})
+	}
+}
+
 // checkUnusable checks that the warnings about platforms are want, in the
 // JSON and once each on stderr.
 func checkUnusable(t *testing.T, warnings []string, stderr string, want []string) {

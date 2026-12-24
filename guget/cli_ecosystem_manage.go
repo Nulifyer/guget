@@ -149,7 +149,7 @@ func (r *cliRuntime) planEcoAddCommand(ctx context.Context, inv *cliInvocation, 
 			for i, p := range targets {
 				notes.addUnusable(p.adapter, p.project, name, version, infos[i].Versions)
 			}
-			warnings = append(warnings, notes.lines()...)
+			warnings = append(warnings, notes.lines(ecoManifests(projects))...)
 		}
 	}
 	// The version must exist where each target installs from.

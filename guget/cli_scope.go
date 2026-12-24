@@ -61,8 +61,9 @@ func (r *cliRuntime) addTargets(ctx context.Context, inv *cliInvocation, scope c
 	}
 	if fits := of(only); len(fits) > 0 {
 		manifests = fits
-	} else if len(scope.selected) == 0 && (private || only == ecosystem.NPM && len(of(ecosystem.LibMan)) < len(manifests)) {
+	} else if len(scope.selected) == 0 && only != "" && (only != ecosystem.NPM || len(of(ecosystem.LibMan)) < len(manifests)) {
 		// The other registries cannot have it, and it may be private.
+		// LibMan's have npm's packages.
 		return nil, inv.fail(ExitRefused, "no %s project here takes %s", only, name)
 	}
 	all := mainManifests(manifests)
@@ -80,7 +81,11 @@ func (r *cliRuntime) addTargets(ctx context.Context, inv *cliInvocation, scope c
 	}
 	slices.Sort(all)
 	if r.canAsk(inv) {
-		return r.askAddTargets(ctx, inv, projects, snapshot, workspace, all)
+		chosen, code := r.askAddTargets(ctx, inv, projects, snapshot, workspace, all)
+		if i := slices.IndexFunc(chosen, func(path string) bool { return ecosystemOf(path) != ecosystemOf(chosen[0]) }); i > 0 {
+			return nil, inv.fail(ExitUsage, "nothing changed: %s and %s are of different ecosystems; add to one at a time", relOrAbs(workspace, chosen[0]), relOrAbs(workspace, chosen[i]))
+		}
+		return chosen, code
 	}
 	choose := "--file"
 	if mixed {

@@ -217,6 +217,27 @@ func usePackages(pins []*ecoProject, metadata cliMetadata) {
 	}
 }
 
+// leaveOut tells the adapters of covered which of projects an update leaves
+// out (ecosystem.SharedVersions).
+func leaveOut(projects, covered []*ecoProject) {
+	out := map[ecosystem.SharedVersions][]ecosystem.Project{}
+	for _, p := range covered {
+		if adapter, ok := p.adapter.(ecosystem.SharedVersions); ok {
+			out[adapter] = nil
+		}
+	}
+	for _, p := range projects {
+		if adapter, ok := p.adapter.(ecosystem.SharedVersions); ok && !slices.Contains(covered, p) {
+			if _, ok := out[adapter]; ok {
+				out[adapter] = append(out[adapter], p.project)
+			}
+		}
+	}
+	for adapter, left := range out {
+		adapter.LeaveOut(left)
+	}
+}
+
 // assessCLIEcoProjects asks the registries about the dependencies keep
 // selects (nil: all of them), each adapter at the same time, and stores the
 // answers on the projects. Dependencies left out get an empty assessment.

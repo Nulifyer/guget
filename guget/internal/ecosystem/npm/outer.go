@@ -61,9 +61,8 @@ func within(dir, path string) bool {
 }
 
 // nodeFor is projectNode for one dependency of project. A version from an
-// entry of the workspace, such as a catalog's, is also that of the members
-// outside the directory Load read (outerWorkspace), which no caller sees:
-// the oldest Node.js any of them declares counts.
+// entry of the workspace, such as a catalog's, is also that of its sharers,
+// which no caller weighs: the oldest Node.js any of them declares counts.
 func (a *Adapter) nodeFor(project ecosystem.Project, dep ecosystem.Dependency) *nodeFloor {
 	node := projectNode(project)
 	for _, other := range a.sharers(project, dep) {
@@ -75,18 +74,26 @@ func (a *Adapter) nodeFor(project ecosystem.Project, dep ecosystem.Dependency) *
 	return node
 }
 
-// sharers are the members outside the directory Load read whose version of
-// dep comes from the same entry of the workspace as project's.
+// LeaveOut implements ecosystem.SharedVersions.
+func (a *Adapter) LeaveOut(projects []ecosystem.Project) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.leftOut = projects
+}
+
+// sharers are the members outside the directory Load read, or outside the
+// update (LeaveOut), whose version of dep comes from the same entry of the
+// workspace as project's.
 func (a *Adapter) sharers(project ecosystem.Project, dep ecosystem.Dependency) []ecosystem.Project {
 	if dep.VersionOwner == project.Manifest || dep.VersionOwner == "" {
 		return nil
 	}
 	a.mu.Lock()
-	outside := a.outside
+	outside := slices.Concat(a.outside, a.leftOut)
 	a.mu.Unlock()
 	var out []ecosystem.Project
 	for _, other := range outside {
-		if slices.ContainsFunc(other.Dependencies, func(d ecosystem.Dependency) bool { return sameEntry(d, dep) }) {
+		if other.Manifest != project.Manifest && slices.ContainsFunc(other.Dependencies, func(d ecosystem.Dependency) bool { return sameEntry(d, dep) }) {
 			out = append(out, other)
 		}
 	}

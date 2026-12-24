@@ -310,6 +310,9 @@ func (r *cliRuntime) runUpdateOutdated(ctx context.Context, inv *cliInvocation, 
 			}
 		}
 	}
+	if !all {
+		leaveOut(projects, ecoTargets)
+	}
 	metaCtx, cancel := metadataContext(ctx, inv)
 	var ecoDone sync.WaitGroup
 	ecoDone.Add(1)
@@ -500,7 +503,7 @@ func (r *cliRuntime) runUpdateOutdated(ctx context.Context, inv *cliInvocation, 
 	if stable {
 		// The latest stable versions are written as asked, also where
 		// they do not work together.
-		warnings = append(warnings, unmetWarnings(nugetBulkMoves(snapshot.ParsedProjects, metadata, nugetMoves, all))...)
+		warnings = append(warnings, unmetWarnings(nugetBulkMoves(snapshot.ParsedProjects, metadata, nugetMoves, all), nil)...)
 	} else {
 		// As Ctrl+U: a move that needs another package of its project
 		// first goes ahead only when the run moves that one far enough.
@@ -566,7 +569,7 @@ func (r *cliRuntime) runUpdateOutdated(ctx context.Context, inv *cliInvocation, 
 	}
 	ecoHeld := make([]*model.Blocker, len(ecoMoves))
 	if stable {
-		warnings = append(warnings, unmetEcoWarnings(listed, ecoMoves, all)...)
+		warnings = append(warnings, unmetEcoWarnings(projects, listed, ecoMoves, all)...)
 	} else {
 		// As Ctrl+U: a move that needs another package of its project
 		// first, such as an npm peer, goes ahead only when the run moves
@@ -588,7 +591,7 @@ func (r *cliRuntime) runUpdateOutdated(ctx context.Context, inv *cliInvocation, 
 				refs, to = append(refs, l.ref), append(to, version)
 			}
 		}
-		warnings = append(warnings, unusableWarnings(refs, to)...)
+		warnings = append(warnings, unusableWarnings(refs, to, ecoManifests(projects))...)
 	}
 	ecoNarrowed := map[string]bool{}
 	for i, l := range ecoMoves {

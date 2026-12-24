@@ -31,6 +31,8 @@ type Adapter struct {
 	members map[string][]member
 	// outside are those of them Load did not return (outerWorkspace).
 	outside []ecosystem.Project
+	// leftOut are those LeaveOut named.
+	leftOut []ecosystem.Project
 
 	reachMu sync.Mutex
 	// reaches are the answers of reachOf since Load.

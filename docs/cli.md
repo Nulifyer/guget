@@ -864,7 +864,7 @@ of it:
 | `update PACKAGE` | Every project that references the package, as `U` does in the TUI. |
 | `update`, `restore` | Every project. |
 | `remove PACKAGE` | The project that references the package. When several do, it lists them and [asks once](#remove-a-package). |
-| `add PACKAGE` | The project in the workspace directory itself, or else the only one below it. When that leaves several, it [asks which](#add-a-package). So does a `package.json` or another manifest at the root of a repository that also has projects of other ecosystems: `--ecosystem` or `--file` says which is meant. A name such as `@acme/ui`, `com.acme:lib` or `example.com/mod` already says it, and so does one that package source mapping makes a private NuGet package: without a project that can take it, `add` exits 4. |
+| `add PACKAGE` | The project in the workspace directory itself, or else the only one below it. When that leaves several, it [asks which](#add-a-package). So does a `package.json` or another manifest at the root of a repository that also has projects of other ecosystems: `--ecosystem` or `--file` says which is meant. A name such as `@acme/ui`, `com.acme:lib` or `example.com/mod` already says it, and so does one that package source mapping makes a private NuGet package: without a project that can take it, `add` exits 4 and asks no registry. |
 
 In a member's directory of an npm, pnpm, Yarn, Bun or Cargo workspace, Guget
 finds the workspace above it, and in a .NET project's directory the

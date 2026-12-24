@@ -1953,7 +1953,8 @@ func privateSearch(snapshot *workspaceSnapshot, projects []*ecoProject, query st
 }
 
 // privateRegistries reports whether p gets its packages from private
-// registries alone, but for names a scope or prefix sends to a public one.
+// registries alone, but for build plugins and for names a scope or prefix
+// sends to a public one.
 // LibMan's are its CDNs or folders.
 func privateRegistries(p *ecoProject) bool {
 	pm, err := packageManagerOf(p.adapter)
@@ -1962,7 +1963,7 @@ func privateRegistries(p *ecoProject) bool {
 	}
 	registries := pm.Registries(p.project)
 	return len(registries) > 0 && !slices.ContainsFunc(registries, func(r ecosystem.Registry) bool {
-		return r.Public && !strings.HasSuffix(r.Scope, "/*") && !strings.HasSuffix(r.Scope, ":")
+		return r.Public && !strings.HasPrefix(r.Scope, "plugins") && !strings.HasSuffix(r.Scope, "/*") && !strings.HasSuffix(r.Scope, ":")
 	})
 }
 

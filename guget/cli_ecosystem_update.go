@@ -69,6 +69,9 @@ func (r *cliRuntime) planEcoUpdateCommand(ctx context.Context, inv *cliInvocatio
 		}
 		if r.collectMoves == nil {
 			// Every package that may have to move with it is read too.
+			if route.explicitFiles {
+				leaveOut(projects, ecoProjectsIn(refs))
+			}
 			if scope := neededScope(refs, projects); len(scope) > 0 {
 				assessed, needScope, keep = scope, scope, nil
 			}
@@ -101,6 +104,14 @@ func (r *cliRuntime) planEcoUpdateCommand(ctx context.Context, inv *cliInvocatio
 		case failed > 0:
 			partial = true
 			warnings = append(warnings, fmt.Sprintf("%d declaration(s) of %s left unchanged: %s", failed, packageID, reason))
+		}
+		if r.collectMoves == nil {
+			for _, ref := range refs {
+				if warning := unansweredWarning(packageID, ref.project.assessments[ref.index].Unanswered); warning != "" && !slices.Contains(warnings, warning) {
+					partial = true
+					warnings = append(warnings, warning)
+				}
+			}
 		}
 	}
 	skipPins := (!route.explicitFiles || r.keepHolds) && !args.bools["include-pinned"]
@@ -171,7 +182,7 @@ func (r *cliRuntime) planEcoUpdateCommand(ctx context.Context, inv *cliInvocatio
 	}
 	if useStable && len(needScope) > 0 {
 		// Written alone, as asked: what does not work with it is named.
-		warnings = append(warnings, unmetUpdateWarnings(up, needScope, !route.explicitFiles)...)
+		warnings = append(warnings, unmetUpdateWarnings(up, projects, needScope, !route.explicitFiles)...)
 		if unchecked := uncheckedWarning(needScope, packageID); unchecked != "" && len(up.edited) > 0 {
 			warnings = append(warnings, unchecked)
 		}
@@ -197,7 +208,7 @@ func (r *cliRuntime) planEcoUpdateCommand(ctx context.Context, inv *cliInvocatio
 		}
 	}
 	if latest && r.collectMoves == nil && !cliUpdateTarget(args).ChecksCompatibility() {
-		warnings = append(warnings, updateUnusableWarnings(up)...)
+		warnings = append(warnings, updateUnusableWarnings(up, refs, projects)...)
 	}
 	if !latest {
 		pickWarnings, ok := assessToolPicks(ctx, inv, packageID, up)
