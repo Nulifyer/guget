@@ -94,9 +94,7 @@ func (r *cliRuntime) addTargets(ctx context.Context, inv *cliInvocation, scope c
 	return nil, inv.fail(ExitUsage, "%d projects here could take %s; choose with %s: %s", len(all), name, choose, shownPaths(workspace, all, 10))
 }
 
-// askAddTargets asks which of manifests add writes to, by number. It marks
-// those that already have the package. Anything but numbers of the list
-// changes nothing.
+// askAddTargets asks which of manifests add writes to. It marks those that already have the package.
 func (r *cliRuntime) askAddTargets(ctx context.Context, inv *cliInvocation, projects []*ecoProject, snapshot *workspaceSnapshot, workspace string, manifests []string) ([]string, ExitCode) {
 	name := inv.args.positionals[0]
 	has := func(path string) bool {
@@ -105,32 +103,56 @@ func (r *cliRuntime) askAddTargets(ctx context.Context, inv *cliInvocation, proj
 				return sameOwnerFile(p.FilePath, path) && referencesPackage(p, name)
 			})
 	}
-	fmt.Fprintf(r.stderr, "Add %s to which project?\n", name)
+	rows := make([]string, len(manifests))
 	for i, path := range manifests {
-		line := fmt.Sprintf("  %*d  %s", len(strconv.Itoa(len(manifests))), i+1, relOrAbs(workspace, path))
-		if has(path) {
-			line += "  has it"
+		if rows[i] = relOrAbs(workspace, path); has(path) {
+			rows[i] += "  has it"
 		}
-		fmt.Fprintln(r.stderr, line)
 	}
-	fmt.Fprint(r.stderr, "Number, or several such as 1,2: ")
+	chosen, code := r.askNumbers(ctx, inv, fmt.Sprintf("Add %s to which project?", name), rows, true)
+	if code != ExitSuccess {
+		return nil, code
+	}
+	out := make([]string, len(chosen))
+	for i, n := range chosen {
+		out[i] = manifests[n]
+	}
+	return out, ExitSuccess
+}
+
+// askNumbers asks question and reads which of rows are meant, by number: one
+// of them, or with several any. It returns their indexes. Anything but
+// numbers of the list is an error, and nothing is done.
+func (r *cliRuntime) askNumbers(ctx context.Context, inv *cliInvocation, question string, rows []string, several bool) ([]int, ExitCode) {
+	fmt.Fprintln(r.stderr, question)
+	for i, row := range rows {
+		fmt.Fprintf(r.stderr, "  %*d  %s\n", len(strconv.Itoa(len(rows))), i+1, row)
+	}
+	prompt := "Number: "
+	if several {
+		prompt = "Number, or several such as 1,2: "
+	}
+	fmt.Fprint(r.stderr, prompt)
 	line, ok := readAnswer(ctx, r.stdin)
 	if !ok {
 		fmt.Fprintln(r.stderr)
 		return nil, ExitInterrupted
 	}
-	var chosen []string
+	var chosen []int
 	for _, answer := range strings.FieldsFunc(line, func(c rune) bool { return c == ',' || c == ' ' || c == '\t' }) {
 		n, err := strconv.Atoi(answer)
-		if err != nil || n < 1 || n > len(manifests) {
-			return nil, inv.fail(ExitUsage, "nothing changed: %s is not a number from 1 to %d", answer, len(manifests))
+		if err != nil || n < 1 || n > len(rows) {
+			return nil, inv.fail(ExitUsage, "nothing done: %s is not a number from 1 to %d", answer, len(rows))
 		}
-		if !slices.Contains(chosen, manifests[n-1]) {
-			chosen = append(chosen, manifests[n-1])
+		if !slices.Contains(chosen, n-1) {
+			chosen = append(chosen, n-1)
 		}
 	}
-	if len(chosen) == 0 {
-		return nil, inv.fail(ExitRefused, "nothing changed: no project chosen for %s", name)
+	switch {
+	case len(chosen) == 0:
+		return nil, inv.fail(ExitRefused, "nothing done: no number given")
+	case len(chosen) > 1 && !several:
+		return nil, inv.fail(ExitUsage, "nothing done: give one number")
 	}
 	return chosen, ExitSuccess
 }

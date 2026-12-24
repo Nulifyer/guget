@@ -409,28 +409,37 @@ guget search bootstrap --project ./src --ecosystem libman --source unpkg --forma
 ```
 
 `sources` lists the NuGet sources from NuGet.Config, and the registries the
-projects of [other ecosystems](#other-ecosystems) use. `search` searches every
-ecosystem the workspace has a project of, and NuGet when it has none.
-`--ecosystem` limits it to the ones you name: repeat it, or give a comma list.
-A package with exactly the name you searched for comes first, whichever
-ecosystem has it. The rest are listed by ecosystem.
+projects of [other ecosystems](#other-ecosystems) use.
 
-Some queries go to one ecosystem only, unless you pass `--ecosystem`:
+`search` searches one ecosystem at a time, so only that ecosystem's registries
+see the query. `--ecosystem` chooses it. Without it, the first of these that
+applies decides:
 
-- A name with only one ecosystem's form: `@scope/name` goes to npm,
-  `packageid:NAME` to NuGet, `group:artifact` to Maven, and a module path such
-  as `example.com/mod` to Go. When the workspace has no project of that
-  ecosystem, `search` sends the name nowhere and exits 4. Only NuGet's search
-  still takes the last two.
-- A private NuGet package's ID, as package source mapping has it, alone or
-  among other words. A warning says so. In a directory without .NET projects,
-  such a query exits 4.
-- Every query where the projects of one ecosystem have no source but private
-  ones, such as an `.npmrc` with a private `registry`, since any name can be a
-  private package's. Only the ecosystems with private sources are searched
-  then, and NuGet when there are .NET projects. A warning says so.
-- Any query with `--source`, in a workspace with .NET projects: it names a
-  NuGet source.
+1. `--source`, in a workspace with .NET projects: it names a NuGet source.
+2. A query that can only be one ecosystem's package: `@scope/name` goes to npm,
+   `packageid:NAME` to NuGet, `group:artifact` to Maven, and a module path such
+   as `example.com/mod` to Go. So does a private NuGet package's ID, as package
+   source mapping has it, alone or among other words: it goes to NuGet. When
+   the workspace has no project of that ecosystem, `search` sends the query
+   nowhere and exits 4. Where all projects are .NET, NuGet's search still takes
+   the last two forms.
+3. A .NET project in the workspace directory itself: NuGet.
+4. The only ecosystem the workspace has projects of, or NuGet when it has no
+   projects. A `libman.json` counts only when there is nothing else.
+
+When several ecosystems are left, `search` asks which one on a terminal. With
+no terminal, or with `--format json` or `jsonl`, it lists them and exits 1. Run
+it again with `--ecosystem`:
+
+```console
+$ guget search redis --project ./repo
+Search for redis in which ecosystem?
+  1  npm
+  2  pypi
+Number: 2
+```
+
+A package with exactly the name you searched for comes first.
 
 Another ecosystem's search uses the registries and credentials its projects
 use, once for each distinct set of registries. PyPI has no search service, so
@@ -458,8 +467,8 @@ searched.
 For LibMan and Cargo, whose manifests name where each package comes from,
 `--source` searches one of those sources instead: a LibMan provider (`cdnjs`,
 `jsdelivr`, or `unpkg`) or a Cargo registry (`crates-io` for crates.io). Name
-one at a time, together with `--ecosystem` when the search would cover more
-than one ecosystem. A name the projects cannot use exits 1, and the message
+one at a time, together with `--ecosystem` when the workspace has projects of
+several ecosystems. A name the projects cannot use exits 1, and the message
 lists the ones they can. Other ecosystems pick their registries from their
 configuration, so `--source` with them exits 1. Search stops after 30 seconds
 unless you pass `--timeout`. Search returns package results, not a complete
@@ -1910,7 +1919,7 @@ guget update Example --project ./src --file App/App.csproj --version 2.0.0 --for
 | Code | Meaning |
 | --- | --- |
 | `0` | Success, including no change needed, an empty search, an unreferenced `show` package, or an update inside the declared range without `--restore`, which changes nothing. |
-| `1` | Usage or invalid input: unknown flag, conflicting flags, invalid version string or template, unknown `--source` name, a `--file` that is not a discovered project, or an `add` that several projects could take. |
+| `1` | Usage or invalid input: unknown flag, conflicting flags, invalid version string or template, unknown `--source` name, a `--file` that is not a discovered project, an `add` that several projects could take, or a `search` without `--ecosystem` where several ecosystems have projects. |
 | `2` | Workspace failure: bad `--project`, no projects, or a project file Guget cannot read. |
 | `3` | Source, authentication, or metadata failure. |
 | `4` | Refused: an edit refused by ownership, pin, or version-selection policy; a package that more than one ecosystem declares, without `--ecosystem`; an update that needs other packages moved, without a yes or `--include-needed`; a removal from several projects, without a yes or `--all`; nothing to restore; or a command or `--ecosystem` that the [`ecosystems` setting](settings.md#ecosystems) turns off. |

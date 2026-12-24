@@ -99,7 +99,7 @@ func TestSearchFromAChosenSource(t *testing.T) {
 	}{
 		{[]string{"--ecosystem", "npm", "--source", "cdnjs"}, `web has no source "cdnjs"; choose npmjs, unpkg`},
 		{[]string{"--ecosystem", "npm", "--source", "unpkg", "--source", "npmjs"}, "--source can name one npm source at a time"},
-		{[]string{"--ecosystem", "nuget,npm", "--source", "unpkg"}, "choose that ecosystem with --ecosystem"},
+		{[]string{"--ecosystem", "nuget,npm", "--source", "unpkg"}, "one ecosystem at a time; choose with --ecosystem: nuget, npm"},
 	} {
 		args := append([]string{"search", "tiny", "--project", root}, c.args...)
 		if code, _, stderr := runHermetic(t, args...); code != ExitUsage || !strings.Contains(stderr, c.want) {

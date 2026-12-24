@@ -110,7 +110,7 @@ func init() {
 	})
 	registerCLIVerb(cliVerbSpec{
 		Name: "search", Order: 40, Group: verbGroupInspect, Summary: "search the workspace's package sources",
-		Description: "Search for QUERY in the registries of every ecosystem the workspace has: its HTTP NuGet sources, and those the other projects use. A package named exactly QUERY comes first.",
+		Description: "Search for QUERY in the registries of one ecosystem: the workspace's HTTP NuGet sources, or those its projects of another ecosystem use. --ecosystem chooses it.",
 		Positionals: []cliPositionalSpec{{Name: "QUERY"}},
 		Flags: joinFlags(workspaceFlags(), []cliFlagSpec{
 			flagEcosystem,
@@ -119,12 +119,13 @@ func init() {
 			flagInteractiveSignIn,
 		}, outputFlags(), []cliFlagSpec{timeoutFlag("30s")}, tailFlags()),
 		Topics: []helpTopic{
-			{"Which ecosystem is searched", "Without --ecosystem, search covers every ecosystem with a project here, and NuGet when there is none. A QUERY that can only be one ecosystem's package goes to that one: @scope/name to npm, packageid:NAME to NuGet, group:artifact to Maven, and a module path such as example.com/mod to Go. With no project here for it, it is refused. One that package source mapping makes a private NuGet package goes to the NuGet sources only. Where an ecosystem here has private sources alone, only such ecosystems are searched, and NuGet. --source without --ecosystem names a NuGet source when there are .NET projects."},
+			{"Which ecosystem is searched", "--ecosystem names it. Without it, search covers the ecosystem the workspace has projects of, NuGet where a .NET project is in the workspace directory itself, and NuGet when there are no projects. A QUERY that can only be one ecosystem's package goes to that one: @scope/name to npm, packageid:NAME and what package source mapping makes a private NuGet package to NuGet, group:artifact to Maven, and a module path such as example.com/mod to Go. With no project here for it, it is refused. When that leaves several ecosystems, search asks which on a terminal, and exits 1 and lists them otherwise or with --format json or jsonl. --source without --ecosystem names a NuGet source when there are .NET projects."},
 			{"Results", "  NuGet\tversion is the newest stable version, or the newest version with --prerelease. downloads and verified are what the source reports (nuget.org reports both) and null when it reports nothing. Local and UNC NuGet sources support restore only and are skipped with a warning.\n" +
 				"  Python\tPyPI has no search service: QUERY is looked up as an exact package name, and the result is that package or nothing.\n" +
 				"  Go\tGo searches pkg.go.dev, except that a QUERY matching GOPRIVATE, GONOSUMDB, or GONOPROXY is looked up as an exact module path through the configured proxies and never sent to pkg.go.dev."},
 		},
 		Exits: []helpRow{
+			{Term: "1", Text: "the workspace has projects of several ecosystems and neither --ecosystem nor an answer chose one"},
 			{Term: "3", Text: "every searched source failed"},
 			{Term: "4", Text: "QUERY is a name of an ecosystem with no project here, or a private NuGet package's; --ecosystem searches anyway"},
 			{Term: "7", Text: "some sources failed and the results come from the rest"},
@@ -1828,56 +1829,73 @@ type searchDocument struct {
 
 var searchColumns = []cliColumn{{"PACKAGE", "package"}, {"VERSION", "version"}, {"SOURCE", "source"}, {"DESCRIPTION", "description"}}
 
-// searchEcosystems decides what search covers: the ecosystems --ecosystem
-// names that have projects here, or else every one that has some. A query
-// only one of those can have a package for (queryEcosystem) goes there
-// alone, and --source without --ecosystem names a NuGet source where NuGet
-// has projects. A workspace of no projects searches NuGet.
-func searchEcosystems(scope cliEcosystemScope, snapshot *workspaceSnapshot, projects []*ecoProject, query string, bySource bool) (nuget bool, others []ecosystem.ID) {
+// searchEcosystem is the one ecosystem search covers, whose registries then
+// hear query. --ecosystem names it, or else, in this order: --source, a
+// NuGet source where NuGet has projects; what query can only be a package
+// of (queryEcosystem, or a private NuGet package by source mapping); the
+// .NET project in the workspace directory; the only ecosystem with projects
+// here, where a libman.json counts only by itself. A workspace of no
+// projects searches NuGet. When that leaves several, it asks which, or
+// refuses and lists them when nobody can answer. It is "" for one that
+// --ecosystem names and nothing here uses.
+func (r *cliRuntime) searchEcosystem(ctx context.Context, inv *cliInvocation, scope cliEcosystemScope, snapshot *workspaceSnapshot, projects []*ecoProject) (ecosystem.ID, ExitCode) {
+	query := inv.args.positionals[0]
 	var present []ecosystem.ID
-	if scope.wants(ecosystem.NuGet) && len(snapshot.ParsedProjects) > 0 {
-		present = append(present, ecosystem.NuGet)
-	}
-	for _, p := range projects {
-		if !slices.Contains(present, p.project.Ecosystem) {
-			present = append(present, p.project.Ecosystem)
+	for _, choice := range ecosystemChoices {
+		id := ecosystem.ID(choice)
+		if !scope.wants(id) {
+			continue
+		}
+		if id == ecosystem.NuGet && (len(snapshot.ParsedProjects) > 0 || scope.named(id)) || slices.ContainsFunc(projects, func(p *ecoProject) bool { return p.project.Ecosystem == id }) {
+			present = append(present, id)
 		}
 	}
-	if len(scope.selected) > 0 {
-		for _, id := range ecosystemChoices {
-			eco := ecosystem.ID(id)
-			if !scope.wants(eco) {
-				continue
-			}
-			if eco == ecosystem.NuGet {
-				nuget = true
-			} else if slices.Contains(present, eco) {
-				others = append(others, eco)
-			}
+	dotnet := slices.Contains(present, ecosystem.NuGet)
+	if len(scope.selected) == 0 {
+		only, refusal := queryEcosystem(query), "%s is a name for %s, which has no project here; choose where to search with --ecosystem"
+		if privateNuGetQuery(snapshot, query) {
+			only, refusal = ecosystem.NuGet, "%s is a private %s package by its source mapping, and no project here is one; choose where to search with --ecosystem"
 		}
-		return nuget, others
-	}
-	if len(present) == 0 || bySource && present[0] == ecosystem.NuGet {
-		return ecosystemEnabled(ecosystem.NuGet), nil
-	}
-	if only := queryEcosystem(query); slices.Contains(present, only) {
-		present = []ecosystem.ID{only}
-	} else if only != "" && present[0] == ecosystem.NuGet {
-		// No project here can have it: no registry but NuGet's, whose
-		// search takes any text, hears a name that may be private.
-		present = present[:1]
-	}
-	slices.SortStableFunc(present, func(a, b ecosystem.ID) int {
-		return cmp.Compare(ecosystemRank(string(a)), ecosystemRank(string(b)))
-	})
-	for _, id := range present {
-		if id == ecosystem.NuGet {
-			nuget = true
-		} else {
-			others = append(others, id)
+		// NuGet's search takes any text, and LibMan's CDNs serve npm's
+		// packages.
+		alone := len(present) == 1 && (only == ecosystem.NPM && present[0] == ecosystem.LibMan || only != ecosystem.NPM && dotnet)
+		switch {
+		case len(inv.args.values["source"]) > 0 && dotnet:
+			return ecosystem.NuGet, ExitSuccess
+		case slices.Contains(present, only):
+			return only, ExitSuccess
+		case only != "" && !alone && (len(present) > 0 || only != ecosystem.NuGet):
+			return "", inv.fail(ExitRefused, refusal, query, only)
+		case len(present) == 0 && !scope.wants(ecosystem.NuGet):
+			return "", ExitSuccess
+		case len(present) == 0:
+			return ecosystem.NuGet, ExitSuccess
+		case slices.ContainsFunc(snapshot.ParsedProjects, func(p *msbuild.ParsedProject) bool {
+			return dotnet && sameOwnerFile(filepath.Dir(p.FilePath), snapshot.ProjectDir)
+		}):
+			return ecosystem.NuGet, ExitSuccess
+		case len(present) > 1:
+			present = slices.DeleteFunc(present, func(id ecosystem.ID) bool { return id == ecosystem.LibMan })
 		}
 	}
-	return nuget, others
+	switch len(present) {
+	case 0:
+		return "", ExitSuccess
+	case 1:
+		return present[0], ExitSuccess
+	}
+	names := make([]string, len(present))
+	for i, id := range present {
+		names[i] = string(id)
+	}
+	if !r.canAsk(inv) {
+		return "", inv.fail(ExitUsage, "search covers one ecosystem at a time; choose with --ecosystem: %s", strings.Join(names, ", "))
+	}
+	chosen, code := r.askNumbers(ctx, inv, fmt.Sprintf("Search for %s in which ecosystem?", query), names, false)
+	if code != ExitSuccess {
+		return "", code
+	}
+	return present[chosen[0]], ExitSuccess
 }
 
 // queryEcosystem is the ecosystem query can only be a package of, by its
@@ -1903,70 +1921,6 @@ func queryEcosystem(query string) ecosystem.ID {
 	return ""
 }
 
-// absentEcosystem is the ecosystem query can only be a package of when none
-// of those searched is it: the others have no such package, and its name
-// may be private. NuGet's search takes any text, but for an @scope/name.
-// LibMan alone takes that too, as its CDNs serve npm's packages.
-func absentEcosystem(query string, nuget bool, others []ecosystem.ID) ecosystem.ID {
-	only := queryEcosystem(query)
-	switch {
-	case only == "", slices.Contains(others, only):
-		return ""
-	case only == ecosystem.NPM && (nuget || !slices.Equal(others, []ecosystem.ID{ecosystem.LibMan})), only != ecosystem.NPM && !nuget:
-		return only
-	}
-	return ""
-}
-
-// privateSearch leaves out of others the ecosystems that must not hear
-// query, as it may be the name of a private package of another one, and
-// says so. A name that package source mapping keeps from nuget.org is for
-// NuGet alone. Where an ecosystem here gets its packages from private
-// registries only, any name may be private to it: then only such
-// ecosystems are searched, and NuGet, whose public source hears every
-// query (nuget.SearchServices).
-func privateSearch(snapshot *workspaceSnapshot, projects []*ecoProject, query string, nuget bool, others []ecosystem.ID) ([]ecosystem.ID, string) {
-	if len(others) == 0 {
-		return others, ""
-	}
-	if nuget && privateNuGetQuery(snapshot, query) {
-		return nil, fmt.Sprintf("searched NuGet only: package source mapping makes %s a private package", query)
-	}
-	private := slices.DeleteFunc(slices.Clone(others), func(id ecosystem.ID) bool {
-		return !slices.ContainsFunc(projects, func(p *ecoProject) bool { return p.project.Ecosystem == id && privateRegistries(p) })
-	})
-	nugetPrivate := nuget && privateNuGetSources(snapshot)
-	if len(private) == len(others) || len(private) == 0 && !nugetPrivate {
-		return others, ""
-	}
-	var searched, because []string
-	if nuget {
-		searched = append(searched, "NuGet")
-	}
-	if nugetPrivate {
-		because = append(because, "NuGet")
-	}
-	for _, id := range private {
-		searched, because = append(searched, string(id)), append(because, string(id))
-	}
-	return private, fmt.Sprintf("searched %s only: the %s sources here are private; --ecosystem searches the others", strings.Join(searched, ", "), strings.Join(because, ", "))
-}
-
-// privateRegistries reports whether p gets its packages from private
-// registries alone, but for build plugins and for names a scope or prefix
-// sends to a public one.
-// LibMan's are its CDNs or folders.
-func privateRegistries(p *ecoProject) bool {
-	pm, err := packageManagerOf(p.adapter)
-	if err != nil || p.project.Ecosystem == ecosystem.LibMan {
-		return false
-	}
-	registries := pm.Registries(p.project)
-	return len(registries) > 0 && !slices.ContainsFunc(registries, func(r ecosystem.Registry) bool {
-		return r.Public && !strings.HasPrefix(r.Scope, "plugins") && !strings.HasSuffix(r.Scope, "/*") && !strings.HasSuffix(r.Scope, ":")
-	})
-}
-
 // nugetSearchFields are the fields nuget.org's search syntax can filter by,
 // as in packageid:Newtonsoft.Json.
 var nugetSearchFields = []string{"packageid", "id", "version", "title", "tag", "tags", "author", "authors", "description", "summary", "owner", "owners"}
@@ -1989,27 +1943,15 @@ func (r *cliRuntime) runSearch(ctx context.Context, inv *cliInvocation) ExitCode
 	ecoProjects, warnings := loadCLIEcoProjects(snapshot, scope, cliUpdateTarget(inv.args))
 	warnings = append(scope.turnedOff(), warnings...)
 	warnings = append(warnings, missingEcosystemWarnings(scope, snapshot, ecoProjects)...)
-	// --source names a NuGet source when NuGet is searched, and otherwise
-	// one source of the ecosystem searched.
+	// --source names a source of the ecosystem searched.
 	sourceNames := inv.args.values["source"]
-	searchNuGet, others := searchEcosystems(scope, snapshot, ecoProjects, query, len(sourceNames) > 0)
-	if len(scope.selected) == 0 && len(sourceNames) == 0 {
-		if eco := absentEcosystem(query, searchNuGet, others); eco != "" {
-			return inv.fail(ExitRefused, "%s is a name for %s, which has no project here; choose where to search with --ecosystem", query, eco)
-		}
-		if !searchNuGet && privateNuGetQuery(snapshot, query) {
-			return inv.fail(ExitRefused, "package source mapping makes %s a private NuGet package; choose where to search with --ecosystem", query)
-		}
-		var note string
-		if others, note = privateSearch(snapshot, ecoProjects, query, searchNuGet, others); note != "" {
-			warnings = append(warnings, note)
-		}
+	searched, code := r.searchEcosystem(ctx, inv, scope, snapshot, ecoProjects)
+	if code != ExitSuccess {
+		return code
 	}
-	if len(sourceNames) > 0 && (searchNuGet && len(others) > 0 || len(others) > 1) {
-		return inv.fail(ExitUsage, "--source names a source of one ecosystem; choose that ecosystem with --ecosystem")
-	}
-	if !searchNuGet && len(sourceNames) > 1 {
-		return inv.fail(ExitUsage, "--source can name one %s source at a time", others[0])
+	searchNuGet := searched == ecosystem.NuGet
+	if searched != "" && !searchNuGet && len(sourceNames) > 1 {
+		return inv.fail(ExitUsage, "--source can name one %s source at a time", searched)
 	}
 	if searchNuGet {
 		for _, name := range inv.args.values["source"] {
@@ -2025,70 +1967,52 @@ func (r *cliRuntime) runSearch(ctx context.Context, inv *cliInvocation) ExitCode
 			}
 		}
 	}
-	// Every ecosystem's registries answer at once.
-	searches := make([]*ecoSearch, len(others))
-	for i, id := range others {
-		search := &ecoSearch{id: id}
-		for _, p := range ecoProjects {
-			if p.project.Ecosystem == id {
-				search.projects = append(search.projects, p)
-			}
-		}
+	attempted, failed, nugetAttempted := 0, 0, 0
+	switch {
+	case searchNuGet:
+		rows, nugetWarnings, asked, nugetFailed := r.searchNuGet(ctx, inv, snapshot, query)
+		attempted, failed, nugetAttempted = asked, nugetFailed, asked
+		doc.Results = append(doc.Results, rows...)
+		warnings = append(warnings, nugetWarnings...)
+	case searched != "":
+		from := slices.DeleteFunc(slices.Clone(ecoProjects), func(p *ecoProject) bool { return p.project.Ecosystem != searched })
+		source := ""
 		if len(sourceNames) > 0 {
 			// Search from the projects that offer the source.
 			var offering []*ecoProject
 			var problem error
-			for _, p := range search.projects {
+			for _, p := range from {
 				chosen, err := chooseSource(p, sourceNames[0])
 				if err != nil {
 					problem = cmp.Or(problem, err)
 					continue
 				}
-				search.source = chosen
+				source = chosen
 				offering = append(offering, p)
 			}
 			if len(offering) == 0 {
 				return inv.fail(ExitUsage, "invalid --source: %v", problem)
 			}
-			search.projects = offering
+			from = offering
 		}
-		searches[i] = search
-	}
-	metaCtx, cancel := metadataContext(ctx, inv)
-	defer cancel()
-	var searching sync.WaitGroup
-	for _, search := range searches {
-		searching.Add(1)
-		go func() {
-			defer searching.Done()
-			search.results, search.failures, search.searched = ecoSearchFrom(metaCtx, search.projects, search.source, query, 50)
-		}()
-	}
-	attempted, failed, nugetAttempted := 0, 0, 0
-	if searchNuGet {
-		rows, nugetWarnings, searched, nugetFailed := r.searchNuGet(ctx, inv, snapshot, query)
-		nugetAttempted = searched
-		doc.Results = append(doc.Results, rows...)
-		warnings = append(warnings, nugetWarnings...)
-		attempted, failed = searched, nugetFailed
-	}
-	searching.Wait()
-	if ctx.Err() != nil {
-		return ExitInterrupted
-	}
-	if metadataTimedOut(ctx, metaCtx) && !searchNuGet && len(searches) == 1 {
-		return inv.fail(ExitTimeout, "timed out after %s searching registries; pass --timeout to allow longer", defaultMetadataTimeout)
-	}
-	for _, search := range searches {
-		attempted += search.searched
-		failed += len(search.failures)
-		for _, err := range search.failures {
-			warnings = append(warnings, fmt.Sprintf("%s search failed: %v", search.id, err))
+		metaCtx, cancel := metadataContext(ctx, inv)
+		results, failures, asked := ecoSearchFrom(metaCtx, from, source, query, 50)
+		timedOut := metadataTimedOut(ctx, metaCtx)
+		cancel()
+		if ctx.Err() != nil {
+			return ExitInterrupted
+		}
+		if timedOut {
+			return inv.fail(ExitTimeout, "timed out after %s searching registries; pass --timeout to allow longer", defaultMetadataTimeout)
+		}
+		attempted, failed = asked, len(failures)
+		for _, err := range failures {
+			warnings = append(warnings, fmt.Sprintf("%s search failed: %v", searched, err))
 		}
 		// Where the versions come from, when that is not the registry the
 		// projects install from (Go's search reads pkg.go.dev).
 		var notes []string
-		for _, p := range search.projects {
+		for _, p := range from {
 			if noter, ok := p.adapter.(interface {
 				SearchNote(ecosystem.Project) string
 			}); ok {
@@ -2098,9 +2022,9 @@ func (r *cliRuntime) runSearch(ctx context.Context, inv *cliInvocation) ExitCode
 			}
 		}
 		warnings = append(warnings, notes...)
-		for _, result := range search.results {
+		for _, result := range results {
 			row := searchRow{
-				Ecosystem: string(search.id), Package: result.Name, Version: result.Latest, Description: result.Description, Authors: []string{},
+				Ecosystem: string(searched), Package: result.Name, Version: result.Latest, Description: result.Description, Authors: []string{},
 				Source: model.SourceLabel(result.project.adapter, ecosystem.Dependency{Source: result.Source}),
 			}
 			if result.Source == "" {
@@ -2111,17 +2035,14 @@ func (r *cliRuntime) runSearch(ctx context.Context, inv *cliInvocation) ExitCode
 			}
 			doc.Results = append(doc.Results, row)
 		}
-	}
-	if len(searches) > 0 {
-		// A package of the exact name comes first, whichever ecosystem
-		// has it.
+		// A package of the exact name comes first.
 		slices.SortStableFunc(doc.Results, func(a, b searchRow) int {
 			return cmp.Compare(boolRank(strings.EqualFold(b.Package, query)), boolRank(strings.EqualFold(a.Package, query)))
 		})
 	}
 	doc.Warnings = redactAll(warnings)
 	r.emitWarnings(warnings)
-	if searchNuGet && len(inv.args.values["source"]) > 0 && nugetAttempted == 0 {
+	if searchNuGet && len(sourceNames) > 0 && nugetAttempted == 0 {
 		return inv.fail(ExitUsage, "none of the requested --source names are HTTP sources that support search")
 	}
 	if ctx.Err() != nil {
@@ -2146,16 +2067,6 @@ func (r *cliRuntime) runSearch(ctx context.Context, inv *cliInvocation) ExitCode
 		return ExitPartial
 	}
 	return code
-}
-
-// ecoSearch is one ecosystem's part of a search, other than NuGet's.
-type ecoSearch struct {
-	id       ecosystem.ID
-	projects []*ecoProject
-	source   string
-	results  []ecoSearchResult
-	failures []error
-	searched int
 }
 
 // boolRank orders false before true.
@@ -2186,14 +2097,6 @@ func privateNuGetQuery(snapshot *workspaceSnapshot, query string) bool {
 			!slices.ContainsFunc(sources, func(s nugetconfig.Source) bool {
 				return nuget.PublicSearchSource(s.Name, s.URL) && mapping.Allows(s.Name, s.URL, name)
 			})
-	})
-}
-
-// privateNuGetSources reports whether the workspace gets its NuGet packages
-// from private sources alone, so any package it names may be private.
-func privateNuGetSources(snapshot *workspaceSnapshot) bool {
-	return len(snapshot.Sources) > 0 && !slices.ContainsFunc(snapshot.Sources, func(s nugetconfig.Source) bool {
-		return nuget.PublicSearchSource(s.Name, s.URL)
 	})
 }
 

@@ -21,8 +21,11 @@ still stay unless you pass `--include-pinned`, and
 guget update --ecosystem nuget --dry-run
 ```
 
-`guget search` asks the registries of those ecosystems too, and its table then
-has an `ECOSYSTEM` column first.
+`guget search` searches [one ecosystem at a
+time](cli.md#search-configured-sources). It searches NuGet as before when a .NET
+project is in the workspace directory or only .NET projects are found. In a
+script for a repository with other projects too, pass `--ecosystem nuget`: when
+several ecosystems could be meant, `search` asks, or exits 1 with no terminal.
 
 ## Commands that failed and now work
 
