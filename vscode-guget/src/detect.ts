@@ -47,10 +47,14 @@ const WORKSPACE_MANIFESTS = [
   "pnpm-workspace.yaml", "go.work", "settings.gradle", "settings.gradle.kts", "libs.versions.toml", "gradle.properties", "gradle.lockfile",
 ];
 
+export function isWorkspaceManifest(manifest: string): boolean {
+  return WORKSPACE_MANIFESTS.includes(path.basename(manifest));
+}
+
 // Reports whether guget, opened on the folder detection describes, can show
 // what manifest declares.
 export function listsManifest(detection: Detection, manifest: string): boolean {
-  return WORKSPACE_MANIFESTS.includes(path.basename(manifest)) ||
+  return isWorkspaceManifest(manifest) ||
     detection.projectPaths.some(project => samePath(project, manifest));
 }
 

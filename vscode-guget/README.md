@@ -31,7 +31,7 @@ for the files it reads.
 | 🛡️ | Vulnerability notices | See known vulnerabilities and deprecation notices when metadata is available. |
 | 🌐 | Public and private sources | Use each ecosystem's configured sources, including NuGet Package Source Mapping. |
 | 🔗 | Shared versions | Work with Central Package Management and supported imported props files. |
-| 🌳 | Dependency trees | Inspect package dependencies and a project's full transitive graph. |
+| 🌳 | Dependency graph | See what a package needs, and the whole package graph of a project or the workspace. |
 | 📝 | Release notes | Browse GitHub releases and NuSpec notes. |
 | 🔄 | Restore | Run restore for a selected project or the workspace. |
 | 🖱️ | Keyboard and mouse | Navigate panels, select versions, open links, and use action buttons. |
@@ -79,6 +79,12 @@ title button too.
 
 The status-bar **guget** item opens the workspace flow. In a multi-root
 workspace, choose the folder you want to manage.
+
+Each tab is named after its folder or project. Opening a folder or project
+that already has a tab shows that tab again.
+
+Guget reads and edits the files on disk. When a project file has unsaved
+changes, the extension offers to save it before it opens Guget.
 
 ## Install and update Guget
 
@@ -159,14 +165,19 @@ then appear only for the enabled ecosystems. Leave them unset to use the
 | Key | Action |
 | --- | --- |
 | `Tab` / `Shift+Tab` | Move between panels. |
+| `u` / `a` | Update the package to its update target or its latest stable version. |
+| `U` / `A` | The same in every project that uses the package. |
+| `Ctrl+U` | Update every outdated package shown. |
 | `v` | Choose a specific package version. |
 | `/` | Search for a package to add. |
 | `d` | Confirm removal of the selected package. |
 | `r` / `R` | Restore the selected project or all projects. |
 | `n` | Browse release notes. |
-| `t` / `T` | Browse package dependencies or the transitive dependency tree. |
+| `t` / `T` | Browse the package's dependencies, or open the package graph. |
+| `e` / `E` | Show only the next or previous ecosystem. |
 | `?` | Show keyboard help. |
+| `q` | Quit, or go back from an open view. |
 | `Ctrl+C` | Quit from any screen. |
 
 See the [TUI guide](https://github.com/nulifyer/guget/blob/main/docs/tui.md) for
-quick update keys, project scope, mouse controls, and themes.
+project scope, mouse controls, and themes.

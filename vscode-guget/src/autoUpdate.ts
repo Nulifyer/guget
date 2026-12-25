@@ -4,7 +4,8 @@ import { mkdir, readFile, readdir, stat, unlink, writeFile } from "fs/promises";
 import * as path from "path";
 import * as vscode from "vscode";
 import { configuredBinaryPath, execText, resolveGugetBinary } from "./gugetBinary";
-import { GugetSetup, openSessions } from "./install";
+import { GugetSetup } from "./install";
+import { openSessions } from "./sessions";
 import { createOnce } from "./storage";
 import { DEVELOPMENT_VERSION, compareVersions } from "./version";
 

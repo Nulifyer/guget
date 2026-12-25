@@ -1,6 +1,7 @@
 import * as vscode from "vscode";
 import { ChildProcess, spawn } from "child_process";
 import { configuredBinaryPath, execText, gugetEnvironment, resolveGugetBinary } from "./gugetBinary";
+import { openSessions } from "./sessions";
 import { createOnce, removeOlder } from "./storage";
 import { reportedVersion } from "./version";
 
@@ -18,12 +19,6 @@ const OFFER_OFF_KEY = "guget.installOfferOff";
 const OFFER_QUIET_MS = 7 * 24 * 60 * 60 * 1000;
 // The file that marks the offer as shown in a VS Code session.
 const OFFER_FILE_PREFIX = "offer-";
-
-// The terminals of this window's running guget sessions.
-export const TERMINAL_NAME = "guget";
-export function openSessions(): vscode.Terminal[] {
-  return (vscode.window.terminals ?? []).filter(terminal => terminal.name === TERMINAL_NAME && !terminal.exitStatus);
-}
 
 export interface InstallerCommand {
   command: string;

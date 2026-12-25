@@ -2,13 +2,15 @@ import * as path from "path";
 import * as vscode from "vscode";
 import { AutoUpdate } from "./autoUpdate";
 import { enabledEcosystems, gugetEnvOverrides, gugetEnvironment, resolveGugetBinary } from "./gugetBinary";
-import { GugetSetup, TERMINAL_NAME } from "./install";
+import { GugetSetup } from "./install";
 import {
   Detection, EXCLUDE_GLOB, FALLBACK_MANIFESTS, MANIFEST_GLOB, ManifestContext, detectEcosystems, displayName,
-  isExcludedPath, listsManifest, manifestContext, manifestGlob, mergeDetections, nugetEnabled, tuiManifestContext, withFeature,
+  isExcludedPath, isWorkspaceManifest, listsManifest, manifestContext, manifestGlob, mergeDetections, nugetEnabled, tuiManifestContext, withFeature,
 } from "./detect";
+import { SessionTarget, findSession, isSession, sessionName } from "./sessions";
+import { offerToSave } from "./unsaved";
 import { compareVersions } from "./version";
-import { containingFolder, findWorkspaceRoot } from "./workspaceRoot";
+import { containingFolder, findWorkspaceRoot, samePath } from "./workspaceRoot";
 
 export async function activate(context: vscode.ExtensionContext) {
   const statusBarItem = vscode.window.createStatusBarItem(vscode.StatusBarAlignment.Left, 0);
@@ -126,7 +128,7 @@ export async function activate(context: vscode.ExtensionContext) {
     }),
     // An automatic update waits for guget sessions here and in other windows.
     vscode.window.onDidCloseTerminal(async terminal => {
-      if (terminal.name === TERMINAL_NAME) {
+      if (isSession(terminal)) {
         await autoUpdate.sessionsChanged();
         await autoUpdate.retry();
       }
@@ -146,7 +148,7 @@ export async function activate(context: vscode.ExtensionContext) {
       if (!binary || !await offerNewerGuget(binary)) {
         return;
       }
-      await launch(binary, targetFolder);
+      await launch(binary, { folder: targetFolder });
     })
   );
 
@@ -161,14 +163,18 @@ export async function activate(context: vscode.ExtensionContext) {
       if (!binary) {
         return;
       }
-      const target = await projectTarget(binary, uri.fsPath, workspace);
-      await launch(binary, target.folder, target.select);
+      await launch(binary, await projectTarget(binary, uri.fsPath, workspace));
     })
   );
 
-  async function launch(binary: string, folder: string, select?: string) {
+  // Shows the open session for target, or opens one.
+  async function launch(binary: string, target: SessionTarget) {
+    if (!await offerToSave(target.folder)) {
+      return;
+    }
     const themed = vscode.workspace.getConfiguration("guget").get<string>("theme") === "karchy";
-    launchGuget(context, binary, folder, select, themed && await isGuget1(binary));
+    const guget1 = themed && await isGuget1(binary);
+    showSession(findSession(target) ?? createSession(context, binary, target, guget1));
     await autoUpdate.sessionsChanged();
   }
 
@@ -287,7 +293,7 @@ async function hasFile(manifests: string[]): Promise<boolean> {
 // there opens in its own folder instead.
 async function projectTarget(
   binary: string, manifest: string, scan: WorkspaceScan | undefined,
-): Promise<{ folder: string; select?: string }> {
+): Promise<SessionTarget> {
   const root = await findWorkspaceRoot(manifest, containingFolder(workspaceFolderPaths(), manifest));
   const here = path.dirname(manifest);
   // A project listed from the workspace folder is listed from any root below.
@@ -299,26 +305,27 @@ async function projectTarget(
     // An older guget cannot select a project.
     return { folder: here };
   }
-  return { folder: listsManifest(detection, manifest) ? root : here, select: manifest };
+  const folder = listsManifest(detection, manifest) ? root : here;
+  const others = detection.projectPaths.some(project => !samePath(project, manifest) && containingFolder([folder], project));
+  return { folder, select: manifest, project: others && !isWorkspaceManifest(manifest) ? manifest : undefined };
 }
 
 // ─────────────────────────────────────────────
-// Launch guget
+// guget sessions
 // ─────────────────────────────────────────────
 
-// select is the manifest of the project to select, for a guget that
-// accepts --select. guget1 is whether it is known to be a 1.x release.
-function launchGuget(
-  context: vscode.ExtensionContext, binaryPath: string, targetFolder: string, select?: string, guget1 = false,
-) {
+// guget1 is whether the binary is known to be a 1.x release.
+function createSession(
+  context: vscode.ExtensionContext, binaryPath: string, target: SessionTarget, guget1: boolean,
+): vscode.Terminal {
   const config = vscode.workspace.getConfiguration("guget");
   const additionalArgs = config.get<string[]>("additionalArgs", []);
 
   // Pass a flag only for settings the user set in VS Code, so guget's own
   // settings file and environment apply otherwise.
-  const args: string[] = ["-p", targetFolder];
-  if (select) {
-    args.push("--select", select);
+  const args: string[] = ["-p", target.folder];
+  if (target.select) {
+    args.push("--select", target.select);
   }
   if (isExplicitlySet(config, "verbosity")) {
     args.push("-v", config.get<string>("verbosity", "warn"));
@@ -338,11 +345,12 @@ function launchGuget(
   }
   args.push(...additionalArgs);
 
-  const terminal = vscode.window.createTerminal({
-    name: TERMINAL_NAME,
+  // VS Code removes the editor tab when its terminal closes.
+  return vscode.window.createTerminal({
+    name: sessionName(target),
     shellPath: binaryPath,
     shellArgs: args,
-    cwd: targetFolder,
+    cwd: target.folder,
     // guget.ecosystems, as GUGET_ECOSYSTEMS; merged into the inherited environment.
     env: gugetEnvOverrides(),
     location: vscode.TerminalLocation.Editor,
@@ -351,14 +359,13 @@ function launchGuget(
     ),
     isTransient: true,
   });
+}
 
+function showSession(terminal: vscode.Terminal) {
   terminal.show(false);
   // Editor-location terminals may not receive keyboard focus automatically;
   // explicitly focus the active terminal so keystrokes go to guget immediately.
   vscode.commands.executeCommand("workbench.action.terminal.focus");
-
-  // VS Code removes the editor tab when its terminal closes. Tab labels are
-  // shared by every guget session and cannot identify a session's terminal.
 }
 
 // ─────────────────────────────────────────────

@@ -111,7 +111,7 @@ function runSuite(name, { files, folder = ".", open = folder, settings = {}, gug
 const offline = { "guget.checkForUpdates": false };
 
 try {
-  runSuite("lifecycle", { files: { "App.csproj": csproj }, settings: offline });
+  runSuite("lifecycle", { files: { "a/A.csproj": csproj, "b/B.csproj": csproj }, settings: offline });
   // The stand-in executables are shell scripts, and these suites rely on
   // HOME to place them.
   if (process.platform !== "win32") {

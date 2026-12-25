@@ -93,6 +93,7 @@ function session({ configured = binary, folders = [{ uri: { fsPath: path.dirname
     Uri: { file: fsPath => ({ fsPath }), parse: value => ({ value }) },
     workspace: {
       workspaceFolders: folders,
+      textDocuments: [],
       findFiles: (...args) => { scanCalls++; findArgs.push(args); return scan(...args); },
       getConfiguration: () => ({
         get: (key, fallback) => key === "binaryPath" ? configuration : key in settings ? settings[key].value : fallback,
@@ -118,7 +119,7 @@ function session({ configured = binary, folders = [{ uri: { fsPath: path.dirname
     window: {
       createStatusBarItem: () => status,
       createTerminal(options) {
-        const terminal = { name: options.name, options, show() {} };
+        const terminal = { name: options.name, options, creationOptions: options, shown: 0, show() { this.shown++; } };
         terminals.push(terminal);
         vscode.window.terminals.push(terminal);
         return terminal;
@@ -269,8 +270,8 @@ for (const firstClosed of [0, 1]) {
       const s = session();
       await s.activate();
       await s.commands.get("guget.manage")();
-      await s.commands.get("guget.manage")();
-      const tabs = s.terminals.map(() => ({ input: new s.vscode.TabInputTerminal(), label: "guget" }));
+      await s.commands.get("guget.manageProject")({ fsPath: path.join(path.sep, "other", "Other.csproj") });
+      const tabs = s.terminals.map(({ name }) => ({ input: new s.vscode.TabInputTerminal(), label: name }));
       s.vscode.window.tabGroups.all[0].tabs = removeClosedTabFirst ? [tabs[1 - firstClosed]] : tabs;
       await s.close(s.terminals[firstClosed]);
       assert.equal(s.closedTabs.length, 0);
@@ -719,6 +720,107 @@ test("the karchy theme is left out for a guget that does not know it", async () 
   }
 });
 
+// ─── Sessions ───
+
+const twoApps = { "App.slnx": "", "src/Api/Api.csproj": "<Project/>", "src/Web/Web.csproj": "<Project/>", "src/ui/package.json": "{}" };
+const twoAppProjects = ["src/Api/Api.csproj", "src/Web/Web.csproj", "src/ui/package.json"];
+
+test("opening guget again shows the folder's open session", async () => {
+  const s = workspaceSession(twoApps, twoAppProjects);
+  await s.activate();
+  for (let i = 0; i < 3; i++) await s.commands.get("guget.manage")();
+  assert.deepEqual(s.terminals.map(t => [t.name, t.shown]), [[`guget: ${path.basename(work)}`, 3]]);
+  await s.close(s.terminals[0]);
+  await s.commands.get("guget.manage")();
+  assert.equal(s.terminals.length, 2, "a closed session is not shown again");
+});
+
+test("a session that ended is not shown again", async () => {
+  const s = workspaceSession(twoApps, twoAppProjects);
+  await s.activate();
+  await s.commands.get("guget.manage")();
+  s.terminals[0].exitStatus = { code: 1 };
+  await s.commands.get("guget.manage")();
+  assert.equal(s.terminals.length, 2);
+});
+
+test("each project has its own session, and the folder prefers the one on all projects", async () => {
+  const s = workspaceSession(twoApps, twoAppProjects);
+  await s.activate();
+  const manage = file => s.commands.get("guget.manageProject")({ fsPath: inWork(file) });
+  await s.commands.get("guget.manage")();
+  await manage("src/Api/Api.csproj");
+  await manage("src/ui/package.json");
+  await manage("src/Api/Api.csproj");
+  await s.commands.get("guget.manage")();
+  assert.deepEqual(s.terminals.map(t => [t.name, t.shown]), [[`guget: ${path.basename(work)}`, 2], ["guget: Api", 2], ["guget: ui", 1]]);
+  await s.close(s.terminals[0]);
+  await s.commands.get("guget.manage")();
+  assert.equal(s.terminals.length, 3, "without it, a project's session of the folder shows");
+  assert.equal(s.terminals[2].shown, 2);
+});
+
+test("the only project and a workspace file share the folder's session", async () => {
+  const only = workspaceSession({ "package.json": "{}" }, ["package.json"]);
+  await only.activate();
+  await only.commands.get("guget.manage")();
+  await only.commands.get("guget.manageProject")({ fsPath: inWork("package.json") });
+  assert.deepEqual(only.terminals.map(t => t.shown), [2]);
+
+  const go = workspaceSession({ "go.work": "go 1.22\n" }, ["a/go.mod", "b/go.mod"]);
+  await go.activate();
+  await go.commands.get("guget.manageProject")({ fsPath: inWork("go.work") });
+  await go.commands.get("guget.manage")();
+  assert.deepEqual(go.terminals.map(t => [t.name, t.shown]), [[`guget: ${path.basename(work)}`, 2]]);
+});
+
+// An open editor of the file, which saves unless told otherwise.
+const editor = (file, { dirty = true, saves = true, scheme = "file" } = {}) => ({
+  uri: { scheme, fsPath: file }, isDirty: dirty, saved: 0,
+  async save() { this.saved++; return saves; },
+});
+
+test("unsaved manifests are offered for saving before guget opens", async () => {
+  for (const [choice, saved, opened] of [["Save and Open", 1, 1], ["Open Without Saving", 0, 1], [undefined, 0, 0]]) {
+    const s = workspaceSession(twoApps, twoAppProjects);
+    await s.activate();
+    const documents = [editor(inWork("src/ui/package.json")), editor(inWork("Directory.Packages.props"))];
+    s.vscode.workspace.textDocuments = documents;
+    let asked;
+    s.setAnswer((_kind, message, items) => { asked = { message, items }; return choice; });
+    await s.commands.get("guget.manage")();
+    assert.equal(asked.message, "2 project files have unsaved changes.");
+    assert.equal(asked.items[0].modal, true);
+    assert.match(asked.items[0].detail, /Directory\.Packages\.props/);
+    assert.deepEqual(documents.map(d => d.saved), [saved, saved], String(choice));
+    assert.equal(s.terminals.length, opened, String(choice));
+  }
+});
+
+test("a manifest that cannot be saved keeps guget closed", async () => {
+  const s = workspaceSession(twoApps, twoAppProjects);
+  await s.activate();
+  s.vscode.workspace.textDocuments = [editor(inWork("package.json"), { saves: false })];
+  s.setAnswer(kind => kind === "warning" ? "Save and Open" : undefined);
+  await s.commands.get("guget.manage")();
+  assert.equal(s.terminals.length, 0);
+  assert.deepEqual(s.errors, ["guget did not open: could not save package.json."]);
+});
+
+test("other unsaved files do not hold up guget", async () => {
+  const s = workspaceSession(twoApps, twoAppProjects, { settings: { ecosystems: { scope: "globalValue", value: ["nuget"] } } });
+  await s.activate();
+  s.vscode.workspace.textDocuments = [
+    editor(inWork("src/Program.cs")), editor(inWork("App.csproj"), { dirty: false }),
+    editor(inWork("App.csproj"), { scheme: "git" }), editor(path.join(path.sep, "elsewhere", "App.csproj")),
+    // guget.ecosystems leaves npm out.
+    editor(inWork("package.json")),
+  ];
+  await s.commands.get("guget.manage")();
+  assert.deepEqual(s.warnings, []);
+  assert.equal(s.terminals.length, 1);
+});
+
 // ─── Installing and updating guget ───
 
 const installer = process.platform === "win32" ? "powershell.exe" : "bash";
@@ -1118,7 +1220,8 @@ test("windows starting together update guget once, and both rescan", async () =>
 
 test("an open guget session holds the automatic update until it closes", async () => {
   const s = outdatedSession();
-  const open = { name: "guget" };
+  // The user renamed the tab.
+  const open = { name: "packages", creationOptions: { name: "guget: work" } };
   s.vscode.window.terminals.push(open);
   await activated(s);
   assert.equal(s.spawnCalls.length, 0);

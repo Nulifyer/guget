@@ -78,7 +78,7 @@ const suites = {
       assert.ok(commands.includes(command));
     }
     const projects = await vscode.workspace.findFiles("**/*.csproj");
-    assert.equal(projects.length, 1);
+    assert.equal(projects.length, 2);
     // Real terminal creation needs a long-lived process with no guget-specific
     // dependencies. The platform-neutral mocked suite covers Windows ownership.
     if (process.platform === "win32") return ["activation"];
@@ -90,9 +90,12 @@ const suites = {
     try {
       await fs.writeFile(executable, "#!/bin/sh\n[ \"$1\" = detect ] && exit 1\nwhile :; do sleep 1; done\n", { mode: 0o755 });
       await config.update("binaryPath", executable, vscode.ConfigurationTarget.Global);
-      for (let i = 0; i < 2; i++) {
-        terminals.push(await opened("guget.manageProject", projects[0]));
+      for (const project of projects) {
+        terminals.push(await opened("guget.manageProject", project));
       }
+      await vscode.commands.executeCommand("guget.manageProject", projects[0]);
+      assert.equal(vscode.window.terminals.length, 2, "an open session is shown, not opened again");
+      assert.deepEqual(terminals.map(item => item.name).sort(), ["guget: a", "guget: b"]);
       await close(terminals[1]);
       assert.ok(vscode.window.terminals.includes(terminals[0]), "closing B preserves A");
       await close(terminals[0]);
@@ -101,7 +104,7 @@ const suites = {
       await config.update("binaryPath", original, vscode.ConfigurationTarget.Global);
       await fs.rm(temporary, { recursive: true, force: true });
     }
-    return ["activation", "terminal lifecycle"];
+    return ["activation", "terminal lifecycle", "one session per folder"];
   },
 
   async targets() {
