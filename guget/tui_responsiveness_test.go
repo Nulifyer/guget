@@ -496,6 +496,21 @@ func TestSourcesOverlayScrollsLongLists(t *testing.T) {
 	}
 }
 
+func TestSourcesOverlayLinksOnlyWebAddresses(t *testing.T) {
+	old := hyperlinkEnabled
+	hyperlinkEnabled = true
+	t.Cleanup(func() { hyperlinkEnabled = old })
+	m, _, _ := newActionTestApp(t, "")
+	for url, linked := range map[string]bool{
+		"https://proxy.golang.org": true, "http://localhost:3000/v3": true, "direct": false, "/srv/packages": false, `C:\packages`: false,
+	} {
+		m.sources.eco = []ecoRegistry{{Registry: ecosystem.Registry{Name: "source", URL: url}, ecosystem: ecosystem.Go}}
+		if got := strings.Contains(strings.Join(m.sources.ecoSourceLines(60), "\n"), "\x1b]8;;"); got != linked {
+			t.Errorf("%s: linked = %v, want %v", url, got, linked)
+		}
+	}
+}
+
 func TestShortPickerKeepsSelectedRowVisible(t *testing.T) {
 	m, _, _ := newActionTestApp(t, "")
 	m.ctx.Height = 16

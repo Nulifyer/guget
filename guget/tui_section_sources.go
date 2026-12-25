@@ -108,7 +108,12 @@ func (s *sourcesOverlay) ecoSourceLines(innerW int) []string {
 		}
 		lines = append(lines, name)
 		displayURL := logging.RedactURL(r.URL)
-		lines = append(lines, "  "+hyperlink(displayURL, styleSubtle.Render(truncate(displayURL, innerW-2))))
+		shown := styleSubtle.Render(truncate(displayURL, innerW-2))
+		// A local folder, or "direct" in GOPROXY, is no page to open.
+		if strings.HasPrefix(displayURL, "https://") || strings.HasPrefix(displayURL, "http://") {
+			shown = hyperlink(displayURL, shown)
+		}
+		lines = append(lines, "  "+shown)
 		var about []string
 		if r.Scope != "" {
 			about = append(about, "for "+r.Scope)
