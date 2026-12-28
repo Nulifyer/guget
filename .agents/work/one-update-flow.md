@@ -37,7 +37,7 @@ Plan:
 7. Done: B1 to B5 of that report are fixed, each with a test that failed first (ddff1a57, 5db8e664, ea104955, 97c75c34, 17ca34ff).
 Dependencies: the owner's answers to the open questions below, before step 4; until then the recommended answers stand as assumptions.
 Integration: workers (Opus, medium effort) build each step in a worktree; the supervisor reviews, runs the full checks of TESTING.md, and fast-forwards local main. Nothing is pushed.
-Next action: review the worker on step 4's single half, started 2026-12-28 from e597d5e5 and built on the recommended answers below.
+Next action: review the second round of the worker on step 4's single half (branch t3/single-updates-settle-through-model, first round at 875ca875), which narrows the question as the last risk below says.
 
 ## Decisions
 | Decision | Reason | Evidence |
@@ -87,3 +87,4 @@ Next action: review the worker on step 4's single half, started 2026-12-28 from 
 - In a batch a package that failed in one group is left out of later groups and keeps what earlier groups saved, so the result depends on group order (`TestBatchLeavesAFailedPackageOutOfLaterFiles`). A failed NuGet write still stops CLI `update` before the other ecosystems, until step 6.
 - Decided by the supervisor for step 4, 2026-12-28, not yet confirmed by the owner: DECISIONS.md 2026-12-28-entry-counts-every-user and 2026-12-28-go-indirect-scope; a package a source did not answer for stays in every project in scope (2026-12-17-unchecked); unlinked projects with different registries each move to their own newest.
 - Open, with the answer the work assumes until the owner says otherwise: `v` and `--version` write a version the sharers of a definition lack, with a warning; add or remove with some refusals stays as it is (the CLI refuses all, the TUI writes the rest).
+- Decided by the supervisor for step 4's single half, 2026-12-28, not yet confirmed by the owner: `u`, `U` and `update PACKAGE` ask only when a declaration of another package moves or a pin or hold is crossed. Other projects' declarations of the same package on the entry written move along unasked, and when one caps the entry the lower version is written with one line saying why. A source that failed for one project leaves `update PACKAGE` with nothing written and exit 3.
