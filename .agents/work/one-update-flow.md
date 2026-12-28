@@ -37,7 +37,7 @@ Plan:
 7. Done: B1 to B5 of that report are fixed, each with a test that failed first (ddff1a57, 5db8e664, ea104955, 97c75c34, 17ca34ff).
 Dependencies: the owner's answers to the open questions below, before step 4; until then the recommended answers stand as assumptions.
 Integration: workers (Opus, medium effort) build each step in a worktree; the supervisor reviews, runs the full checks of TESTING.md, and fast-forwards local main. Nothing is pushed.
-Next action: ask the owner the open questions below; then the single-update half of step 4, or step 6.
+Next action: review the two workers started 2026-12-28 from e597d5e5: step 4's single half, built on the recommended answers below, and the three NuGet reading findings.
 
 ## Decisions
 | Decision | Reason | Evidence |
@@ -72,6 +72,7 @@ Next action: ask the owner the open questions below; then the single-update half
 | d812c78e to 070b5207 | Refused single updates keep waiting moves; Gradle constraints are never doubled; each conditional central entry and each framework definition in an imported file updates on its own (`versionRef` is then numbered, `A #1`) | full checks on the rebased tip |
 | Steps 3 and 5, 50f70695 to 1bd641cf | One batch writer for `Ctrl+U` and CLI `update`; reports say where a package was saved; waiting moves drop only where saved; a raised Go module is listed once | full checks at 1bd641cf; the binary built there ran CLI `update --dry-run`, `update` and `update` again on small projects with public packages (npm, Go, Cargo, a requirements file, NuGet central versions): the dry run listed what the run wrote and the second run found nothing; no lockfile, Maven, Gradle, LibMan or TUI in that run |
 | Step 4 for bulk, a452011e to d0f77796 | `model.Settle`; 12 differences between `Ctrl+U` and `update` in 47 workspaces removed, one kept on purpose; `Ctrl+U` chooses and settles once per press | full checks at d0f77796; that binary ran `update --dry-run`, `update` and `update` again on small public-package projects (npm with a hold and React peers, Go, Cargo, a requirements file): same rows, second run found nothing |
+| Built binary at e597d5e5, bulk updates | One scratch workspace of public packages: npm, pnpm and bun with lockfiles, Go with go.sum, Cargo with Cargo.lock, Maven with a shared property, Gradle with a catalog, LibMan | `update --dry-run` listed the rows `update` wrote and changed no file; a second `update` found nothing; in containers `npm ci`, `pnpm install --frozen-lockfile`, `bun install --frozen-lockfile`, `cargo metadata --locked`, `go build -mod=readonly` and `go mod tidy -diff` accepted the files, and Maven and Gradle resolved the new versions; `Ctrl+U` in the TUI on a fresh copy wrote the same bytes in all 14 files. Not run: NuGet here, Python lockfiles, yarn, LibMan restore |
 | .agents/work/one-update-flow/nuget-cli-gap.md | What moving CLI NuGet onto the adapter takes | read-only worker; no restore |
 | .agents/work/one-update-flow/update-paths.md | Every update, add and remove path at 89149d40, with a proposal for steps 3 and 4 | read-only worker; no test run; line references unchecked |
 
