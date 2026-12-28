@@ -26,7 +26,7 @@ In: guget/ update, add and remove planning and writing in TUI and CLI; `internal
 Out: how adapters read registries (Assess); lockfile writers' own resolution; restore; the VS Code extension beyond wording that names a removed key or flag.
 
 ## Current state
-Phase: step 1 and the adapter half of step 2 are on main; the open questions below block step 4 at the earliest
+Phase: steps 1 and 7 and the adapter half of step 2 are on main; the caller half of step 2, for updates, is with a worker; the open questions below block step 4 at the earliest
 Plan:
 1. Done: `Ctrl+A`, `a`, `A` and `--latest-stable` are removed (e308e0b5).
 2. Adapter contract: `UpdateVersion` plans on top of edits not yet written. Done in the adapters as `ecosystem.PendingUpdater`. Left: the callers use it, then `FollowUpdater`, `JointUpdater`, the `Again` counts and `leaveConflicts` go, and `UpdateVersionWith` becomes `UpdateVersion`.
@@ -34,10 +34,10 @@ Plan:
 4. One settle function in `internal/model` that returns the move list; single updates get the shared-definition rule.
 5. CLI `update` plans once and writes through steps 3 and 4.
 6. CLI NuGet through the adapter, in the seven stages of the [NuGet report](one-update-flow/nuget-cli-gap.md) section 5; `list` and `show` move too, or `cli_linked.go` cannot go.
-7. Before 2.0 stable, whatever the timing of step 6: fix B1 to B5 of that report, each with a test that fails first.
+7. Done: B1 to B5 of that report are fixed, each with a test that failed first (ddff1a57, 5db8e664, ea104955, 97c75c34, 17ca34ff).
 Dependencies: the owner's answers to the open questions below, before step 4; until then the recommended answers stand as assumptions.
 Integration: workers (Opus, medium effort) build each step in a worktree; the supervisor reviews, runs the full checks, and fast-forwards local main. Nothing is pushed or tagged without the owner's word.
-Next action: hand out the file planner (the caller half of step 2 with step 3) and the fixes for B1 to B5 of the NuGet report, then review each.
+Next action: review the update paths' switch to planning on top of pending edits when its worker returns; then the same for add, remove and transitive fixes, then step 3's one write boundary.
 
 ## Decisions
 | Decision | Reason | Evidence |
@@ -54,7 +54,7 @@ Next action: hand out the file planner (the caller half of step 2 with step 3) a
 | CLI `update` settles once, then runs `update PACKAGE` once per package; each plans and writes alone, and lockfiles are one more write at the end. State reaches the nested runs through 12 runtime fields | [inventory](one-update-flow/update-paths.md) section 3 | open; step 5 |
 | `update --dry-run` plans from the files as loaded; the real run plans each edit from what the last wrote | guget/cli_deferred_locks.go `changes` | open; step 5 |
 | NuGet's versions are chosen twice: the TUI through `internal/model`, the CLI through `cli_linked.go`, `settleSharedProperties` and `nugetMoveNeeds`. The file edit is shared (`PlanPackageMutation`), neither path runs MSBuild, and CLI bulk already calls `model.SettleBulk`. Routed through the adapter in a throwaway copy, 206 of 236 tests passed | NuGet report sections 2 to 4 | open; step 6 |
-| Five bugs in current code, B1 to B5: four in CLI NuGet `update`, one in `Ctrl+U` on a shared property. From dry runs against fake feeds; the supervisor reproduced none | NuGet report, first table and section 3 | open; step 7 |
+| `update --file` writes a shared property although a package in another project cannot take the version; `Ctrl+U` no longer does. A limit in a linked project: `update --file` passes it without a warning, and `u` in one project's view offers to move that project, against 2026-12-10-one-project-scope | the step 7 worker's probes on 17ca34ff; guget/upper_limit_test.go pins the `--file` result | open; step 4 |
 | Adapters plan one declaration from the file on disk and the edits are merged as text; an overlap is handled in nine places, and eight texts ask for another press or run. None of the eight has a test | inventory sections 4 and 7 | open; step 2 |
 | Every adapter plans an update on top of pending edits and writes the bytes that writing one update and then the other gives | guget/internal/ecosystem/conformance_pending_test.go, nuget/pending_test.go | done; 9175babe, 1e95c8fd |
 | What the callers of `UpdateVersionWith` must handle: lockfile-only moves ignore pending; "same version" means same text; a dynamic Gradle version that stays leaves no trace; unlike `UpdateVersions` it lowers a NuGet definition and refuses one already at its version | the step 2 worker's report, read against the diff | open; step 2 callers |
@@ -68,6 +68,7 @@ Next action: hand out the file planner (the caller half of step 2 with step 3) a
 | Path or artifact | Change | Verification |
 | --- | --- | --- |
 | guget/ TUI, CLI, `internal/model`, docs/, skills/guget, vscode-guget/README.md | The keys, the flag and the code only they reached are gone; 36 golden frames recorded again; docs/upgrading.md names the replacements | supervisor read the source and doc diff, not each golden; gofmt, vets and `go test -race ./...` pass at e308e0b5's content; the README demo recordings were not checked for the old footer |
+| guget/cli_update_needed.go, cli_linked.go, cli_ecosystem_ops.go, cli_assessment.go, tui_update_shown.go, internal/model/shared.go | B1 to B5 fixed; CLI `update PACKAGE` now exits 4 for a package that limits the new version until `--include-needed`; `model.WithSharers` is new | supervisor read the diff and the B1 and B5 tests; gofmt, vets and `go test -race ./...` pass at 17ca34ff; `list` and `show` for B3 not tested |
 | guget/internal/ecosystem, guget/internal/edit | `PendingUpdater.UpdateVersionWith` in all seven adapters, `edit.ReadAfter`, `PendingConflictError`; nothing calls it yet | supervisor read the diff; gofmt, vets and `go test -race ./...` pass at 3b68d556 |
 | .agents/work/one-update-flow/nuget-cli-gap.md | What moving CLI NuGet onto the adapter takes, with B1 to B5 | read-only worker; its routed copy ran 236 tests, no restore; four of its runs asked nuget.org for two fixture names |
 | .agents/work/one-update-flow/update-paths.md | Inventory of every update, add and remove path at 89149d40, with a proposal for steps 3 and 4 | read-only worker; no test run; its line references are unchecked |
