@@ -166,7 +166,8 @@ func ChooseUpdate(refs []Ref, opts UpdateOptions, pick UpdatePick) UpdateChoice 
 // the same package in a project taking its version from the file, already
 // moves.
 func (r Ref) listsOver(w Ref) bool {
-	return r.Project.Imported && !w.Project.Imported && r.Project.Ecosystem == w.Project.Ecosystem
+	return r.Project.Imported && !w.Project.Imported && r.Project.Ecosystem == w.Project.Ecosystem &&
+		SamePackage(r.Project.Ecosystem, r.Dependency().Name, w.Dependency().Name)
 }
 
 // Cap is a declaration (Ref) kept where it is, or moved no further than
