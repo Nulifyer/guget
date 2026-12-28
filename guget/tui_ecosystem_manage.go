@@ -413,12 +413,10 @@ func (m *App) applyEcoUpdate(up ecoUpdate, name, written string, follow bool) ui
 	var id ecosystem.ID
 	if len(up.edited) > 0 {
 		id = up.edited[0].project.project.Ecosystem
-		// The update replaces a move of the package waiting for r: its
-		// own move, or a manifest edit that goes past it.
-		for _, moved := range append([]string{name}, up.withNames()...) {
-			m.eco.moves = m.eco.moves.without(id, moved, refManifests(up.edited))
-		}
 	}
+	// Once written, the update replaces the moves of its packages waiting
+	// for r: its own move, or a manifest edit that goes past them.
+	replaces := movesReplaced{eco: id, names: append([]string{name}, up.withNames()...), manifests: refManifests(up.edited)}
 	with := up.withNote()
 	start := fmt.Sprintf("Updating %s%s (%s)", name, toWritten(written), plural(len(up.edited), "declaration"))
 	up.sharers = projects
@@ -437,7 +435,7 @@ func (m *App) applyEcoUpdate(up ecoUpdate, name, written string, follow bool) ui
 		if len(up.changeRefs) > 0 {
 			raises = raisesNote(up.changeRefs[0].project.adapter, up.changes, name)
 		}
-		w := ecoWrite{changes: up.writes(), moves: up.moves, restores: slices.ContainsFunc(touched, workspaceRestore), touched: touched, eco: id}
+		w := ecoWrite{changes: up.writes(), moves: up.moves, restores: slices.ContainsFunc(touched, workspaceRestore), touched: touched, eco: id, replaces: replaces}
 		if follow {
 			w.selects = name
 		}
@@ -531,6 +529,8 @@ type ecoWrite struct {
 	touched []*ecoProject
 	// eco is the ecosystem of the package changed.
 	eco ecosystem.ID
+	// replaces are the waiting moves the change takes the place of.
+	replaces movesReplaced
 }
 
 // writeEcoChanges plans a change with plan and writes it, both off the
@@ -556,10 +556,10 @@ func (m *App) writeEcoChanges(refused, start, name string, plan func(context.Con
 			return writeResultMsg{refused: refused, problem: w.problem}
 		}
 		if len(w.changes) == 0 && len(w.moves) > 0 {
-			return writeResultMsg{moves: w.moves, movesDone: w.movesDone, selection: selection, eco: w.eco}
+			return writeResultMsg{moves: w.moves, movesDone: w.movesDone, selection: selection, eco: w.eco, replaces: w.replaces}
 		}
 		if len(w.changes) == 0 {
-			return writeResultMsg{notice: w.notice}
+			return writeResultMsg{notice: w.notice, replaces: w.replaces}
 		}
 		transaction, err := edit.NewPlan(w.changes...)
 		if err != nil {
@@ -598,6 +598,7 @@ func (m *App) writeEcoChanges(refused, start, name string, plan func(context.Con
 			eco:       w.eco,
 			files:     result.Changed,
 			touched:   w.touched,
+			replaces:  w.replaces,
 		}
 	}
 }

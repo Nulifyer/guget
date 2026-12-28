@@ -195,3 +195,48 @@ func TestUUpdatesEveryProjectOfTheRowsEcosystem(t *testing.T) {
 		})
 	}
 }
+
+// A version picked for a package that is refused leaves the package's
+// earlier move waiting: r still makes it.
+func TestARefusedUpdateKeepsTheWaitingMove(t *testing.T) {
+	m, root := cargoMoveApp(t, "record")
+	write := func(effect ui.Effect) writeResultMsg {
+		t.Helper()
+		if effect == nil {
+			t.Fatalf("no write: %q", m.ctx.StatusLine)
+		}
+		written, ok := effect().(writeResultMsg)
+		if !ok {
+			t.Fatal("no write result")
+		}
+		m.HandleEvent(written)
+		return written
+	}
+	write(m.HandleEvent(ui.KeyPress(ui.Key{Code: 'u'})))
+	if len(m.eco.moves) != 1 {
+		t.Fatalf("moves = %+v", m.eco.moves)
+	}
+	// Another program took serde out of Cargo.toml, and no reload has read
+	// it yet.
+	manifest := filepath.Join(root, "Cargo.toml")
+	if err := os.WriteFile(manifest, []byte(strings.Split(moveManifest, "serde")[0]), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	row := m.packages.rows[rowNamed(t, m, "serde")]
+	if written := write(m.applyEcoVersion(row, "2.0.0", scopeSelected)); written.refused == "" {
+		t.Fatalf("not refused: %+v", written)
+	}
+	if err := os.WriteFile(manifest, []byte(moveManifest), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if len(m.eco.moves) != 1 || m.eco.moves[0].version != "1.0.200" {
+		t.Errorf("status %q; the refused update dropped the move: %+v", m.ctx.StatusLine, m.eco.moves)
+	}
+	// An edit that is written takes the package past the move.
+	if written := write(m.applyEcoVersion(row, "2.0.0", scopeSelected)); written.written != 1 {
+		t.Fatalf("not written: %+v", written)
+	}
+	if len(m.eco.moves) != 0 {
+		t.Errorf("the edit left the move waiting: %+v", m.eco.moves)
+	}
+}

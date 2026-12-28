@@ -65,6 +65,13 @@ func (ms pendingMoves) without(id ecosystem.ID, name string, manifests []string)
 	})
 }
 
+// movesReplaced names the waiting moves an update takes the place of: those
+// of names (ecosystem eco) in the projects of manifests.
+type movesReplaced struct {
+	eco              ecosystem.ID
+	names, manifests []string
+}
+
 // covering are the moves of any of manifests.
 func (ms pendingMoves) covering(manifests []string) pendingMoves {
 	var out pendingMoves
