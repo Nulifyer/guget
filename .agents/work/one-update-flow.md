@@ -37,7 +37,7 @@ Plan:
 7. Done: B1 to B5 of that report are fixed, each with a test that failed first (ddff1a57, 5db8e664, ea104955, 97c75c34, 17ca34ff).
 Dependencies: the owner's answers to the open questions below, before step 4; until then the recommended answers stand as assumptions.
 Integration: workers (Opus, medium effort) build each step in a worktree; the supervisor reviews, runs the full checks of TESTING.md, and fast-forwards local main. Nothing is pushed.
-Next action: hand out step 4's bulk half (one settle function for `Ctrl+U` and CLI `update` outside NuGet), then the built-binary run per ecosystem.
+Next action: review step 4's bulk half when its worker returns (its differential test is at 81ef058b on the branch `t3/one-settle-function-for-ctrl-u-and-cli`).
 
 ## Decisions
 | Decision | Reason | Evidence |
@@ -62,6 +62,8 @@ Next action: hand out step 4's bulk half (one settle function for `Ctrl+U` and C
 | A multi-target project whose `PackageVersion` entries are all under TargetFramework conditions gets a false NU1010 and is read-only; a single-value `TargetFrameworks` hides references under its condition; `U` can give a framework definition a lower version than it supports | a worker's probes at 070b5207, the last read only | open; before stable |
 | Under the `stable` update target `Ctrl+U` and CLI `update` leave a package another one limits where it is, also when a lower version fits; `Offer.LatestCapped` has no reader | the step 1 worker's probe on 89149d40 and 9dde5393 | open; goes with the `stable` question |
 
+| `Ctrl+U` and CLI `update` wrote different versions in 12 of 47 workspaces outside NuGet: project order decided a merged row, the CLI wrote declarations it reported as left unchanged, and one project's `Ctrl+U` wrote a catalog version a project outside it cannot use | the step 4 worker's `TestCtrlUAndUpdateWriteTheSameVersions`, 81ef058b on its branch | in work; step 4 |
+
 ## Changes
 | Path or artifact | Change | Verification |
 | --- | --- | --- |
@@ -80,4 +82,5 @@ Next action: hand out step 4's bulk half (one settle function for `Ctrl+U` and C
 - Step 6 is sized at 1,300 to 1,900 lines added and 2,300 to 2,800 deleted, which its author says could be off by half. Owner answers it needs: what `skipped` counts, `add --version` with no source, `add` of a package already there, and whether one target without metadata fails the command.
 - Decided by the supervisor from the group rule, 2026-12-28, not yet confirmed by the owner: in CLI `update` a group's manifests and its lockfile are one transaction, so a failed manifest write rolls the group back whole. Read-only guards do not join groups. When one group fails the others go on and the exit code stays `ExitWrite`. The TUI writes buffered and the CLI flushed, as before.
 - In a batch a package that failed in one group is left out of later groups and keeps what earlier groups saved, so the result depends on group order (`TestBatchLeavesAFailedPackageOutOfLaterFiles`). A failed NuGet write still stops CLI `update` before the other ecosystems, until step 6.
+- Decided by the supervisor for step 4 from the goal and DECISIONS.md, 2026-12-28, not yet confirmed by the owner: a shared entry (property, catalog, Cargo workspace dependency) moves to the newest version every user can take, also users outside a one-project scope; a declaration that cannot be edited stays and the others move, whatever the project order; a package a source did not answer for stays in every project in scope (2026-12-17-unchecked); unlinked projects with different registries each move to their own newest. `Ctrl+U` still moves the Go `// indirect` rows it shows and CLI `update` does not: a difference of scope, kept.
 - Open, with the answer the work assumes until the owner says otherwise: `v` and `--version` write a version the sharers of a definition lack, with a warning; add or remove with some refusals stays as it is (the CLI refuses all, the TUI writes the rest).
