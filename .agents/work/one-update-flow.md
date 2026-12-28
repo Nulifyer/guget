@@ -37,7 +37,7 @@ Plan:
 7. Done: B1 to B5 of that report are fixed, each with a test that failed first (ddff1a57, 5db8e664, ea104955, 97c75c34, 17ca34ff).
 Dependencies: the owner's answers to the open questions below, before step 4; until then the recommended answers stand as assumptions.
 Integration: workers (Opus, medium effort) build each step in a worktree; the supervisor reviews, runs the full checks of TESTING.md, and fast-forwards local main. Nothing is pushed.
-Next action: review the two workers' branches when they return (CLI `update` through the shared batch, whose step 3 half is done on its branch at 23863b35; five suspected bugs confirmed or refuted), then step 4's bulk half.
+Next action: review the worker's branch when it returns (CLI `update` through the shared batch; two review findings on NuGet central entries are with it), then step 4's bulk half.
 
 ## Decisions
 | Decision | Reason | Evidence |
@@ -61,7 +61,9 @@ Next action: review the two workers' branches when they return (CLI `update` thr
 | `Ctrl+U` chooses versions three times and settles twice: for the question, for the run, and per project while writing | inventory section 1 | open; step 4 |
 | The rules run in a different order per caller, and each entry point skips some: single updates skip shared definitions, `v` and `--version` skip needed packages, add, remove and a transitive fix apply none | inventory section 1 | open; step 4 |
 | The TUI and the CLI differ beyond the rules: refusals, unanswered sources, partial add and remove, buffered against flushed writes | inventory section 6 | open; steps 3 to 5, owner questions below |
-| Four possible bugs, read and not run, among them a refused `u` that forgets a waiting lockfile move | inventory sections 2, 3 and 4 | not confirmed; the step 2 callers and step 3 settle or remove each |
+| A refused or failed `Ctrl+U` forgets a move waiting for `r`: `startShownUpdate` drops it before planning; single updates are fixed | probe by the worker; `TestARefusedUpdateKeepsTheWaitingMove` | open; with the batch work |
+| With one shared `filePlan`, a Go module another update raises past its target has an empty change while `changeVersions` still names the version asked for, so its row can be wrong | probes on f8b11016 | open; step 5 |
+| Conditional `PackageVersion` entries: a multi-target project whose entries are all under TargetFramework conditions gets a false NU1010 and is read-only; a single-value `TargetFrameworks` hides references under its condition; `U` gives a framework definition a lower version than it supports | the worker's probes at 070b5207, the last read only | open; before stable |
 | Under the `stable` update target `Ctrl+U` and CLI `update` leave a package another one limits where it is, also when a lower version fits; `Offer.LatestCapped` has no reader | the step 1 worker's probe on 89149d40 and 9dde5393 | open; goes with the `stable` question |
 
 ## Changes
@@ -70,6 +72,7 @@ Next action: review the two workers' branches when they return (CLI `update` thr
 | Step 1, e308e0b5 | The keys, the flag and the code only they reached are gone; 36 golden frames recorded again | full checks; goldens not read one by one; README demo recordings not checked for the old footer |
 | Step 7, ddff1a57 to 17ca34ff | B1 to B5 fixed; CLI `update PACKAGE` exits 4 for a package that limits the new version until `--include-needed` | full checks; `list` and `show` for B3 not tested |
 | Step 2, 9175babe to d1b3a24f | Updates, add, remove and transitive fixes plan on top of pending edits through `filePlan`; a conflict refuses with a reason; no text asks for another press or run | full checks at ef0b0c71; integration tests vetted, not run |
+| Suspected bugs, d812c78e to 070b5207 | Refused single updates keep waiting moves; Gradle constraints are rewritten or refused, never doubled; each conditional central entry and each framework definition in an imported file updates on its own (`versionRef` is then numbered, `A #1`) | full checks on the rebased tip; integration tests vetted, not run |
 | .agents/work/one-update-flow/nuget-cli-gap.md | What moving CLI NuGet onto the adapter takes | read-only worker; no restore |
 | .agents/work/one-update-flow/update-paths.md | Every update, add and remove path at 89149d40, with a proposal for steps 3 and 4 | read-only worker; no test run; line references unchecked |
 
@@ -78,7 +81,6 @@ Next action: review the two workers' branches when they return (CLI `update` thr
 - Open: which steps land before 2.0 stable. Recommended: 1 to 5 before, 6 after with the NuGet review. Until step 6, NuGet in CLI `update` stays on nested runs.
 - Open: does the `stable` update target stay? Under it `u` and `Ctrl+U` write versions a project's platform may not use, which the goal argues against; `dotnet package update` writes the same, and `--update-target stable` is in v1.12.0's docs, so removing it breaks scripts. Under it `update PACKAGE` and `add` also pass another NuGet package's limit without a warning. Asked, not answered.
 - Step 6 is sized at 1,300 to 1,900 lines added and 2,300 to 2,800 deleted, which its author says could be off by half. Owner answers it needs: what `skipped` counts, `add --version` with no source, `add` of a package already there, and whether one target without metadata fails the command.
-- Seen by the step 2 worker and not checked: `U` on a package defined per framework in an imported `Shared.props` is refused as having no version written; conditional central `PackageVersion` entries may count as one entry; a plan row for a Go module already pending higher names the version asked for.
 - Decided by the supervisor from the group rule, 2026-12-28: in CLI `update` a group's manifests and its lockfile are one transaction, so a failed manifest write rolls the group back whole and an interrupt leaves no written manifest without its lockfile; three tests in cli_update_all_locks_test.go change with it.
 - Open, from the inventory section 9, with the recommended answer the work assumes until the owner says otherwise:
   - Step 3: read-only guards such as a shared `NuGet.Config` do not join projects into one transaction; a needed set that spans groups writes all or none; TUI and CLI both write flushed.
