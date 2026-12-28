@@ -800,21 +800,33 @@ npm packages with peer dependencies, and Python projects with a uv, Poetry, or
 PDM lockfile, are settled the same way. See
 [What the rest of the project allows](ecosystems/python.md#what-the-rest-of-the-project-allows).
 
-Guget plans and writes one package at a time, as `update PACKAGE` would, and
-the result document holds every change. When one package fails, for example
-because its edit is refused, a warning names it and the others still go on;
-the command then exits 7. A failed write, a timeout, or an interrupt stops
-the run. With `--restore`, one restore runs at the end, as `guget restore`
-would, and makes the moves inside declared ranges. Without `--file` it restores
-every project of the edited ecosystems. After `--file` it restores the named
+Guget plans every package before it writes, each on top of the edits before it.
+It then writes in groups. The projects that share a manifest, a version file,
+or a lockfile Guget writes are one group, and their files are written together
+or not at all. `--dry-run` plans the same groups and lists what the real run
+would write. The result document holds every change.
+
+When one package fails, for example because its edit is refused, a warning
+names it and the others still go on. The command then exits 7. When a group
+cannot be written, its files stay as they were, a warning names each package
+and file not written, and the other groups are still written. A package that
+failed in one group is left out of the groups after it. The command then exits
+5, without a restore. A timeout or an interrupt stops the run after the group
+it is writing.
+
+.NET packages are still planned and written one at a time, before the others,
+and their lock files once at the end. A failed write of one stops the run.
+
+With `--restore`, one restore runs at the end, as `guget restore` would, and
+makes the moves inside declared ranges. Without `--file` it restores every
+project of the edited ecosystems. After `--file` it restores the named
 projects, those that share their lockfile or a file the run changed, and for
 .NET every project the edit affects. Without `--restore` the run changes
 manifests and runs no package manager. It writes each lockfile it can once,
-at the end, with every update in it, so a lockfile Guget cannot write for
-one update is left as it was rather than half updated. It prints one summary
-of the lockfiles left behind and the moves that did not run, described in
-[lockfiles follow a restore](#lockfiles-follow-a-restore). Each warning
-prints once for the run.
+with every update in it, so a lockfile Guget cannot write for one update is
+left as it was rather than half updated. It prints one summary of the lockfiles
+left behind and the moves that did not run, described in [lockfiles follow a
+restore](#lockfiles-follow-a-restore). Each warning prints once for the run.
 
 ### Exact pins
 
