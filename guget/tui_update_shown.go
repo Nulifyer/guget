@@ -673,7 +673,8 @@ func (m *App) handleShownWritten(msg shownWrittenMsg) ui.Effect {
 			s.refused = addProblem(s.refused, reason, it.name)
 			s.action.Note(logging.LevelWarn, it.name+" not updated: "+reason)
 		} else if reason, ok := msg.failed[i]; ok {
-			it.ended = true
+			// One saved in some projects counts as updated too.
+			it.ended = !msg.saved(i)
 			s.failed = addProblem(s.failed, reason, it.name)
 		}
 	}
@@ -697,8 +698,12 @@ func (m *App) handleShownWritten(msg shownWrittenMsg) ui.Effect {
 	s.wrote = len(msg.changed) > 0
 	s.touched = msg.touched
 	s.locked = append(s.locked, msg.locked...)
+	var noted []string
 	for _, note := range msg.lockNotes {
-		s.action.Note(logging.LevelInfo, note)
+		if !slices.Contains(noted, note.text) {
+			noted = append(noted, note.text)
+			s.action.Note(logging.LevelInfo, note.text)
+		}
 	}
 	m.notePendingRestore(msg.restoreChanged)
 	for _, move := range msg.moves {

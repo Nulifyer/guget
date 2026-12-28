@@ -17,8 +17,14 @@ import (
 // Updates are named by index.
 type updateBatch struct {
 	// refused and failed say why updates were not made: refused planned
-	// nothing, and a transaction of failed did not save.
+	// nothing, and a transaction of failed did not save, or was not reached
+	// before the context ended.
 	refused, failed map[int]string
+	// kept are the updates with only the edits and moves that were saved, or
+	// of a dry run would be, and lost the files each update was to write and
+	// did not. One that failed in some projects can be saved in others.
+	kept []ecoUpdate
+	lost map[int][]string
 	// transactions are what the batch wrote, or of a dry run would write,
 	// in order, with those that failed.
 	transactions []batchTransaction
@@ -35,7 +41,21 @@ type updateBatch struct {
 	// locked are the lockfiles guget wrote with the edits, which are not
 	// behind; lockNotes say what they could not move and why others were
 	// left to restore.
-	locked, lockNotes []string
+	locked    []string
+	lockNotes []lockNote
+}
+
+// lockNote is what a batch says about one lockfile, and left is set when it
+// left the lockfile to restore.
+type lockNote struct {
+	lockfile, text string
+	left           bool
+}
+
+// saved reports whether any of the update was saved, or waits for a restore.
+func (b *updateBatch) saved(item int) bool {
+	up := b.kept[item]
+	return len(up.changes)+len(up.lockRefs)+len(up.moves) > 0
 }
 
 // batchTransaction is one transaction of a batch: the edits and lockfiles
@@ -60,7 +80,7 @@ type batchTransaction struct {
 // written. It runs no command: the moves inside declared specs come back to
 // wait for a restore, and the lockfiles guget does not write stay behind.
 func writeUpdateBatch(ctx context.Context, updates []ecoUpdate, projects []*ecoProject, apply func(context.Context, edit.Plan) (edit.Result, error)) updateBatch {
-	batch := updateBatch{refused: map[int]string{}, failed: map[int]string{}, moved: map[int]bool{}}
+	batch := updateBatch{refused: map[int]string{}, failed: map[int]string{}, lost: map[int][]string{}, moved: map[int]bool{}}
 	type planned struct {
 		item    int
 		change  edit.Change
@@ -161,6 +181,12 @@ func writeUpdateBatch(ctx context.Context, updates []ecoUpdate, projects []*ecoP
 			groupLocks[root] = append(groupLocks[root], lockedItem{i, plan})
 		}
 	}
+	// lost are the updates each transaction does not save.
+	type part struct {
+		item int
+		root *ecoProject
+	}
+	lost := map[part]bool{}
 	notDone := func(item int) bool {
 		_, refused := batch.refused[item]
 		_, failed := batch.failed[item]
@@ -168,6 +194,21 @@ func writeUpdateBatch(ctx context.Context, updates []ecoUpdate, projects []*ecoP
 	}
 	for _, root := range order {
 		group, groupFiles := groups[root], files
+		var all []int
+		for _, c := range group {
+			all = append(all, c.item)
+		}
+		for _, l := range groupLocks[root] {
+			all = append(all, l.item)
+		}
+		fail := func(items []int, err error) {
+			for _, item := range items {
+				lost[part{item, root}] = true
+				if notDone(item) {
+					batch.failed[item] = "save failed: " + logging.RedactCredentials(err.Error())
+				}
+			}
+		}
 		if slices.ContainsFunc(group, func(c planned) bool { return !notDone(c.item) }) {
 			// A package an earlier transaction failed to save is left out
 			// here too: the others are planned again without its edits.
@@ -188,9 +229,9 @@ func writeUpdateBatch(ctx context.Context, updates []ecoUpdate, projects []*ecoP
 				_, edits, _ := plan(item, updates[item].without(elsewhere), groupFiles)
 				group = append(group, edits...)
 			}
-			if ctx.Err() != nil {
-				return batch
-			}
+		}
+		for _, item := range all {
+			lost[part{item, root}] = !notDone(item)
 		}
 		own := make([]edit.Change, len(group))
 		for i, c := range group {
@@ -218,6 +259,7 @@ func writeUpdateBatch(ctx context.Context, updates []ecoUpdate, projects []*ecoP
 			}
 		}
 		manifests := slices.Clone(merged)
+		var stopped error
 		for _, lockfile := range lockfiles {
 			var writer ecosystem.LockWriter
 			var moves []ecosystem.LockMove
@@ -233,15 +275,15 @@ func writeUpdateBatch(ctx context.Context, updates []ecoUpdate, projects []*ecoP
 			}
 			change, held, left, err := writeLockfile(ctx, writer, lockfile, manifests, moves)
 			if err != nil {
-				return batch // the context ended
+				stopped = err // the context ended
+				break
 			}
-			for _, note := range append(held, left) {
-				if note != "" && !slices.Contains(batch.lockNotes, note) {
-					batch.lockNotes = append(batch.lockNotes, note)
-				}
+			for _, text := range held {
+				batch.lockNotes = append(batch.lockNotes, lockNote{lockfile: lockfile, text: text})
 			}
 			if left != "" {
 				// The tool's moves wait for the restore.
+				batch.lockNotes = append(batch.lockNotes, lockNote{lockfile: lockfile, text: left, left: true})
 				for _, l := range users {
 					for _, e := range l.plan.entries {
 						if len(e.commands) > 0 {
@@ -249,8 +291,14 @@ func writeUpdateBatch(ctx context.Context, updates []ecoUpdate, projects []*ecoP
 						}
 						// A dependent whose lockfile only followed the
 						// edit is left to its restore too.
-						if e.ref.index < 0 && !slices.Contains(batch.touched, e.ref.project) {
-							batch.touched = append(batch.touched, e.ref.project)
+						if e.ref.index < 0 {
+							up := &ups[l.item]
+							if !slices.Contains(up.lockLeftDependents, e.ref.project) {
+								up.lockLeftDependents = append(up.lockLeftDependents, e.ref.project)
+							}
+							if !slices.Contains(batch.touched, e.ref.project) {
+								batch.touched = append(batch.touched, e.ref.project)
+							}
 						}
 					}
 				}
@@ -268,8 +316,16 @@ func writeUpdateBatch(ctx context.Context, updates []ecoUpdate, projects []*ecoP
 					if !slices.Contains(batch.touched, e.ref.project) {
 						batch.touched = append(batch.touched, e.ref.project)
 					}
+					if change.Path != "" && e.ref.index >= 0 {
+						ups[l.item].lockRefs = append(ups[l.item].lockRefs, e.ref)
+						ups[l.item].lockVersions = append(ups[l.item].lockVersions, e.version)
+					}
 				}
 			}
+		}
+		if stopped != nil {
+			fail(all, stopped)
+			continue
 		}
 		if len(merged) == 0 {
 			continue
@@ -286,9 +342,7 @@ func writeUpdateBatch(ctx context.Context, updates []ecoUpdate, projects []*ecoP
 			err = fmt.Errorf("%w; inspect unrecovered files before retrying: %s", err, strings.Join(result.Unrecovered, ", "))
 		}
 		if err != nil {
-			for _, item := range groupItems {
-				batch.failed[item] = "save failed: " + logging.RedactCredentials(err.Error())
-			}
+			fail(groupItems, err)
 			continue
 		}
 		if apply == nil {
@@ -304,19 +358,72 @@ func writeUpdateBatch(ctx context.Context, updates []ecoUpdate, projects []*ecoP
 			batch.restoreChanged = append(batch.restoreChanged, result.Changed...)
 		}
 	}
+	batch.kept = make([]ecoUpdate, len(updates))
 	for i := range updates {
-		if !notDone(i) {
-			continue
-		}
-		for _, p := range touchedByUpdate(ups[i].changeRefs, projects, nil) {
+		batch.kept[i], batch.lost[i] = ups[i].splitSaved(func(p *ecoProject) bool { return !lost[part{i, find(p)}] })
+		kept := &batch.kept[i]
+		for _, p := range touchedByUpdate(kept.changeRefs, projects, nil) {
 			if !slices.Contains(batch.touched, p) {
 				batch.touched = append(batch.touched, p)
 			}
 		}
-		batch.moves = append(batch.moves, ups[i].moves...)
-		if len(ups[i].moves) > 0 && len(ups[i].changes) == 0 {
+		batch.moves = append(batch.moves, kept.moves...)
+		if len(kept.moves) > 0 && len(ups[i].changes) == 0 {
 			batch.moved[i] = true
 		}
 	}
 	return batch
+}
+
+// splitSaved is up with only the edits and moves in the projects saved
+// accepts, and the files its others were to write.
+func (up ecoUpdate) splitSaved(saved func(*ecoProject) bool) (kept ecoUpdate, lost []string) {
+	kept = up
+	lose := func(path string) {
+		if path != "" && !slices.Contains(lost, path) {
+			lost = append(lost, path)
+		}
+	}
+	kept.changes, kept.changeRefs, kept.changeVersions = nil, nil, nil
+	for i, ref := range up.changeRefs {
+		if saved(ref.project) {
+			kept.changes, kept.changeRefs = append(kept.changes, up.changes[i]), append(kept.changeRefs, ref)
+			kept.changeVersions = append(kept.changeVersions, up.changeVersions[i])
+		} else if !up.changes[i].ReadOnly {
+			lose(up.changes[i].Path)
+		}
+	}
+	kept.lockRefs, kept.lockVersions = nil, nil
+	for i, ref := range up.lockRefs {
+		if saved(ref.project) {
+			kept.lockRefs, kept.lockVersions = append(kept.lockRefs, ref), append(kept.lockVersions, up.lockVersions[i])
+		}
+	}
+	kept.lockPlans = nil
+	for _, plan := range up.lockPlans {
+		if saved(plan.entries[0].ref.project) {
+			kept.lockPlans = append(kept.lockPlans, plan)
+		} else {
+			lose(plan.lockfile)
+		}
+	}
+	kept.moved, kept.movedVersions = nil, nil
+	manifests := map[string]bool{}
+	for i, ref := range up.moved {
+		if saved(ref.project) {
+			kept.moved, kept.movedVersions = append(kept.moved, ref), append(kept.movedVersions, up.movedVersions[i])
+			manifests[ref.project.project.Manifest] = true
+		}
+	}
+	kept.moves = nil
+	for _, move := range up.moves {
+		move.manifests = slices.DeleteFunc(slices.Clone(move.manifests), func(m string) bool { return !manifests[m] })
+		if len(move.manifests) > 0 {
+			kept.moves = append(kept.moves, move)
+		} else {
+			lose(move.lockfile)
+		}
+	}
+	kept.lockLeftDependents = slices.DeleteFunc(slices.Clone(up.lockLeftDependents), func(p *ecoProject) bool { return !saved(p) })
+	return kept, lost
 }
