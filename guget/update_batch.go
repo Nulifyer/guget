@@ -238,8 +238,12 @@ func writeUpdateBatch(ctx context.Context, updates []ecoUpdate, projects []*ecoP
 						elsewhere[j] = nil
 					}
 				}
-				_, edits, _ := plan(item, updates[item].without(elsewhere), groupFiles)
+				again, edits, ok := plan(item, updates[item].without(elsewhere), groupFiles)
 				group = append(group, edits...)
+				if ok {
+					// What is said of it is what is written now.
+					ups[item].replaceChanges(again, func(p *ecoProject) bool { return find(p) == root })
+				}
 			}
 		}
 		for _, item := range all {
@@ -385,6 +389,18 @@ func writeUpdateBatch(ctx context.Context, updates []ecoUpdate, projects []*ecoP
 		}
 	}
 	return batch
+}
+
+// replaceChanges puts the edits of again in place of up's in the projects in
+// accepts.
+func (up *ecoUpdate) replaceChanges(again ecoUpdate, in func(*ecoProject) bool) {
+	changes, refs, versions := again.changes, again.changeRefs, again.changeVersions
+	for i, ref := range up.changeRefs {
+		if !in(ref.project) {
+			changes, refs, versions = append(changes, up.changes[i]), append(refs, ref), append(versions, up.changeVersions[i])
+		}
+	}
+	up.changes, up.changeRefs, up.changeVersions = changes, refs, versions
 }
 
 // splitSaved is up with only the edits and moves in the projects saved

@@ -352,6 +352,82 @@ func TestCLIUpdateAllDryRunPlansOverlappingEdits(t *testing.T) {
 	}
 }
 
+// Updates that raise a module with an update of its own, before or after
+// theirs: the module is listed once, at the version go.mod ends with.
+func TestCLIUpdateAllListsARaisedModuleAsWritten(t *testing.T) {
+	const head = "\n\ngo 1.22\n"
+	for _, tc := range []struct {
+		name                string
+		first, second       string // in go.mod's order, which update follows
+		needs, latest, want string
+	}{
+		{"raised past its target first", "a", "s", "v1.2.0-rc.1", "v1.1.0", "v1.2.0-rc.1"},
+		{"raised past its target after", "s", "a", "v1.2.0-rc.1", "v1.1.0", "v1.2.0-rc.1"},
+		{"raised to its target first", "a", "s", "v1.1.0", "v1.1.0", "v1.1.0"},
+		{"raised to its target after", "s", "a", "v1.1.0", "v1.1.0", "v1.1.0"},
+		{"raised less far first", "a", "s", "v1.1.0", "v1.3.0", "v1.3.0"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			isolateEcosystemHome(t)
+			mods := map[string]string{
+				"a@v1.0.0": "module example.com/a" + head,
+				"a@v1.1.0": "module example.com/a" + head + "\nrequire example.com/s " + tc.needs + "\n",
+			}
+			for _, v := range []string{"v1.0.0", tc.needs, tc.latest} {
+				mods["s@"+v] = "module example.com/s" + head
+			}
+			serveGoModules(t, mods, map[string]string{"a": "v1.1.0", "s": tc.latest})
+			root := t.TempDir()
+			goMod := filepath.Join(root, "go.mod")
+			mustWriteFile(t, goMod, "module example.com/app"+head+"\nrequire (\n\texample.com/"+tc.first+" v1.0.0\n\texample.com/"+tc.second+" v1.0.0\n)\n")
+			mustWriteFile(t, filepath.Join(root, "main.go"), "package main\n\nimport (\n\t_ \"example.com/s\"\n\t_ \"example.com/a\"\n)\n\nfunc main() {}\n")
+			for _, flags := range [][]string{{"--dry-run"}, nil} {
+				code, stdout, stderr := runHermetic(t, append([]string{"update", "--all", "--project", root, "--format", "json"}, flags...)...)
+				doc := decodePlan(t, stdout)
+				var listed []string
+				for _, row := range doc.Changes {
+					if row.Package == "example.com/s" {
+						listed = append(listed, row.Version)
+					}
+				}
+				if code != ExitSuccess || !slices.Equal(listed, []string{tc.want}) {
+					t.Errorf("%v: exit %d, s listed at %q, want %s: %s\n%s", flags, code, listed, tc.want, planSummary(doc), stderr)
+				}
+			}
+			if got := readFile(t, goMod); !strings.Contains(got, "example.com/s "+tc.want+"\n") {
+				t.Errorf("go.mod does not end with s %s:\n%s", tc.want, got)
+			}
+		})
+	}
+}
+
+// A failed write takes its package out of the projects after it too. What
+// that package would have raised there is then listed as its own update's.
+func TestCLIUpdateAllListsAModuleItsRaiserFailedToRaise(t *testing.T) {
+	isolateEcosystemHome(t)
+	const head = "\n\ngo 1.22\n"
+	serveGoModules(t, map[string]string{
+		"a@v1.0.0": "module example.com/a" + head,
+		"a@v1.1.0": "module example.com/a" + head + "\nrequire example.com/s v1.1.0\n",
+		"s@v1.0.0": "module example.com/s" + head,
+		"s@v1.1.0": "module example.com/s" + head,
+	}, map[string]string{"a": "v1.1.0", "s": "v1.1.0"})
+	root := t.TempDir()
+	mustWriteFile(t, filepath.Join(root, "one", "go.mod"), "module example.com/one"+head+"\nrequire example.com/a v1.0.0\n")
+	mustWriteFile(t, filepath.Join(root, "one", "main.go"), "package main\n\nimport _ \"example.com/a\"\n\nfunc main() {}\n")
+	two := filepath.Join(root, "two", "go.mod")
+	mustWriteFile(t, two, "module example.com/two"+head+"\nrequire (\n\texample.com/a v1.0.0\n\texample.com/s v1.0.0\n)\n")
+	mustWriteFile(t, filepath.Join(root, "two", "main.go"), "package main\n\nimport (\n\t_ \"example.com/a\"\n\t_ \"example.com/s\"\n)\n\nfunc main() {}\n")
+	readOnlyFolder(t, filepath.Join(root, "one"))
+	code, stdout, stderr := runHermetic(t, "update", "--all", "--project", root, "--format", "json")
+	if got := planSummary(decodePlan(t, stdout)); code != ExitWrite || got != "go.mod update version example.com/s v1.1.0" {
+		t.Errorf("exit %d, changes %s\n%s", code, got, stderr)
+	}
+	if got := readFile(t, two); !strings.Contains(got, "example.com/a v1.0.0") || !strings.Contains(got, "example.com/s v1.1.0") {
+		t.Errorf("two/go.mod:\n%s", got)
+	}
+}
+
 // Packages of one Gradle version catalog, two of them on one version: the dry
 // run lists what the real run writes, which leaves every version in the file.
 func TestCLIUpdateAllDryRunListsWhatTheRunWrites(t *testing.T) {

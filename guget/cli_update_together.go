@@ -1,12 +1,14 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"fmt"
 	"slices"
 	"strings"
 
 	"github.com/nulifyer/guget/internal/ecosystem"
+	"github.com/nulifyer/guget/internal/ecosystem/nuget"
 	"github.com/nulifyer/guget/internal/edit"
 	"github.com/nulifyer/guget/internal/logging"
 	"github.com/nulifyer/guget/internal/model"
@@ -146,7 +148,7 @@ func (r *cliRuntime) updateTogether(ctx context.Context, inv *cliInvocation, doc
 			warnings[i] = append(warnings[i], fmt.Sprintf("%s (%s) not written%s: %s", p.name, p.ecosystem, where, reason))
 		}
 		if !failed || batch.saved(i) {
-			r.noteUpdated(doc, p, ups[i], batch.kept[i], batch.locked, projects, args.bools["restore"])
+			r.noteUpdated(doc, p, ups[i], batch.kept[i], batch, projects, args.bools["restore"])
 			if note := readOnlyNote(ups[i], p.name); note != "" {
 				warnings[i] = append(warnings[i], note)
 			}
@@ -214,7 +216,7 @@ func assessAlso(ctx context.Context, refs []ecoRef) {
 
 // noteUpdated adds to doc the rows and the lockfiles left behind of up, the
 // update of p, as far as kept says it was written.
-func (r *cliRuntime) noteUpdated(doc *planDocument, p *outdatedPackage, up, kept ecoUpdate, locked []string, projects []*ecoProject, restore bool) {
+func (r *cliRuntime) noteUpdated(doc *planDocument, p *outdatedPackage, up, kept ecoUpdate, batch updateBatch, projects []*ecoProject, restore bool) {
 	touched := kept.touched(projects, nil)
 	rows := kept
 	if !restore {
@@ -229,10 +231,43 @@ func (r *cliRuntime) noteUpdated(doc *planDocument, p *outdatedPackage, up, kept
 			}
 		}
 	}
-	doc.Changes = append(doc.Changes, updateRows(rows, p.name)...)
+	doc.Changes = append(doc.Changes, writtenRows(rows, p.name, batch.transactions)...)
 	doc.Skipped += up.skipped + len(up.pins)
-	behind := slices.DeleteFunc(touched, func(p *ecoProject) bool { return lockedIn(p, locked) })
+	behind := slices.DeleteFunc(touched, func(p *ecoProject) bool { return lockedIn(p, batch.locked) })
 	doc.LockfilesBehind = mergeLockfilesBehind(doc.LockfilesBehind, lockfilesBehind(doc.Workspace, behind, projects, kept.moves, true))
+}
+
+// writtenRows are updateRows of up, one of the updates transactions wrote. An
+// update can raise a package another has an update for (ecosystem.Raiser):
+// the package is listed once, at the version its file ends with, with the
+// update that brought it there.
+func writtenRows(up ecoUpdate, name string, transactions []batchTransaction) []nuget.PlanRow {
+	ends := map[[2]string]string{} // by path and package
+	rows := up
+	rows.changes, rows.changeRefs, rows.changeVersions = nil, nil, nil
+	for i, change := range up.changes {
+		if raiser, ok := up.changeRefs[i].project.adapter.(ecosystem.Raiser); ok && !change.ReadOnly {
+			if bytes.Equal(change.Before, change.After) {
+				continue // an update before it went as far
+			}
+			for _, t := range transactions {
+				for _, whole := range t.changes {
+					if whole.ReadOnly || whole.Path != change.Path {
+						continue
+					}
+					for _, raised := range raiser.Raised(whole, "") {
+						ends[[2]string{whole.Path, raised.Name}] = raised.Version
+					}
+				}
+			}
+		}
+		rows.changes, rows.changeRefs = append(rows.changes, change), append(rows.changeRefs, up.changeRefs[i])
+		rows.changeVersions = append(rows.changeVersions, up.changeVersions[i])
+	}
+	return slices.DeleteFunc(updateRows(rows, name), func(row nuget.PlanRow) bool {
+		end := ends[[2]string{row.Path, row.Package}]
+		return end != "" && end != row.Version
+	})
 }
 
 // noteLockfiles warns of what a batch could not do in the lockfiles, and
