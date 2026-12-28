@@ -14,7 +14,7 @@ Every update, add and remove takes one path from the package indexes to the file
 - [x] `Ctrl+A`, `a`, `A` and `--latest-stable` are gone from keys, flags, help, completion, docs and the skill; docs/upgrading.md names `v` and `--version` as the replacement.
 - [ ] Every entry point (`u`, `U`, `v`, `Ctrl+U`, `update PACKAGE`, `update`, `add`, `remove`, a transitive fix) settles through one function into one move list; a test gives one fixture to the TUI and the CLI and gets the same versions.
 - [ ] The question, the dry run, the log and the JSON read that move list; none computes its own.
-- [ ] No status or warning asks for another press or another run: two edits of one file are planned together or are an error. (Done for updates, add and remove; a transitive fix still asks.)
+- [x] No status or warning asks for another press or another run: two edits of one file are planned together or are an error.
 - [ ] A test shows that `update --dry-run` plans the bytes the real run writes.
 - [ ] CLI `update` without a package plans once and writes through the planner `Ctrl+U` uses; the nested runs and the runtime fields that carry their state are gone.
 - [ ] One write boundary in TUI and CLI: each group of projects that share a file is one transaction, manifests and lockfiles together.
@@ -26,10 +26,10 @@ In: guget/ update, add and remove planning and writing in TUI and CLI; `internal
 Out: how adapters read registries (Assess); lockfile writers' own resolution; restore; the VS Code extension beyond wording that names a removed key or flag.
 
 ## Current state
-Phase: steps 1 and 7 are on main, and step 2 for updates, add and remove; step 2 for transitive fixes and steps 3 and 5 for the ecosystems other than NuGet are with workers; the open questions below block step 4 at the earliest
+Phase: steps 1 and 7 are on main, and step 2; steps 3 and 5 for the ecosystems other than NuGet are with a worker; the open questions below block step 4 at the earliest
 Plan:
 1. Done: `Ctrl+A`, `a`, `A` and `--latest-stable` are removed (e308e0b5).
-2. Adapter contract: done for updates, add and remove. `UpdateVersion`, `AddDependency` and `RemoveDependency` take the pending edits and `filePlan` (guget/file_plan.go) is their only caller for those; `JointUpdater` stays and takes pending too: one definition at a time lowers a place already above its target (`TestUpdateVersionsLowersNoPlace`). In work: transitive fixes.
+2. Done: adapter contract. `UpdateVersion`, `AddDependency`, `RemoveDependency`, `Override` and `OverrideFrameworks` take the pending edits and `filePlan` (guget/file_plan.go) plans them; `JointUpdater` stays and takes pending too: one definition at a time lowers a place already above its target (`TestUpdateVersionsLowersNoPlace`).
 3. One file planner, from `ecoUpdate.makeChanges` and `writeShownBatch`, used by TUI single, TUI bulk and CLI single; one write boundary.
 4. One settle function in `internal/model` that returns the move list; single updates get the shared-definition rule.
 5. CLI `update` plans once and writes through steps 3 and 4.
@@ -37,7 +37,7 @@ Plan:
 7. Done: B1 to B5 of that report are fixed, each with a test that failed first (ddff1a57, 5db8e664, ea104955, 97c75c34, 17ca34ff).
 Dependencies: the owner's answers to the open questions below, before step 4; until then the recommended answers stand as assumptions.
 Integration: workers (Opus, medium effort) build each step in a worktree; the supervisor reviews, runs the full checks of TESTING.md, and fast-forwards local main. Nothing is pushed.
-Next action: review the two workers' branches when they return (transitive fixes on pending edits; CLI `update` through the shared batch), then step 4's bulk half.
+Next action: review the worker's branch when it returns (CLI `update` through the shared batch), then step 4's bulk half.
 
 ## Decisions
 | Decision | Reason | Evidence |
@@ -55,7 +55,7 @@ Next action: review the two workers' branches when they return (transitive fixes
 | `update --dry-run` plans from the files as loaded; the real run plans each edit from what the last wrote | guget/cli_deferred_locks.go `changes` | open; step 5 |
 | NuGet's versions are chosen twice: the TUI through `internal/model`, the CLI through `cli_linked.go`, `settleSharedProperties` and `nugetMoveNeeds`; the file edit is shared. Routed through the adapter in a throwaway copy, 206 of 236 tests passed | NuGet report sections 2 to 4 | open; step 6 |
 | `update --file` writes a shared property a package in another project cannot take. A limit in a linked project: `update --file` passes it unwarned, and `u` in one project's view offers to move that project, against 2026-12-10-one-project-scope | the step 7 worker's probes on 17ca34ff | open; step 4 |
-| Transitive fixes still plan each fix from the file on disk and refuse an overlap with "run the command again" | cli_transitive_fix.go:168 at 07679a0b | in work; step 2 |
+| Transitive fixes in one run: two projects that need different versions of one shared override get the first, and the second is refused though the first also applies to it; a fix is chosen without resolving the graph again, so a refused parent update can fall through to an override an earlier fix made unneeded | `TestTransitiveFixThatConflictsWithAnotherIsRefused`; the second read in code, not run | open; step 4 |
 | Add and remove on pending edits: a Cargo workspace root entry planned before its members is refused; a Python requirements file and its include both get the line; LibMan remove deletes a file another library still lists, as before; `ecosystem.PendingAt` needs identical declarations in file order, as callers pass them | the step 2 worker's report | open; none blocks |
 | NuGet plans 100 projects with 20 packages in 1.29 s, 0.92 s before: each step reads the project again through the pending edits | the step 2 worker's measurement, not repeated | open; measure on a large solution before stable |
 | `Ctrl+U` chooses versions three times and settles twice: for the question, for the run, and per project while writing | inventory section 1 | open; step 4 |
@@ -69,7 +69,7 @@ Next action: review the two workers' branches when they return (transitive fixes
 | --- | --- | --- |
 | Step 1, e308e0b5 | The keys, the flag and the code only they reached are gone; 36 golden frames recorded again | full checks; goldens not read one by one; README demo recordings not checked for the old footer |
 | Step 7, ddff1a57 to 17ca34ff | B1 to B5 fixed; CLI `update PACKAGE` exits 4 for a package that limits the new version until `--include-needed` | full checks; `list` and `show` for B3 not tested |
-| Step 2 for updates, add and remove, 9175babe to 07679a0b | Each plans on top of pending edits through `filePlan`; a conflict refuses with a reason; no text asks for another press or run | full checks at 07679a0b |
+| Step 2, 9175babe to d1b3a24f | Updates, add, remove and transitive fixes plan on top of pending edits through `filePlan`; a conflict refuses with a reason; no text asks for another press or run | full checks at ef0b0c71; integration tests vetted, not run |
 | .agents/work/one-update-flow/nuget-cli-gap.md | What moving CLI NuGet onto the adapter takes | read-only worker; no restore |
 | .agents/work/one-update-flow/update-paths.md | Every update, add and remove path at 89149d40, with a proposal for steps 3 and 4 | read-only worker; no test run; line references unchecked |
 
