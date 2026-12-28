@@ -73,8 +73,8 @@ func TestChooseUpdate(t *testing.T) {
 		p.Assessments = []ecosystem.Assessment{{Versions: versions(npmAdapter.v, "18.3.1", "18.2.0")}}
 	}
 	c = model.ChooseUpdate([]model.Ref{{Project: a}, {Project: b}, {Project: other}}, model.UpdateOptions{}, pick)
-	if len(c.Edited) != 2 || c.Edited[0].Project != a || c.Edited[1].Project != other || c.Again != 0 {
-		t.Errorf("edited %v, again %d", c.Edited, c.Again)
+	if len(c.Edited) != 2 || c.Edited[0].Project != a || c.Edited[1].Project != other {
+		t.Errorf("edited %v", c.Edited)
 	}
 
 	// Two lines of one file in one project both move; a project that lists
@@ -87,8 +87,8 @@ func TestChooseUpdate(t *testing.T) {
 		p.Assessments = []ecosystem.Assessment{one, one}
 	}
 	c = model.ChooseUpdate([]model.Ref{{Project: twice}, {Project: twice, Dep: 1}, {Project: over}, {Project: over, Dep: 1}}, model.UpdateOptions{}, pick)
-	if len(c.Edited) != 2 || c.Edited[0].Project != twice || c.Edited[1].Dep != 1 || c.Edited[1].Project != twice || c.Again != 0 {
-		t.Errorf("edited %v, again %d", c.Edited, c.Again)
+	if len(c.Edited) != 2 || c.Edited[0].Project != twice || c.Edited[1].Dep != 1 || c.Edited[1].Project != twice {
+		t.Errorf("edited %v", c.Edited)
 	}
 }
 

@@ -39,10 +39,10 @@ type Change struct {
 	// otherwise; it is never written. Guard makes one.
 	ReadOnly bool
 	hash     [sha256.Size]byte
-	// resolved is Path with symbolic links resolved, set by NewPlan: the
-	// file the plan locks, checks and writes. Path stays as the caller
-	// named it, and every path a plan reports is that one, so a project
-	// opened through a link (macOS /var, a Windows 8.3 short name) is
+	// resolved is Path with symbolic links resolved, set by NewPlan or
+	// Resolve: the file the plan locks, checks and writes. Path stays as
+	// the caller named it, and every path a plan reports is that one, so a
+	// project opened through a link (macOS /var, a Windows 8.3 short name) is
 	// reported as it was opened.
 	resolved string
 }
@@ -67,6 +67,16 @@ func (c Change) identity() string {
 		return path
 	}
 	return filepath.Clean(c.Path)
+}
+
+// Resolve is c with its file's identity worked out once: symbolic links are
+// followed each time it is compared with another path otherwise. For edits
+// that many plans read through (ReadAfter).
+func (c Change) Resolve() Change {
+	if path, err := canonicalPath(c.Path); err == nil {
+		c.resolved = path
+	}
+	return c
 }
 
 // Guard is a read-only change: the plan applies only while the file at
@@ -553,8 +563,9 @@ func checkRevision(path string, expected [sha256.Size]byte) error {
 // against the files as they were with it, which is the disk until the
 // changes are applied, and their Before once they are.
 func ReadBefore(changes []Change, path string) ([]byte, error) {
+	file := (Change{Path: path}).identity()
 	for _, c := range changes {
-		if c.ReadOnly || c.identity() != (Change{Path: path}).identity() {
+		if c.ReadOnly || c.identity() != file {
 			continue
 		}
 		if c.Create {
@@ -569,9 +580,10 @@ func ReadBefore(changes []Change, path string) ([]byte, error) {
 // After of the last change that writes it, or the file on disk when none
 // does. A file that change deletes does not exist. Guards are passed over.
 func ReadAfter(changes []Change, path string) ([]byte, error) {
+	file := (Change{Path: path}).identity()
 	for i := len(changes) - 1; i >= 0; i-- {
 		c := changes[i]
-		if c.ReadOnly || c.identity() != (Change{Path: path}).identity() {
+		if c.ReadOnly || c.identity() != file {
 			continue
 		}
 		if c.Delete {

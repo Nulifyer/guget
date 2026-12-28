@@ -55,9 +55,6 @@ type UpdateChoice struct {
 	UnchangedVersions []string
 	// Loading declarations have no assessment yet.
 	Loading int
-	// Again declarations share a file another move already writes, and
-	// cannot be written with it (together): they need another run.
-	Again int
 	// ReadOnly declarations cannot be edited; ReadOnlyReason is the
 	// adapter's reason for the first one.
 	ReadOnly       int
@@ -148,11 +145,7 @@ func ChooseUpdate(refs []Ref, opts UpdateOptions, pick UpdatePick) UpdateChoice 
 			continue
 		}
 		written := owners[dep.VersionOwner]
-		if slices.ContainsFunc(written, func(w Ref) bool { return sameEntry(w, ref) }) {
-			continue
-		}
-		if slices.ContainsFunc(written, func(w Ref) bool { return !together(w, ref) }) {
-			c.Again++
+		if slices.ContainsFunc(written, func(w Ref) bool { return sameEntry(w, ref) || ref.listsOver(w) }) {
 			continue
 		}
 		owners[dep.VersionOwner] = append(written, ref)
@@ -168,17 +161,12 @@ func ChooseUpdate(refs []Ref, opts UpdateOptions, pick UpdatePick) UpdateChoice 
 	return c
 }
 
-// together reports whether a and b, two entries of one file, can be
-// written in one update. An edit of one line joins the edits of others
-// (edit.Merge). An ecosystem.JointUpdater's edits of one entry can reach
-// others, so it writes only definitions of one package in one project for
-// different target frameworks, and writes those in one change.
-func together(a, b Ref) bool {
-	if _, joint := a.Project.Adapter.(ecosystem.JointUpdater); !joint {
-		return true
-	}
-	return a.Project == b.Project && a.Dependency().Condition != "" && b.Dependency().Condition != "" &&
-		SamePackage(a.Project.Ecosystem, a.Dependency().Name, b.Dependency().Name)
+// listsOver reports whether r, a declaration of an imported file listed as
+// a project of its own (Project.Imported), is one that w, a declaration of
+// the same package in a project taking its version from the file, already
+// moves.
+func (r Ref) listsOver(w Ref) bool {
+	return r.Project.Imported && !w.Project.Imported && r.Project.Ecosystem == w.Project.Ecosystem
 }
 
 // Cap is a declaration (Ref) kept where it is, or moved no further than
@@ -207,7 +195,7 @@ func sameEntry(a, b Ref) bool {
 		return da.Via == db.Via && da.VersionRef == db.VersionRef
 	}
 	if _, joint := a.Project.Adapter.(ecosystem.JointUpdater); joint {
-		return true
+		return true // its update of either writes every line of the file
 	}
 	// One project lists each line once: two npm dependency groups, two
 	// Python extras. Another project lists the same file's lines over, as

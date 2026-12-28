@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -104,19 +105,24 @@ func TestTwoCatalogEntriesInOneFileUpdateTogether(t *testing.T) {
 	}
 }
 
-// Declarations whose edits cannot be written together are not half written:
-// the first is, and the other is counted for another run.
-func TestUpdateLeavesConflictingEditsForAnotherRun(t *testing.T) {
+// An update that sets one entry to two versions is refused whole, and
+// leaves the edits planned before it as they were.
+func TestUpdateRefusesConflictingEdits(t *testing.T) {
 	file := filepath.Join(t.TempDir(), "versions")
-	mustWriteFile(t, file, "\nshared: 1.0.0\n")
-	dep := ecosystem.Dependency{Name: "react", Spec: "1.0.0", VersionOwner: file, VersionRef: "shared"}
-	p := &ecoProject{adapter: catalogAdapter{}, project: ecosystem.Project{Manifest: file, Dependencies: []ecosystem.Dependency{dep, dep}}}
-	up := ecoUpdate{edited: []ecoRef{{p, 0}, {p, 1}}, versions: []string{"1.6.0", "1.0.5"}}
-	if err := up.makeChanges(t.Context()); err != nil {
+	mustWriteFile(t, file, "\nother: 1.0.0\nshared: 1.0.0\n")
+	p := catalogProject(file, "build.gradle", catalogAdapter{}, "vue=other", "react=shared", "react=shared")
+	files := &filePlan{}
+	first := ecoUpdate{edited: []ecoRef{{p, 0}}, versions: []string{"1.2.0"}}
+	if err := first.makeChanges(t.Context(), files); err != nil {
 		t.Fatal(err)
 	}
-	writes := up.writes()
-	if up.again != 1 || len(up.edited) != 1 || len(up.versions) != 1 || len(writes) != 1 || string(writes[0].After) != "\nshared: 1.6.0\n" {
-		t.Errorf("again %d, edited %v to %v, writes %+v", up.again, up.edited, up.versions, writes)
+	up := ecoUpdate{edited: []ecoRef{{p, 1}, {p, 2}}, versions: []string{"1.6.0", "1.0.5"}}
+	err := up.makeChanges(t.Context(), files)
+	var conflict *ecosystem.PendingConflictError
+	if !errors.As(err, &conflict) || conflict.Pending != "1.6.0" || conflict.Wanted != "1.0.5" {
+		t.Errorf("err = %v, want a *PendingConflictError", err)
+	}
+	if writes := first.writes(); len(writes) != 1 || string(writes[0].After) != "\nother: 1.2.0\nshared: 1.0.0\n" {
+		t.Errorf("writes %+v", writes)
 	}
 }

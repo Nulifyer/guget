@@ -33,11 +33,15 @@ type ecoUpdate struct {
 	// with are the declarations of other packages among edited, which the
 	// update needs moved too (withNeeded).
 	with []ecoRef
-	// changes are the manifest edits makeChanges planned; changeRefs[i] is
-	// the declaration changes[i] writes, to changeVersions[i].
+	// changes are the manifest edits makeChanges planned, each as its own
+	// step made it (filePlan.step), for what is said of them; writes are
+	// the bytes to write. changeRefs[i] is the declaration changes[i]
+	// writes, to changeVersions[i].
 	changes        []edit.Change
 	changeRefs     []ecoRef
 	changeVersions []string
+	// files is the plan makeChanges put the edits in.
+	files *filePlan
 	// moves are the lockfile moves of the declarations that move inside
 	// their declared spec: one per package and lockfile, waiting for the
 	// project's restore (pendingMove). moved[i] is such a declaration,
@@ -71,9 +75,8 @@ type ecoUpdate struct {
 	// where their own would differ (model.UpdateChoice.Linked).
 	targets, linked []string
 	// skipped declarations are already at or past their target; loading
-	// ones have no assessment yet; again ones cannot be written together
-	// with another change of their file and need another run; readOnly ones cannot be edited.
-	skipped, loading, again, readOnly int
+	// ones have no assessment yet; readOnly ones cannot be edited.
+	skipped, loading, readOnly int
 	// pinned are exact pins a bulk TUI update left behind their target.
 	pinned int
 	// pins are every exact pin skipPins left where it is (the CLI lists
@@ -177,7 +180,7 @@ func planEcoUpdate(ctx context.Context, refs []ecoRef, pick model.UpdatePick) (e
 	ctx, sp := timing.Start(ctx, timing.Phase, "plan.update", "")
 	defer sp.End()
 	up := chooseEcoUpdate(refs, model.UpdateOptions{}, pick)
-	err := up.makeChanges(ctx)
+	err := up.makeChanges(ctx, &filePlan{})
 	return up, err
 }
 
@@ -196,7 +199,6 @@ func chooseEcoUpdate(refs []ecoRef, opts model.UpdateOptions, pick model.UpdateP
 		linked:            c.Linked,
 		skipped:           c.Skipped,
 		loading:           c.Loading,
-		again:             c.Again,
 		readOnly:          c.ReadOnly,
 		pinned:            c.Pinned,
 		pins:              ecoRefsOf(c.Pins, owners),
@@ -375,14 +377,21 @@ func ecoRefsOf(refs []model.Ref, owners map[*model.Project]*ecoProject) []ecoRef
 // package manager's own lockfile move. They read the files, and some ask a
 // registry (LibMan for a version's file list, npm and Python for the
 // version their tool would pick), so the TUI runs it off the event loop.
-// It runs no command.
-func (up *ecoUpdate) makeChanges(ctx context.Context) error {
+// It runs no command. Each edit is planned on top of those already in
+// files; when one is refused, the update is, and files stays as it was.
+func (up *ecoUpdate) makeChanges(ctx context.Context, files *filePlan) (err error) {
 	ctx, sp := timing.Start(ctx, timing.Phase, "plan.changes", "")
 	defer sp.End()
 	up.changes, up.changeRefs, up.changeVersions = nil, nil, nil
 	up.moves, up.moved, up.movedVersions = nil, nil, nil
 	up.locks, up.locked, up.lockRefs, up.lockVersions, up.held, up.lockLeft, up.lockLeftFiles = nil, nil, nil, nil, nil, nil, nil
 	up.lockPlans, up.lockLeftDependents = nil, nil
+	up.files = files
+	defer func(before []edit.Change) {
+		if err != nil {
+			files.pending = before
+		}
+	}(files.pending)
 	addMove := up.addMove
 	// What the adapters that write their lockfiles move in each lockfile,
 	// written once the manifest edits are known.
@@ -407,20 +416,18 @@ func (up *ecoUpdate) makeChanges(ctx context.Context) error {
 		joint[i] = []int{i}
 	}
 	for i, ref := range up.edited {
-		var update ecosystem.Update
-		var err error
-		switch members, ok := joint[i]; {
+		members, ok := joint[i]
+		switch {
 		case ok && len(members) == 0:
 			continue // written with the first of its file
-		case len(members) > 1:
-			deps, versions := make([]int, len(members)), make([]string, len(members))
-			for k, j := range members {
-				deps[k], versions[k] = up.edited[j].index, up.versions[j]
-			}
-			update, err = ref.project.adapter.(ecosystem.JointUpdater).UpdateVersions(ctx, nil, ref.project.project, deps, versions)
-		default:
-			update, err = ref.project.adapter.UpdateVersion(ctx, nil, ref.project.project, ref.index, up.versions[i])
+		case !ok:
+			members = []int{i}
 		}
+		refs, versions := make([]ecoRef, len(members)), make([]string, len(members))
+		for k, j := range members {
+			refs[k], versions[k] = up.edited[j], up.versions[j]
+		}
+		update, err := files.step(ctx, refs, versions)
 		if err != nil {
 			return err
 		}
@@ -497,15 +504,8 @@ func (up *ecoUpdate) makeChanges(ctx context.Context) error {
 		}
 	}
 	up.planDependentLocks(locks, lockAt, func(plan *lockPlan) { locks = append(locks, plan) })
-	up.leaveConflicts(func(ref ecoRef) []ecoRef {
-		refs := []ecoRef{ref}
-		for _, j := range joint[slices.Index(up.edited, ref)] {
-			refs = append(refs, up.edited[j])
-		}
-		return refs
-	})
 	if up.deferLocks {
-		up.lockPlans = up.liveLocks(locks)
+		up.lockPlans = locks
 		return nil
 	}
 	return up.writeLocks(ctx, locks)
@@ -592,24 +592,6 @@ func (up *ecoUpdate) addMove(ref ecoRef, version string, commands []ecosystem.Co
 		version: version, lockfile: lockfile, manifests: []string{ref.project.project.Manifest}, commands: commands})
 }
 
-// liveLocks are locks with only the entries of declarations the update
-// still moves: leaveConflicts may have left some out.
-func (up *ecoUpdate) liveLocks(locks []*lockPlan) []*lockPlan {
-	var out []*lockPlan
-	for _, plan := range locks {
-		live := &lockPlan{lockfile: plan.lockfile, writer: plan.writer}
-		for _, e := range plan.entries {
-			if slices.Contains(up.edited, e.ref) || e.via.project != nil && slices.Contains(up.edited, e.via) {
-				live.entries = append(live.entries, e)
-			}
-		}
-		if len(live.entries) > 0 {
-			out = append(out, live)
-		}
-	}
-	return out
-}
-
 // lockPlan is what an update moves in one lockfile its adapter writes.
 type lockPlan struct {
 	lockfile string
@@ -632,14 +614,13 @@ type lockEntry struct {
 }
 
 // writeLocks writes each lockfile of locks after the manifest edits planned,
-// with what the update moves in it. A declaration leaveConflicts left out
-// moves next time. A lockfile its adapter leaves to the tool keeps the
-// tool's moves for the next restore (addMove), and lockLeft says why
-// (writeLockfile).
+// with what the update moves in it. A lockfile its adapter leaves to the
+// tool keeps the tool's moves for the next restore (addMove), and lockLeft
+// says why (writeLockfile).
 func (up *ecoUpdate) writeLocks(ctx context.Context, locks []*lockPlan) error {
 	ctx, sp := timing.Start(ctx, timing.Phase, "lockfiles", "")
 	defer sp.End()
-	for _, plan := range up.liveLocks(locks) {
+	for _, plan := range locks {
 		entries := plan.entries
 		var moves []ecosystem.LockMove
 		for _, e := range entries {
@@ -783,43 +764,10 @@ func lockedIn(p *ecoProject, locked []string) bool {
 	return p.project.Lockfile != "" && slices.Contains(locked, p.project.Lockfile)
 }
 
-// leaveConflicts leaves out, and counts in again, the declarations with a
-// planned change that cannot be written together with an earlier one of its
-// file. with are the declarations planned together with ref, itself
-// included.
-func (up *ecoUpdate) leaveConflicts(with func(ref ecoRef) []ecoRef) {
-	_, conflicts := edit.Merge(up.changes)
-	if len(conflicts) == 0 {
-		return
-	}
-	out := map[ecoRef]bool{}
-	for _, i := range conflicts {
-		for _, ref := range with(up.changeRefs[i]) {
-			out[ref] = true
-		}
-	}
-	up.again += len(out)
-	all := *up
-	up.edited, up.versions = nil, nil
-	up.changes, up.changeRefs, up.changeVersions = nil, nil, nil
-	for i, ref := range all.edited {
-		if !out[ref] {
-			up.edited, up.versions = append(up.edited, ref), append(up.versions, all.versions[i])
-		}
-	}
-	for i, ref := range all.changeRefs {
-		if !out[ref] {
-			up.changes, up.changeRefs = append(up.changes, all.changes[i]), append(up.changeRefs, ref)
-			up.changeVersions = append(up.changeVersions, all.changeVersions[i])
-		}
-	}
-}
-
 // writes are the planned changes as one transaction takes them: one for
-// each file, with every edit of it.
+// each file, with every edit of it, and the lockfiles.
 func (up *ecoUpdate) writes() []edit.Change {
-	merged, _ := edit.Merge(append(slices.Clone(up.changes), up.locks...))
-	return merged
+	return append(slices.Clone(up.files.pending), up.locks...)
 }
 
 // touched are the projects whose lockfiles the update changes

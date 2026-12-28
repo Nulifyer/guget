@@ -667,13 +667,12 @@ type shownSave struct {
 }
 
 // writeShownBatch plans every package of the run and writes the edits, off
-// the event loop. Projects that share a written file (a catalog, a
+// the event loop. The packages are planned in order, each on top of the
+// edits of those before it (filePlan); one whose update is refused, as when
+// it sets a version another already sets to something else, is left out
+// alone. Projects that share a written file (a catalog, a
 // Directory.Packages.props) are one transaction; each other project is
-// its own, so one project's failure leaves the others written. A package
-// whose edit of a file overlaps another's is planned again on top of the
-// others (ecosystem.FollowUpdater), or, when its adapter cannot, left for
-// another press of Ctrl+U: packages sharing a version definition already have
-// one version (model.SettleShared). It
+// its own, so one project's failure leaves the others written. It
 // runs no command: the moves inside declared specs come back to wait for
 // r, and the lockfiles of the edited projects stay behind.
 func writeShownBatch(ctx context.Context, items []shownItem, projects []*ecoProject) shownWrittenMsg {
@@ -682,24 +681,29 @@ func writeShownBatch(ctx context.Context, items []shownItem, projects []*ecoProj
 		item    int
 		change  edit.Change
 		project *ecoProject
-		index   int // the declaration change writes, in project
-		version string
 	}
-	var changes []planned
-	ups := make([]ecoUpdate, len(items))
-	for i, it := range items {
-		up := it.up
+	// plan adds item's update to files; ok is false when it is refused.
+	plan := func(item int, up ecoUpdate, files *filePlan) (_ ecoUpdate, changes []planned, ok bool) {
 		// The lockfiles are written below, once for every package of a
 		// transaction.
 		up.deferLocks = true
 		up.sharers = projects
-		if err := up.makeChanges(ctx); err != nil {
-			msg.refused[i] = err.Error()
-			continue
+		if err := up.makeChanges(ctx, files); err != nil {
+			msg.refused[item] = err.Error()
+			return up, nil, false
 		}
-		ups[i] = up
 		for j, change := range up.changes {
-			changes = append(changes, planned{i, change, up.changeRefs[j].project, up.changeRefs[j].index, up.changeVersions[j]})
+			changes = append(changes, planned{item, change, up.changeRefs[j].project})
+		}
+		return up, changes, true
+	}
+	files := &filePlan{}
+	var changes []planned
+	ups := make([]ecoUpdate, len(items))
+	for i, it := range items {
+		if up, edits, ok := plan(i, it.up, files); ok {
+			ups[i] = up
+			changes = append(changes, edits...)
 		}
 	}
 	// Projects joined by a file they both write are one transaction.
@@ -769,77 +773,39 @@ func writeShownBatch(ctx context.Context, items []shownItem, projects []*ecoProj
 		return !refused && !failed
 	}
 	for _, root := range order {
-		group := slices.DeleteFunc(groups[root], func(c planned) bool { return !notDone(c.item) })
-		var merged []edit.Change
-		// held are the edits of the packages whose edits overlap others',
-		// by package, in order.
-		var held [][]planned
-		for len(group) > 0 {
-			list := make([]edit.Change, len(group))
-			for i, c := range group {
-				list[i] = c.change
-			}
-			var conflicts []int
-			merged, conflicts = edit.Merge(list)
-			if len(conflicts) == 0 {
-				break
-			}
-			// A package whose edit overlaps another's leaves the
-			// transaction whole, and follows the others below.
-			out := map[int]bool{}
-			for _, k := range conflicts {
-				item := group[k].item
-				if out[item] {
-					continue
+		group, groupFiles := groups[root], files
+		if slices.ContainsFunc(group, func(c planned) bool { return !notDone(c.item) }) {
+			// A package an earlier transaction failed to save is left out
+			// here too: the others are planned again without its edits.
+			var others []int
+			for _, c := range group {
+				if notDone(c.item) && !slices.Contains(others, c.item) {
+					others = append(others, c.item)
 				}
-				out[item] = true
-				var edits []planned
-				for _, c := range group {
-					if c.item == item {
-						edits = append(edits, c)
+			}
+			group, groupFiles = nil, &filePlan{}
+			for _, item := range others {
+				elsewhere := map[int]*model.Blocker{}
+				for j, ref := range items[item].up.edited {
+					if find(ref.project) != root {
+						elsewhere[j] = nil
 					}
 				}
-				held = append(held, edits)
+				_, edits, _ := plan(item, items[item].up.without(elsewhere), groupFiles)
+				group = append(group, edits...)
 			}
-			group = slices.DeleteFunc(group, func(c planned) bool { return out[c.item] })
+			if ctx.Err() != nil {
+				return msg
+			}
 		}
-		for _, edits := range held {
-			next := slices.Clone(merged)
-			var refusal string
-			for _, c := range edits {
-				follower, ok := c.project.adapter.(ecosystem.FollowUpdater)
-				if !ok {
-					refusal = "it edits the same part of " + filepath.Base(c.change.Path) + " as another package; press " + shownUpdateKey + " again"
-					break
-				}
-				change, err := follower.UpdateVersionAfter(ctx, next, c.project.project, c.index, c.version)
-				if ctx.Err() != nil {
-					return msg
-				}
-				if err != nil {
-					refusal = err.Error()
-					break
-				}
-				same := func(o edit.Change) bool { return filepath.Clean(o.Path) == filepath.Clean(change.Path) }
-				if at := slices.IndexFunc(next, same); at >= 0 {
-					next[at] = change
-				} else {
-					next = append(next, change)
-				}
-			}
-			if refusal != "" {
-				msg.refused[edits[0].item] = refusal
-				continue
-			}
-			merged = next
-			group = append(group, edits...)
+		own := make([]edit.Change, len(group))
+		for i, c := range group {
+			own[i] = c.change
 		}
+		merged := groupFiles.writes(own)
 		locks := slices.DeleteFunc(slices.Clone(groupLocks[root]), func(l lockedItem) bool { return !notDone(l.item) })
 		if len(group) == 0 && len(locks) == 0 {
 			continue
-		}
-		if len(group) == 0 {
-			merged = nil
 		}
 		var groupItems []int
 		restores := false

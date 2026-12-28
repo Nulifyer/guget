@@ -212,7 +212,7 @@ func (r *cliRuntime) planEcoUpdateCommand(ctx context.Context, inv *cliInvocatio
 	}
 	up.sharers = projects
 	up.deferLocks = r.deferLocks != nil
-	if err := up.makeChanges(ctx); err != nil {
+	if err := up.makeChanges(ctx, &filePlan{}); err != nil {
 		return mutationPlan{}, inv.fail(ExitRefused, "edit refused: %v", err)
 	}
 	if r.deferLocks != nil {
@@ -232,9 +232,6 @@ func (r *cliRuntime) planEcoUpdateCommand(ctx context.Context, inv *cliInvocatio
 	}
 	if up.readOnly > 0 {
 		warnings = append(warnings, fmt.Sprintf("%d read-only declaration(s) of %s left unchanged: %s", up.readOnly, packageID, strings.TrimSuffix(up.readOnlyReason, ".")))
-	}
-	if up.again > 0 {
-		warnings = append(warnings, fmt.Sprintf("%d more declaration(s) of %s share a file this update writes; run the command again to update them", up.again, packageID))
 	}
 	if latest && len(up.edited)+len(up.pins) == 0 && up.skipped > 0 && r.collectMoves == nil {
 		// Name the version v would pick, as the TUI's status line does.

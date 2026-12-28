@@ -196,7 +196,7 @@ func (m *App) updateEcoPackageAsked(row packageRow, scope actionScope, asked []p
 	written := up.written(version)
 	update := func() ui.Effect {
 		return m.confirmPinsAsked(row.name, written, key, up, asked, func() ui.Effect {
-			return m.applyEcoUpdate(up, row.name, written, key, false)
+			return m.applyEcoUpdate(up, row.name, written, false)
 		})
 	}
 	if sources := unansweredOf(up.edited); len(sources) > 0 && len(up.with) == 0 {

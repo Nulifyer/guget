@@ -337,7 +337,7 @@ func (r *cliRuntime) planNuGetNeeded(ctx context.Context, inv *cliInvocation, sn
 			others.edited, others.versions = append(others.edited, ref), append(others.versions, all.versions[i])
 		}
 	}
-	if err := others.makeChanges(ctx); err != nil {
+	if err := others.makeChanges(ctx, &filePlan{}); err != nil {
 		return nugetNeeded{}, false, inv.fail(ExitRefused, "edit refused: %v", err)
 	}
 	needed.changes = others.writes()

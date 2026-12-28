@@ -376,24 +376,20 @@ func (m *App) applyEcoVersion(row packageRow, version string, scope actionScope)
 	if refusal := up.holdRefusal(m.relativePath); refusal != "" {
 		return m.refusalStatus("Not updated", refusal)
 	}
-	key := "u"
-	if scope == scopeAll {
-		key = "U"
-	} else {
+	if scope != scopeAll {
 		up.behind = behindNote(row.name, m.ecoScopeRefs(e, scopeAll), refs, up.edited, up.versions)
 	}
 	return m.confirmPins(row.name, version, "v", up, func() ui.Effect {
 		// The history names the pick, not the key that applied it.
 		m.editKey, m.editTitle = "v", row.name+" "+version
-		return m.applyEcoUpdate(up, row.name, version, key, true)
+		return m.applyEcoUpdate(up, row.name, version, true)
 	})
 }
 
 // applyEcoUpdate writes a chosen update of name, which wrote written, and
-// reports it on the status line; key is the key that runs it again for a
-// second entry in a file. follow keeps name selected after the reload, as
+// reports it on the status line. follow keeps name selected after the reload, as
 // the version picker does; otherwise the cursor keeps its row, as u does.
-func (m *App) applyEcoUpdate(up ecoUpdate, name, written, key string, follow bool) ui.Effect {
+func (m *App) applyEcoUpdate(up ecoUpdate, name, written string, follow bool) ui.Effect {
 	// Remember the edits for the next lockfile update. A write that fails
 	// leaves an extra name here, which only widens that update.
 	if m.eco.edited == nil {
@@ -428,12 +424,8 @@ func (m *App) applyEcoUpdate(up ecoUpdate, name, written, key string, follow boo
 	up.sharers = projects
 	dir := m.projectDir
 	return m.writeEcoChanges("Not updated", start, name, func(ctx context.Context) ecoWrite {
-		if err := up.makeChanges(ctx); err != nil {
+		if err := up.makeChanges(ctx, &filePlan{}); err != nil {
 			return ecoWrite{problem: err.Error()}
-		}
-		if len(up.with) > 0 && up.again > 0 {
-			// All of them or none: some alone would not restore.
-			return ecoWrite{problem: "the packages " + name + " needs share a part of one file; edit it by hand"}
 		}
 		// The manifest edits leave their lockfiles behind, unless guget
 		// wrote them too, and a move inside the declared spec that guget
@@ -445,7 +437,6 @@ func (m *App) applyEcoUpdate(up ecoUpdate, name, written, key string, follow boo
 		if len(up.changeRefs) > 0 {
 			raises = raisesNote(up.changeRefs[0].project.adapter, up.changes, name)
 		}
-		again := up.again
 		w := ecoWrite{changes: up.writes(), moves: up.moves, restores: slices.ContainsFunc(touched, workspaceRestore), touched: touched, eco: id}
 		if follow {
 			w.selects = name
@@ -481,9 +472,6 @@ func (m *App) applyEcoUpdate(up ecoUpdate, name, written, key string, follow boo
 				}
 				if shared != "" {
 					summary += "; " + shared
-				}
-				if again > 0 {
-					summary += fmt.Sprintf("; press %s again for %d more in the same file", key, again)
 				}
 				if readOnly > 0 {
 					summary += fmt.Sprintf("; %d read-only skipped", readOnly)
