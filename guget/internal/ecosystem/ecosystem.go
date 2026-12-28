@@ -598,12 +598,6 @@ type JointUpdater interface {
 	UpdateVersions(ctx context.Context, pending []edit.Change, project Project, deps []int, versions []string) (Update, error)
 }
 
-// FollowUpdater is an Adapter that can plan an update from a file as edits
-// not written yet leave it, for the bulk update of the TUI.
-type FollowUpdater interface {
-	UpdateVersionAfter(ctx context.Context, changes []edit.Change, project Project, index int, version string) (edit.Change, error)
-}
-
 // PendingConflictError refuses an update of a version that edits not
 // written yet already set to another one.
 type PendingConflictError struct {

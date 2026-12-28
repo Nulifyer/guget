@@ -33,13 +33,6 @@ func (a *Adapter) UpdateVersion(ctx context.Context, pending []edit.Change, proj
 	return up, nil
 }
 
-var _ ecosystem.FollowUpdater = (*Adapter)(nil)
-
-// UpdateVersionAfter is UpdateVersion's manifest edit alone.
-func (a *Adapter) UpdateVersionAfter(ctx context.Context, changes []edit.Change, project ecosystem.Project, index int, version string) (edit.Change, error) {
-	return a.editVersion(ctx, changes, project, index, version)
-}
-
 // editVersion is UpdateVersion's manifest edit. A requirement of a go.mod
 // that pending already raised to version or past it stays there: another
 // module needs it, and the highest required version is the one Go selects.
