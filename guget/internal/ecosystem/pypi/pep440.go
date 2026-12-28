@@ -398,7 +398,7 @@ func (c constraint) exactPin() bool {
 
 // deliberatePin reports whether the spec is ===V alone, PEP 440's
 // arbitrary equality: a pin someone wrote on purpose, which no tool writes
-// by default. guget treats it as Dependency.Pinned, so u, U, a, and A ask
+// by default. guget treats it as Dependency.Pinned, so u, U, and v ask
 // before they move it, and Ctrl+U and update --all leave it. ==V, which
 // pip freeze, uv export, and poetry export write for every package, moves
 // with u like any other requirement.

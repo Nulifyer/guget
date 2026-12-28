@@ -528,7 +528,7 @@ type confirmRemove struct {
 	focus int
 }
 
-// confirmUpdate asks before u, U, a, A, or v moves an exact pin, from a
+// confirmUpdate asks before u, U, or v moves an exact pin, from a
 // project or from All Projects; update runs the change once confirmed.
 type confirmUpdate struct {
 	sectionBase // baseWidth=52, minWidth=40, maxMargin=4

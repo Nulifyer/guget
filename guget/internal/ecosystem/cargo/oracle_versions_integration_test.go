@@ -274,8 +274,8 @@ func TestOracleSearch(t *testing.T) {
 }
 
 // TestOracleUpdateTarget moves requirements to u's target, which with no
-// rust-version in the way is the latest version updates.Choose offers (what
-// a writes), past the requirement if need be; refreshes Cargo.lock with
+// rust-version in the way is the latest stable version updates.Choose
+// offers, past the requirement if need be; refreshes Cargo.lock with
 // refreshCommands; and checks cargo then accepts the lockfile in --locked
 // mode with that version locked.
 func TestOracleUpdateTarget(t *testing.T) {
@@ -293,7 +293,7 @@ func TestOracleUpdateTarget(t *testing.T) {
 			u := updates.Choose(updates.Input{V: Versioning{}, Versions: result[0][0].Versions, Floors: []updates.Floor{{Version: dep.Resolved, Spec: dep.EffectiveSpec, Pinned: dep.Pinned, Held: dep.Held}},
 				PastSpec: a.Info().UpdatePastSpec}, updates.CompatibleStable)
 			// A requirement narrowed on purpose ("~1.2") holds u inside it,
-			// where cargo update moves; a's version is past it.
+			// where cargo update moves; the latest stable version is past it.
 			want := latest
 			if dep.Held {
 				want = inRange.Candidate

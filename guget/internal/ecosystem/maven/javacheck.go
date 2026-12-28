@@ -179,7 +179,8 @@ func jvmVersionAttr(v any) int {
 // found in a handful of reads, not one per version. The versions passed
 // over between two that need a newer Java are not read; they are
 // Unchecked, so u does not offer them. Then u's own choice, inside a hold
-// and past it, and a's are read too when they were not, so that every
+// and past it, and the latest stable version are read too when they were
+// not, so that every
 // version the offer names is checked.
 func (p *javaProbe) probe(ctx context.Context, a *Adapter, list []ecosystem.PublishedVersion, dep ecosystem.Dependency, release int) {
 	current := dep.Resolved

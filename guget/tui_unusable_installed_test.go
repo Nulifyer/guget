@@ -9,7 +9,7 @@ import (
 )
 
 // An installed version the project's frameworks cannot use, such as one
-// taken with a, used to read as up to date: a green check and no note. The
+// taken with v, used to read as up to date: a green check and no note. The
 // row now carries its own marker and the detail panel says why.
 func TestInstalledVersionTheFrameworksCannotUseIsFlagged(t *testing.T) {
 	initTheme("auto-dark", false)

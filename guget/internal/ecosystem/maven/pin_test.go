@@ -127,7 +127,7 @@ func TestUpdateVersionKeepsThePin(t *testing.T) {
 	})
 }
 
-// A pin's floor is its version, so the shared choice offers u and a from
+// A pin's floor is its version, so the shared choice starts from
 // it; the model asks before moving it because Pinned is set.
 func TestPinFloorIsItsVersion(t *testing.T) {
 	for _, spec := range []string{"[1.0]", "1.0!!"} {

@@ -38,7 +38,7 @@ func TestFlavour(t *testing.T) {
 	}
 }
 
-// TestUpdatesKeepFlavour checks that u (compatible-stable) and a (stable)
+// TestUpdatesKeepFlavour checks that compatible-stable and stable
 // both stay on the flavour in use, through the shared choice.
 func TestUpdatesKeepFlavour(t *testing.T) {
 	tests := []struct {

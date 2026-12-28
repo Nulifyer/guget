@@ -295,8 +295,8 @@ func TestAdvisoryNameMapsCdnjsAliases(t *testing.T) {
 	}
 }
 
-// libman update takes the version the provider marks as current, and so do
-// u and a: codemirror published 6.65.7, which is CodeMirror 5, above its
+// libman update takes the version the provider marks as current, and so does
+// u: codemirror published 6.65.7, which is CodeMirror 5, above its
 // latest tag.
 func TestUpdatesStopAtTheProvidersCurrentVersion(t *testing.T) {
 	cdnjs := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

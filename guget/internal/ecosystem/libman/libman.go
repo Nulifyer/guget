@@ -546,7 +546,7 @@ func (a *Adapter) assessAll(ctx context.Context, projects []ecosystem.Project) [
 						return
 					}
 					latest = pkg.Latest
-					// Like libman update, u and a stop at the tag: a newer
+					// Like libman update, u stops at the tag: a newer
 					// release the tag passes over may be another line of the
 					// package (codemirror 6.65.7 is CodeMirror 5).
 					result.Recommended = latest

@@ -54,7 +54,7 @@ func compatSummary(versions []ecosystem.PublishedVersion) string {
 
 // A project's engines.node makes a version whose own engines.node does
 // not allow the oldest Node.js the project declares incompatible: u passes
-// it over, a still offers it, and the version says why. A project with no
+// it over, it stays the latest stable, and the version says why. A project with no
 // engines.node, or one that allows every Node.js, checks nothing.
 func TestEnginesNodeJudgesVersions(t *testing.T) {
 	registry := enginesRegistry(t)

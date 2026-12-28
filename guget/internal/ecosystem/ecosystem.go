@@ -182,8 +182,8 @@ type Dependency struct {
 	// save-prefix "~"), Cargo's "1.2.3", Poetry's "^1.2". u stays inside a
 	// hold without asking; going past it asks, as for a pin, and the
 	// rewrite keeps its form ("~5.4.2" to "~7.0.2", "18.x" to "19.x").
-	// Ctrl+U, Ctrl+A, and the CLI's update --all take the newest version
-	// inside it. The TUI calls a hold "pinned", as people do.
+	// Ctrl+U and the CLI's update --all take the newest version inside
+	// it. The TUI calls a hold "pinned", as people do.
 	Held bool `json:"held,omitempty"`
 	// PinsFor are the manifests of the projects whose restores take the
 	// version although no project declares the package: a NuGet
@@ -894,7 +894,7 @@ type Info struct {
 
 // UnusablePlatforms is an adapter that can name which of a project's
 // Platforms cannot use a version: NuGet's target frameworks that none of
-// the version's frameworks support. guget says so after a writes such a
+// the version's frameworks support. guget says so after v writes such a
 // version.
 type UnusablePlatforms interface {
 	UnusableBy(project Project, to PublishedVersion) []string
@@ -1371,7 +1371,7 @@ type PublishedVersion struct {
 	// asking project, as a sentence that names the version, when the
 	// adapter knows: another build flavour of a Maven artifact, an npm
 	// engines.node range the project's own does not meet. The detail
-	// panel shows it for a version u or a passes over. Empty otherwise.
+	// panel shows it for a version u passes over. Empty otherwise.
 	Reason string `json:"reason,omitempty"`
 	// DroppedFor are the platforms a Dropped version dropped, sorted: a
 	// floor already on a version that dropped them all loses nothing more

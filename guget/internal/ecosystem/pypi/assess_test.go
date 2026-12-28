@@ -173,7 +173,7 @@ func TestAssess(t *testing.T) {
 		want row
 	}{
 		// An exact pin may select a yanked release, which then stays listed
-		// for it, so a does not move it either.
+		// for it, so the stable policy does not move it either.
 		{0, 0, row{"2.32.1", "2.32.1", "yanked: broken release", ""}},
 		{0, 1, row{"1.1", "1.1", "", ""}}, // no spec: the newest release
 		{0, 2, row{"1.0", "1.0", "project is archived: moved to new-thing", ""}},

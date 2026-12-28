@@ -16,7 +16,7 @@ import (
 )
 
 // ecoUpdate is a planned version change of one package's declarations in an
-// ecosystem other than NuGet. The TUI's u/a/U/A and v, and the CLI's
+// ecosystem other than NuGet. The TUI's u, U, and v, and the CLI's
 // update, plan it the same way: model.ChooseUpdate picks each
 // declaration's target from the rows, then makeChanges asks the adapter.
 type ecoUpdate struct {

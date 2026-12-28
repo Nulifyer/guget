@@ -8,7 +8,7 @@ import (
 )
 
 // refTargets is what pick gives each of refs, the declarations of one
-// package, when u (or a) moves them all: each reference's own version,
+// package, when u moves them all: each reference's own version,
 // except that projects linked by project references
 // (ecosystem.Project.References) among refs share one. A group of linked
 // projects takes the version pick gives their declarations together, the

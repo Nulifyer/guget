@@ -11,7 +11,7 @@ func wantedFor(spec string, r ecosystem.Assessment) string {
 	return ecosystem.NewestMatching(Versioning{}, spec, r.Versions)
 }
 
-// latestFor is what a writes from r: the newest listed stable version,
+// latestFor is the latest stable version of r: the newest listed one,
 // never past r.Recommended.
 func latestFor(r ecosystem.Assessment) string {
 	return updates.Choose(updates.Input{V: Versioning{}, Versions: r.Versions, Recommended: r.Recommended}, updates.Stable).Latest

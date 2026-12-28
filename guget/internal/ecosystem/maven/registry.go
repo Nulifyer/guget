@@ -246,7 +246,7 @@ func flavour(v string) string {
 }
 
 // keepFlavour is list with every version of another flavour than f marked
-// Unlisted, with the reason, so that u and a stay on the build the project
+// Unlisted, with the reason, so that u stays on the build the project
 // uses: an Android build of Guava is not updated to the JRE build. It is
 // list itself when f is empty or no version has f.
 func keepFlavour(list []ecosystem.PublishedVersion, f string) []ecosystem.PublishedVersion {
