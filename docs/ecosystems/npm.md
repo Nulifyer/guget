@@ -48,7 +48,7 @@ pnpm 10: no pnpm version is pinned".
 | `package.json` | `name`, `version`, `packageManager`, `devEngines.packageManager`, `engines.node`; `dependencies`, `devDependencies`, `peerDependencies`, and `optionalDependencies`; `workspaces`, as a list or as `{ "packages": [...] }` with `catalog` and `catalogs`; top-level `catalog` and `catalogs` (bun); `overrides` (npm, bun), `resolutions` (yarn, bun), and, for pnpm 10, `pnpm.overrides`, `pnpm.patchedDependencies`, and `pnpm.peerDependencyRules`. pnpm 11 ignores the `pnpm` field, and so does Guget. |
 | `pnpm-workspace.yaml` | `packages`, `catalog`, `catalogs`, `overrides`, `patchedDependencies`, `allowUnusedPatches`, and the settings below: `catalogMode`, `saveCatalogName`, `savePrefix`, `saveExact`, `catalogPrune` or `cleanupUnusedCatalogs`, `minimumReleaseAge`, `minimumReleaseAgeExclude`, `peerDependencyRules`; for pnpm 11, `registry`, `registries`, and `namedRegistries`. |
 | `.yarnrc.yml` | Yarn 4's registries, scopes, and tokens; catalogs (yarn 4.10 and later); `defaultSemverRangePrefix`; `npmMinimalAgeGate` and `npmPreapprovedPackages`. |
-| `package-lock.json`, `npm-shrinkwrap.json` | The installed version of each package, and the tree. Lockfile version 2 or 3; version 1 has no `packages` map. |
+| `package-lock.json`, `npm-shrinkwrap.json` | The installed version of each package, and the tree. Lockfile version 2 or 3; version 1 has no `packages` map. npm 12 no longer reads `npm-shrinkwrap.json`, and its install writes a `package-lock.json` beside it: rename the file before moving to npm 12. |
 | `pnpm-lock.yaml` | Installed versions and the tree, for lockfile version 6 and later. |
 | `yarn.lock` | Installed versions and the tree, in yarn 1's format or yarn 4's YAML. |
 | `bun.lock` | Installed versions and the tree. |
@@ -564,7 +564,7 @@ the package manager would write it after the edit without installing:
 
 | Lockfile | Written as |
 | --- | --- |
-| `package-lock.json`, `npm-shrinkwrap.json` | `npm install --package-lock-only`, npm 11 |
+| `package-lock.json`, `npm-shrinkwrap.json` | `npm install --package-lock-only`, npm 11 and 12 |
 | `pnpm-lock.yaml` | `pnpm install --lockfile-only`, pnpm 9 to 12 (12 from 12.15) |
 | `bun.lock` | `bun install --lockfile-only`, bun 1.3 and later 1.x |
 | `yarn.lock` (yarn 1) | `yarn install`, yarn 1.22 |

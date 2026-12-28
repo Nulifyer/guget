@@ -18,7 +18,9 @@ import (
 // TestRecordScenariosWithNpm runs real npm (npm 11 in a node:24 container,
 // through podman) on each scenario against a fake registry, and records
 // the lockfiles it writes under testdata. Set GUGET_ORACLE_RECORD=1 to
-// record; the unit tests compare the builder with what was recorded.
+// record, and GUGET_ORACLE_NPM_IMAGE to use the npm of another image
+// (npm 12.2.3 writes the same lockfiles); the unit tests compare the
+// builder with what was recorded.
 func TestRecordScenariosWithNpm(t *testing.T) {
 	if os.Getenv("GUGET_ORACLE_RECORD") == "" {
 		t.Skip("set GUGET_ORACLE_RECORD=1 to record npm's lockfiles")
@@ -82,8 +84,12 @@ func writeProject(t *testing.T, dir, pkg string, workspaces map[string]string) {
 
 func runNpm(t *testing.T, dir, registry string, args ...string) (string, bool) {
 	t.Helper()
+	image := os.Getenv("GUGET_ORACLE_NPM_IMAGE")
+	if image == "" {
+		image = "docker.io/library/node:24-alpine"
+	}
 	argv := []string{"run", "--rm", "--network=host", "-v", dir + ":/w:Z", "-w", "/w",
-		"-e", "npm_config_update_notifier=false", "docker.io/library/node:24-alpine", "npm"}
+		"-e", "npm_config_update_notifier=false", image, "npm"}
 	argv = append(argv, args...)
 	argv = append(argv, "--package-lock-only", "--ignore-scripts", "--no-audit", "--no-fund",
 		"--registry", registry, "--cache", "/tmp/npm-cache", "--prefer-online")
