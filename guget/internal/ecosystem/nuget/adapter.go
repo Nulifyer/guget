@@ -277,8 +277,9 @@ func (a *Adapter) Load(root string, files []string) ([]ecosystem.Project, []stri
 }
 
 // numberEntries tells apart the entries one shared file has for a package
-// under different conditions, when the projects, read from parsed, do not all
-// take its version from the same place: their VersionRefs get a number in
+// under different conditions, when the projects, read from parsed, or the
+// target frameworks of one do not all take its version from the same place:
+// their VersionRefs get a number in
 // file order ("A #1", "A #2"), so an update of one is no update of the others.
 func numberEntries(projects []ecosystem.Project, parsed []*msbuild.ParsedProject) {
 	type entry struct {
@@ -290,11 +291,11 @@ func numberEntries(projects []ecosystem.Project, parsed []*msbuild.ParsedProject
 	for i := range projects {
 		for j := range projects[i].Dependencies {
 			dep := &projects[i].Dependencies[j]
-			if dep.Condition != "" || dep.Via != ecosystem.ViaCentral && dep.Via != ecosystem.ViaImport {
-				continue
+			if dep.Via != ecosystem.ViaCentral && (dep.Via != ecosystem.ViaImport || dep.Condition != "") {
+				continue // references named each framework's entry in an imported file
 			}
 			name := strings.ToLower(dep.Name)
-			sites := parsed[i].Versions[name].Sites
+			sites := groupSites(parsed[i], name, declarationFrameworks(parsed[i], *dep))
 			if len(sites) == 0 {
 				continue
 			}

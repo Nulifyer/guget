@@ -36,6 +36,8 @@ func TestUpdateGivesEachFrameworkDefinitionItsOwnNewest(t *testing.T) {
 		{"imported", "Shared.props", imported, project(both, imports), project(both, imports)},
 		{"imported, a project with one framework", "Shared.props", imported, project(both, imports), project(net8, imports)},
 		{"imported, one definition", "Shared.props", only, project(both, imports), project(both, imports)},
+		{"central", "Directory.Packages.props", central, project(both, versionA), project(both, versionA)},
+		{"central, a project with one framework", "Directory.Packages.props", central, project(both, versionA), project(net8, versionA)},
 		{"central, one framework each", "Directory.Packages.props", central, project(net8, versionA), project(net9, versionA)},
 	} {
 		for _, from := range []string{"One.csproj", tc.shared} {
