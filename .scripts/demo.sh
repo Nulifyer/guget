@@ -182,31 +182,33 @@ make_notifier() {
 package main
 
 import (
+	"net/http"
+
+	"github.com/go-chi/chi/v5"
 	"github.com/golang-jwt/jwt/v5"
-	"github.com/redis/go-redis/v9"
-	"github.com/rs/zerolog/log"
-	"golang.org/x/crypto/bcrypt"
+	"github.com/google/uuid"
 	"golang.org/x/net/http2"
 )
 
 func main() {
-	_ = redis.NewClient(&redis.Options{})
 	_ = jwt.New(jwt.SigningMethodHS256)
-	_, _ = bcrypt.GenerateFromPassword(nil, bcrypt.DefaultCost)
 	_ = http2.Server{}
-	log.Info().Msg("notifier")
+	_ = uuid.New()
+	_ = http.ListenAndServe(":8080", chi.NewRouter())
 }
 EOF
+  # Modules whose updates raise one indirect module to different versions
+  # overlap in go.mod, and Ctrl+U leaves some of them for a second press.
+  # These do not, so one press updates them all.
   cat >"$dir/go.mod" <<'EOF'
 module example.com/bookshelf/notifier
 
 go 1.26.0
 
 require (
+	github.com/go-chi/chi/v5 v5.0.11
 	github.com/golang-jwt/jwt/v5 v5.2.0
-	github.com/redis/go-redis/v9 v9.4.0
-	github.com/rs/zerolog v1.31.0
-	golang.org/x/crypto v0.18.0
+	github.com/google/uuid v1.5.0
 	golang.org/x/net v0.20.0
 )
 EOF

@@ -32,21 +32,29 @@ Wait+Screen@30s /Azure\.Identity +1\.10\.4 +1\.\d+/
 Sleep 2.5s
 
 # 2. Azure.Identity has advisories; the detail says what u writes: the
-#    version in Directory.Packages.props, which both .NET projects take.
+#    version in Directory.Packages.props, which both .NET projects take. Its
+#    new version needs a newer System.Text.Json, so u asks to move both.
 Tab
 Sleep 3s
 Screenshot docs/screenshot.png
 Type "u"
+Wait+Screen@30s /Cancel/
+Sleep 3s
+Right
+Sleep 500ms
+Enter
+Wait+Screen@30s /Updated Azure\.Identity/
 Sleep 2.5s
 
 # 3. Ctrl+U updates everything shown, in every ecosystem, after one
 #    question. Swashbuckle and TypeScript are pinned on purpose and stay.
 Ctrl+U
+Wait+Screen@30s /Update \d+ packages\?/
 Sleep 3.5s
 Right
 Sleep 500ms
 Enter
-Wait+Screen@60s /Updated \d+ packages/
+Wait+Screen@30s /Updated \d+ packages/
 Sleep 3s
 Type "G"
 Sleep 3s
