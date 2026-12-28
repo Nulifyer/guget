@@ -452,6 +452,9 @@ func parseCsprojWith(filePath string, options Options) (*ParsedProject, error) {
 		if pkg.Implicit {
 			continue
 		}
+		if inner != nil {
+			pkg = asRestored(pkg, uses)
+		}
 		result.Packages.Add(PackageReference{
 			Name:          pkg.ID,
 			Version:       nugetversion.RequestedVersion(pkg.Version),
@@ -478,6 +481,7 @@ func parseCsprojWith(filePath string, options Options) (*ParsedProject, error) {
 		if _, declared := result.Declarations[key]; declared || use.Implicit {
 			continue
 		}
+		use.Package = asRestored(use.Package, uses)
 		result.Packages.Add(PackageReference{
 			Name: use.ID, Version: nugetversion.RequestedVersion(use.Version), Requested: use.Version,
 			Locked: IsExactLock(use.Version), PrivateAssets: use.PrivateAssets, Global: use.Global,

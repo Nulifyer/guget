@@ -685,3 +685,41 @@ func TestProjectInputRevisionsRejectDuplicateDifferentReads(t *testing.T) {
 		t.Fatal("different bytes from a repeated input were accepted")
 	}
 }
+
+// The restore error of a multi-target project's reference is the one its
+// frameworks' evaluations have, not that of the evaluation without a
+// TargetFramework, which no restore runs.
+func TestCentralVersionProblemIsTheFrameworks(t *testing.T) {
+	const net8 = `<PackageVersion Include="A" Version="1.0.0" Condition="'$(TargetFramework)' == 'net8.0'" />`
+	const net9 = `<PackageVersion Include="A" Version="2.0.0" Condition="'$(TargetFramework)' == 'net9.0'" />`
+	const notNet9 = `<PackageVersion Include="A" Version="1.0.0" Condition="'$(TargetFramework)' != 'net9.0'" />`
+	const reference = `<PackageReference Include="A" />`
+	for _, tc := range []struct{ name, central, reference, version, problem string }{
+		{"every framework has one", net8 + net9, reference, "1.0.0", ""},
+		{"one framework has none", net8, reference, "1.0.0", "NU1010"},
+		{"only the outer evaluation and one framework have one", notNet9, reference, "1.0.0", "NU1010"},
+		{"none has one", "", reference, "", "NU1010"},
+		{"the reference is conditional too", net9, `<PackageReference Include="A" Condition="'$(TargetFramework)' == 'net9.0'" />`, "2.0.0", ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			root := writeTree(t, map[string]string{
+				"Directory.Packages.props": `<Project><PropertyGroup><ManagePackageVersionsCentrally>true</ManagePackageVersionsCentrally></PropertyGroup><ItemGroup>` + tc.central + `</ItemGroup></Project>`,
+				"App/App.csproj":           `<Project Sdk="Microsoft.NET.Sdk"><PropertyGroup><TargetFrameworks>net8.0;net9.0</TargetFrameworks></PropertyGroup><ItemGroup>` + tc.reference + `</ItemGroup></Project>`,
+			})
+			project, err := ParseCsproj(path(root, "App/App.csproj"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			declaration := project.Declarations["a"]
+			if code, _, _ := strings.Cut(declaration.Problem, ":"); code != tc.problem {
+				t.Errorf("problem %q, want %q", declaration.Problem, tc.problem)
+			}
+			if got := project.Packages.ToSlice(); len(got) != 1 || got[0].Requested != tc.version {
+				t.Errorf("packages %+v, want A %q", got, tc.version)
+			}
+			if tc.version != "" && (declaration.VersionSource != VersionCentral || declaration.VersionOwner != path(root, "Directory.Packages.props")) {
+				t.Errorf("declaration %+v, want a central version", declaration)
+			}
+		})
+	}
+}

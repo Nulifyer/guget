@@ -96,6 +96,31 @@ func frameworkUses(base *Evaluation, options Options) ([]FrameworkUse, []*Evalua
 	return uses, evaluations, nil
 }
 
+// asRestored is pkg, a reference of a multi-target project's evaluation
+// without a TargetFramework, with what uses, the evaluations restore runs,
+// say of it: the first one's restore error, or none, and where that evaluation
+// found no version, the first version a framework reads.
+func asRestored(pkg Package, uses []FrameworkUse) Package {
+	problem, declared := "", false
+	for _, use := range uses {
+		if !strings.EqualFold(use.ID, pkg.ID) {
+			continue
+		}
+		declared = true
+		if problem == "" {
+			problem = use.Problem
+		}
+		if pkg.VersionSource == VersionNone && use.VersionSource != VersionNone {
+			pkg.Version, pkg.VersionKnown, pkg.VersionOwner, pkg.VersionSource = use.Version, use.VersionKnown, use.VersionOwner, use.VersionSource
+			pkg.Conditional = pkg.Conditional || use.Conditional
+		}
+	}
+	if declared {
+		pkg.Problem = problem
+	}
+	return pkg
+}
+
 // packageVersions gathers, from every framework's uses, where each
 // package's version is written, by lowercase package ID. separate says the
 // uses come from one evaluation per framework, so each site records the
