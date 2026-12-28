@@ -58,6 +58,18 @@ func (b *updateBatch) saved(item int) bool {
 	return len(up.changes)+len(up.lockRefs)+len(up.moves) > 0
 }
 
+// savedRefs are the declarations of the update whose edits and moves were
+// saved: all it moves, unless it was refused or failed somewhere.
+func (b *updateBatch) savedRefs(item int) []ecoRef {
+	up := b.kept[item]
+	_, refused := b.refused[item]
+	_, failed := b.failed[item]
+	if !refused && !failed {
+		return up.edited
+	}
+	return slices.Concat(up.changeRefs, up.lockRefs, up.moved)
+}
+
 // batchTransaction is one transaction of a batch: the edits and lockfiles
 // of the projects that share a file.
 type batchTransaction struct {

@@ -441,14 +441,12 @@ func (m *App) startShownUpdate(plan shownUpdatePlan) ui.Effect {
 		return nil // settleShown ends the run
 	}
 	// Remember the edits for the next lockfile update. A write that fails
-	// leaves extra names here, which only widen that update. Each update
-	// replaces a move of its package that waits for r.
+	// leaves extra names here, which only widen that update.
 	if m.eco.edited == nil {
 		m.eco.edited = pendingChanges{}
 	}
 	for _, it := range s.items {
 		touchedByUpdate(it.up.edited, m.eco.projects, m.eco.edited.add)
-		m.eco.moves = m.eco.moves.without(it.eco, it.name, refManifests(it.up.edited))
 	}
 	s.writing = true
 	m.ctx.Saving = true
@@ -706,6 +704,11 @@ func (m *App) handleShownWritten(msg shownWrittenMsg) ui.Effect {
 		}
 	}
 	m.notePendingRestore(msg.restoreChanged)
+	// Each update replaces the moves of its package that wait for r, in the
+	// projects it was saved in.
+	for i, it := range s.items {
+		m.eco.moves = m.eco.moves.without(it.eco, it.name, refManifests(msg.savedRefs(i)))
+	}
 	for _, move := range msg.moves {
 		m.eco.moves = m.eco.moves.add(move)
 		s.moves = append(s.moves, move)

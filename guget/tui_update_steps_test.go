@@ -240,3 +240,46 @@ func TestARefusedUpdateKeepsTheWaitingMove(t *testing.T) {
 		t.Errorf("the edit left the move waiting: %+v", m.eco.moves)
 	}
 }
+
+// Ctrl+U on a package it cannot update leaves the package's earlier move
+// waiting: r still makes it.
+func TestARefusedCtrlUKeepsTheWaitingMove(t *testing.T) {
+	m, root := cargoMoveApp(t, "record")
+	written, ok := m.HandleEvent(ui.KeyPress(ui.Key{Code: 'u'}))().(writeResultMsg)
+	if !ok {
+		t.Fatal("no write result")
+	}
+	m.HandleEvent(written)
+	if len(m.eco.moves) != 1 {
+		t.Fatalf("moves = %+v", m.eco.moves)
+	}
+	// The target is an edit of Cargo.toml now, which another program took
+	// serde out of; no reload has read it yet.
+	m.eco.projects[0].assessments[0].Versions[0].Compat = ecosystem.Compatible
+	m.rebuildPackageRows()
+	manifest := filepath.Join(root, "Cargo.toml")
+	mustWriteFile(t, manifest, strings.Split(moveManifest, "serde")[0])
+	m.HandleEvent(ctrl('u'))
+	if !m.confirmShown.active {
+		t.Fatalf("no question: %q", m.ctx.StatusLine)
+	}
+	shown, ok := m.HandleEvent(ui.KeyPress(ui.Key{Code: 'y'}))().(shownWrittenMsg)
+	if !ok || len(shown.refused) != 1 {
+		t.Fatalf("not refused: %+v", shown)
+	}
+	m.HandleEvent(shown)
+	mustWriteFile(t, manifest, moveManifest)
+	if len(m.eco.moves) != 1 || m.eco.moves[0].version != "1.0.200" {
+		t.Fatalf("status %q; the refused update dropped the move: %+v", m.ctx.StatusLine, m.eco.moves)
+	}
+	job := m.HandleEvent(ui.KeyPress(ui.Key{Code: 'r'}))
+	if m.refreshJob == nil {
+		t.Fatalf("r started no restore; status %q", m.ctx.StatusLine)
+	}
+	if _, ok := firstEvent[lockfilesRefreshedMsg](t, job); !ok {
+		t.Fatal("no end of the restore")
+	}
+	if ran := strings.Join(recordedCalls(t, os.Getenv("GUGET_FAKE_TOOL_LOG")), "\n"); !strings.Contains(ran, "1.0.200") {
+		t.Errorf("r ran %q, not the move", ran)
+	}
+}

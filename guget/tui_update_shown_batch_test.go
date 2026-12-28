@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nulifyer/guget/internal/ecosystem"
 	ui "github.com/nulifyer/guget/internal/ui"
 )
 
@@ -272,5 +273,26 @@ func TestCtrlUNamesAPackageSavedInSomeProjectsOnly(t *testing.T) {
 	}
 	if status := untimed(g.m.ctx.StatusLine); !strings.HasPrefix(status, "✗ Updated 2 of 3 packages") || !strings.Contains(status, "2 failed") {
 		t.Errorf("status %q", status)
+	}
+}
+
+// A package's waiting moves go only where its edit was saved: a project
+// whose write failed keeps its own.
+func TestCtrlUKeepsTheWaitingMovesOfAFailedWrite(t *testing.T) {
+	root := pairWorkspace(t)
+	readOnlyFolder(t, filepath.Join(root, "two"))
+	g := newGoldenApp(t, root, 200, 40)
+	g.selectProject("All Projects")
+	g.m.focus = focusPackages
+	for _, dir := range []string{"one", "two"} {
+		g.m.eco.moves = g.m.eco.moves.add(pendingMove{eco: ecosystem.NPM, name: "alpha", version: "1.0.1",
+			lockfile: filepath.Join(root, dir, "package-lock.json"), manifests: []string{filepath.Join(root, dir, "package.json")}})
+	}
+	g.handle(ctrl('u'))
+	g.handle(ui.KeyPress(ui.Key{Code: 'y'}))
+	g.pumpUntil("the run", hangLimit, func() bool { return g.m.shown == nil })
+	g.settle()
+	if moves := g.m.eco.moves; len(moves) != 1 || moves[0].manifests[0] != filepath.Join(root, "two", "package.json") {
+		t.Errorf("status %q, moves %+v, want two's", g.m.ctx.StatusLine, moves)
 	}
 }
