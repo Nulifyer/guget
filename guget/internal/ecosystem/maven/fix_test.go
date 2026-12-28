@@ -60,7 +60,7 @@ func TestOverrideManagesTheArtifact(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			root := writeTree(t, map[string]string{"pom.xml": tc.pom})
 			p := findProject(t, loadTree(t, a, root), "app")
-			changes, err := a.Override(context.Background(), p, "com.example:vuln", "1.0.5")
+			changes, err := a.Override(context.Background(), nil, p, "com.example:vuln", "1.0.5")
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -92,7 +92,7 @@ func TestOverrideAddsAGradleConstraint(t *testing.T) {
 			if len(projects) != 1 {
 				t.Fatalf("projects = %+v", projects)
 			}
-			changes, err := a.Override(context.Background(), projects[0], "com.example:vuln", "1.0.5")
+			changes, err := a.Override(context.Background(), nil, projects[0], "com.example:vuln", "1.0.5")
 			if err != nil {
 				t.Fatal(err)
 			}

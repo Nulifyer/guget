@@ -71,6 +71,6 @@ func (a *Adapter) LockMove(project ecosystem.Project, name, version string) ([]e
 // Override refuses: Cargo has no way to choose a crate's version for the
 // whole graph. [patch] replaces where a crate comes from, and the patched
 // crate must still match every requirement.
-func (a *Adapter) Override(context.Context, ecosystem.Project, string, string) ([]edit.Change, error) {
+func (a *Adapter) Override(context.Context, []edit.Change, ecosystem.Project, string, string) ([]edit.Change, error) {
 	return nil, ecosystem.UnsupportedFix("Cargo has no version override ([patch] replaces a crate's source, and the replacement must still match every requirement); move it inside its parents' requirements or update the parent")
 }

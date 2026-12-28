@@ -117,8 +117,9 @@ func (s *transitiveSet) vulnerabilities(dep int) []ecosystem.Advisory {
 
 // fixPlan plans moving dependency dep of the set: past its vulnerabilities,
 // or to version when it is set. It asks the project's registries under the
-// privacy rule and runs nothing.
-func (s *transitiveSet) fixPlan(ctx context.Context, dep int, version string) (steps []remediation.Step, notes []string) {
+// privacy rule and runs nothing. The fixes are planned on top of pending,
+// the edits planned and not written yet.
+func (s *transitiveSet) fixPlan(ctx context.Context, pending []edit.Change, dep int, version string) (steps []remediation.Step, notes []string) {
 	pm, err := packageManagerOf(s.owner.adapter)
 	if err != nil {
 		return nil, []string{err.Error()}
@@ -128,15 +129,12 @@ func (s *transitiveSet) fixPlan(ctx context.Context, dep int, version string) (s
 	if dep < len(s.project.assessments) {
 		opts.Versions = s.project.assessments[dep].Versions
 	}
-	return remediation.FixPlan(ctx, pm, s.owner.project, s.graph, s.nodes[dep], s.vulnerabilities(dep), opts)
+	return remediation.FixPlan(ctx, pending, pm, s.owner.project, s.graph, s.nodes[dep], s.vulnerabilities(dep), opts)
 }
 
 // overrideFrameworks plans steps, overrides of one package that each apply
-// to some of the project's target frameworks, as one edit.
-func (s *transitiveSet) overrideFrameworks(ctx context.Context, steps []*remediation.Step) ([]edit.Change, error) {
-	if len(steps) == 1 {
-		return steps[0].Changes, nil
-	}
+// to some of the project's target frameworks, as one edit on top of pending.
+func (s *transitiveSet) overrideFrameworks(ctx context.Context, pending []edit.Change, steps []*remediation.Step) ([]edit.Change, error) {
 	pm, err := packageManagerOf(s.owner.adapter)
 	if err != nil {
 		return nil, err
@@ -145,5 +143,5 @@ func (s *transitiveSet) overrideFrameworks(ctx context.Context, steps []*remedia
 	for _, step := range steps {
 		fixes = append(fixes, step.Fix)
 	}
-	return remediation.OverrideFrameworks(ctx, pm, s.owner.project, steps[0].Package, fixes)
+	return remediation.OverrideFrameworks(ctx, pending, pm, s.owner.project, steps[0].Package, fixes)
 }

@@ -75,7 +75,7 @@ func assessEcoTransitive(ctx context.Context, p *ecoProject, g ecosystem.Graph) 
 			}
 		}
 		f.paths, _ = set.paths(dep, 1)
-		f.steps, f.notes = set.fixPlan(ctx, dep, "")
+		f.steps, f.notes = set.fixPlan(ctx, nil, dep, "")
 		report.findings = append(report.findings, f)
 	}
 	slices.SortStableFunc(report.findings, func(a, b ecoTransitiveFinding) int {

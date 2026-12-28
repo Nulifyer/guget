@@ -52,11 +52,11 @@ func TestOverrideRequiresTheModule(t *testing.T) {
 	dir := writeTree(t, map[string]string{"go.mod": mod})
 	a := offlineAdapter()
 	project := loadOne(t, dir, "go.mod")
-	got := planOne(t)(a.Override(context.Background(), project, "github.com/pub/b", "v1.1.4"))
+	got := planOne(t)(a.Override(context.Background(), nil, project, "github.com/pub/b", "v1.1.4"))
 	if want := strings.Replace(mod, "b v1.1.0", "b v1.1.4", 1); got != want {
 		t.Errorf("rewrite:\n%s\nwant\n%s", got, want)
 	}
-	got = planOne(t)(a.Override(context.Background(), project, "github.com/pub/c", "v0.2.0"))
+	got = planOne(t)(a.Override(context.Background(), nil, project, "github.com/pub/c", "v0.2.0"))
 	if !strings.Contains(got, "github.com/pub/c v0.2.0") {
 		t.Errorf("add:\n%s", got)
 	}

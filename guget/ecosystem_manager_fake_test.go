@@ -172,9 +172,9 @@ func (f *fakeManager) LockMove(project ecosystem.Project, name, version string) 
 	return nil, ecosystem.UnsupportedFix("fake")
 }
 
-func (f *fakeManager) Override(ctx context.Context, project ecosystem.Project, name, version string) ([]edit.Change, error) {
+func (f *fakeManager) Override(ctx context.Context, pending []edit.Change, project ecosystem.Project, name, version string) ([]edit.Change, error) {
 	if pm, ok := f.Adapter.(ecosystem.PackageManager); ok {
-		return pm.Override(ctx, project, name, version)
+		return pm.Override(ctx, pending, project, name, version)
 	}
 	return nil, ecosystem.UnsupportedFix("fake")
 }

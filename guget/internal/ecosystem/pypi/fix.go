@@ -54,8 +54,9 @@ func (a *Adapter) LockMovesToNewest(project ecosystem.Project) bool {
 // Override forces name to version for the whole resolution, in the
 // workspace root's pyproject.toml: uv's [tool.uv] override-dependencies
 // ("name==version"), or PDM's [tool.pdm.resolution.overrides]. An existing
-// entry for name is rewritten. Poetry and pip have no override.
-func (a *Adapter) Override(_ context.Context, project ecosystem.Project, name, version string) ([]edit.Change, error) {
+// entry for name is rewritten. Poetry and pip have no override. The file is
+// read as pending leaves it.
+func (a *Adapter) Override(_ context.Context, pending []edit.Change, project ecosystem.Project, name, version string) ([]edit.Change, error) {
 	if !validName.MatchString(name) {
 		return nil, fmt.Errorf("%q is not a Python package name", name)
 	}
@@ -77,28 +78,75 @@ func (a *Adapter) Override(_ context.Context, project ecosystem.Project, name, v
 	if filepath.Base(file) != "pyproject.toml" {
 		return nil, ecosystem.UnsupportedFix("%s overrides are written in pyproject.toml, and %s is not one", project.Tool, filepath.Base(file))
 	}
-	before, err := os.ReadFile(file)
+	before, err := edit.ReadBefore(pending, file)
 	if err != nil {
 		return nil, err
 	}
-	doc, err := scanTOML(before)
+	data, err := edit.ReadAfter(pending, file)
+	if err != nil {
+		return nil, err
+	}
+	doc, err := scanTOML(data)
 	if err != nil {
 		return nil, fmt.Errorf("%s: %w", file, err)
 	}
-	var after []byte
-	if project.Tool == "uv" {
-		after, err = uvOverride(doc, name, name+"=="+v.raw)
-	} else {
-		after, err = pdmOverride(doc, name, "=="+v.raw)
+	takes := true
+	if len(pending) > 0 {
+		disk, err := scanTOML(before)
+		if err != nil {
+			return nil, fmt.Errorf("%s: %w", file, err)
+		}
+		if takes, err = ecosystem.PendingTakes(file, name, overriddenSpec(disk, project.Tool, name), overriddenSpec(doc, project.Tool, name), "=="+v.raw); err != nil {
+			return nil, err
+		}
 	}
-	if err != nil {
-		return nil, fmt.Errorf("%s: %w", file, err)
+	after := data
+	if takes {
+		if project.Tool == "uv" {
+			after, err = uvOverride(doc, name, name+"=="+v.raw)
+		} else {
+			after, err = pdmOverride(doc, name, "=="+v.raw)
+		}
+		if err != nil {
+			return nil, fmt.Errorf("%s: %w", file, err)
+		}
 	}
 	c, err := edit.NewChange(file, before, after)
 	if err != nil {
 		return nil, err
 	}
 	return []edit.Change{c}, nil
+}
+
+// overriddenSpec is the specifier tool's override in doc gives name, or ""
+// when it has none.
+func overriddenSpec(doc *tomlDoc, tool, name string) string {
+	if tool == "pdm" {
+		table := []string{"tool", "pdm", "resolution", "overrides"}
+		for _, st := range doc.tableKeys(table...) {
+			if len(st.path) == len(table)+1 && normalize(st.path[len(table)]) == normalize(name) {
+				spec, _ := decodeTOMLString(string(doc.data[st.valStart:st.valEnd]))
+				return spec
+			}
+		}
+		return ""
+	}
+	st, ok := doc.kv("tool", "uv", "override-dependencies")
+	if !ok {
+		return ""
+	}
+	arr, err := parseTEArray(string(doc.data[st.valStart:st.valEnd]))
+	if err != nil {
+		return ""
+	}
+	for _, it := range arr.items {
+		if s, ok := it.strValue(); ok {
+			if r, err := parseRequirement(s); err == nil && normalize(r.name) == normalize(name) {
+				return r.spec
+			}
+		}
+	}
+	return ""
 }
 
 // uvOverride sets name's entry of [tool.uv] override-dependencies to req.

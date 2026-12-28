@@ -188,7 +188,7 @@ func (r *cliRuntime) planTransitiveFixCommand(ctx context.Context, inv *cliInvoc
 					continue
 				}
 			}
-			steps, notes := set.fixPlan(metaCtx, dep, version)
+			steps, notes := set.fixPlan(metaCtx, nil, dep, version)
 			for _, note := range notes {
 				warnings = append(warnings, fmt.Sprintf(transitiveNoteFormat, d.Name, d.Resolved, name, note))
 			}
@@ -239,7 +239,7 @@ func (r *cliRuntime) planTransitiveFixCommand(ctx context.Context, inv *cliInvoc
 		if len(byFramework) == 0 {
 			continue
 		}
-		fileChanges, err := set.overrideFrameworks(metaCtx, byFramework)
+		fileChanges, err := set.overrideFrameworks(metaCtx, nil, byFramework)
 		if err != nil {
 			refusals = append(refusals, fmt.Sprintf("%s in %s: %v", byFramework[0].Package, name, err))
 		} else if !apply(set, byFramework, fileChanges) {

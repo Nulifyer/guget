@@ -25,13 +25,14 @@ func (a *Adapter) LockMove(ecosystem.Project, string, string) ([]ecosystem.Comma
 // name@version does: it rewrites the module's require line when the
 // go.mod has one, // indirect or not, and adds a // indirect one
 // otherwise, among the indirect requirements. Either way it writes what
-// go get raises and adds with it.
-func (a *Adapter) Override(ctx context.Context, project ecosystem.Project, name, version string) ([]edit.Change, error) {
+// go get raises and adds with it. A requirement pending already sets to
+// version or higher stays.
+func (a *Adapter) Override(ctx context.Context, pending []edit.Change, project ecosystem.Project, name, version string) ([]edit.Change, error) {
 	for i, d := range project.Dependencies {
 		if d.Name == name && d.VersionOwner == project.Manifest && d.Edit.Supported {
-			u, err := a.UpdateVersion(ctx, nil, project, i, version)
+			u, err := a.UpdateVersion(ctx, pending, project, i, version)
 			return u.Changes, err
 		}
 	}
-	return a.addRequirement(ctx, nil, project, name, version, true)
+	return a.addRequirement(ctx, pending, project, name, version, true)
 }

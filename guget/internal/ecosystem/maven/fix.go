@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	"fmt"
-	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -36,8 +35,8 @@ func (a *Adapter) LockMove(project ecosystem.Project, _, _ string) ([]ecosystem.
 // <dependency> in the POM's <dependencyManagement> (rewriting the managed
 // version the POM already declares, when it does), or a constraints
 // block entry in a Gradle build script's dependencies, under the
-// implementation configuration.
-func (a *Adapter) Override(ctx context.Context, project ecosystem.Project, name, version string) ([]edit.Change, error) {
+// implementation configuration. The file is read as pending leaves it.
+func (a *Adapter) Override(ctx context.Context, pending []edit.Change, project ecosystem.Project, name, version string) ([]edit.Change, error) {
 	group, artifact, ok := isCoordinate(name)
 	if !ok {
 		return nil, fmt.Errorf("%q is not a package name; write it as group:artifact", name)
@@ -46,22 +45,28 @@ func (a *Adapter) Override(ctx context.Context, project ecosystem.Project, name,
 		return nil, fmt.Errorf("%q is not a version", version)
 	}
 	if project.Tool == "gradle" {
-		return a.constrainGradle(project, group, artifact, version)
+		return constrainGradle(pending, project, group, artifact, version)
 	}
 	for i, d := range project.Dependencies {
 		if d.Name == name && d.Role == ecosystem.RoleManaged && d.Edit.Supported {
-			u, err := a.UpdateVersion(ctx, nil, project, i, version)
+			u, err := a.UpdateVersion(ctx, pending, project, i, version)
 			return u.Changes, err
 		}
 	}
-	return manageInPOM(project, group, artifact, version)
+	return manageInPOM(pending, project, group, artifact, version)
 }
 
 // manageInPOM appends a managed <dependency> to the POM's
 // <dependencyManagement><dependencies>, creating the elements where
 // Maven's model order puts them.
-func manageInPOM(project ecosystem.Project, group, artifact, version string) ([]edit.Change, error) {
+func manageInPOM(pending []edit.Change, project ecosystem.Project, group, artifact, version string) ([]edit.Change, error) {
+	before, err := edit.ReadBefore(pending, project.Manifest)
+	if err != nil {
+		return nil, err
+	}
+	name := group + ":" + artifact
 	set := newPomSet("")
+	set.read = func(path string) ([]byte, error) { return edit.ReadAfter(pending, path) }
 	p, err := set.load(project.Manifest)
 	if err != nil {
 		return nil, err
@@ -72,9 +77,17 @@ func manageInPOM(project ecosystem.Project, group, artifact, version string) ([]
 	dm := p.root.child("dependencyManagement")
 	deps := dm.child("dependencies")
 	for _, n := range deps.all("dependency") {
-		if set.interpolate(p, n.childText("groupId"))+":"+set.interpolate(p, n.childText("artifactId")) == group+":"+artifact {
-			return nil, fmt.Errorf("%s already manages %s:%s; change its version there", project.Name, group, artifact)
+		if pomCoordinates(set, p, n) != name {
+			continue
 		}
+		if !pomManages(project.Manifest, before, name) {
+			// pending added it.
+			if err := ecosystem.PendingAdded(project.Manifest, name, n.childText("version"), version); err != nil {
+				return nil, err
+			}
+			return changes(project.Manifest, before, data)
+		}
+		return nil, fmt.Errorf("%s already manages %s; change its version there", project.Name, name)
 	}
 	switch {
 	case deps != nil && len(deps.children) > 0:
@@ -84,7 +97,7 @@ func manageInPOM(project ecosystem.Project, group, artifact, version string) ([]
 			indent = lineIndent(data, deps.tagStart) + unit
 		}
 		at := last.tagEnd
-		return changes(project.Manifest, data, splice(data, at, at, nl+indent+dependencyXML(group, artifact, version, "", indent, unit, nl)))
+		return changes(project.Manifest, before, splice(data, at, at, nl+indent+dependencyXML(group, artifact, version, "", indent, unit, nl)))
 	case deps != nil:
 		return nil, fmt.Errorf("%s's dependencyManagement has an empty <dependencies>; add the entry by hand", project.Name)
 	case dm != nil:
@@ -92,10 +105,10 @@ func manageInPOM(project ecosystem.Project, group, artifact, version string) ([]
 		indent := outer + unit
 		block := nl + indent + "<dependencies>" + nl + indent + unit + dependencyXML(group, artifact, version, "", indent+unit, unit, nl) + nl + indent + "</dependencies>"
 		if dm.start == dm.end && bytes.HasSuffix(data[:dm.tagEnd], []byte("/>")) {
-			return changes(project.Manifest, data, splice(data, dm.tagStart, dm.tagEnd, "<dependencyManagement>"+block+nl+outer+"</dependencyManagement>"))
+			return changes(project.Manifest, before, splice(data, dm.tagStart, dm.tagEnd, "<dependencyManagement>"+block+nl+outer+"</dependencyManagement>"))
 		}
 		at := dm.start + len(bytes.TrimRight(data[dm.start:dm.end], " \t\r\n"))
-		return changes(project.Manifest, data, splice(data, at, at, block+nl+outer))
+		return changes(project.Manifest, before, splice(data, at, at, block+nl+outer))
 	}
 	indent := lineIndent(data, p.root.tagStart) + unit
 	element := "<dependencyManagement>" + nl + indent + unit + "<dependencies>" + nl + indent + unit + unit +
@@ -103,30 +116,69 @@ func manageInPOM(project ecosystem.Project, group, artifact, version string) ([]
 	self := slices.Index(pomOrder, "dependencyManagement")
 	for _, c := range p.root.children {
 		if r := slices.Index(pomOrder, c.name); r > self {
-			return changes(project.Manifest, data, splice(data, c.tagStart, c.tagStart, element+nl+indent))
+			return changes(project.Manifest, before, splice(data, c.tagStart, c.tagStart, element+nl+indent))
 		}
 	}
 	at := p.root.start + len(bytes.TrimRight(data[p.root.start:p.root.end], " \t\r\n"))
-	return changes(project.Manifest, data, splice(data, at, at, nl+indent+element+nl+lineIndent(data, p.root.tagStart)))
+	return changes(project.Manifest, before, splice(data, at, at, nl+indent+element+nl+lineIndent(data, p.root.tagStart)))
+}
+
+// pomManages reports whether the <dependencyManagement> of the POM data has
+// an entry of name.
+func pomManages(path string, data []byte, name string) bool {
+	set := newPomSet("")
+	p, err := parsePOM(path, data)
+	return err == nil && slices.ContainsFunc(p.root.child("dependencyManagement").child("dependencies").all("dependency"), func(n *xmlNode) bool {
+		return pomCoordinates(set, p, n) == name
+	})
 }
 
 // constrainGradle adds "constraints { implementation(...) }" to the build
 // script's dependencies block, in the script's language and quoting.
-func (a *Adapter) constrainGradle(project ecosystem.Project, group, artifact, version string) ([]edit.Change, error) {
+func constrainGradle(pending []edit.Change, project ecosystem.Project, group, artifact, version string) ([]edit.Change, error) {
 	manifest := project.Manifest
 	if !isBuild(filepath.Base(manifest)) {
 		return nil, fmt.Errorf("%s has no build script to add a constraint to", project.Name)
 	}
-	data, err := os.ReadFile(manifest)
+	before, err := edit.ReadBefore(pending, manifest)
+	if err != nil {
+		return nil, err
+	}
+	data, err := edit.ReadAfter(pending, manifest)
 	if err != nil {
 		return nil, err
 	}
 	s := lexScript(manifest, data)
-	coord := group + ":" + artifact + ":" + version
+	name := group + ":" + artifact
+	was := lexScript(manifest, before).constrained(name)
+	for _, declared := range s.constrained(name) {
+		if i := slices.Index(was, declared); i >= 0 {
+			was = slices.Delete(was, i, i+1)
+			continue
+		}
+		// pending wrote it.
+		if err := ecosystem.PendingAdded(manifest, name, declared, version); err != nil {
+			return nil, err
+		}
+		return changes(manifest, before, data)
+	}
+	coord := name + ":" + version
 	after := insertStatement(s, "constraints", func(style declStyle) string {
 		return "constraints { " + declaration(s.kotlin, style, "implementation", coord, false) + " }"
 	})
-	return changes(manifest, data, after)
+	return changes(manifest, before, after)
+}
+
+// constrained are the versions the script's implementation constraints give
+// name, in order.
+func (s *script) constrained(name string) []string {
+	var out []string
+	for _, d := range s.decls() {
+		if d.kind == "implementation" && d.name == name && s.inBlock(d.at, "constraints") {
+			out = append(out, d.ver.text)
+		}
+	}
+	return out
 }
 
 // graphSources gives each node the Source Load gives a declaration of the

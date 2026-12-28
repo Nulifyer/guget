@@ -26,14 +26,10 @@ type Operation struct {
 	Version string
 }
 
-// BuildPlan prepares the whole operation before any writes. Identical edits to
-// a shared props file are planned once; conflicting edits are refused.
-func BuildPlan(operations ...Operation) (edit.Plan, error) {
-	return BuildPlanOn(nil, operations...)
-}
-
-// BuildPlanOn is BuildPlan on top of edits not written yet: each file is
-// edited as pending leaves it, and its change's Before is the file on disk.
+// BuildPlanOn prepares the whole operation before any writes, on top of the
+// pending edits not written yet: each file is edited as they leave it, and
+// its change's Before is the file on disk. Identical edits to a shared props
+// file are planned once; conflicting edits are refused.
 func BuildPlanOn(pending []edit.Change, operations ...Operation) (edit.Plan, error) {
 	seen := make(map[string]Operation)
 	var changes []edit.Change

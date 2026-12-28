@@ -17,6 +17,6 @@ func (a *Adapter) LockMove(ecosystem.Project, string, string) ([]ecosystem.Comma
 }
 
 // Override refuses: LibMan libraries have no dependencies to override.
-func (a *Adapter) Override(context.Context, ecosystem.Project, string, string) ([]edit.Change, error) {
+func (a *Adapter) Override(context.Context, []edit.Change, ecosystem.Project, string, string) ([]edit.Change, error) {
 	return nil, ecosystem.UnsupportedFix("LibMan libraries have no dependencies to override")
 }

@@ -7,10 +7,11 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"os"
 	"regexp"
+	"slices"
 	"strings"
 
+	"github.com/nulifyer/guget/internal/ecosystem"
 	editplan "github.com/nulifyer/guget/internal/edit"
 )
 
@@ -20,7 +21,8 @@ func isExactLock(s string) bool {
 
 type packageElement struct {
 	conditional bool
-	include     bool // Include item rather than Update
+	condition   string // the conditions on it and around it, joined
+	include     bool   // Include item rather than Update
 	tag         string
 	name        string
 	start       int
@@ -37,7 +39,7 @@ func scanPackageElements(data []byte) ([]packageElement, error) {
 	decoder := xml.NewDecoder(bytes.NewReader(data))
 	var active []packageElement
 	var found []packageElement
-	var conditions []bool
+	var conditions []string
 	for {
 		before := int(decoder.InputOffset())
 		tok, err := decoder.Token()
@@ -50,14 +52,20 @@ func scanPackageElements(data []byte) ([]packageElement, error) {
 		}
 		switch token := tok.(type) {
 		case xml.StartElement:
-			conditional := len(conditions) > 0 && conditions[len(conditions)-1]
+			condition := ""
+			if len(conditions) > 0 {
+				condition = conditions[len(conditions)-1]
+			}
 			for _, attr := range token.Attr {
 				if strings.EqualFold(attr.Name.Local, "Condition") && strings.TrimSpace(attr.Value) != "" {
-					conditional = true
+					if condition != "" {
+						condition += " And "
+					}
+					condition += attr.Value
 				}
 			}
-			conditions = append(conditions, conditional)
-			if conditional && len(active) > 0 {
+			conditions = append(conditions, condition)
+			if condition != "" && len(active) > 0 {
 				active[len(active)-1].conditional = true
 			}
 			if !strings.EqualFold(token.Name.Local, "PackageReference") &&
@@ -75,7 +83,7 @@ func scanPackageElements(data []byte) ([]packageElement, error) {
 				}
 			}
 			active = append(active, packageElement{
-				tag: token.Name.Local, name: name, include: include, start: before, startTagEnd: after, conditional: conditional,
+				tag: token.Name.Local, name: name, include: include, start: before, startTagEnd: after, conditional: condition != "", condition: condition,
 			})
 		case xml.EndElement:
 			conditions = conditions[:len(conditions)-1]
@@ -243,20 +251,24 @@ func (r FrameworkReference) condition() string {
 
 // PlanAddFrameworkReferences adds a PackageReference of pkgName for each of
 // references, in an ItemGroup with that one's framework condition: the one
-// the file has, or a new one. The file must not reference pkgName yet.
-func PlanAddFrameworkReferences(filePath, pkgName string, references []FrameworkReference) (editplan.Change, error) {
-	data, err := os.ReadFile(filePath)
-	if err != nil {
-		return editplan.Change{}, fmt.Errorf("read %s: %w", filePath, err)
-	}
-	elements, err := scanPackageElements(data)
+// the file has, or a new one. The file on disk must not reference pkgName
+// yet. It is edited as pending leaves it: a framework pending already gives
+// the same version is left out, and another version is refused.
+func PlanAddFrameworkReferences(pending []editplan.Change, filePath, pkgName string, references []FrameworkReference) (editplan.Change, error) {
+	before, data, err := readBoth(pending, filePath)
 	if err != nil {
 		return editplan.Change{}, err
 	}
-	for _, element := range elements {
-		if strings.EqualFold(element.tag, "PackageReference") && strings.EqualFold(element.name, pkgName) {
-			return editplan.Change{}, fmt.Errorf("%s already references %s", filePath, pkgName)
-		}
+	onDisk, err := referencesOf(before, pkgName)
+	if err != nil {
+		return editplan.Change{}, err
+	}
+	if len(onDisk) > 0 {
+		return editplan.Change{}, fmt.Errorf("%s already references %s", filePath, pkgName)
+	}
+	added, err := referencesOf(data, pkgName)
+	if err != nil {
+		return editplan.Change{}, err
 	}
 	after := data
 	for _, reference := range references {
@@ -266,11 +278,57 @@ func PlanAddFrameworkReferences(filePath, pkgName string, references []Framework
 		if len(reference.Frameworks) == 0 {
 			return editplan.Change{}, fmt.Errorf("no target framework given for %s %s", pkgName, reference.Version)
 		}
+		var left []string
+		for _, framework := range reference.Frameworks {
+			at := slices.IndexFunc(added, func(e packageElement) bool { return e.appliesTo(framework) })
+			if at < 0 {
+				left = append(left, framework)
+				continue
+			}
+			have := packageElementVersionExpression(data[added[at].start:added[at].end], added[at].tag)
+			if err := ecosystem.PendingAdded(filePath, pkgName+" for "+framework, have, reference.Version); err != nil {
+				return editplan.Change{}, err
+			}
+		}
+		if len(left) == 0 {
+			continue
+		}
+		reference.Frameworks = left
 		if after, err = addXMLElementData(after, filePath, "PackageReference", pkgName, reference.Version, reference.condition()); err != nil {
 			return editplan.Change{}, err
 		}
 	}
-	return newProjectChange(filePath, data, after)
+	return newProjectChange(filePath, before, after)
+}
+
+// referencesOf are the PackageReferences of pkgName in the project file data.
+func referencesOf(data []byte, pkgName string) ([]packageElement, error) {
+	elements, err := scanPackageElements(data)
+	if err != nil {
+		return nil, err
+	}
+	return slices.DeleteFunc(elements, func(e packageElement) bool {
+		return !strings.EqualFold(e.tag, "PackageReference") || !strings.EqualFold(e.name, pkgName)
+	}), nil
+}
+
+// appliesTo reports whether e, a reference guget wrote, holds for framework:
+// it has no condition, or one that names it (FrameworkReference.condition).
+func (e packageElement) appliesTo(framework string) bool {
+	squeeze := func(s string) string { return strings.ToLower(strings.Join(strings.Fields(s), "")) }
+	one := FrameworkReference{Frameworks: []string{framework}}
+	return e.condition == "" || strings.Contains(squeeze(e.condition), squeeze(one.condition()))
+}
+
+// ConditionalReferenceOn reports whether the project file at path, as
+// pending leaves it, references pkgName under a condition.
+func ConditionalReferenceOn(pending []editplan.Change, path, pkgName string) (bool, error) {
+	data, err := editplan.ReadAfter(pending, path)
+	if err != nil {
+		return false, err
+	}
+	references, err := referencesOf(data, pkgName)
+	return slices.ContainsFunc(references, func(e packageElement) bool { return e.conditional }), err
 }
 
 // AddPackageVersion inserts a new <PackageVersion> element into a Directory.Packages.props file.

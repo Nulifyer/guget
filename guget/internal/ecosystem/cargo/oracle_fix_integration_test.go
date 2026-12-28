@@ -74,7 +74,7 @@ func TestOracleFixPlan(t *testing.T) {
 			if node < 0 {
 				t.Fatalf("vuln 1.0.0 is not in the graph: %+v", g.Nodes)
 			}
-			steps, notes := remediation.FixPlan(context.Background(), a, project, g, node, []ecosystem.Advisory{{ID: "X", Fixed: "1.0.5"}}, remediation.Options{})
+			steps, notes := remediation.FixPlan(context.Background(), nil, a, project, g, node, []ecosystem.Advisory{{ID: "X", Fixed: "1.0.5"}}, remediation.Options{})
 			chosen := remediation.Usable(steps)
 			if chosen == nil || chosen.Kind != tc.kind {
 				t.Fatalf("steps = %+v, notes %q", steps, notes)

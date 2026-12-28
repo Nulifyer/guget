@@ -270,7 +270,7 @@ func (m manager) UpdateVersion(_ context.Context, _ []edit.Change, _ ecosystem.P
 	return ecosystem.Update{Changes: []edit.Change{{Path: fmt.Sprintf("dep%d@%s", dep, version)}}}, nil
 }
 
-func (m manager) Override(context.Context, ecosystem.Project, string, string) ([]edit.Change, error) {
+func (m manager) Override(context.Context, []edit.Change, ecosystem.Project, string, string) ([]edit.Change, error) {
 	return nil, ecosystem.UnsupportedFix("no overrides here")
 }
 
@@ -285,7 +285,7 @@ func TestPrepareAsksThePackageManagerForEachFix(t *testing.T) {
 		{Kind: ecosystem.FixBumpParent, Package: "body-parser", To: "1.20.3"},
 		{Kind: ecosystem.FixOverride, Package: "qs", To: "6.7.3"},
 	}
-	steps := remediation.Prepare(context.Background(), manager{lockMove: errors.New("locked")}, project, fixes, nil)
+	steps := remediation.Prepare(context.Background(), nil, manager{lockMove: errors.New("locked")}, project, fixes, nil)
 	if steps[0].Refused != "locked" || steps[0].Unsupported {
 		t.Errorf("lock move = %+v", steps[0])
 	}

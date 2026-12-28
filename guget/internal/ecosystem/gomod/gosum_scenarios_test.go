@@ -227,7 +227,7 @@ func bump(name, version string) func(*testing.T, *Adapter, ecosystem.Project) ec
 
 func override(name, version string) func(*testing.T, *Adapter, ecosystem.Project) ecosystem.Update {
 	return func(t *testing.T, a *Adapter, p ecosystem.Project) ecosystem.Update {
-		changes, err := a.Override(context.Background(), p, name, version)
+		changes, err := a.Override(context.Background(), nil, p, name, version)
 		if err != nil {
 			t.Fatal(err)
 		}

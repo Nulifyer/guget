@@ -120,7 +120,7 @@ func TestBuildPlanDeduplicatesSharedCentralVersion(t *testing.T) {
 	central := writeProject(t, "Directory.Packages.props", `<Project />`)
 	first := writeProject(t, "First.csproj", `<Project />`)
 	second := writeProject(t, "Second.csproj", `<Project />`)
-	plan, err := BuildPlan(
+	plan, err := BuildPlanOn(nil,
 		Operation{Kind: AddVersion, Path: central, Package: "Example", Version: "2.0.0"},
 		Operation{Kind: AddReference, Path: first, Package: "Example"},
 		Operation{Kind: AddVersion, Path: central, Package: "example", Version: "2.0.0"},
@@ -149,10 +149,10 @@ func TestBuildPlanDeduplicatesSharedCentralVersion(t *testing.T) {
 
 func TestBuildPlanRefusesConflictOrStaleInput(t *testing.T) {
 	path := writeProject(t, "App.csproj", `<Project><ItemGroup><PackageReference Include="Example" Version="1.0.0"/></ItemGroup></Project>`)
-	if _, err := BuildPlan(Operation{Kind: AddReference, Path: path, Package: "Other", Version: "2.0.0"}, Operation{Kind: AddReference, Path: path, Package: "Other", Version: "3.0.0"}); err == nil {
+	if _, err := BuildPlanOn(nil, Operation{Kind: AddReference, Path: path, Package: "Other", Version: "2.0.0"}, Operation{Kind: AddReference, Path: path, Package: "Other", Version: "3.0.0"}); err == nil {
 		t.Fatal("accepted conflicting edits")
 	}
-	plan, err := BuildPlan(Operation{Kind: AddReference, Path: path, Package: "Other", Version: "2.0.0"})
+	plan, err := BuildPlanOn(nil, Operation{Kind: AddReference, Path: path, Package: "Other", Version: "2.0.0"})
 	if err != nil {
 		t.Fatal(err)
 	}

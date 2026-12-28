@@ -118,7 +118,7 @@ func TestOverrideByTool(t *testing.T) {
 			root := t.TempDir()
 			writeFiles(t, root, tc.files)
 			p := ecosystem.Project{Name: "web", Manifest: filepath.Join(root, "package.json"), Lockfile: filepath.Join(root, tc.lockfile), Tool: tc.tool}
-			changes, err := a.Override(context.Background(), p, "qs", "6.7.3")
+			changes, err := a.Override(context.Background(), nil, p, "qs", "6.7.3")
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -137,10 +137,10 @@ func TestOverrideRefusals(t *testing.T) {
 	root := t.TempDir()
 	writeFiles(t, root, map[string]string{"package.json": "{\n  \"overrides\": {\n    \"qs\": {\".\": \"6.7.0\", \"side\": \"1.0.0\"}\n  }\n}\n"})
 	p := ecosystem.Project{Name: "web", Manifest: filepath.Join(root, "package.json"), Lockfile: filepath.Join(root, "package-lock.json"), Tool: "npm"}
-	if _, err := a.Override(context.Background(), p, "qs", "6.7.3"); err == nil {
+	if _, err := a.Override(context.Background(), nil, p, "qs", "6.7.3"); err == nil {
 		t.Error("rewrote an override with nested rules")
 	}
-	if _, err := a.Override(context.Background(), p, "qs", "^6.7.3"); err == nil {
+	if _, err := a.Override(context.Background(), nil, p, "qs", "^6.7.3"); err == nil {
 		t.Error("took a range as the override version")
 	}
 	// pnpm 11 reads overrides from pnpm-workspace.yaml alone, and guget
@@ -148,7 +148,7 @@ func TestOverrideRefusals(t *testing.T) {
 	writeFiles(t, root, map[string]string{"package.json": "{\"packageManager\": \"pnpm@11.0.0\"}\n"})
 	p.Tool = "pnpm"
 	p.Lockfile = filepath.Join(root, "pnpm-lock.yaml")
-	if _, err := a.Override(context.Background(), p, "qs", "6.7.3"); !errors.Is(err, ecosystem.ErrUnsupportedFix) {
+	if _, err := a.Override(context.Background(), nil, p, "qs", "6.7.3"); !errors.Is(err, ecosystem.ErrUnsupportedFix) {
 		t.Errorf("pnpm 11 without pnpm-workspace.yaml: %v", err)
 	}
 }

@@ -49,24 +49,34 @@ func (a *Adapter) LockMove(ecosystem.Project, string, string) ([]ecosystem.Comma
 // the written file changes the package for; a file shared by projects
 // with different sources refuses a version one of them cannot get, as
 // update does (SharedOwnerVersionProblem). It refuses a package the
-// project already references: that moves with update.
-func (a *Adapter) Override(ctx context.Context, project ecosystem.Project, name, version string) ([]edit.Change, error) {
+// project already references: that moves with update. With pending edits
+// the project is evaluated from the files as they leave them.
+func (a *Adapter) Override(ctx context.Context, pending []edit.Change, project ecosystem.Project, name, version string) ([]edit.Change, error) {
 	if project.Imported {
 		return nil, fmt.Errorf("%s is imported by projects and gets no packages of its own; fix %s in a project", filepath.Base(project.Manifest), name)
 	}
-	parsed, err := a.readAgain(project)
+	disk, parsed, err := readOn(pending, project)
 	if err != nil {
 		return nil, err
 	}
-	if _, ok := findReference(parsed, name); ok {
+	if _, ok := findReference(disk, name); ok {
 		return nil, fmt.Errorf("%s already references %s; update its reference instead", parsed.FileName, name)
+	}
+	if reference, ok := findReference(parsed, name); ok {
+		conditional, err := projectedit.ConditionalReferenceOn(pending, parsed.FilePath, name)
+		if err != nil {
+			return nil, err
+		}
+		if conditional {
+			return nil, &ecosystem.PendingConflictError{File: parsed.FilePath, Place: name, Pending: reference.Requested + " in some target frameworks", Wanted: version}
+		}
 	}
 	if problem := a.frameworkProblem(ctx, project, name, version, nil); problem != "" {
 		return nil, errors.New(problem)
 	}
 	central := ProjectCPMTarget(parsed)
 	if central != "" {
-		if err := sharedCentralVersion(parsed, name, version); err != nil {
+		if err := sharedCentralVersion(disk, parsed, name, version); err != nil {
 			return nil, err
 		}
 	}
@@ -75,7 +85,7 @@ func (a *Adapter) Override(ctx context.Context, project ecosystem.Project, name,
 		if places := a.AddPlaces(project); len(places) > 0 {
 			kind = places[0].Kind
 		}
-		changes, err := a.AddDependency(ctx, nil, project, name, version, kind)
+		changes, err := a.AddDependency(ctx, pending, project, name, version, kind)
 		if err != nil {
 			return nil, err
 		}
@@ -84,7 +94,7 @@ func (a *Adapter) Override(ctx context.Context, project ecosystem.Project, name,
 		}
 		return changes, nil
 	}
-	return a.pinCentral(ctx, parsed, central, name, version)
+	return a.pinCentral(ctx, pending, disk, parsed, central, name, version)
 }
 
 // OverrideFrameworks plans a PackageReference of name for each group of
@@ -93,16 +103,19 @@ func (a *Adapter) Override(ctx context.Context, project ecosystem.Project, name,
 // downgrade the package where a newer one is required (NU1605). Central
 // package management keeps one version for every framework, so it refuses
 // there.
-func (a *Adapter) OverrideFrameworks(ctx context.Context, project ecosystem.Project, name string, versions []ecosystem.FrameworkVersion) ([]edit.Change, error) {
+func (a *Adapter) OverrideFrameworks(ctx context.Context, pending []edit.Change, project ecosystem.Project, name string, versions []ecosystem.FrameworkVersion) ([]edit.Change, error) {
 	if project.Imported {
 		return nil, fmt.Errorf("%s is imported by projects and gets no packages of its own; fix %s in a project", filepath.Base(project.Manifest), name)
 	}
-	parsed, err := a.readAgain(project)
+	disk, parsed, err := readOn(pending, project)
 	if err != nil {
 		return nil, err
 	}
-	if _, ok := findReference(parsed, name); ok {
+	if _, ok := findReference(disk, name); ok {
 		return nil, fmt.Errorf("%s already references %s; update its reference instead", parsed.FileName, name)
+	}
+	if _, ok := findReference(parsed, name); ok && !sameFile(parsed.ReferenceFileForPackage(name), parsed.FilePath) {
+		return nil, fmt.Errorf("%s already references %s", parsed.FileName, name)
 	}
 	if central := ProjectCPMTarget(parsed); central != "" {
 		return nil, fmt.Errorf("%s needs a version of its own in some target frameworks of %s, and %s holds one for all; add a PackageReference with VersionOverride under a TargetFramework condition", name, parsed.FileName, filepath.Base(central))
@@ -117,7 +130,7 @@ func (a *Adapter) OverrideFrameworks(ctx context.Context, project ecosystem.Proj
 		}
 		references = append(references, projectedit.FrameworkReference{Frameworks: v.Frameworks, Version: v.Version})
 	}
-	change, err := projectedit.PlanAddFrameworkReferences(parsed.FilePath, name, references)
+	change, err := projectedit.PlanAddFrameworkReferences(pending, parsed.FilePath, name, references)
 	if err != nil {
 		return nil, err
 	}
@@ -160,11 +173,16 @@ func (a *Adapter) frameworkProblem(ctx context.Context, project ecosystem.Projec
 // version every project using it shares: the project's central file has
 // an unconditional PackageVersion of name at another version, which a
 // reference in this project would use, and which only an update of name
-// where it is declared can raise (ecosystem.SharedVersionError).
-func sharedCentralVersion(parsed *msbuild.ParsedProject, name, version string) error {
+// where it is declared can raise (ecosystem.SharedVersionError). disk is the
+// project without the pending edits: a version only they set is a
+// *PendingConflictError.
+func sharedCentralVersion(disk, parsed *msbuild.ParsedProject, name, version string) error {
 	entry, ok := parsed.CentralVersions[strings.ToLower(name)]
 	if !ok || entry.Conditional || !entry.VersionKnown || entry.Global || entry.Version == version {
 		return nil
+	}
+	if was, ok := disk.CentralVersions[strings.ToLower(name)]; !ok || was.Version != entry.Version {
+		return &ecosystem.PendingConflictError{File: entry.Owner, Place: name, Pending: entry.Version, Wanted: version}
 	}
 	return &ecosystem.SharedVersionError{
 		Package: name, From: entry.Version, To: version, File: entry.Owner,
@@ -173,25 +191,34 @@ func sharedCentralVersion(parsed *msbuild.ParsedProject, name, version string) e
 }
 
 // pinCentral plans the central PackageVersion that pins name at version
-// for every project using central with transitive pinning on.
-func (a *Adapter) pinCentral(ctx context.Context, parsed *msbuild.ParsedProject, central, name, version string) ([]edit.Change, error) {
-	addCentral, err := planCentralAdd(nil, parsed, central, name, version)
+// for every project using central with transitive pinning on. disk is the
+// project without the pending edits.
+func (a *Adapter) pinCentral(ctx context.Context, pending []edit.Change, disk, parsed *msbuild.ParsedProject, central, name, version string) ([]edit.Change, error) {
+	addCentral, err := planCentralAdd(pending, parsed, central, name, version)
 	if err != nil {
 		return nil, err
 	}
-	if !addCentral {
+	if entry, ok := disk.CentralVersions[strings.ToLower(name)]; !addCentral && ok && entry.Version == version {
 		return nil, fmt.Errorf("%s already pins %s at %s", filepath.Base(central), name, version)
 	}
 	if !supportedMutationOwner(central) {
 		return nil, fmt.Errorf("unsupported central package file %s", central)
 	}
-	plan, err := projectedit.BuildPlan(projectedit.Operation{Kind: projectedit.AddVersion, Path: central, Package: name, Version: version})
-	if err != nil {
-		return nil, err
-	}
 	consumers := a.pinningConsumers(parsed, central)
 	if problem := a.versionSourceProblem(ctx, consumers, central, name, version); problem != "" {
 		return nil, fmt.Errorf("%s", problem)
+	}
+	if !addCentral {
+		// pending already pins it.
+		change, err := asPending(pending, parsed.CentralVersions[strings.ToLower(name)].Owner)
+		if err != nil {
+			return nil, err
+		}
+		return append([]edit.Change{change}, a.inputGuards(consumers)...), nil
+	}
+	plan, err := projectedit.BuildPlanOn(pending, projectedit.Operation{Kind: projectedit.AddVersion, Path: central, Package: name, Version: version})
+	if err != nil {
+		return nil, err
 	}
 	changes, err := changesOf(plan, "pinning "+name)
 	if err != nil {

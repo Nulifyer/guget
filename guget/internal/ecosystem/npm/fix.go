@@ -2,9 +2,10 @@ package npm
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
-	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/nulifyer/guget/internal/ecosystem"
@@ -74,8 +75,9 @@ func (a *Adapter) LockMovesToNewest(project ecosystem.Project) bool {
 // overrides or package.json's pnpm.overrides (pnpm before 11, whichever
 // already holds overrides, the workspace file first), pnpm-workspace.yaml
 // (pnpm 11), which must already exist. An existing plain entry for name is rewritten; one with
-// nested rules is refused, since rewriting it would drop them.
-func (a *Adapter) Override(_ context.Context, project ecosystem.Project, name, version string) ([]edit.Change, error) {
+// nested rules is refused, since rewriting it would drop them. The files
+// are read as pending leaves them.
+func (a *Adapter) Override(_ context.Context, pending []edit.Change, project ecosystem.Project, name, version string) ([]edit.Change, error) {
 	if err := validatePackageName(name); err != nil {
 		return nil, err
 	}
@@ -98,7 +100,7 @@ func (a *Adapter) Override(_ context.Context, project ecosystem.Project, name, v
 	// file exists.
 	chosen := -1
 	for i, source := range sources {
-		data, err := os.ReadFile(filepath.Join(rootDir, source.file))
+		data, err := edit.ReadAfter(pending, filepath.Join(rootDir, source.file))
 		if err != nil {
 			continue
 		}
@@ -122,24 +124,45 @@ func (a *Adapter) Override(_ context.Context, project ecosystem.Project, name, v
 	}
 	source := sources[chosen]
 	file := filepath.Join(rootDir, source.file)
-	before, err := os.ReadFile(file)
+	before, err := edit.ReadBefore(pending, file)
 	if err != nil {
 		return nil, err
 	}
-	var after []byte
-	if source.file == "pnpm-workspace.yaml" {
-		after, err = writeYAMLOverride(before, source.path, name, version)
-	} else {
-		after, err = writeJSONMember(before, source.path, name, version, detectJSONStyle(before))
-	}
+	data, err := edit.ReadAfter(pending, file)
 	if err != nil {
-		return nil, fmt.Errorf("%s: %w", source.file, err)
+		return nil, err
+	}
+	takes, err := ecosystem.PendingTakes(file, strings.Join(source.path, ".")+"."+name, overrideAt(source, before, name), overrideAt(source, data, name), version)
+	if err != nil {
+		return nil, err
+	}
+	after := data
+	if takes {
+		if source.file == "pnpm-workspace.yaml" {
+			after, err = writeYAMLOverride(data, source.path, name, version)
+		} else {
+			after, err = writeJSONMember(data, source.path, name, version, detectJSONStyle(data))
+		}
+		if err != nil {
+			return nil, fmt.Errorf("%s: %w", source.file, err)
+		}
 	}
 	c, err := edit.NewChange(file, before, after)
 	if err != nil {
 		return nil, err
 	}
 	return []edit.Change{c}, nil
+}
+
+// overrideAt is the plain version source's file, with the bytes data, gives
+// name, or "" when it gives none.
+func overrideAt(source overrideSource, data []byte, name string) string {
+	if source.file == "pnpm-workspace.yaml" {
+		return parseYAMLite(data).get(source.path...).str(name)
+	}
+	var version string
+	_ = json.Unmarshal(jsonAt(data, append(slices.Clone(source.path), name)), &version)
+	return version
 }
 
 // writeYAMLOverride sets name to version in the mapping at path of a

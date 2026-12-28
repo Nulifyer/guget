@@ -1831,7 +1831,14 @@ type PackageManager interface {
 	// follows on the next restore. It refuses, saying why, where the
 	// ecosystem has no such entry (Cargo's [patch] replaces a package's
 	// source, not its version).
-	Override(ctx context.Context, project Project, name, version string) ([]edit.Change, error)
+	//
+	// pending are the edits planned and not written yet, and the override is
+	// planned on top of them as UpdateVersion plans an update. When they
+	// already write this entry with the same text, the change returned adds
+	// nothing to theirs; with another version the error is a
+	// *PendingConflictError, except that a go.mod keeps the highest
+	// requirement.
+	Override(ctx context.Context, pending []edit.Change, project Project, name, version string) ([]edit.Change, error)
 	// RemoveDependency plans deleting the declaration project.Dependencies[dep],
 	// keeping shared entries (catalog entries, version properties, workspace
 	// dependencies) that other declarations still use. It refuses, saying
@@ -1866,9 +1873,11 @@ type FrameworkVersion struct {
 // packages once per target framework (NuGet), so one package can have a
 // version of its own in each. OverrideFrameworks is Override with a version
 // for each group of frameworks, leaving every other framework as it is, in
-// one edit.
+// one edit. It is planned on top of pending as Override is, framework by
+// framework: one that pending gives another version is a
+// *PendingConflictError.
 type FrameworkOverrider interface {
-	OverrideFrameworks(ctx context.Context, project Project, name string, versions []FrameworkVersion) ([]edit.Change, error)
+	OverrideFrameworks(ctx context.Context, pending []edit.Change, project Project, name string, versions []FrameworkVersion) ([]edit.Change, error)
 }
 
 // FixKind is one way to move a transitive package to another version.

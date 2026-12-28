@@ -145,7 +145,7 @@ func TestLockMovePinsTheLockedEntry(t *testing.T) {
 
 func TestCargoHasNoOverride(t *testing.T) {
 	a := newTestAdapter(t, Options{})
-	_, err := a.Override(context.Background(), ecosystem.Project{}, "serde", "1.0.200")
+	_, err := a.Override(context.Background(), nil, ecosystem.Project{}, "serde", "1.0.200")
 	if !errors.Is(err, ecosystem.ErrUnsupportedFix) || !strings.Contains(err.Error(), "[patch]") {
 		t.Errorf("err = %v", err)
 	}

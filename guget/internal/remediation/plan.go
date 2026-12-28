@@ -612,8 +612,10 @@ type Step struct {
 }
 
 // Prepare asks pm for the changes and commands of each fix, in order. It
-// plans only; it writes and runs nothing.
-func Prepare(ctx context.Context, pm ecosystem.PackageManager, project ecosystem.Project, fixes []Fix, same func(a, b string) bool) []Step {
+// plans only; it writes and runs nothing. Each fix is planned on its own on
+// top of pending, the edits planned and not written yet
+// (Adapter.UpdateVersion).
+func Prepare(ctx context.Context, pending []edit.Change, pm ecosystem.PackageManager, project ecosystem.Project, fixes []Fix, same func(a, b string) bool) []Step {
 	if same == nil {
 		same = strings.EqualFold
 	}
@@ -638,12 +640,12 @@ func Prepare(ctx context.Context, pm ecosystem.PackageManager, project ecosystem
 				break
 			}
 			var u ecosystem.Update
-			u, err = pm.UpdateVersion(ctx, nil, project, dep, f.To)
+			u, err = pm.UpdateVersion(ctx, pending, project, dep, f.To)
 			s.Changes, s.Commands, s.Lock = u.Changes, u.Commands, u.Lock
 		case f.Kind == ecosystem.FixOverride && len(f.Frameworks) > 0:
-			s.Changes, err = OverrideFrameworks(ctx, pm, project, f.Package, []Fix{f})
+			s.Changes, err = OverrideFrameworks(ctx, pending, pm, project, f.Package, []Fix{f})
 		case f.Kind == ecosystem.FixOverride:
-			s.Changes, err = pm.Override(ctx, project, f.Package, f.To)
+			s.Changes, err = pm.Override(ctx, pending, project, f.Package, f.To)
 		}
 		if err != nil {
 			s.Refused = err.Error()
@@ -657,8 +659,8 @@ func Prepare(ctx context.Context, pm ecosystem.PackageManager, project ecosystem
 }
 
 // OverrideFrameworks plans overrides of one package in project, each for its
-// own target frameworks, as one edit.
-func OverrideFrameworks(ctx context.Context, pm ecosystem.PackageManager, project ecosystem.Project, name string, fixes []Fix) ([]edit.Change, error) {
+// own target frameworks, as one edit on top of pending.
+func OverrideFrameworks(ctx context.Context, pending []edit.Change, pm ecosystem.PackageManager, project ecosystem.Project, name string, fixes []Fix) ([]edit.Change, error) {
 	overrider, ok := pm.(ecosystem.FrameworkOverrider)
 	if !ok {
 		return nil, ecosystem.UnsupportedFix(name + " resolves to more than one version, which one override cannot keep apart")
@@ -667,7 +669,7 @@ func OverrideFrameworks(ctx context.Context, pm ecosystem.PackageManager, projec
 	for _, f := range fixes {
 		versions = append(versions, ecosystem.FrameworkVersion{Frameworks: f.Frameworks, Version: f.To})
 	}
-	return overrider.OverrideFrameworks(ctx, project, name, versions)
+	return overrider.OverrideFrameworks(ctx, pending, project, name, versions)
 }
 
 // Options are what FixPlan needs beyond the package manager.
@@ -685,8 +687,9 @@ type Options struct {
 // FixPlan plans and prepares the fixes of g.Nodes[node] for project: the
 // fixed version from advisories, Plan with the package manager's
 // registries for its lookups, then Prepare. notes say what was left out
-// and why. It writes and runs nothing; ctx limits its registry requests.
-func FixPlan(ctx context.Context, pm ecosystem.PackageManager, project ecosystem.Project, g ecosystem.Graph, node int, advisories []ecosystem.Advisory, opts Options) (steps []Step, notes []string) {
+// and why. The fixes are planned on top of pending. It writes and runs
+// nothing; ctx limits its registry requests.
+func FixPlan(ctx context.Context, pending []edit.Change, pm ecosystem.PackageManager, project ecosystem.Project, g ecosystem.Graph, node int, advisories []ecosystem.Advisory, opts Options) (steps []Step, notes []string) {
 	v := pm.Versioning()
 	fixed := opts.Fixed
 	if fixed == "" {
@@ -728,7 +731,7 @@ func FixPlan(ctx context.Context, pm ecosystem.PackageManager, project ecosystem
 		req.NewestLockMove = m.LockMovesToNewest(project)
 	}
 	fixes, notes := Plan(req)
-	return Prepare(ctx, pm, project, fixes, opts.Same), notes
+	return Prepare(ctx, pending, pm, project, fixes, opts.Same), notes
 }
 
 // Usable is the first step that can be applied, or nil.

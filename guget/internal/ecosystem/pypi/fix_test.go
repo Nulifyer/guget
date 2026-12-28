@@ -152,7 +152,7 @@ func TestOverrideByTool(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			dir := writeTree(t, map[string]string{"pyproject.toml": tc.before})
 			p := ecosystem.Project{Manifest: filepath.Join(dir, "pyproject.toml"), Tool: tc.tool}
-			changes, err := a.Override(context.Background(), p, "idna", "3.7")
+			changes, err := a.Override(context.Background(), nil, p, "idna", "3.7")
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -162,12 +162,12 @@ func TestOverrideByTool(t *testing.T) {
 		})
 	}
 	for _, tool := range []string{"poetry", "", "pip"} {
-		_, err := a.Override(context.Background(), ecosystem.Project{Manifest: "/w/pyproject.toml", Tool: tool}, "idna", "3.7")
+		_, err := a.Override(context.Background(), nil, ecosystem.Project{Manifest: "/w/pyproject.toml", Tool: tool}, "idna", "3.7")
 		if !errors.Is(err, ecosystem.ErrUnsupportedFix) {
 			t.Errorf("%q: %v", tool, err)
 		}
 	}
-	if _, err := a.Override(context.Background(), ecosystem.Project{Manifest: "/w/requirements.txt", Tool: "uv"}, "idna", "3.7"); !errors.Is(err, ecosystem.ErrUnsupportedFix) {
+	if _, err := a.Override(context.Background(), nil, ecosystem.Project{Manifest: "/w/requirements.txt", Tool: "uv"}, "idna", "3.7"); !errors.Is(err, ecosystem.ErrUnsupportedFix) {
 		t.Errorf("requirements.txt: %v", err)
 	}
 }
