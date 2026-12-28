@@ -120,7 +120,7 @@ func (m *App) planShownUpdate() shownUpdatePlan {
 	}
 	// A row every move of which waits for another package is no update:
 	// the run would leave it where it is.
-	held, lowered := m.heldShownMoves(ups)
+	held, lowered, _ := m.heldShownMoves(ups)
 	for i, row := range candidates {
 		if len(held[i]) > 0 && len(held[i]) == len(ups[i].edited) {
 			// Every move waits: for another package, or on a limit no
@@ -490,7 +490,10 @@ func (m *App) settleShownItems(s *shownUpdate) {
 	for i, it := range s.items {
 		ups[i] = it.up
 	}
-	drop, lowered := m.heldShownMoves(ups)
+	drop, lowered, sharers := m.heldShownMoves(ups)
+	for _, note := range sharers {
+		s.action.Note(logging.LevelWarn, note)
+	}
 	kept := s.items[:0:0]
 	for i, it := range s.items {
 		it.up = ups[i]
@@ -550,8 +553,10 @@ func waitReason(b model.Blocker) string {
 // for each update, the edits it holds back by index, with the need that
 // holds each. Packages that take their version from one definition first get
 // one version (model.SettleShared): ups then hold it, and lowered says, for
-// each update, where that is less far than the package's own target.
-func (m *App) heldShownMoves(ups []ecoUpdate) (drop map[int]map[int]*model.Blocker, lowered map[int][]string) {
+// each update, where that is less far than the package's own target. A
+// package outside ups whose definition one of them writes settles with them
+// (model.WithSharers), and sharers says why one of those stays.
+func (m *App) heldShownMoves(ups []ecoUpdate) (drop map[int]map[int]*model.Blocker, lowered map[int][]string, sharers []string) {
 	ws := &model.Workspace{}
 	byProject := map[*ecoProject]*model.Project{}
 	for _, p := range m.eco.projects {
@@ -574,10 +579,15 @@ func (m *App) heldShownMoves(ups []ecoUpdate) (drop map[int]map[int]*model.Block
 			where = append(where, at{i, j})
 		}
 	}
+	refs, versions = model.WithSharers(ws, refs, versions)
 	lowered = map[int][]string{}
 	shared := model.SettleShared(ws, refs, versions, "", ecoKeyPick(false))
 	for k, move := range shared {
 		if move.With == "" {
+			continue
+		}
+		if k >= len(where) {
+			versions[k] = move.To
 			continue
 		}
 		up, ref := &ups[where[k].item], where[k].ref
@@ -605,12 +615,18 @@ func (m *App) heldShownMoves(ups []ecoUpdate) (drop map[int]map[int]*model.Block
 		if need == nil {
 			continue
 		}
+		if k >= len(where) {
+			if !need.Shares {
+				sharers = append(sharers, fmt.Sprintf("%s stays in %s: %s", refs[k].Dependency().Name, filepath.Base(refs[k].Project.Manifest), blockerConflict(*need)))
+			}
+			continue
+		}
 		if drop[where[k].item] == nil {
 			drop[where[k].item] = map[int]*model.Blocker{}
 		}
 		drop[where[k].item][where[k].ref] = need
 	}
-	return drop, lowered
+	return drop, lowered, sharers
 }
 
 // blockerMet reports whether version meets a Blocker's Minimum

@@ -243,3 +243,68 @@ func TestPackagesSharingAVersionStayTogether(t *testing.T) {
 		}
 	})
 }
+
+// A property stays where it is when one of its packages needs a version
+// that does not exist: C 2.0.0 needs A 3.0.0, and A's newest is 2.0.0. A
+// project with its own version of A still moves.
+func TestSharedVersionStaysWhenOnePackageCannotMove(t *testing.T) {
+	net8 := []string{"net8.0"}
+	feed := []goldenFeedPackage{
+		{id: "A", versions: []goldenFeedVersion{{version: "1.0.0", frameworks: net8}, {version: "2.0.0", frameworks: net8}}},
+		{id: "C", versions: []goldenFeedVersion{{version: "1.0.0", frameworks: net8}, {version: "1.1.0", frameworks: net8}, {version: "2.0.0", frameworks: net8, deps: map[string]string{"A": "[3.0.0, )"}}}},
+	}
+	files := map[string]string{
+		"App/App.csproj": sharedCsproj("<SharedVersion>1.0.0</SharedVersion>", "A", "C"),
+		"Old/Old.csproj": indirectProject("A 1.0.0", "C 1.1.0")["App/App.csproj"],
+	}
+	check := func(t *testing.T, root, output string) {
+		t.Helper()
+		if got := readFile(t, filepath.Join(root, "App", "App.csproj")); got != files["App/App.csproj"] {
+			t.Errorf("App changed:\n%s", got)
+		}
+		if got := versionsIn(t, filepath.Join(root, "Old", "Old.csproj")); got != "A 2.0.0, C 1.1.0" {
+			t.Errorf("Old: %s", got)
+		}
+		for _, why := range []string{"Update C first: 1.0.0 -> >=2.0.0 (App.csproj)", "Update A first: 1.0.0 -> >=3.0.0 (App.csproj)"} {
+			if !strings.Contains(output, why) {
+				t.Errorf("nothing says %q:\n%s", why, output)
+			}
+		}
+	}
+	t.Run("update", func(t *testing.T) {
+		root := linkedCLIRoot(t, files, feed)
+		code, _, stderr := runHermetic(t, "update", "--all", "--project", root)
+		if code != ExitSuccess {
+			t.Fatalf("code %d", code)
+		}
+		check(t, root, stderr)
+	})
+	t.Run("ctrl+u", func(t *testing.T) {
+		m, messages, root := newActionTestAppFiles(t, files, feed)
+		m.selectProjectByKey("")
+		m.rebuildPackageRows()
+		m.HandleEvent(ctrl('u'))
+		executeActionCmd(t, m, m.HandleEvent(ui.KeyPress(ui.Key{Code: 'y'})))
+		finishActionReload(t, m, messages)
+		executeActionCmd(t, m, m.settleShown())
+		check(t, root, m.ctx.StatusLine+"\n"+m.logPlainText())
+	})
+	// C is in a project the run leaves out: writing the property would
+	// move it all the same.
+	t.Run("ctrl+u in one project", func(t *testing.T) {
+		files := map[string]string{
+			"Directory.Build.props": "<Project><PropertyGroup><SharedVersion>1.0.0</SharedVersion></PropertyGroup></Project>",
+			"One/One.csproj":        sharedCsproj("", "A"),
+			"Two/Two.csproj":        strings.Replace(sharedCsproj("", "C"), "</ItemGroup>", `<PackageReference Include="B" Version="1.0.0"/></ItemGroup>`, 1),
+		}
+		feed := []goldenFeedPackage{feed[0], feed[1], {id: "B", versions: []goldenFeedVersion{{version: "1.0.0", frameworks: net8}}}}
+		feed[1].versions = []goldenFeedVersion{{version: "1.0.0", frameworks: net8}, {version: "2.0.0", frameworks: net8, deps: map[string]string{"B": "[2.0.0, )"}}}
+		m, _, root := newActionTestAppFiles(t, files, feed)
+		selectProjectFile(t, m, filepath.Join(root, "One", "One.csproj"))
+		m.rebuildPackageRows()
+		m.HandleEvent(ctrl('u'))
+		if m.confirmShown.active || !strings.Contains(m.ctx.StatusLine, "1 needs another package first") {
+			t.Errorf("asked %v, status %q", m.confirmShown.active, m.ctx.StatusLine)
+		}
+	})
+}

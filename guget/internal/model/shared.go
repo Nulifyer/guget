@@ -72,6 +72,34 @@ func SettleShared(ws *Workspace, refs []Ref, to []string, policy updates.Policy,
 	return moves
 }
 
+// WithSharers is refs[i] to to[i] and, after them, the declarations of
+// other packages in ws that take their version from a definition one of
+// refs does, each to that one's version: writing the definition moves them
+// too, so what they need counts, whether or not the run chose them.
+func WithSharers(ws *Workspace, refs []Ref, to []string) ([]Ref, []string) {
+	moves := map[string][]int{}
+	for i, ref := range refs {
+		if key := VersionDefinition(ref.Project.Ecosystem, ref.Dependency()); key != "" {
+			moves[key] = append(moves[key], i)
+		}
+	}
+	if len(moves) == 0 {
+		return refs, to
+	}
+	allRefs, allTo := slices.Clone(refs), slices.Clone(to)
+	for _, p := range ws.Projects {
+		for i, dep := range p.Dependencies {
+			members := moves[VersionDefinition(p.Ecosystem, dep)]
+			if len(members) == 0 || !FromRegistry(dep) || dep.Role == ecosystem.RoleVendored || dep.Role == ecosystem.RoleIndirect ||
+				slices.ContainsFunc(members, func(m int) bool { return SamePackage(p.Ecosystem, refs[m].Dependency().Name, dep.Name) }) {
+				continue
+			}
+			allRefs, allTo = append(allRefs, Ref{Project: p, Dep: i}), append(allTo, to[members[0]])
+		}
+	}
+	return allRefs, allTo
+}
+
 // settleDefinition settles members, the moves writing one definition, with
 // users, every declaration taking its version from it.
 func settleDefinition(refs []Ref, members []int, users []Ref, to []string, policy updates.Policy, pick UpdatePick, moves []SharedMove) {
