@@ -16,6 +16,9 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/nulifyer/guget/internal/ecosystem"
+	"github.com/nulifyer/guget/internal/ecosystem/nuget"
 )
 
 // allLockWorkspace is an npm project declaring alpha and gamma ^1.0.0,
@@ -114,6 +117,20 @@ func TestCLIUpdateAllLeavesALockfileItCannotWholeAsItWas(t *testing.T) {
 func stopWorkspace(t *testing.T) (root, lock, before string) {
 	t.Helper()
 	isolateEcosystemHome(t)
+	registry := serveTwoVersions(t, "alpha", "beta", "gamma")
+	root = filepath.Join(t.TempDir(), "ws")
+	mustWriteFile(t, filepath.Join(root, "package.json"), "{\n  \"name\": \"ws\",\n  \"workspaces\": [\"packages/*\"],\n  \"dependencies\": {\"alpha\": \"^1.0.0\", \"beta\": \"^1.0.0\"}\n}\n")
+	mustWriteFile(t, filepath.Join(root, "packages", "cli", "package.json"), "{\n  \"name\": \"cli\",\n  \"version\": \"1.0.0\",\n  \"dependencies\": {\"gamma\": \"^1.0.0\"}\n}\n")
+	lock = filepath.Join(root, "package-lock.json")
+	before = fmt.Sprintf(`{"name": "ws", "lockfileVersion": 3, "requires": true, "packages": {"": {"name": "ws", "workspaces": ["packages/*"], "dependencies": {"alpha": "^1.0.0", "beta": "^1.0.0"}}, "node_modules/alpha": {"version": "1.0.0", "resolved": "%[1]s/alpha/-/alpha-1.0.0.tgz"}, "node_modules/beta": {"version": "1.0.0", "resolved": "%[1]s/beta/-/beta-1.0.0.tgz"}, "node_modules/cli": {"resolved": "packages/cli", "link": true}, "node_modules/gamma": {"version": "1.0.0", "resolved": "%[1]s/gamma/-/gamma-1.0.0.tgz"}, "packages/cli": {"name": "cli", "version": "1.0.0", "dependencies": {"gamma": "^1.0.0"}}}}`, registry)
+	mustWriteFile(t, lock, before)
+	return root, lock, before
+}
+
+// serveTwoVersions points npm at a registry where each of names has 1.0.0 and
+// 2.0.0, and returns its URL.
+func serveTwoVersions(t *testing.T, names ...string) string {
+	t.Helper()
 	registry := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		if r.Method == http.MethodPost {
@@ -122,25 +139,18 @@ func stopWorkspace(t *testing.T) (root, lock, before string) {
 			return
 		}
 		name := strings.TrimPrefix(r.URL.Path, "/")
+		if !slices.Contains(names, name) {
+			http.NotFound(w, r)
+			return
+		}
 		dist := func(v string) string {
 			return fmt.Sprintf(`{"name":%q,"version":%q,"dist":{"tarball":"http://%s/%s/-/%s-%s.tgz","integrity":"sha512-%s"}}`, name, v, r.Host, name, name, v, v)
 		}
-		switch name {
-		case "alpha", "beta", "gamma":
-			fmt.Fprintf(w, `{"name":%q,"dist-tags":{"latest":"2.0.0"},"versions":{"1.0.0":%s,"2.0.0":%s}}`, name, dist("1.0.0"), dist("2.0.0"))
-		default:
-			http.NotFound(w, r)
-		}
+		fmt.Fprintf(w, `{"name":%q,"dist-tags":{"latest":"2.0.0"},"versions":{"1.0.0":%s,"2.0.0":%s}}`, name, dist("1.0.0"), dist("2.0.0"))
 	}))
 	t.Cleanup(registry.Close)
 	t.Setenv("npm_config_registry", registry.URL+"/")
-	root = filepath.Join(t.TempDir(), "ws")
-	mustWriteFile(t, filepath.Join(root, "package.json"), "{\n  \"name\": \"ws\",\n  \"workspaces\": [\"packages/*\"],\n  \"dependencies\": {\"alpha\": \"^1.0.0\", \"beta\": \"^1.0.0\"}\n}\n")
-	mustWriteFile(t, filepath.Join(root, "packages", "cli", "package.json"), "{\n  \"name\": \"cli\",\n  \"version\": \"1.0.0\",\n  \"dependencies\": {\"gamma\": \"^1.0.0\"}\n}\n")
-	lock = filepath.Join(root, "package-lock.json")
-	before = fmt.Sprintf(`{"name": "ws", "lockfileVersion": 3, "requires": true, "packages": {"": {"name": "ws", "workspaces": ["packages/*"], "dependencies": {"alpha": "^1.0.0", "beta": "^1.0.0"}}, "node_modules/alpha": {"version": "1.0.0", "resolved": "%[1]s/alpha/-/alpha-1.0.0.tgz"}, "node_modules/beta": {"version": "1.0.0", "resolved": "%[1]s/beta/-/beta-1.0.0.tgz"}, "node_modules/cli": {"resolved": "packages/cli", "link": true}, "node_modules/gamma": {"version": "1.0.0", "resolved": "%[1]s/gamma/-/gamma-1.0.0.tgz"}, "packages/cli": {"name": "cli", "version": "1.0.0", "dependencies": {"gamma": "^1.0.0"}}}}`, registry.URL)
-	mustWriteFile(t, lock, before)
-	return root, lock, before
+	return registry.URL
 }
 
 // stopAfterFirst is stderr that runs stop once, on the first file an
@@ -176,60 +186,131 @@ func runStopped(t *testing.T, ctx context.Context, stop func(), args ...string) 
 	return code, decodePlan(t, stdout.String()), stderr.String()
 }
 
-// A failed write stops the run; the packages updated before it keep their
-// lockfile moves.
-func TestCLIUpdateAllStoppedByAWriteStillWritesFinishedLockfiles(t *testing.T) {
-	if runtime.GOOS == "windows" || os.Geteuid() == 0 {
-		t.Skip("needs a directory the user cannot write")
-	}
-	root, lock, _ := stopWorkspace(t)
-	member := filepath.Join(root, "packages", "cli")
-	if err := os.Chmod(member, 0o555); err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { os.Chmod(member, 0o755) })
+// The projects that share a lockfile are written whole or not at all: a
+// member that cannot be written leaves the others and the lockfile as they
+// were.
+func TestCLIUpdateAllRollsBackTheProjectsThatShareALockfile(t *testing.T) {
+	root, lock, before := stopWorkspace(t)
+	manifest := filepath.Join(root, "package.json")
+	declared := readFile(t, manifest)
+	readOnlyFolder(t, filepath.Join(root, "packages", "cli"))
 	code, stdout, stderr := runHermetic(t, "update", "--all", "--project", root, "--format", "json")
 	if code != ExitWrite {
 		t.Fatalf("exit %d:\n%s", code, stderr)
 	}
-	got := readFile(t, lock)
-	for _, want := range []string{"alpha-2.0.0.tgz", "beta-2.0.0.tgz", "gamma-1.0.0.tgz", `"alpha": "^2.0.0"`, `"gamma": "^1.0.0"`} {
-		if !strings.Contains(got, want) {
-			t.Errorf("package-lock.json lacks %s:\n%s", want, got)
-		}
+	if readFile(t, lock) != before || readFile(t, manifest) != declared {
+		t.Errorf("written:\n%s\n%s", readFile(t, manifest), readFile(t, lock))
 	}
-	if !strings.Contains(stderr, "update: changed "+lock) {
-		t.Errorf("lockfile not reported changed:\n%s", stderr)
+	doc := decodePlan(t, stdout)
+	if doc.Status != "failed" || doc.Error == nil || len(doc.Changed)+len(doc.Changes)+len(doc.LockfilesBehind) != 0 {
+		t.Errorf("status %q, error %v, changed %q, changes %+v, lockfilesBehind %+v", doc.Status, doc.Error, doc.Changed, doc.Changes, doc.LockfilesBehind)
 	}
-	if doc := decodePlan(t, stdout); len(doc.LockfilesBehind) != 0 {
-		t.Errorf("lockfilesBehind %+v", doc.LockfilesBehind)
+	if strings.Contains(stderr, "update: changed") {
+		t.Errorf("reported changed:\n%s", stderr)
 	}
 }
 
-// After an interrupt guget writes nothing more: the lockfile stays as it
-// was and is reported behind.
-func TestCLIUpdateAllInterruptedReportsDeferredLockfiles(t *testing.T) {
-	root, lock, before := stopWorkspace(t)
+// readOnlyFolder makes dir one the user cannot write in until the test ends.
+func readOnlyFolder(t *testing.T, dir string) {
+	t.Helper()
+	if runtime.GOOS == "windows" || os.Geteuid() == 0 {
+		t.Skip("needs a directory the user cannot write")
+	}
+	if err := os.Chmod(dir, 0o555); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.Chmod(dir, 0o755) })
+}
+
+// pairWorkspace is two npm projects, one and two, each with a
+// package-lock.json. Both declare alpha, and one beta and two gamma, all
+// ^1.0.0 locked at 1.0.0, against a registry where each has 2.0.0.
+func pairWorkspace(t *testing.T) string {
+	t.Helper()
+	isolateEcosystemHome(t)
+	registry := serveTwoVersions(t, "alpha", "beta", "gamma")
+	root := filepath.Join(t.TempDir(), "ws")
+	for dir, own := range map[string]string{"one": "beta", "two": "gamma"} {
+		mustWriteFile(t, filepath.Join(root, dir, "package.json"), fmt.Sprintf("{\n  \"name\": %q,\n  \"dependencies\": {\"alpha\": \"^1.0.0\", %q: \"^1.0.0\"}\n}\n", dir, own))
+		mustWriteFile(t, filepath.Join(root, dir, "package-lock.json"), fmt.Sprintf(`{"name": %[1]q, "lockfileVersion": 3, "requires": true, "packages": {"": {"name": %[1]q, "dependencies": {"alpha": "^1.0.0", %[2]q: "^1.0.0"}}, "node_modules/alpha": {"version": "1.0.0", "resolved": "%[3]s/alpha/-/alpha-1.0.0.tgz"}, "node_modules/%[2]s": {"version": "1.0.0", "resolved": "%[3]s/%[2]s/-/%[2]s-1.0.0.tgz"}}}`, dir, own, registry))
+	}
+	return root
+}
+
+// checkOnlyWritten checks that a run on pairWorkspace wrote all of project
+// done and none of project left, and that doc and stderr say so.
+func checkOnlyWritten(t *testing.T, root, done, left string, doc planDocument, stderr string) {
+	t.Helper()
+	for _, file := range []string{"package.json", "package-lock.json"} {
+		if got := readFile(t, filepath.Join(root, done, file)); strings.Contains(got, "^1.0.0") || !strings.Contains(got, `"alpha": "^2.0.0"`) {
+			t.Errorf("%s/%s:\n%s", done, file, got)
+		}
+		if got := readFile(t, filepath.Join(root, left, file)); strings.Contains(got, "2.0.0") {
+			t.Errorf("%s/%s:\n%s", left, file, got)
+		}
+	}
+	want := []string{filepath.Join(root, done, "package.json"), filepath.Join(root, done, "package-lock.json")}
+	if !slices.Equal(doc.Changed, want) || doc.Status != "failed" || len(doc.LockfilesBehind) != 0 {
+		t.Errorf("status %q, changed %q, lockfilesBehind %+v", doc.Status, doc.Changed, doc.LockfilesBehind)
+	}
+	if len(doc.Changes) != 2 || slices.ContainsFunc(doc.Changes, func(row nuget.PlanRow) bool { return row.Path != want[0] }) {
+		t.Errorf("changes %+v", doc.Changes)
+	}
+	own := map[string]string{"one": "beta", "two": "gamma"}[left]
+	for _, name := range []string{"alpha", own} {
+		if text := name + " (npm) not written in " + filepath.Join(left, "package.json") + ", " + filepath.Join(left, "package-lock.json") + ": "; !slices.ContainsFunc(doc.Warnings, func(w string) bool { return strings.HasPrefix(w, text) }) || !strings.Contains(stderr, text) {
+			t.Errorf("no %q in %q:\n%s", text, doc.Warnings, stderr)
+		}
+	}
+}
+
+// A failed write leaves the projects that share no file with it to be
+// written, before it or after it, and the run fails.
+func TestCLIUpdateAllWritesTheOtherProjectsAfterAFailedWrite(t *testing.T) {
+	for _, tc := range [][2]string{{"two", "one"}, {"one", "two"}} {
+		done, left := tc[0], tc[1]
+		t.Run(left+" fails", func(t *testing.T) {
+			root := pairWorkspace(t)
+			readOnlyFolder(t, filepath.Join(root, left))
+			code, stdout, stderr := runHermetic(t, "update", "--all", "--project", root, "--format", "json")
+			if code != ExitWrite {
+				t.Fatalf("exit %d:\n%s", code, stderr)
+			}
+			if left == "two" {
+				checkOnlyWritten(t, root, done, left, decodePlan(t, stdout), stderr)
+				return
+			}
+			// alpha failed in one, so it is left out of two, which is
+			// written without it.
+			if got := readFile(t, filepath.Join(root, "two", "package.json")); !strings.Contains(got, `"alpha": "^1.0.0", "gamma": "^2.0.0"`) {
+				t.Errorf("two/package.json:\n%s", got)
+			}
+			if got := readFile(t, filepath.Join(root, "two", "package-lock.json")); !strings.Contains(got, "gamma-2.0.0.tgz") || !strings.Contains(got, "alpha-1.0.0.tgz") {
+				t.Errorf("two/package-lock.json:\n%s", got)
+			}
+			if doc := decodePlan(t, stdout); planSummary(doc) != "package.json update version gamma 2.0.0" || len(doc.Changed) != 2 {
+				t.Errorf("plan %s, changed %q", planSummary(doc), doc.Changed)
+			}
+		})
+	}
+}
+
+// An interrupt stops the run after the project it is writing, which is whole:
+// the next one is as it was, and reported as not written.
+func TestCLIUpdateAllInterruptedKeepsWholeProjects(t *testing.T) {
+	root := pairWorkspace(t)
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	code, doc, stderr := runStopped(t, ctx, cancel, "update", "--all", "--project", root, "--format", "json")
 	if code != ExitInterrupted {
 		t.Fatalf("exit %d:\n%s", code, stderr)
 	}
-	if got := readFile(t, lock); got != before {
-		t.Errorf("package-lock.json changed:\n%s", got)
-	}
-	if len(doc.LockfilesBehind) == 0 || doc.LockfilesBehind[0].Lockfile != lock {
-		t.Errorf("lockfilesBehind %+v", doc.LockfilesBehind)
-	}
-	if !strings.Contains(stderr, "1 lockfile is behind") {
-		t.Errorf("no lockfile warning:\n%s", stderr)
-	}
+	checkOnlyWritten(t, root, "one", "two", doc, stderr)
 }
 
 // --timeout stops the run as an interrupt does.
-func TestCLIUpdateAllTimedOutReportsDeferredLockfiles(t *testing.T) {
-	root, lock, before := stopWorkspace(t)
+func TestCLIUpdateAllTimedOutKeepsWholeProjects(t *testing.T) {
+	root := pairWorkspace(t)
 	const timeout = 2 * time.Second
 	deadline := time.Now().Add(timeout)
 	code, doc, stderr := runStopped(t, context.Background(), func() { time.Sleep(time.Until(deadline) + 50*time.Millisecond) },
@@ -237,22 +318,12 @@ func TestCLIUpdateAllTimedOutReportsDeferredLockfiles(t *testing.T) {
 	if code != ExitTimeout {
 		t.Fatalf("exit %d:\n%s", code, stderr)
 	}
-	if got := readFile(t, lock); got != before {
-		t.Errorf("package-lock.json changed:\n%s", got)
-	}
-	if len(doc.LockfilesBehind) == 0 || doc.LockfilesBehind[0].Lockfile != lock {
-		t.Errorf("lockfilesBehind %+v", doc.LockfilesBehind)
-	}
-	if !strings.Contains(stderr, "1 lockfile is behind") {
-		t.Errorf("no lockfile warning:\n%s", stderr)
-	}
+	checkOnlyWritten(t, root, "one", "two", doc, stderr)
 }
 
-// A dry run cannot merge two updates that edit one place of a file: here
-// go get of a raises b, which has its own update. The real run plans b's
-// from go.mod as a's left it; the dry run says its lockfile plan leaves
-// b's edit out.
-func TestCLIUpdateAllDryRunSaysWhichEditItsLockfilePlanLeavesOut(t *testing.T) {
+// Here go get of a raises b, which has its own update on the same line. The
+// dry run plans b's on top of a's, as the real run does.
+func TestCLIUpdateAllDryRunPlansOverlappingEdits(t *testing.T) {
 	isolateEcosystemHome(t)
 	mods := map[string]string{
 		"a@v1.0.0": "module example.com/a\n\ngo 1.22\n",
@@ -267,17 +338,76 @@ func TestCLIUpdateAllDryRunSaysWhichEditItsLockfilePlanLeavesOut(t *testing.T) {
 	mustWriteFile(t, goMod, "module example.com/app\n\ngo 1.22\n\nrequire (\n\texample.com/a v1.0.0\n\texample.com/b v1.0.0\n)\n")
 	mustWriteFile(t, filepath.Join(root, "go.sum"), "")
 	mustWriteFile(t, filepath.Join(root, "main.go"), "package main\n\nimport (\n\t_ \"example.com/a\"\n\t_ \"example.com/b\"\n)\n\nfunc main() {}\n")
-	const want = "dry run: lockfiles planned without example.com/b: its edit of go.mod meets an earlier update's"
-	_, stdout, stderr := runHermetic(t, "update", "--all", "--project", root, "--latest", "--dry-run", "--format", "json")
-	if doc := decodePlan(t, stdout); !slices.Contains(doc.Warnings, want) {
-		t.Errorf("dry run warnings %q:\n%s", doc.Warnings, stderr)
+	_, stdout, dryErr := runHermetic(t, "update", "--all", "--project", root, "--latest", "--dry-run", "--format", "json")
+	dry := decodePlan(t, stdout)
+	code, stdout, stderr := runHermetic(t, "update", "--all", "--project", root, "--latest", "--format", "json")
+	if code != ExitSuccess || strings.Contains(dryErr+stderr, "planned without") {
+		t.Errorf("exit %d:\n%s%s", code, dryErr, stderr)
 	}
-	code, _, stderr := runHermetic(t, "update", "--all", "--project", root, "--latest")
-	if code != ExitSuccess || strings.Contains(stderr, "dry run:") {
-		t.Errorf("exit %d:\n%s", code, stderr)
+	if doc := decodePlan(t, stdout); !slices.Equal(dry.Changes, doc.Changes) || !slices.Equal(dry.Warnings, doc.Warnings) {
+		t.Errorf("dry run %+v %q\nreal run %+v %q", dry.Changes, dry.Warnings, doc.Changes, doc.Warnings)
 	}
 	if got := readFile(t, goMod); !strings.Contains(got, "example.com/a v1.1.0") || !strings.Contains(got, "example.com/b v1.3.0") {
 		t.Errorf("go.mod:\n%s", got)
+	}
+}
+
+// Packages of one Gradle version catalog, two of them on one version: the dry
+// run lists what the real run writes, which leaves every version in the file.
+func TestCLIUpdateAllDryRunListsWhatTheRunWrites(t *testing.T) {
+	isolateEcosystemHome(t)
+	t.Setenv("GRADLE_USER_HOME", t.TempDir())
+	resetEcosystemsAfter(t)
+	useFakeManagers(t, func(a ecosystem.Adapter) ecosystem.Adapter {
+		if a.ID() != ecosystem.Maven {
+			return a
+		}
+		return &listedAdapter{Adapter: a, versions: map[string][]string{"com.example:a": {"1.1.0", "1.0.0"}, "com.example:b": {"1.1.0", "1.0.0"}, "com.example:c": {"3.0.0", "2.0.0"}}}
+	})
+	const catalog = "[versions]\nshared = \"%s\"\nown = \"%s\"\n\n[libraries]\n" +
+		"a = { module = \"com.example:a\", version.ref = \"shared\" }\nb = { module = \"com.example:b\", version.ref = \"shared\" }\nc = { module = \"com.example:c\", version.ref = \"own\" }\n"
+	root := t.TempDir()
+	file := filepath.Join(root, "gradle", "libs.versions.toml")
+	mustWriteFile(t, filepath.Join(root, "settings.gradle"), "rootProject.name = 'app'\n")
+	mustWriteFile(t, filepath.Join(root, "build.gradle"), "plugins { id 'java' }\ndependencies {\n    implementation libs.a\n    implementation libs.b\n    implementation libs.c\n}\n")
+	mustWriteFile(t, file, fmt.Sprintf(catalog, "1.0.0", "2.0.0"))
+	_, stdout, _ := runHermetic(t, "update", "--all", "--project", root, "--dry-run", "--format", "json")
+	dry := decodePlan(t, stdout)
+	if readFile(t, file) != fmt.Sprintf(catalog, "1.0.0", "2.0.0") {
+		t.Fatal("the dry run wrote")
+	}
+	code, stdout, stderr := runHermetic(t, "update", "--all", "--project", root, "--format", "json")
+	doc := decodePlan(t, stdout)
+	if code != ExitSuccess || len(doc.Changes) != 3 || !slices.Equal(dry.Changes, doc.Changes) || dry.Skipped != doc.Skipped {
+		t.Errorf("exit %d\ndry run  %s\nreal run %s\n%s", code, planSummary(dry), planSummary(doc), stderr)
+	}
+	if got := readFile(t, file); got != fmt.Sprintf(catalog, "1.1.0", "3.0.0") {
+		t.Errorf("libs.versions.toml:\n%s", got)
+	}
+}
+
+// A module one project requires itself and another only as an indirect
+// requirement moves in both, as update MODULE moves it.
+func TestCLIUpdateAllMovesIndirectRequirementsOfAMovedModule(t *testing.T) {
+	isolateEcosystemHome(t)
+	serveGoModules(t, map[string]string{
+		"a@v1.0.0": "module example.com/a\n\ngo 1.22\n\nrequire example.com/s v1.0.0\n",
+		"s@v1.0.0": "module example.com/s\n\ngo 1.22\n",
+		"s@v1.1.0": "module example.com/s\n\ngo 1.22\n",
+	}, map[string]string{"a": "v1.0.0", "s": "v1.1.0"})
+	root := t.TempDir()
+	mustWriteFile(t, filepath.Join(root, "one", "go.mod"), "module example.com/one\n\ngo 1.22\n\nrequire example.com/s v1.0.0\n")
+	mustWriteFile(t, filepath.Join(root, "one", "main.go"), "package main\n\nimport _ \"example.com/s\"\n\nfunc main() {}\n")
+	mustWriteFile(t, filepath.Join(root, "two", "go.mod"), "module example.com/two\n\ngo 1.22\n\nrequire example.com/a v1.0.0\n\nrequire example.com/s v1.0.0 // indirect\n")
+	mustWriteFile(t, filepath.Join(root, "two", "main.go"), "package main\n\nimport _ \"example.com/a\"\n\nfunc main() {}\n")
+	code, _, stderr := runHermetic(t, "update", "--all", "--project", root)
+	if code != ExitSuccess {
+		t.Fatalf("exit %d:\n%s", code, stderr)
+	}
+	for _, dir := range []string{"one", "two"} {
+		if got := readFile(t, filepath.Join(root, dir, "go.mod")); !strings.Contains(got, "example.com/s v1.1.0") {
+			t.Errorf("%s/go.mod:\n%s", dir, got)
+		}
 	}
 }
 

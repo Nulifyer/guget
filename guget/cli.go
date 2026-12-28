@@ -405,16 +405,16 @@ type cliRuntime struct {
 	// declaration moves to the newest version inside its hold, or stays.
 	keepHolds bool
 	// collectMoves, set for an update without PACKAGE's nested runs,
-	// gathers the moves inside declared specs each nested update leaves
-	// waiting, and restoreMoves hands them to its nested restore, which
+	// gathers the moves inside declared specs the run leaves waiting, and
+	// restoreMoves hands them to its nested restore, which
 	// makes them. With collectMoves set, the nested updates leave the
 	// lockfile warnings to the run's one summary.
 	collectMoves *pendingMoves
 	restoreMoves pendingMoves
 	// deferLocks, set for an update without PACKAGE's nested runs without
-	// --restore, gathers what each nested update moves in the lockfiles
-	// guget writes, instead of writing them: the run writes each once at
-	// the end, with every move, as Ctrl+U does (writeDeferredLocks).
+	// --restore, gathers what each nested update edits, instead of writing
+	// NuGet's lock files: the run writes each once at the end
+	// (writeDeferredLocks).
 	deferLocks *deferredLocks
 	// restored, when set, gathers the manifests of the projects each
 	// restore brought up to date, so the run knows them when another
@@ -426,12 +426,6 @@ type cliRuntime struct {
 	// framework): the nested update writes each its own, and leaves a
 	// definition it has none for where it is.
 	definitionVersions []plannedDefinition
-	// settled, set for one nested run of an update without PACKAGE, are the
-	// versions it settled for the package in the other ecosystems'
-	// projects (settledKey): the nested update writes those. Choosing again
-	// would read the files the run has already written, where what a
-	// package can move to may differ.
-	settled map[string]string
 	// limitMetadata, set for an update without PACKAGE's nested runs, is
 	// the run's metadata of every package that may cap an update
 	// (capReader), so the nested updates need not fetch it again.

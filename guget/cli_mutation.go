@@ -242,18 +242,10 @@ func (r *cliRuntime) applyMutation(ctx context.Context, inv *cliInvocation, doc 
 	if err != nil {
 		doc.Status = "failed"
 		doc.Changed = append(doc.Changed, showAll(result.Changed)...)
-		doc.RolledBack = append(doc.RolledBack, showAll(result.RolledBack)...)
-		doc.Conflicting = append(doc.Conflicting, showAll(result.Conflicting)...)
-		doc.Unrecovered = append(doc.Unrecovered, showAll(result.Unrecovered)...)
 		code := inv.fail(ExitWrite, "apply failed: %v", err)
 		message := logging.RedactCredentials(inv.failure)
 		doc.Error = &message
-		if len(result.Unrecovered) > 0 {
-			fmt.Fprintf(r.stderr, "guget: inspect and recover these files before retrying: %s\n", strings.Join(doc.Unrecovered, ", "))
-		}
-		if len(result.Conflicting) > 0 {
-			fmt.Fprintf(r.stderr, "guget: external edits were preserved; inspect these conflicts before retrying: %s\n", strings.Join(doc.Conflicting, ", "))
-		}
+		r.noteFailedWrite(doc, showAll(result.RolledBack), showAll(result.Conflicting), showAll(result.Unrecovered))
 		inv.emitAfterWrite(applyResult)
 		if ctx.Err() != nil {
 			return ExitInterrupted
@@ -322,6 +314,20 @@ func (r *cliRuntime) applyMutation(ctx context.Context, inv *cliInvocation, doc 
 		return ExitPartial
 	}
 	return code
+}
+
+// noteFailedWrite lists in doc what a failed transaction did, and says which
+// files to inspect.
+func (r *cliRuntime) noteFailedWrite(doc *planDocument, rolledBack, conflicting, unrecovered []string) {
+	doc.RolledBack = append(doc.RolledBack, rolledBack...)
+	doc.Conflicting = append(doc.Conflicting, conflicting...)
+	doc.Unrecovered = append(doc.Unrecovered, unrecovered...)
+	if len(unrecovered) > 0 {
+		fmt.Fprintf(r.stderr, "guget: inspect and recover these files before retrying: %s\n", strings.Join(unrecovered, ", "))
+	}
+	if len(conflicting) > 0 {
+		fmt.Fprintf(r.stderr, "guget: external edits were preserved; inspect these conflicts before retrying: %s\n", strings.Join(conflicting, ", "))
+	}
 }
 
 // planNuGetMutation plans add, update, or remove for .NET projects.

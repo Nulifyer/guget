@@ -13,10 +13,8 @@ import (
 	"github.com/nulifyer/guget/internal/ecosystem"
 )
 
-// update without PACKAGE runs an update per package, each loading the
-// projects afresh with the run's adapters; the registry is asked for each
-// document once in the run, and the result is what it was. The lockfiles,
-// worked out at the same time, are each written once, in order.
+// update without PACKAGE makes the adapters once and asks the registry for
+// each document once, and writes each lockfile once, in order.
 func TestCLIUpdateAllAsksTheRegistryOnce(t *testing.T) {
 	isolateEcosystemHome(t)
 	made := 0

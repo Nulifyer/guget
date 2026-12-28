@@ -253,3 +253,24 @@ func TestCtrlUWritesOverlappingGoUpdatesInOnePress(t *testing.T) {
 		t.Errorf("status %q", status)
 	}
 }
+
+// A package saved in one project and not in another counts as updated, and
+// is named as failed.
+func TestCtrlUNamesAPackageSavedInSomeProjectsOnly(t *testing.T) {
+	root := pairWorkspace(t)
+	readOnlyFolder(t, filepath.Join(root, "two"))
+	g := newGoldenApp(t, root, 200, 40)
+	captureAppLog(t, g)
+	g.selectProject("All Projects")
+	g.m.focus = focusPackages
+	g.handle(ctrl('u'))
+	g.handle(ui.KeyPress(ui.Key{Code: 'y'}))
+	g.pumpUntil("the run", hangLimit, func() bool { return g.m.shown == nil })
+	g.settle()
+	if got := readFile(t, filepath.Join(root, "one", "package.json")); !strings.Contains(got, `"alpha": "^2.0.0", "beta": "^2.0.0"`) {
+		t.Errorf("one/package.json:\n%s", got)
+	}
+	if status := untimed(g.m.ctx.StatusLine); !strings.HasPrefix(status, "✗ Updated 2 of 3 packages") || !strings.Contains(status, "2 failed") {
+		t.Errorf("status %q", status)
+	}
+}

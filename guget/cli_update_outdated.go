@@ -169,7 +169,7 @@ type outdatedPackage struct {
 	// update writes each its own, never one version over all of them.
 	definitions []plannedDefinition
 	// settled are, for another ecosystem's package, the versions planned
-	// for its declarations (cliRuntime.settled).
+	// for its declarations (settledKey).
 	settled map[string]string
 }
 
@@ -179,28 +179,14 @@ func settledKey(ref model.Ref) string {
 	return ref.Project.Manifest + "\x00" + ref.Dependency().EffectiveSpec
 }
 
-// settledDefinition tells the declarations that take their version from one
-// definition apart from others, or is empty: another package's update may
-// have changed the definition, and with it settledKey, before this one's.
-func settledDefinition(ref model.Ref) string {
-	key := model.VersionDefinition(ref.Project.Ecosystem, ref.Dependency())
-	if key == "" {
-		return ""
-	}
-	return ref.Project.Manifest + "\x00" + key
-}
-
-// settledFor is the version the run settled for ref, or empty.
-func (r *cliRuntime) settledFor(ref model.Ref) string {
-	return cmp.Or(r.settled[settledKey(ref)], r.settled[settledDefinition(ref)])
-}
-
 // runUpdateOutdated is update without PACKAGE: every outdated direct
 // package of the scope, each updated as update PACKAGE would. A package is
 // outdated when it has an update target under the policy, as in guget list
-// --outdated. Each package is its own plan and write; a failure of one is
-// reported and the rest go on, except a failed write, a timeout, or an
-// interrupt, which stop the run.
+// --outdated. Each NuGet package is its own plan and write; the others are
+// planned together and written with one transaction for the projects that
+// share a file (writeUpdateBatch). A package that fails is reported and the
+// rest go on. A timeout, an interrupt, or a failed write of a NuGet package
+// stops the run.
 func (r *cliRuntime) runUpdateOutdated(ctx context.Context, inv *cliInvocation, doc *planDocument) ExitCode {
 	ctx, sp := timing.Start(ctx, timing.Phase, "update.all", "")
 	defer sp.End()
@@ -227,8 +213,8 @@ func (r *cliRuntime) runUpdateOutdated(ctx context.Context, inv *cliInvocation, 
 	// never cross one.
 	r.keepHolds = true
 	defer func() { r.keepHolds = false }()
-	// The nested updates leave their moves inside declared specs here,
-	// for the restore at the end, and the lockfile warnings to the run.
+	// The updates leave their moves inside declared specs here, for the
+	// restore at the end, and the nested ones the lockfile warnings to the run.
 	var moves pendingMoves
 	r.collectMoves = &moves
 	defer func() { r.collectMoves = nil }()
@@ -629,9 +615,6 @@ func (r *cliRuntime) runUpdateOutdated(ctx context.Context, inv *cliInvocation, 
 				p.settled = map[string]string{}
 			}
 			p.settled[settledKey(l.ref)] = version
-			if key := settledDefinition(l.ref); key != "" {
-				p.settled[key] = version
-			}
 		}
 	}
 	notes := warnings
@@ -691,8 +674,6 @@ func (r *cliRuntime) runUpdateOutdated(ctx context.Context, inv *cliInvocation, 
 		}
 		argv = append(argv, common...)
 		sub := &planDocument{}
-		r.settled = p.settled
-		defer func() { r.settled = nil }()
 		code, failure := r.nestedRun(ctx, "update", argv, sub)
 		if deferred != nil {
 			deferred.commit(p.name, code == ExitSuccess || code == ExitPartial)
@@ -763,7 +744,7 @@ func (r *cliRuntime) runUpdateOutdated(ctx context.Context, inv *cliInvocation, 
 	writeLocks := func() error {
 		d := deferred
 		deferred, r.deferLocks = nil, nil
-		lockWarnings, err := r.writeDeferredLocks(ctx, doc, d, projects, snapshot, dryRun)
+		lockWarnings, err := r.writeDeferredLocks(ctx, doc, d, snapshot, dryRun)
 		if err != nil {
 			return err
 		}
@@ -802,19 +783,30 @@ func (r *cliRuntime) runUpdateOutdated(ctx context.Context, inv *cliInvocation, 
 		inv.emitAfterWrite(cliResult{Document: doc, Items: []*planDocument{doc}, Rows: &doc.Changes, Columns: planColumnsFor(doc.Changes)})
 		return code
 	}
-	for _, p := range packages {
+	fail := func(p *outdatedPackage, code ExitCode, failure string) {
+		failed++
+		warning := fmt.Sprintf("%s (%s) left unchanged: %s", p.name, p.ecosystem, failure)
+		doc.Warnings = append(doc.Warnings, logging.RedactCredentials(warning))
+		if firstFailure == "" {
+			firstFailure, firstCode = warning, code
+		}
+	}
+	// NuGet's come first.
+	others := slices.IndexFunc(packages, func(p *outdatedPackage) bool { return p.ecosystem != string(ecosystem.NuGet) })
+	if others < 0 {
+		others = len(packages)
+	}
+	for _, p := range packages[:others] {
 		var files []string
 		if !all || p.narrowed {
 			files = p.files
-			if p.ecosystem == string(ecosystem.NuGet) {
-				for _, note := range linkNotes[strings.ToLower(p.name)] {
-					doc.Notes = append(doc.Notes, note)
-					fmt.Fprintln(r.stderr, "guget: "+note)
-				}
+			for _, note := range linkNotes[strings.ToLower(p.name)] {
+				doc.Notes = append(doc.Notes, note)
+				fmt.Fprintln(r.stderr, "guget: "+note)
 			}
 		}
 		code, failure := run(p, files...)
-		if code == ExitRefused && p.ecosystem == string(ecosystem.NuGet) && (len(files) == 0 || len(files) > 1) && strings.Contains(failure, "is read-only") {
+		if code == ExitRefused && (len(files) == 0 || len(files) > 1) && strings.Contains(failure, "is read-only") {
 			// One project's reference is read-only: update the others, as
 			// Ctrl+U does, each on its own.
 			moved := false
@@ -847,11 +839,17 @@ func (r *cliRuntime) runUpdateOutdated(ctx context.Context, inv *cliInvocation, 
 		case ExitWrite, ExitTimeout, ExitInterrupted:
 			return stop(code, failure)
 		}
-		failed++
-		warning := fmt.Sprintf("%s (%s) left unchanged: %s", p.name, p.ecosystem, failure)
-		doc.Warnings = append(doc.Warnings, logging.RedactCredentials(warning))
-		if firstFailure == "" {
-			firstFailure, firstCode = warning, code
+		fail(p, code, failure)
+	}
+	if others < len(packages) {
+		done, code, failure := r.updateTogether(ctx, inv, doc, packages[others:], projects, fail)
+		if code != ExitSuccess {
+			return stop(code, failure)
+		}
+		updated += done.updated
+		partial = partial || done.partial
+		for _, id := range done.edited {
+			edited[id] = true
 		}
 	}
 
