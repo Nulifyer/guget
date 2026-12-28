@@ -638,7 +638,7 @@ func Prepare(ctx context.Context, pm ecosystem.PackageManager, project ecosystem
 				break
 			}
 			var u ecosystem.Update
-			u, err = pm.UpdateVersion(ctx, project, dep, f.To)
+			u, err = pm.UpdateVersion(ctx, nil, project, dep, f.To)
 			s.Changes, s.Commands, s.Lock = u.Changes, u.Commands, u.Lock
 		case f.Kind == ecosystem.FixOverride && len(f.Frameworks) > 0:
 			s.Changes, err = OverrideFrameworks(ctx, pm, project, f.Package, []Fix{f})

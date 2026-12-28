@@ -159,11 +159,11 @@ func TestUpdateVersionNamesTheLockMoves(t *testing.T) {
 	}
 	p := projects[0]
 	ecosystem.AssessAll(context.Background(), a, []ecosystem.Project{p})
-	up, err := a.UpdateVersion(context.Background(), p, 0, "1.1.0")
+	up, err := a.UpdateVersion(context.Background(), nil, p, 0, "1.1.0")
 	if err != nil || len(up.Changes) != 0 || len(up.Lock) != 1 || !up.Lock[0].Refresh || up.Lock[0].Version != "1.1.0" {
 		t.Errorf("inside the range: %+v, %v", up, err)
 	}
-	up, err = a.UpdateVersion(context.Background(), p, 0, "2.0.0")
+	up, err = a.UpdateVersion(context.Background(), nil, p, 0, "2.0.0")
 	if err != nil || len(up.Changes) != 1 || len(up.Lock) != 1 || up.Lock[0].Refresh || up.Lock[0].Version != "2.0.0" {
 		t.Errorf("past the range: %+v, %v", up, err)
 	}

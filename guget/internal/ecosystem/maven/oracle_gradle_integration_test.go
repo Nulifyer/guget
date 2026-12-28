@@ -408,7 +408,7 @@ func TestGradleLockfileRefreshAfterEdits(t *testing.T) {
 
 	p := findProject(t, loadTree(t, a, root), "app")
 	i := depIndex(t, p, "com.example:alpha")
-	change, err := manifestChange(a.UpdateVersion(context.Background(), p, i, "1.2"))
+	change, err := manifestChange(a.UpdateVersion(context.Background(), nil, p, i, "1.2"))
 	if err != nil {
 		t.Fatal(err)
 	}

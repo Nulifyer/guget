@@ -22,15 +22,7 @@ import (
 // which guget writes itself (WriteLock): cargo update's move, or the
 // version a manifest edit writes. The cargo command stays the fallback
 // for a lockfile guget leaves to Cargo.
-func (a *Adapter) UpdateVersion(ctx context.Context, project ecosystem.Project, dep int, version string) (ecosystem.Update, error) {
-	return a.UpdateVersionWith(ctx, nil, project, dep, version)
-}
-
-var _ ecosystem.PendingUpdater = (*Adapter)(nil)
-
-// UpdateVersionWith is UpdateVersion planned from the files as pending
-// leaves them.
-func (a *Adapter) UpdateVersionWith(_ context.Context, pending []edit.Change, project ecosystem.Project, dep int, version string) (ecosystem.Update, error) {
+func (a *Adapter) UpdateVersion(_ context.Context, pending []edit.Change, project ecosystem.Project, dep int, version string) (ecosystem.Update, error) {
 	if commands, ok := lockfileMove(project, dep, version); ok {
 		u := ecosystem.Update{Commands: commands}
 		if nativeLock(project) {

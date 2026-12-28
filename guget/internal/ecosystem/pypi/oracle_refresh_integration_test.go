@@ -76,7 +76,7 @@ func TestUpdateThenRefreshIsLocked(t *testing.T) {
 			if i < 0 {
 				t.Fatalf("no %s in %+v", tc.dep, p.Dependencies)
 			}
-			change, err := manifestChange(a.UpdateVersion(context.Background(), p, i, tc.to))
+			change, err := manifestChange(a.UpdateVersion(context.Background(), nil, p, i, tc.to))
 			if err != nil {
 				t.Fatal(err)
 			}

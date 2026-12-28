@@ -51,7 +51,7 @@ func TestRestoreWithMovesMatchesUV(t *testing.T) {
 	a := oracleAdapter(srv, home, nil)
 	project := loadOne(t, a, filepath.Join(gugetDir, "pyproject.toml"))
 	index := slices.IndexFunc(project.Dependencies, func(d ecosystem.Dependency) bool { return d.Name == "rich" })
-	up, err := a.UpdateVersion(context.Background(), project, index, "13.7.1")
+	up, err := a.UpdateVersion(context.Background(), nil, project, index, "13.7.1")
 	if err != nil || len(up.Changes) > 0 || len(up.Commands) != 1 {
 		t.Fatalf("update = %+v, %v; want a lockfile move", up, err)
 	}
@@ -97,7 +97,7 @@ func TestRefusedMoveFallsBackInUV(t *testing.T) {
 	a := oracleAdapter(srv, home, nil)
 	project := loadOne(t, a, filepath.Join(dir, "pyproject.toml"))
 	index := slices.IndexFunc(project.Dependencies, func(d ecosystem.Dependency) bool { return d.Name == "rich" })
-	up, err := a.UpdateVersion(context.Background(), project, index, "13.7.1")
+	up, err := a.UpdateVersion(context.Background(), nil, project, index, "13.7.1")
 	if err != nil || len(up.Commands) != 1 {
 		t.Fatalf("update = %+v, %v; want a lockfile move", up, err)
 	}

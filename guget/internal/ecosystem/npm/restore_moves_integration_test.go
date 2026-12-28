@@ -42,7 +42,7 @@ func TestRestoreWithMovesMatchesNpm(t *testing.T) {
 	project := loadProject(t, a, gugetDir, "")
 	index := slices.IndexFunc(project.Dependencies, func(d ecosystem.Dependency) bool { return d.Name == "left-pad" })
 	a.picks.Set(project, project.Dependencies[index], "1.3.0")
-	up, err := a.UpdateVersion(context.Background(), project, index, "1.3.0")
+	up, err := a.UpdateVersion(context.Background(), nil, project, index, "1.3.0")
 	if err != nil || len(up.Changes) > 0 || len(up.Commands) != 1 {
 		t.Fatalf("update = %+v, %v; want a lockfile move", up, err)
 	}

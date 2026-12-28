@@ -97,7 +97,7 @@ func TestUpdateVersionPreservesBytes(t *testing.T) {
 		}
 		for _, tt := range tests {
 			_, project, a := editTree(t, content)
-			change, err := manifestChange(a.UpdateVersion(context.Background(), project, depIndex(t, project, tt.kind, tt.name, tt.spec), tt.version))
+			change, err := manifestChange(a.UpdateVersion(context.Background(), nil, project, depIndex(t, project, tt.kind, tt.name, tt.spec), tt.version))
 			if err != nil {
 				t.Errorf("crlf=%v %s: %v", crlf, tt.name, err)
 				continue
@@ -148,7 +148,7 @@ func TestUpdateVersionRefusals(t *testing.T) {
 		{byName("bare"), "1.4", "is not a version"},
 	}
 	for _, tt := range tests {
-		_, err := manifestChange(a.UpdateVersion(context.Background(), project, tt.dep, tt.version))
+		_, err := manifestChange(a.UpdateVersion(context.Background(), nil, project, tt.dep, tt.version))
 		if err == nil || !strings.Contains(err.Error(), tt.want) {
 			t.Errorf("UpdateVersion(%d, %s) = %v, want error containing %q", tt.dep, tt.version, err, tt.want)
 		}
@@ -218,14 +218,14 @@ func TestUpdateVersionStaleFile(t *testing.T) {
 	if err := os.WriteFile(path, []byte(strings.Replace(editManifest, `caret = "^0.4"`, `caret = "^0.9"`, 1)), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := manifestChange(a.UpdateVersion(context.Background(), project, caret, "1.0.0")); err == nil || !strings.Contains(err.Error(), "changed since it was read") {
+	if _, err := manifestChange(a.UpdateVersion(context.Background(), nil, project, caret, "1.0.0")); err == nil || !strings.Contains(err.Error(), "changed since it was read") {
 		t.Errorf("changed version: %v", err)
 	}
 	// A declaration was inserted above it, shifting the indexes.
 	if err := os.WriteFile(path, []byte(strings.Replace(editManifest, "[dependencies]\n", "[dependencies]\nnewcomer = \"1\"\n", 1)), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := manifestChange(a.UpdateVersion(context.Background(), project, caret, "1.0.0")); err == nil || !strings.Contains(err.Error(), "changed since it was read") {
+	if _, err := manifestChange(a.UpdateVersion(context.Background(), nil, project, caret, "1.0.0")); err == nil || !strings.Contains(err.Error(), "changed since it was read") {
 		t.Errorf("shifted declarations: %v", err)
 	}
 }

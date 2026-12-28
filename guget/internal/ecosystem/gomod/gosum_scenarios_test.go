@@ -217,7 +217,7 @@ func depIndex(t *testing.T, p ecosystem.Project, name string) int {
 
 func bump(name, version string) func(*testing.T, *Adapter, ecosystem.Project) ecosystem.Update {
 	return func(t *testing.T, a *Adapter, p ecosystem.Project) ecosystem.Update {
-		up, err := a.UpdateVersion(context.Background(), p, depIndex(t, p, name), version)
+		up, err := a.UpdateVersion(context.Background(), nil, p, depIndex(t, p, name), version)
 		if err != nil {
 			t.Fatal(err)
 		}

@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/nulifyer/guget/internal/ecosystem"
+	"github.com/nulifyer/guget/internal/edit"
 	"github.com/nulifyer/guget/internal/logging"
 	"github.com/nulifyer/guget/internal/toolrun"
 	ui "github.com/nulifyer/guget/internal/ui"
@@ -593,9 +594,9 @@ type countingAdapter struct {
 	updates atomic.Int32
 }
 
-func (a *countingAdapter) UpdateVersion(ctx context.Context, project ecosystem.Project, index int, version string) (ecosystem.Update, error) {
+func (a *countingAdapter) UpdateVersion(ctx context.Context, pending []edit.Change, project ecosystem.Project, index int, version string) (ecosystem.Update, error) {
 	a.updates.Add(1)
-	return a.Adapter.UpdateVersion(ctx, project, index, version)
+	return a.Adapter.UpdateVersion(ctx, pending, project, index, version)
 }
 
 // An adapter reads the manifest to plan an edit, and LibMan's can ask its

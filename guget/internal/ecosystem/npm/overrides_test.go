@@ -283,7 +283,7 @@ func TestOverrideEditsMoveTheLockfile(t *testing.T) {
 				if d := p.Dependencies[i]; d.Via != ecosystem.ViaOverride || filepath.Base(p.Lockfile) != c.lock {
 					t.Fatalf("a via %q, lockfile %s", d.Via, p.Lockfile)
 				}
-				u, err := a.UpdateVersion(context.Background(), p, i, "1.1.0")
+				u, err := a.UpdateVersion(context.Background(), nil, p, i, "1.1.0")
 				if err != nil {
 					t.Fatal(err)
 				}

@@ -266,7 +266,7 @@ func (m manager) LockMove(ecosystem.Project, string, string) ([]ecosystem.Comman
 	return []ecosystem.Command{{Argv: []string{"tool", "move"}}}, nil
 }
 
-func (m manager) UpdateVersion(_ context.Context, _ ecosystem.Project, dep int, version string) (ecosystem.Update, error) {
+func (m manager) UpdateVersion(_ context.Context, _ []edit.Change, _ ecosystem.Project, dep int, version string) (ecosystem.Update, error) {
 	return ecosystem.Update{Changes: []edit.Change{{Path: fmt.Sprintf("dep%d@%s", dep, version)}}}, nil
 }
 

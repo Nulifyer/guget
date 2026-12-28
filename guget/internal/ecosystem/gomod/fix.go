@@ -29,7 +29,7 @@ func (a *Adapter) LockMove(ecosystem.Project, string, string) ([]ecosystem.Comma
 func (a *Adapter) Override(ctx context.Context, project ecosystem.Project, name, version string) ([]edit.Change, error) {
 	for i, d := range project.Dependencies {
 		if d.Name == name && d.VersionOwner == project.Manifest && d.Edit.Supported {
-			u, err := a.UpdateVersion(ctx, project, i, version)
+			u, err := a.UpdateVersion(ctx, nil, project, i, version)
 			return u.Changes, err
 		}
 	}

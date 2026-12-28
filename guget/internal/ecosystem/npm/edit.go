@@ -24,15 +24,7 @@ import (
 // the update also names what moves in it (Update.Lock): npm update's move,
 // or the version a manifest edit writes. npm update stays the fallback for
 // a lockfile guget leaves to npm.
-func (a *Adapter) UpdateVersion(ctx context.Context, project ecosystem.Project, index int, version string) (ecosystem.Update, error) {
-	return a.UpdateVersionWith(ctx, nil, project, index, version)
-}
-
-var _ ecosystem.PendingUpdater = (*Adapter)(nil)
-
-// UpdateVersionWith is UpdateVersion planned from the files as pending
-// leaves them.
-func (a *Adapter) UpdateVersionWith(_ context.Context, pending []edit.Change, project ecosystem.Project, index int, version string) (ecosystem.Update, error) {
+func (a *Adapter) UpdateVersion(_ context.Context, pending []edit.Change, project ecosystem.Project, index int, version string) (ecosystem.Update, error) {
 	if commands, ok := a.lockfileMove(project, index, version); ok {
 		u := ecosystem.Update{Commands: commands}
 		if nativeLock(project) {

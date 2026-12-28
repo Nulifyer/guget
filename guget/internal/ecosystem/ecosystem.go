@@ -405,7 +405,25 @@ type Adapter interface {
 	// stays a ^ range, an exact pin stays exact). It may read files and ask
 	// the registries the project uses, under the same privacy rule as Assess;
 	// it runs nothing.
-	UpdateVersion(ctx context.Context, project Project, dep int, version string) (Update, error)
+	//
+	// pending are the edits planned and not written yet: the update is
+	// planned from the files as they leave them (edit.ReadAfter), so several
+	// updates of one file are planned one on top of another. A change it
+	// returns of a file pending changes too has pending's Before, the file
+	// on disk, and an After with both edits, so it takes the pending
+	// change's place. Files pending does not change are planned as with nil
+	// pending. Guards describe the disk, and those in pending are passed
+	// over. project and dep are as Load read them from disk, before pending;
+	// the declaration must still be there in the pending files, or the
+	// update is refused.
+	//
+	// When pending already sets the declaration's version, or the property
+	// or catalog version it takes it from, to the text this update writes,
+	// the change returned adds nothing to pending's. When it sets another
+	// one, the error is a *PendingConflictError, except where the ecosystem
+	// has a rule of its own: a go.mod keeps the highest requirement. A move
+	// of the lockfile alone does not look at pending.
+	UpdateVersion(ctx context.Context, pending []edit.Change, project Project, dep int, version string) (Update, error)
 	// Versioning is the ecosystem's version rules.
 	Versioning() Versioning
 	// Info describes the ecosystem for display and for editors.
@@ -571,52 +589,19 @@ type Raise struct {
 // JointUpdater is an Adapter that can write several declarations of one
 // package in one project in a single change: a NuGet project that
 // defines the package once per group of target frameworks, each
-// definition moving to its own version. UpdateVersion alone writes one of
-// them per change, since each change is planned from the file as it is.
+// definition moving to its own version. Unlike UpdateVersion for each, it
+// never lowers a version: one definition can be written in several places,
+// and a place already past its version stays while the others move.
 type JointUpdater interface {
 	// UpdateVersions is UpdateVersion for deps[i] to versions[i], all of
 	// them declarations of one package in project, as one update.
-	UpdateVersions(ctx context.Context, project Project, deps []int, versions []string) (Update, error)
+	UpdateVersions(ctx context.Context, pending []edit.Change, project Project, deps []int, versions []string) (Update, error)
 }
 
 // FollowUpdater is an Adapter that can plan an update from a file as edits
-// not written yet leave it. The bulk update of the TUI plans each package
-// from the file on disk and joins the edits; a package whose edit meets
-// another's is planned again on top of the joined ones. An Adapter whose
-// overlapping edits can contradict each other leaves it out.
+// not written yet leave it, for the bulk update of the TUI.
 type FollowUpdater interface {
-	// UpdateVersionAfter is UpdateVersion's edit of
-	// project.Dependencies[index] planned from its file as changes leave
-	// it. The edit it returns holds those of changes in that file too: its
-	// Before is the file on disk, so it takes their place.
 	UpdateVersionAfter(ctx context.Context, changes []edit.Change, project Project, index int, version string) (edit.Change, error)
-}
-
-// PendingUpdater is an Adapter that plans an update from its files as edits
-// not written yet leave them, so several updates of one file are planned
-// one on top of another instead of merged as text.
-type PendingUpdater interface {
-	// UpdateVersionWith is UpdateVersion planned from the files as
-	// pending leaves them (edit.ReadAfter). A change it returns of a file
-	// pending changes too has pending's Before, the file on disk, and an
-	// After with both edits, so it takes the pending change's place. Files
-	// pending does not change are planned as UpdateVersion plans them, and
-	// guards in pending are passed over.
-	//
-	// project and dep are as Load read them from disk, before pending; the
-	// declaration must still be there in the pending files, or the update
-	// is refused.
-	//
-	// When pending already sets the declaration's version, or the property
-	// or catalog version it takes it from, to the text this update writes,
-	// the change returned adds nothing to pending's. When it sets another
-	// one, the error is a *PendingConflictError, except where the
-	// ecosystem has a rule of its own: a go.mod keeps the highest
-	// requirement.
-	//
-	// Commands and Lock are as UpdateVersion returns them, and with nil
-	// pending so is everything else.
-	UpdateVersionWith(ctx context.Context, pending []edit.Change, project Project, dep int, version string) (Update, error)
 }
 
 // PendingConflictError refuses an update of a version that edits not

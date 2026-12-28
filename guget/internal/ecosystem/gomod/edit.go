@@ -1,6 +1,7 @@
 package gomod
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -20,16 +21,8 @@ import (
 // raises and adds with it (raise.go). Every other byte of the file is
 // kept. Lock pins the module at version, for WriteLock to write
 // go.sum.
-func (a *Adapter) UpdateVersion(ctx context.Context, project ecosystem.Project, index int, version string) (ecosystem.Update, error) {
-	return a.UpdateVersionWith(ctx, nil, project, index, version)
-}
-
-var _ ecosystem.PendingUpdater = (*Adapter)(nil)
-
-// UpdateVersionWith is UpdateVersion planned from the file as pending
-// leaves it (UpdateVersionAfter).
-func (a *Adapter) UpdateVersionWith(ctx context.Context, pending []edit.Change, project ecosystem.Project, index int, version string) (ecosystem.Update, error) {
-	change, err := a.UpdateVersionAfter(ctx, pending, project, index, version)
+func (a *Adapter) UpdateVersion(ctx context.Context, pending []edit.Change, project ecosystem.Project, index int, version string) (ecosystem.Update, error) {
+	change, err := a.editVersion(ctx, pending, project, index, version)
 	if err != nil {
 		return ecosystem.Update{}, err
 	}
@@ -42,11 +35,15 @@ func (a *Adapter) UpdateVersionWith(ctx context.Context, pending []edit.Change, 
 
 var _ ecosystem.FollowUpdater = (*Adapter)(nil)
 
-// UpdateVersionAfter is UpdateVersion's manifest edit, planned from the
-// file as changes leave it. A requirement of a go.mod that changes already
-// raise to version or past it stays there: another module needs it, and
-// the highest required version is the one Go selects.
+// UpdateVersionAfter is UpdateVersion's manifest edit alone.
 func (a *Adapter) UpdateVersionAfter(ctx context.Context, changes []edit.Change, project ecosystem.Project, index int, version string) (edit.Change, error) {
+	return a.editVersion(ctx, changes, project, index, version)
+}
+
+// editVersion is UpdateVersion's manifest edit. A requirement of a go.mod
+// that pending already raised to version or past it stays there: another
+// module needs it, and the highest required version is the one Go selects.
+func (a *Adapter) editVersion(ctx context.Context, pending []edit.Change, project ecosystem.Project, index int, version string) (edit.Change, error) {
 	if index < 0 || index >= len(project.Dependencies) {
 		return edit.Change{}, fmt.Errorf("%s has no dependency %d", project.Manifest, index)
 	}
@@ -71,16 +68,17 @@ func (a *Adapter) UpdateVersionAfter(ctx context.Context, changes []edit.Change,
 	}
 
 	owner := dep.VersionOwner
-	disk, err := edit.ReadBefore(changes, owner)
+	disk, err := edit.ReadBefore(pending, owner)
 	if err != nil {
 		return edit.Change{}, err
 	}
 	before := disk
-	if len(changes) > 0 {
-		if before, err = edit.ReadAfter(changes, owner); err != nil {
+	if len(pending) > 0 {
+		if before, err = edit.ReadAfter(pending, owner); err != nil {
 			return edit.Change{}, err
 		}
 	}
+	raised := !bytes.Equal(before, disk)
 	var lines []*modfile.Line
 	if filepath.Base(owner) == "go.work" {
 		f, err := modfile.ParseWork(owner, before, keepVersion)
@@ -99,7 +97,7 @@ func (a *Adapter) UpdateVersionAfter(ctx context.Context, changes []edit.Change,
 		}
 		for _, r := range f.Require {
 			if r.Mod.Path == name && r.Indirect == (dep.Kind == KindIndirect) {
-				if len(changes) > 0 && len(lines) == nth && cmpVersion(r.Mod.Version, version) >= 0 {
+				if raised && len(lines) == nth && r.Mod.Version != dep.Spec && cmpVersion(r.Mod.Version, version) >= 0 {
 					return edit.NewChange(owner, disk, before)
 				}
 				lines = append(lines, r.Syntax)

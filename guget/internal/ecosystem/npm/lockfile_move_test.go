@@ -66,7 +66,7 @@ func TestUpdateVersionMovesNpmLockfileOnlyToNpmsOwnPick(t *testing.T) {
 	})
 	update := func(name, version string) ecosystem.Update {
 		t.Helper()
-		u, err := a.UpdateVersion(context.Background(), p, depIndex(t, p, name), version)
+		u, err := a.UpdateVersion(context.Background(), nil, p, depIndex(t, p, name), version)
 		if err != nil {
 			t.Fatalf("%s %s: %v", name, version, err)
 		}

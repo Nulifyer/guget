@@ -50,7 +50,7 @@ func (a *Adapter) Override(ctx context.Context, project ecosystem.Project, name,
 	}
 	for i, d := range project.Dependencies {
 		if d.Name == name && d.Role == ecosystem.RoleManaged && d.Edit.Supported {
-			u, err := a.UpdateVersion(ctx, project, i, version)
+			u, err := a.UpdateVersion(ctx, nil, project, i, version)
 			return u.Changes, err
 		}
 	}

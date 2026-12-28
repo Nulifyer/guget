@@ -1,6 +1,6 @@
 package ecosystem_test
 
-// Updates planned one on top of another (ecosystem.PendingUpdater) must
+// Updates planned one on top of another (Adapter.UpdateVersion's pending) must
 // write what the same updates write one after the other.
 
 import (
@@ -157,10 +157,6 @@ func TestPendingUpdatesStack(t *testing.T) {
 			f := fixtureFor(t, w.adapter)
 			a := f.adapter
 			covered[a.ID()] = true
-			pu, ok := a.(ecosystem.PendingUpdater)
-			if !ok {
-				t.Fatalf("%T does not implement ecosystem.PendingUpdater", a)
-			}
 			ctx := context.Background()
 			root := writeTree(t, w.files)
 			deps := len(projectAt(t, loadAll(t, a, root), root, w.manifest).Dependencies)
@@ -172,18 +168,13 @@ func TestPendingUpdatesStack(t *testing.T) {
 					}
 					project := projectAt(t, loadAll(t, a, root), root, w.manifest)
 					where := fmt.Sprintf("%s then %s", project.Dependencies[i].Name, project.Dependencies[j].Name)
-					u, err := a.UpdateVersion(ctx, project, i, f.bump)
+					u, err := a.UpdateVersion(ctx, nil, project, i, f.bump)
 					first := writeOf(t, u, err)
-					// UpdateVersion is UpdateVersionWith without pending edits.
-					u, err = pu.UpdateVersionWith(ctx, nil, project, i, f.bump)
-					if c := writeOf(t, u, err); !c.Same(first) {
-						t.Errorf("%s: with nothing pending:\n%s\nUpdateVersion:\n%s", where, c.After, first.After)
-					}
-					u, err = a.UpdateVersion(ctx, project, j, f.bump)
+					u, err = a.UpdateVersion(ctx, nil, project, j, f.bump)
 					second := writeOf(t, u, err)
 					// A guard in pending is passed over.
 					pending := []edit.Change{first, edit.Guard(first.Path, [32]byte{})}
-					u, err = pu.UpdateVersionWith(ctx, pending, project, j, f.bump)
+					u, err = a.UpdateVersion(ctx, pending, project, j, f.bump)
 					both := writeOf(t, u, err)
 					if !both.SameBefore(first) || !bytes.Equal(both.Before, first.Before) {
 						t.Errorf("%s: planned from\n%s\nwant the file on disk", where, both.Before)
@@ -203,7 +194,7 @@ func TestPendingUpdatesStack(t *testing.T) {
 					if err := os.WriteFile(filepath.Join(copied, rel), first.After, 0o644); err != nil {
 						t.Fatal(err)
 					}
-					u, err = a.UpdateVersion(ctx, projectAt(t, loadAll(t, a, copied), copied, w.manifest), j, f.bump)
+					u, err = a.UpdateVersion(ctx, nil, projectAt(t, loadAll(t, a, copied), copied, w.manifest), j, f.bump)
 					if after := writeOf(t, u, err).After; !bytes.Equal(both.After, after) {
 						t.Errorf("%s:\n%s\none written, then the other:\n%s", where, both.After, after)
 					}
@@ -382,7 +373,7 @@ func TestPendingUpdatesOfOnePlace(t *testing.T) {
 				for i, d := range p.Dependencies {
 					if d.Name == m.name {
 						if nth == 0 {
-							return f.adapter.(ecosystem.PendingUpdater).UpdateVersionWith(context.Background(), pending, p, i, m.version)
+							return f.adapter.UpdateVersion(context.Background(), pending, p, i, m.version)
 						}
 						nth--
 					}

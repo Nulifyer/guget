@@ -104,15 +104,15 @@ func TestRequirementsIncludesEdits(t *testing.T) {
 	at := func(rel string) string { return filepath.Join(dir, filepath.FromSlash(rel)) }
 
 	// flask is declared in base.txt; its version changes there.
-	change, err := manifestChange(a.UpdateVersion(context.Background(), p, 0, "2.3.0"))
+	change, err := manifestChange(a.UpdateVersion(context.Background(), nil, p, 0, "2.3.0"))
 	if err != nil || change.Path != at("base.txt") || string(change.After) != "flask>=2.3.0\n--requirement=requirements.txt\n" {
 		t.Errorf("UpdateVersion flask: %v %s %q", err, change.Path, change.After)
 	}
 	// The constraints file rules out requests 3.
-	if _, err := manifestChange(a.UpdateVersion(context.Background(), p, 2, "3.0")); err == nil || !strings.Contains(err.Error(), "constraints file") {
+	if _, err := manifestChange(a.UpdateVersion(context.Background(), nil, p, 2, "3.0")); err == nil || !strings.Contains(err.Error(), "constraints file") {
 		t.Errorf("UpdateVersion requests 3.0: %v", err)
 	}
-	if change, err := manifestChange(a.UpdateVersion(context.Background(), p, 2, "2.32")); err != nil || change.Path != at("requirements.txt") {
+	if change, err := manifestChange(a.UpdateVersion(context.Background(), nil, p, 2, "2.32")); err != nil || change.Path != at("requirements.txt") {
 		t.Errorf("UpdateVersion requests 2.32: %v %s", err, change.Path)
 	}
 
@@ -184,10 +184,10 @@ func TestPinnedRequirementUnderConstraints(t *testing.T) {
 	if d := p.Dependencies[0]; d.Pinned || d.EffectiveSpec != "==2.0.0,<2.3" || d.Constraints != "<2.3" {
 		t.Errorf("flask: pinned %v, effective %q, constraints %q", d.Pinned, d.EffectiveSpec, d.Constraints)
 	}
-	if change, err := manifestChange(a.UpdateVersion(context.Background(), p, 0, "2.2.5")); err != nil || string(change.After) != "-c constraints.txt\nflask==2.2.5\n" {
+	if change, err := manifestChange(a.UpdateVersion(context.Background(), nil, p, 0, "2.2.5")); err != nil || string(change.After) != "-c constraints.txt\nflask==2.2.5\n" {
 		t.Errorf("UpdateVersion 2.2.5: %v %q", err, change.After)
 	}
-	if _, err := manifestChange(a.UpdateVersion(context.Background(), p, 0, "3.0.0")); err == nil || !strings.Contains(err.Error(), "constraints file") {
+	if _, err := manifestChange(a.UpdateVersion(context.Background(), nil, p, 0, "3.0.0")); err == nil || !strings.Contains(err.Error(), "constraints file") {
 		t.Errorf("UpdateVersion 3.0.0: %v", err)
 	}
 }

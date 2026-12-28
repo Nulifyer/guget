@@ -76,11 +76,11 @@ func TestRewriteKeepsTheHoldsForm(t *testing.T) {
 // Past a bounded range the edit says to change the range by hand.
 func TestEditRefusesToCrossABoundedRange(t *testing.T) {
 	a, p := toolProject(t, "npm", map[string]string{"package.json": `{"name":"p","dependencies":{"prettier":">=3.0.0 <3.3.0","vue":"3"}}`})
-	_, err := a.UpdateVersion(context.Background(), p, 0, "3.4.0")
+	_, err := a.UpdateVersion(context.Background(), nil, p, 0, "3.4.0")
 	if err == nil || !strings.Contains(err.Error(), "by hand") {
 		t.Fatalf("err = %v", err)
 	}
-	up, err := a.UpdateVersion(context.Background(), p, 1, "4.0.1")
+	up, err := a.UpdateVersion(context.Background(), nil, p, 1, "4.0.1")
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -72,7 +72,7 @@ func TestWritePnpmLock(t *testing.T) {
 	p := projects[0]
 	ecosystem.AssessAll(context.Background(), a, []ecosystem.Project{p})
 	for _, version := range []string{"1.1.0", "2.0.0"} {
-		up, err := a.UpdateVersion(context.Background(), p, 0, version)
+		up, err := a.UpdateVersion(context.Background(), nil, p, 0, version)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -131,7 +131,7 @@ func TestWritePnpmLockCatalog(t *testing.T) {
 	}
 	p := projects[0]
 	ecosystem.AssessAll(context.Background(), a, []ecosystem.Project{p})
-	up, err := a.UpdateVersion(context.Background(), p, 0, "2.0.0")
+	up, err := a.UpdateVersion(context.Background(), nil, p, 0, "2.0.0")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -212,7 +212,7 @@ func TestWritePnpmLockPnpm12Document(t *testing.T) {
 		t.Fatalf("load: %v, %d projects", problems, len(projects))
 	}
 	ecosystem.AssessAll(context.Background(), a, projects)
-	up, err := a.UpdateVersion(context.Background(), projects[0], 0, "1.1.0")
+	up, err := a.UpdateVersion(context.Background(), nil, projects[0], 0, "1.1.0")
 	if err != nil {
 		t.Fatal(err)
 	}

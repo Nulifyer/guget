@@ -685,15 +685,7 @@ func appendUnique(values []string, v string) []string {
 // declared more than once (into different destinations), the index picks
 // which occurrence changes, counting in file order. It refuses a version
 // that lacks a file the entry names, as libman update does (LIB018).
-func (a *Adapter) UpdateVersion(ctx context.Context, project ecosystem.Project, index int, version string) (ecosystem.Update, error) {
-	return a.UpdateVersionWith(ctx, nil, project, index, version)
-}
-
-var _ ecosystem.PendingUpdater = (*Adapter)(nil)
-
-// UpdateVersionWith is UpdateVersion planned from the files as pending
-// leaves them.
-func (a *Adapter) UpdateVersionWith(ctx context.Context, pending []edit.Change, project ecosystem.Project, index int, version string) (ecosystem.Update, error) {
+func (a *Adapter) UpdateVersion(ctx context.Context, pending []edit.Change, project ecosystem.Project, index int, version string) (ecosystem.Update, error) {
 	change, err := a.editVersion(ctx, pending, project, index, version)
 	if err != nil {
 		return ecosystem.Update{}, err

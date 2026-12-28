@@ -417,9 +417,9 @@ func (up *ecoUpdate) makeChanges(ctx context.Context) error {
 			for k, j := range members {
 				deps[k], versions[k] = up.edited[j].index, up.versions[j]
 			}
-			update, err = ref.project.adapter.(ecosystem.JointUpdater).UpdateVersions(ctx, ref.project.project, deps, versions)
+			update, err = ref.project.adapter.(ecosystem.JointUpdater).UpdateVersions(ctx, nil, ref.project.project, deps, versions)
 		default:
-			update, err = ref.project.adapter.UpdateVersion(ctx, ref.project.project, ref.index, up.versions[i])
+			update, err = ref.project.adapter.UpdateVersion(ctx, nil, ref.project.project, ref.index, up.versions[i])
 		}
 		if err != nil {
 			return err

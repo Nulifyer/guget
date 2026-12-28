@@ -13,7 +13,7 @@ import (
 
 // An update planned after one whose raise adds a line to go.mod finds its
 // own line and raises on top of it, as when the first had been written.
-func TestUpdateVersionWithAfterAnAddedLine(t *testing.T) {
+func TestUpdateVersionAfterAnAddedLine(t *testing.T) {
 	srv := httptest.NewServer(sumProxy{modules: sumUniverse()})
 	t.Cleanup(srv.Close)
 	ctx := context.Background()
@@ -24,14 +24,14 @@ func TestUpdateVersionWithAfterAnAddedLine(t *testing.T) {
 	project := loadOne(t, dir, "go.mod")
 
 	// f v1.1.0 imports x, which go.mod does not require yet.
-	first, err := manifestChange(a.UpdateVersion(ctx, project, depIndex(t, project, "example.com/f"), "v1.1.0"))
+	first, err := manifestChange(a.UpdateVersion(ctx, nil, project, depIndex(t, project, "example.com/f"), "v1.1.0"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	if raised := a.Raised(first, "example.com/f"); len(raised) != 1 || !raised[0].Added {
 		t.Fatalf("raised %+v, want one added requirement", raised)
 	}
-	up, err := a.UpdateVersionWith(ctx, []edit.Change{first}, project, depIndex(t, project, "example.com/p"), "v1.1.0")
+	up, err := a.UpdateVersion(ctx, []edit.Change{first}, project, depIndex(t, project, "example.com/p"), "v1.1.0")
 	both, err := manifestChange(up, err)
 	if err != nil {
 		t.Fatal(err)
@@ -43,7 +43,7 @@ func TestUpdateVersionWithAfterAnAddedLine(t *testing.T) {
 		t.Errorf("Lock = %+v", up.Lock)
 	}
 	// As text the two edits meet where the requirements they add go.
-	alone, err := manifestChange(a.UpdateVersion(ctx, project, depIndex(t, project, "example.com/p"), "v1.1.0"))
+	alone, err := manifestChange(a.UpdateVersion(ctx, nil, project, depIndex(t, project, "example.com/p"), "v1.1.0"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -55,7 +55,7 @@ func TestUpdateVersionWithAfterAnAddedLine(t *testing.T) {
 		t.Fatal(err)
 	}
 	project = loadOne(t, dir, "go.mod")
-	want, err := manifestChange(a.UpdateVersion(ctx, project, depIndex(t, project, "example.com/p"), "v1.1.0"))
+	want, err := manifestChange(a.UpdateVersion(ctx, nil, project, depIndex(t, project, "example.com/p"), "v1.1.0"))
 	if err != nil {
 		t.Fatal(err)
 	}

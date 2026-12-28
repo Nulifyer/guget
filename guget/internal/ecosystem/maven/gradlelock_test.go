@@ -188,7 +188,7 @@ func TestUpdateVersionLockMoves(t *testing.T) {
 		if d.Name != "com.ex:dyn" {
 			continue
 		}
-		u, err := a.UpdateVersion(context.Background(), p, i, "1.1")
+		u, err := a.UpdateVersion(context.Background(), nil, p, i, "1.1")
 		if err != nil {
 			t.Fatal(err)
 		}

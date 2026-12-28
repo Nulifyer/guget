@@ -12,6 +12,7 @@ import (
 	"github.com/nulifyer/guget/internal/ecosystem/npm"
 	nugetversion "github.com/nulifyer/guget/internal/ecosystem/nuget/version"
 	"github.com/nulifyer/guget/internal/ecosystem/pypi"
+	"github.com/nulifyer/guget/internal/edit"
 	"github.com/nulifyer/guget/internal/model"
 	"github.com/nulifyer/guget/internal/updates"
 )
@@ -34,7 +35,7 @@ func (a fakeAdapter) Load(string, []string) ([]ecosystem.Project, []string) {
 }
 func (a fakeAdapter) Assess(context.Context, []ecosystem.Project, func(int, int, ecosystem.Assessment)) {
 }
-func (a fakeAdapter) UpdateVersion(context.Context, ecosystem.Project, int, string) (ecosystem.Update, error) {
+func (a fakeAdapter) UpdateVersion(context.Context, []edit.Change, ecosystem.Project, int, string) (ecosystem.Update, error) {
 	return ecosystem.Update{}, nil
 }
 

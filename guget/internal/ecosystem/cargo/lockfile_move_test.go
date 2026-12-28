@@ -25,7 +25,7 @@ func TestUpdateVersionMovesTheLockfileInRange(t *testing.T) {
 	}
 	update := func(p ecosystem.Project, kind, name, spec, version string) ecosystem.Update {
 		t.Helper()
-		u, err := a.UpdateVersion(context.Background(), p, depIndex(t, p, kind, name, spec), version)
+		u, err := a.UpdateVersion(context.Background(), nil, p, depIndex(t, p, kind, name, spec), version)
 		if err != nil {
 			t.Fatalf("%s %s: %v", name, version, err)
 		}

@@ -375,7 +375,7 @@ func TestInfoRoleAndInputs(t *testing.T) {
 	if !p.Dependencies[0].Edit.Supported || p.Dependencies[0].Spec != ">=1.18" {
 		t.Errorf("build requirement %+v", p.Dependencies[0])
 	}
-	change, err := manifestChange(a.UpdateVersion(context.Background(), p, 0, "1.25"))
+	change, err := manifestChange(a.UpdateVersion(context.Background(), nil, p, 0, "1.25"))
 	if err != nil || !strings.Contains(string(change.After), `requires = ["hatchling>=1.25"]`) {
 		t.Errorf("build requirement edit: %v", err)
 	}

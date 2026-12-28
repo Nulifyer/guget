@@ -19,13 +19,26 @@ type catalogAdapter struct {
 	versioningAdapter
 }
 
-func (catalogAdapter) UpdateVersion(_ context.Context, p ecosystem.Project, i int, version string) (ecosystem.Update, error) {
+func (catalogAdapter) UpdateVersion(_ context.Context, pending []edit.Change, p ecosystem.Project, i int, version string) (ecosystem.Update, error) {
 	dep := p.Dependencies[i]
-	before, err := os.ReadFile(dep.VersionOwner)
+	before, err := edit.ReadBefore(pending, dep.VersionOwner)
 	if err != nil {
 		return ecosystem.Update{}, err
 	}
-	after := strings.Replace(string(before), "\n"+dep.VersionRef+": "+dep.Spec, "\n"+dep.VersionRef+": "+version, 1)
+	data, err := edit.ReadAfter(pending, dep.VersionOwner)
+	if err != nil {
+		return ecosystem.Update{}, err
+	}
+	_, line, _ := strings.Cut(string(data), "\n"+dep.VersionRef+": ")
+	now, _, _ := strings.Cut(line, "\n")
+	takes, err := ecosystem.PendingTakes(dep.VersionOwner, dep.VersionRef, dep.Spec, now, version)
+	if err != nil {
+		return ecosystem.Update{}, err
+	}
+	after := string(data)
+	if takes {
+		after = strings.Replace(after, "\n"+dep.VersionRef+": "+dep.Spec, "\n"+dep.VersionRef+": "+version, 1)
+	}
 	change, err := edit.NewChange(dep.VersionOwner, before, []byte(after))
 	return ecosystem.Update{Changes: []edit.Change{change}}, err
 }

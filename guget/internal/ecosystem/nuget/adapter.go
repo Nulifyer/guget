@@ -693,18 +693,11 @@ func (a *Adapter) parsedProject(project ecosystem.Project) (*msbuild.ParsedProje
 // The update carries edit guards for the files the shown projects were read
 // from (theirs, their imports, NuGet configuration): if one changed since
 // the last Load, applying the update refuses with edit.ErrStale instead of
-// writing a version chosen from what is no longer there.
-func (a *Adapter) UpdateVersion(ctx context.Context, project ecosystem.Project, dep int, version string) (ecosystem.Update, error) {
-	return a.UpdateVersionWith(ctx, nil, project, dep, version)
-}
-
-var _ ecosystem.PendingUpdater = (*Adapter)(nil)
-
-// UpdateVersionWith is UpdateVersion planned from the files as pending
-// leaves them. The checks and the guards are of the files on disk; the
-// edits go to where the project, evaluated again from the pending files,
-// has the version written.
-func (a *Adapter) UpdateVersionWith(ctx context.Context, pending []edit.Change, project ecosystem.Project, dep int, version string) (ecosystem.Update, error) {
+// writing a version chosen from what is no longer there. With pending
+// edits, the checks and the guards are of the files on disk; the edits go
+// to where the project, evaluated again from the pending files, has the
+// version written.
+func (a *Adapter) UpdateVersion(ctx context.Context, pending []edit.Change, project ecosystem.Project, dep int, version string) (ecosystem.Update, error) {
 	changes, err := a.editVersion(ctx, pending, project, dep, version)
 	if err != nil {
 		return ecosystem.Update{}, err
@@ -840,54 +833,57 @@ func (a *Adapter) editVersion(ctx context.Context, pending []edit.Change, projec
 	if len(pending) == 0 {
 		return changes, nil
 	}
-	return editPending(pending, project, d, target, version)
+	return editPending(pending, project, d.Name, version, []MutationTarget{target}, MutationOptions{})
 }
 
-// editPending is the edit of target, the declaration d of project on disk,
-// to version, planned from the files as pending leaves them. The project is
-// evaluated from those files; an update moves only version texts, so the
-// places the version is written come in the order they have on disk.
-func editPending(pending []edit.Change, project ecosystem.Project, d ecosystem.Dependency, target MutationTarget, version string) ([]edit.Change, error) {
-	skipped := 0
-	edits, _, err := planVersionSites(target.Project, target.Frameworks, d.Name, version, msbuild.PackageReference{}, MutationOptions{}, &skipped)
-	if err != nil {
-		return nil, err
-	}
+// editPending is the edit PlanPackageMutation plans of targets,
+// declarations of name in project on disk, planned from the files as
+// pending leaves them. The project is evaluated from those files; an update
+// moves only version texts, so the places the version is written come in
+// the order they have on disk.
+func editPending(pending []edit.Change, project ecosystem.Project, name, version string, targets []MutationTarget, options MutationOptions) ([]edit.Change, error) {
 	now, err := parseReading(project, func(path string) ([]byte, error) { return edit.ReadAfter(pending, path) })
 	if err != nil {
 		return nil, fmt.Errorf("with the edits not written yet: %w", err)
 	}
-	was, is := groupSites(target.Project, d.Name, target.Frameworks), groupSites(now, d.Name, target.Frameworks)
-	moved := fmt.Errorf("the edits not written yet change where %s writes the version of %s", now.FileName, d.Name)
-	if len(was) != len(is) {
-		return nil, moved
-	}
+	moved := fmt.Errorf("the edits not written yet change where %s writes the version of %s", now.FileName, name)
 	values := map[string][]projectedit.ValueEdit{}
 	var files []string
-	for _, e := range edits {
-		at := slices.IndexFunc(was, func(s msbuild.VersionSite) bool {
-			return s.File == e.file && s.Start == e.Start && s.Attribute == e.Attribute
-		})
-		if at < 0 || is[at].File != e.file || is[at].Attribute != e.Attribute || is[at].Property != was[at].Property {
-			return nil, moved
-		}
-		site := is[at]
-		place := d.Name
-		if site.Property != "" {
-			place = "$(" + site.Property + ")"
-		}
-		takes, err := ecosystem.PendingTakes(e.file, place, e.Old, site.Text, e.New)
+	for _, target := range targets {
+		skipped := 0
+		edits, _, err := planVersionSites(target.Project, target.Frameworks, name, version, msbuild.PackageReference{}, options, &skipped)
 		if err != nil {
 			return nil, err
 		}
-		if _, seen := values[e.file]; !seen {
-			files = append(files, e.file)
-			values[e.file] = nil
+		was, is := groupSites(target.Project, name, target.Frameworks), groupSites(now, name, target.Frameworks)
+		if len(was) != len(is) {
+			return nil, moved
 		}
-		if takes {
-			values[e.file] = append(values[e.file], projectedit.ValueEdit{
-				Start: site.Start, TagEnd: site.TagEnd, InnerEnd: site.InnerEnd, Attribute: site.Attribute, Old: site.Text, New: e.New,
+		for _, e := range edits {
+			at := slices.IndexFunc(was, func(s msbuild.VersionSite) bool {
+				return s.File == e.file && s.Start == e.Start && s.Attribute == e.Attribute
 			})
+			if at < 0 || is[at].File != e.file || is[at].Attribute != e.Attribute || is[at].Property != was[at].Property {
+				return nil, moved
+			}
+			site := is[at]
+			place := name
+			if site.Property != "" {
+				place = "$(" + site.Property + ")"
+			}
+			takes, err := ecosystem.PendingTakes(e.file, place, e.Old, site.Text, e.New)
+			if err != nil {
+				return nil, err
+			}
+			if _, seen := values[e.file]; !seen {
+				files = append(files, e.file)
+				values[e.file] = nil
+			}
+			if takes {
+				values[e.file] = append(values[e.file], projectedit.ValueEdit{
+					Start: site.Start, TagEnd: site.TagEnd, InnerEnd: site.InnerEnd, Attribute: site.Attribute, Old: site.Text, New: e.New,
+				})
+			}
 		}
 	}
 	var changes []edit.Change
@@ -926,9 +922,9 @@ func groupSites(project *msbuild.ParsedProject, packageID string, frameworks []s
 // UpdateVersions writes each of deps, the definitions of one package for
 // different target frameworks in project, its own version, in one change
 // (ecosystem.JointUpdater).
-func (a *Adapter) UpdateVersions(ctx context.Context, project ecosystem.Project, deps []int, versions []string) (ecosystem.Update, error) {
+func (a *Adapter) UpdateVersions(ctx context.Context, pending []edit.Change, project ecosystem.Project, deps []int, versions []string) (ecosystem.Update, error) {
 	if len(deps) == 1 {
-		return a.UpdateVersion(ctx, project, deps[0], versions[0])
+		return a.UpdateVersion(ctx, pending, project, deps[0], versions[0])
 	}
 	if len(deps) == 0 || len(deps) != len(versions) {
 		return ecosystem.Update{}, fmt.Errorf("no versions for the declarations of %s", project.Manifest)
@@ -960,7 +956,7 @@ func (a *Adapter) UpdateVersions(ctx context.Context, project ecosystem.Project,
 		targets[i] = MutationTarget{Project: parsed, Frameworks: frameworks}
 		byFrameworks[frameworksKey(frameworks)] = versions[i]
 	}
-	plan, _, _, err := PlanPackageMutation("update", name, "", targets, MutationOptions{Context: ctx, NoDowngrade: true,
+	options := MutationOptions{Context: ctx, NoDowngrade: true,
 		SelectVersion: func(view *msbuild.ParsedProject, _ msbuild.PackageReference) (string, bool) {
 			var frameworks []string
 			for tf := range view.TargetFrameworks {
@@ -968,13 +964,19 @@ func (a *Adapter) UpdateVersions(ctx context.Context, project ecosystem.Project,
 			}
 			version, ok := byFrameworks[frameworksKey(frameworks)]
 			return version, ok
-		}})
+		}}
+	plan, _, _, err := PlanPackageMutation("update", name, "", targets, options)
 	if err != nil {
 		return ecosystem.Update{}, err
 	}
 	changes := plan.Changes()
 	if len(changes) == 0 {
 		return ecosystem.Update{}, fmt.Errorf("%s is already at its versions in %s", name, filepath.Base(project.Manifest))
+	}
+	if len(pending) > 0 {
+		if changes, err = editPending(pending, project, name, "", targets, options); err != nil {
+			return ecosystem.Update{}, err
+		}
 	}
 	for _, version := range versions {
 		if problem := a.sharedOwnerProblem(ctx, project, name, version); problem != "" {

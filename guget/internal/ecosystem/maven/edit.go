@@ -23,15 +23,7 @@ import (
 // a dynamic version that already takes version ("1.+" to 1.4) refreshes
 // instead, the others sharing it to whatever it takes for them. Plugins and buildscript classpath dependencies name nothing:
 // their lockfiles are Gradle's.
-func (a *Adapter) UpdateVersion(ctx context.Context, project ecosystem.Project, index int, version string) (ecosystem.Update, error) {
-	return a.UpdateVersionWith(ctx, nil, project, index, version)
-}
-
-var _ ecosystem.PendingUpdater = (*Adapter)(nil)
-
-// UpdateVersionWith is UpdateVersion planned from the files as pending
-// leaves them.
-func (a *Adapter) UpdateVersionWith(_ context.Context, pending []edit.Change, project ecosystem.Project, index int, version string) (ecosystem.Update, error) {
+func (a *Adapter) UpdateVersion(_ context.Context, pending []edit.Change, project ecosystem.Project, index int, version string) (ecosystem.Update, error) {
 	change, refresh, err := a.editVersion(pending, project, index, version)
 	if err != nil {
 		return ecosystem.Update{}, err

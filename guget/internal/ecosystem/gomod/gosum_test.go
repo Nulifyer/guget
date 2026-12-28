@@ -233,7 +233,7 @@ func TestUpdateVersionPinsTheModuleForGoSum(t *testing.T) {
 	writeFiles(t, dir, map[string]string{"go.mod": gomodFile("example.com/m", "1.22", "example.com/a v1.0.0")})
 	a := sumTestAdapter(t, "off")
 	projects, _ := a.Load(dir, []string{filepath.Join(dir, "go.mod")})
-	up, err := a.UpdateVersion(context.Background(), projects[0], 0, "v1.1.0")
+	up, err := a.UpdateVersion(context.Background(), nil, projects[0], 0, "v1.1.0")
 	if err != nil {
 		t.Fatal(err)
 	}

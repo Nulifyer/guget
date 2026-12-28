@@ -684,7 +684,7 @@ func TestJsDelivrGitHubLibraries(t *testing.T) {
 	if err != nil || len(info.Versions) != 3 {
 		t.Fatalf("package %+v, %v", info, err)
 	}
-	change, err := manifestChange(a.UpdateVersion(context.Background(), p, 0, "5.3.3"))
+	change, err := manifestChange(a.UpdateVersion(context.Background(), nil, p, 0, "5.3.3"))
 	if err != nil || !strings.Contains(string(change.After), `"gh/twbs/bootstrap@5.3.3"`) {
 		t.Fatalf("update %v: %s", err, change.After)
 	}

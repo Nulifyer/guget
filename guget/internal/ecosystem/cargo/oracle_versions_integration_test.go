@@ -301,7 +301,7 @@ func TestOracleUpdateTarget(t *testing.T) {
 			if dep.Held != (req == "~1.2") || u.Candidate != want {
 				t.Fatalf("held %v: u's target %q, want %q (a's %q)", dep.Held, u.Candidate, want, latest)
 			}
-			update, err := a.UpdateVersion(context.Background(), projects[0], 0, latest)
+			update, err := a.UpdateVersion(context.Background(), nil, projects[0], 0, latest)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -345,7 +345,7 @@ func TestOracleLockfileMove(t *testing.T) {
 		t.Fatal(err)
 	}
 	projects := loadAll(t, a, dir)
-	update, err := a.UpdateVersion(context.Background(), projects[0], 0, "1.2.5")
+	update, err := a.UpdateVersion(context.Background(), nil, projects[0], 0, "1.2.5")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -364,7 +364,7 @@ func TestOracleLockfileMove(t *testing.T) {
 	}
 
 	// Past the requirement it is a manifest edit.
-	update, err = a.UpdateVersion(context.Background(), loadAll(t, a, dir)[0], 0, "2.0.0-alpha.2")
+	update, err = a.UpdateVersion(context.Background(), nil, loadAll(t, a, dir)[0], 0, "2.0.0-alpha.2")
 	if err != nil {
 		t.Fatal(err)
 	}

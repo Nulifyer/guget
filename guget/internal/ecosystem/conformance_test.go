@@ -454,7 +454,7 @@ func conform(t *testing.T, f *fixture) {
 					continue
 				}
 				edited++
-				update, err := a.UpdateVersion(context.Background(), p, j, f.bump)
+				update, err := a.UpdateVersion(context.Background(), nil, p, j, f.bump)
 				if err != nil {
 					t.Errorf("UpdateVersion(%s %s, %s): %v", p.Manifest, d.Name, f.bump, err)
 					continue

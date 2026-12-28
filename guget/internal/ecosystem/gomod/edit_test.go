@@ -113,7 +113,7 @@ func TestUpdateVersionPreservesBytes(t *testing.T) {
 			}
 			dir := writeTree(t, files)
 			project := loadOne(t, dir, tt.file)
-			change, err := manifestChange(offlineAdapter().UpdateVersion(context.Background(), project, indexOf(t, project, tt.dep, tt.nth), tt.version))
+			change, err := manifestChange(offlineAdapter().UpdateVersion(context.Background(), nil, project, indexOf(t, project, tt.dep, tt.nth), tt.version))
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -146,7 +146,7 @@ func TestUpdateVersionRefuses(t *testing.T) {
 		{2, "v1.0.0", "has no dependency 2"},
 		{-1, "v1.0.0", "has no dependency -1"},
 	} {
-		if _, err := manifestChange(a.UpdateVersion(context.Background(), project, tt.dep, tt.version)); err == nil || !strings.Contains(err.Error(), tt.want) {
+		if _, err := manifestChange(a.UpdateVersion(context.Background(), nil, project, tt.dep, tt.version)); err == nil || !strings.Contains(err.Error(), tt.want) {
 			t.Errorf("UpdateVersion(%d, %s) error = %v, want %q", tt.dep, tt.version, err, tt.want)
 		}
 	}
@@ -155,7 +155,7 @@ func TestUpdateVersionRefuses(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, "go.mod"), []byte("module m\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := manifestChange(a.UpdateVersion(context.Background(), project, 0, "v1.3.0")); err == nil || !strings.Contains(err.Error(), "no longer declares") {
+	if _, err := manifestChange(a.UpdateVersion(context.Background(), nil, project, 0, "v1.3.0")); err == nil || !strings.Contains(err.Error(), "no longer declares") {
 		t.Errorf("error = %v", err)
 	}
 }
@@ -175,18 +175,20 @@ func indexOf(t *testing.T, project ecosystem.Project, name string, nth int) int 
 	return -1
 }
 
-// UpdateVersionAfter plans from go.mod as the changes before it leave it,
+// UpdateVersion plans from go.mod as the changes before it leave it,
 // keeps their edits, and never lowers a module they raised past its version.
-func TestUpdateVersionAfterKeepsEarlierEdits(t *testing.T) {
+// One they left alone goes down when that is the version asked for.
+func TestUpdateVersionKeepsEarlierEdits(t *testing.T) {
 	const declared = "module example.com/m\n\ngo 1.22\n\nrequire (\n\texample.com/a %s\n\texample.com/b %s\n)\n"
-	for _, tc := range []struct{ name, earlier, version, want string }{
-		{"raises further", "v1.1.0", "v1.2.0", "v1.2.0"},
-		{"same version", "v1.2.0", "v1.2.0", "v1.2.0"},
-		{"stays higher", "v1.3.0", "v1.2.0", "v1.3.0"},
+	for _, tc := range []struct{ name, disk, earlier, version, want string }{
+		{"raises further", "v1.0.0", "v1.1.0", "v1.2.0", "v1.2.0"},
+		{"same version", "v1.0.0", "v1.2.0", "v1.2.0", "v1.2.0"},
+		{"stays higher", "v1.0.0", "v1.3.0", "v1.2.0", "v1.3.0"},
+		{"goes down", "v1.4.0", "v1.4.0", "v1.2.0", "v1.2.0"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			path := filepath.Join(t.TempDir(), "go.mod")
-			disk := fmt.Sprintf(declared, "v1.0.0", "v1.0.0")
+			disk := fmt.Sprintf(declared, "v1.0.0", tc.disk)
 			if err := os.WriteFile(path, []byte(disk), 0o644); err != nil {
 				t.Fatal(err)
 			}
@@ -195,7 +197,7 @@ func TestUpdateVersionAfterKeepsEarlierEdits(t *testing.T) {
 				t.Fatal(err)
 			}
 			project := loadOne(t, filepath.Dir(path), "go.mod")
-			got, err := offlineAdapter().UpdateVersionAfter(context.Background(), []edit.Change{earlier}, project, 1, tc.version)
+			got, err := manifestChange(offlineAdapter().UpdateVersion(context.Background(), []edit.Change{earlier}, project, 1, tc.version))
 			if err != nil {
 				t.Fatal(err)
 			}
