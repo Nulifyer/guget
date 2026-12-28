@@ -10,17 +10,55 @@ import (
 	"github.com/nulifyer/guget/internal/updates"
 )
 
-// SettleRequest is an update of many packages at once: the TUI's Ctrl+U, or
-// the CLI's update without a package.
+// SettleRequest is an update: of many packages at once (the TUI's Ctrl+U, the
+// CLI's update without a package), or of one (u, U and v, update PACKAGE).
 type SettleRequest struct {
 	// Packages are the declarations in scope, those of one package together.
 	Packages [][]Ref
 	// IncludePinned moves exact pins too, and takes holds past themselves.
+	// It is for a request without a Pick.
 	IncludePinned bool
 	// EveryProject is set for an update of all projects
-	// (ecosystem.LinkedBlockers).
+	// (ecosystem.LinkedBlockers). Without it the update changes the projects
+	// of Packages, and in others only what shares a version with them.
 	EveryProject bool
+	// Pick, when set, is the version each declaration of Packages is asked
+	// to move to, in place of its update target, and Options how it is
+	// treated.
+	Pick    UpdatePick
+	Options UpdateOptions
+	// Needs is what becomes of a move that needs another package moved.
+	Needs Needs
 }
+
+// Needs says what an update does when a version it writes needs another
+// package moved.
+type Needs int
+
+const (
+	// HoldBack: the move stays, unless the update moves that package far
+	// enough itself (Ctrl+U, update).
+	HoldBack Needs = iota
+	// AddNeeded: the package is moved too, to its own update target or the
+	// newest version that fits (u, update PACKAGE).
+	AddNeeded
+	// IgnoreNeeds: the versions picked are written as they are, whatever
+	// else has a say in them (v, --version).
+	IgnoreNeeds
+)
+
+// Role is how a declaration came into an update.
+type Role int
+
+const (
+	// RoleAsked: it is in the request.
+	RoleAsked Role = iota
+	// RoleNeeded: a move needs it moved (AddNeeded).
+	RoleNeeded
+	// RoleSharer: it takes its version from an entry or a definition the
+	// update writes.
+	RoleSharer
+)
 
 // Why is the reason a declaration stays, or stops below its own target.
 type Why int
@@ -53,8 +91,9 @@ const (
 
 // SettledMove is what an update does to one declaration.
 type SettledMove struct {
-	Ref Ref
-	// Of is the index in SettleRequest.Packages.
+	Ref  Ref
+	Role Role
+	// Of is the index in SettleRequest.Packages, or -1.
 	Of int
 	// At is the version it is at, and Own the one it would move to alone:
 	// past its hold when nothing newer is inside it. Own is empty when there
@@ -77,6 +116,16 @@ type SettledMove struct {
 	// Unread is what a source said about a package another project has beside
 	// the entry, for WhyUnanswered, when that is the reason.
 	Unread string
+	// Lacks is set for a sharer whose source does not list To (IgnoreNeeds).
+	Lacks bool
+}
+
+// NeedsYes reports whether the move takes an exact pin along, or goes past a
+// hold: the user has to agree to it.
+func (m SettledMove) NeedsYes() bool {
+	d := m.Ref.Dependency()
+	crosses, _ := HoldCrossing(d, m.Ref.Project.Adapter.Versioning(), m.To)
+	return m.To != "" && (d.Pinned || crosses)
 }
 
 // Change is how far the move goes.
@@ -98,6 +147,21 @@ type Settlement struct {
 	// packages that move. What they need may not be read yet
 	// (ecosystem.UpdateReader): the caller reads it and settles again.
 	Reads []Move
+
+	// The rest is for an update that does not hold moves back (Needs).
+
+	// Also are the declarations the update moves besides those in scope: the
+	// needed ones, and the sharers, which are Along.
+	Also []SettledMove
+	// Stop is the need nothing meets, and Waiting a needed package whose
+	// versions have not arrived; nothing moves then.
+	Stop    *Blocker
+	Waiting string
+	// Passed are the limits and needs of projects linked to the ones the
+	// update changes, which it leaves alone and does not meet.
+	Passed []Blocker
+	// Linked are the versions linked projects share (UpdateChoice.Linked).
+	Linked []string
 }
 
 // Settle decides which version each declaration in scope moves to, and why
@@ -106,31 +170,29 @@ type Settlement struct {
 // from an entry it writes are weighed too, in scope or not. Packages that
 // share a definition then get one version (SettleShared), and a move that
 // needs another package goes ahead only when the update moves that one far
-// enough (SettleBulk). A package a source did not answer for stays in every
-// project.
+// enough (SettleBulk), or takes that one along (AddNeeded). A package a source
+// did not answer for stays in every project. With IgnoreNeeds the versions
+// picked are only checked against the declarations in scope.
 func Settle(ws *Workspace, req SettleRequest) Settlement {
-	pick := func(r Row) (string, bool) {
-		if req.IncludePinned {
-			return r.UpdatePastHolds(), r.State == Loading
+	pick, opts := req.Pick, req.Options
+	if pick == nil {
+		opts = UpdateOptions{SkipPins: !req.IncludePinned}
+		pick = func(r Row) (string, bool) {
+			if req.IncludePinned {
+				return r.UpdatePastHolds(), r.State == Loading
+			}
+			return r.UpdateTo(), r.State == Loading
 		}
-		return r.UpdateTo(), r.State == Loading
 	}
 	var s Settlement
 	sharers := newSharers(ws)
-	written := map[string]bool{}
-	for _, refs := range req.Packages {
-		for _, ref := range refs {
-			if d := ref.Dependency(); d.VersionOwner != "" {
-				written[entryKey(ref.Project.Ecosystem, d)] = true
-			}
-		}
-	}
+	reach := newReach(req)
 	// writes[k] is the index in s.Moves of the k-th edit.
 	var writes []int
 	along := map[int]int{} // by index, the move that writes its entry
 	for of, refs := range req.Packages {
 		first := len(s.Moves)
-		state, unread := WhyNothing, ""
+		state, beside := WhyNothing, ""
 		for _, ref := range refs {
 			row := NewRow([]Ref{ref}, "")
 			own, loading := pick(row)
@@ -138,28 +200,33 @@ func Settle(ws *Workspace, req SettleRequest) Settlement {
 				own = row.PastHold
 			}
 			s.Moves = append(s.Moves, SettledMove{Ref: ref, Of: of, At: CurrentVersion(ref), Own: own})
-			if loading {
+			switch {
+			case req.Needs == HoldBack && loading:
 				state = WhyLoading
-			} else if state != WhyLoading && failed(ref) {
+			case state == WhyNothing && (req.Needs == HoldBack && failed(ref) || req.Needs == AddNeeded && unread(ref)):
 				state = WhyUnanswered
 			}
 		}
-		outside := outsideUsers(sharers, refs)
+		var outside []Ref
+		if req.Needs != IgnoreNeeds {
+			outside = outsideUsers(sharers, refs)
+		}
 		if state == WhyNothing {
-			if unread = unreadBeside(outside, written); unread != "" {
+			if beside = unreadBeside(outside, reach.written); beside != "" {
 				state = WhyUnanswered
 			}
 		}
 		if state != WhyNothing {
 			for i := range refs {
 				m := &s.Moves[first+i]
-				if m.Why, m.Unread = state, unread; state == WhyUnanswered && !m.Ref.Dependency().Edit.Supported {
+				if m.Why, m.Unread = state, beside; state == WhyUnanswered && !m.Ref.Dependency().Edit.Supported {
 					m.Why = WhyReadOnly
 				}
 			}
 			continue
 		}
-		c, users := chooseWithUsers(refs, outside, written, UpdateOptions{SkipPins: !req.IncludePinned}, pick)
+		c, users := chooseWithUsers(refs, outside, reach, opts, pick)
+		s.Linked = append(s.Linked, c.Linked...)
 		index := make(map[Ref]int, len(refs))
 		for i, ref := range refs {
 			index[ref] = first + i
@@ -208,7 +275,7 @@ func Settle(ws *Workspace, req SettleRequest) Settlement {
 			}
 		}
 	}
-	s.settle(ws, writes, req.EveryProject, pick)
+	s.settle(ws, writes, req, reach, pick)
 	for at, writer := range along {
 		m, w := &s.Moves[at], s.Moves[writer]
 		if m.To != w.To {
@@ -219,7 +286,7 @@ func Settle(ws *Workspace, req SettleRequest) Settlement {
 }
 
 // settle settles the edits of s.Moves[writes[k]] together.
-func (s *Settlement) settle(ws *Workspace, writes []int, everyProject bool, pick UpdatePick) {
+func (s *Settlement) settle(ws *Workspace, writes []int, req SettleRequest, reach *reach, pick UpdatePick) {
 	// The order of the packages and projects decides nothing.
 	slices.SortStableFunc(writes, func(i, j int) int {
 		a, b := s.Moves[i].Ref, s.Moves[j].Ref
@@ -230,8 +297,14 @@ func (s *Settlement) settle(ws *Workspace, writes []int, everyProject bool, pick
 	for k, at := range writes {
 		refs[k], to[k] = s.Moves[at].Ref, s.Moves[at].To
 	}
+	if req.Needs == IgnoreNeeds {
+		s.addSharers(&coupling{ws: ws, sharers: newSharers(ws), definitions: true}, refs, to)
+		return
+	}
 	chosen := slices.Clone(to)
-	refs, to = WithSharers(ws, refs, to)
+	if req.Needs == HoldBack {
+		refs, to = WithSharers(ws, refs, to)
+	}
 	shared := SettleShared(ws, refs, to, "", pick)
 	for k, move := range shared {
 		if move.With == "" {
@@ -243,7 +316,11 @@ func (s *Settlement) settle(ws *Workspace, writes []int, everyProject bool, pick
 			m.To, m.Why, m.Package = move.To, WhyShared, move.With
 		}
 	}
-	moves := BulkMovesOf(ws, refs, to, everyProject)
+	if req.Needs == AddNeeded {
+		s.addNeeded(ws, writes, shared, req, reach)
+		return
+	}
+	moves := BulkMovesOf(ws, refs, to, req.EveryProject)
 	for k, move := range shared {
 		if move.Held != nil {
 			moves[k].Needs = append([]Blocker{*move.Held}, moves[k].Needs...)
@@ -277,13 +354,164 @@ func (s *Settlement) settle(ws *Workspace, writes []int, everyProject bool, pick
 	}
 }
 
-// failed reports whether a source of ref's package did not answer.
-func failed(ref Ref) bool {
-	a, d := ref.Assessment(), ref.Dependency()
-	if a == nil || !FromRegistry(d) || d.Role == ecosystem.RoleVendored {
+// addNeeded moves what the edits of s.Moves[writes[k]] need along with them
+// (coupling), and lists it with what shares their versions. shared are the
+// versions their definitions leave them. When a need cannot be met nothing
+// moves.
+func (s *Settlement) addNeeded(ws *Workspace, writes []int, shared []SharedMove, req SettleRequest, reach *reach) {
+	var asked []Move
+	for k, at := range writes {
+		m := &s.Moves[at]
+		if held := shared[k].Held; held != nil {
+			m.To, m.Why, m.By = "", WhyShared, held
+			continue
+		}
+		asked = append(asked, Move{m.Ref, m.To})
+	}
+	if len(asked) == 0 {
+		return
+	}
+	t := &coupling{ws: ws, sharers: newSharers(ws), everyProject: req.EveryProject, definitions: true, reach: reach}
+	all, stop, ok := t.together(asked)
+	if !ok {
+		s.Stop, s.Waiting = stop, t.waiting
+		for _, at := range writes {
+			if m := &s.Moves[at]; m.To != "" {
+				m.To, m.Why, m.By = "", WhyNeeds, stop
+			}
+		}
+		return
+	}
+	s.Passed = t.passedBy(all)
+	for _, move := range all[len(asked):] {
+		row := NewRow([]Ref{move.Ref}, "")
+		s.Also = append(s.Also, SettledMove{Ref: move.Ref, Role: RoleNeeded, Of: -1, At: CurrentVersion(move.Ref), Own: cmp.Or(row.UpdateTo(), row.PastHold), To: move.To})
+	}
+	refs, to := make([]Ref, len(all)), make([]string, len(all))
+	for i, move := range all {
+		refs[i], to[i] = move.Ref, move.To
+	}
+	s.addSharers(t, refs, to)
+	s.Reads = all
+	for _, m := range s.Also {
+		if m.Role == RoleSharer {
+			s.Reads = append(s.Reads, Move{m.Ref, m.To})
+		}
+	}
+}
+
+// addSharers lists the declarations that move because refs[i] moves to to[i]:
+// those that take their version from the same entry or definition.
+func (s *Settlement) addSharers(t *coupling, refs []Ref, to []string) {
+	listed := map[Ref]bool{}
+	named := map[string]bool{} // packages a project declares
+	name := func(ref Ref) string {
+		return entryKey(ref.Project.Ecosystem, ref.Dependency())
+	}
+	list := func(ref Ref) { listed[ref], named[name(ref)] = true, true }
+	for _, m := range s.Moves {
+		list(m.Ref)
+	}
+	for _, ref := range refs {
+		list(ref)
+	}
+	var files []SettledMove
+	for i, ref := range refs {
+		id, d := ref.Project.Ecosystem, ref.Dependency()
+		for _, c := range t.consumers(ref) {
+			o := c.Dependency()
+			same := SamePackage(id, o.Name, d.Name)
+			if listed[c] || o.Role == ecosystem.RoleIndirect || same && (!SharesEntry(ref, c) && !readsFrom(c, ref) || o.Role == ecosystem.RoleManaged && o.VersionOwner == c.Project.Manifest) {
+				continue // the entry itself moves no one
+			}
+			listed[c] = true
+			m := SettledMove{Ref: c, Role: RoleSharer, Of: -1, At: CurrentVersion(c), To: to[i], Along: true, Lacks: lacks(c, to[i], same)}
+			if c.Project.Imported {
+				files = append(files, m)
+				continue
+			}
+			named[name(c)] = true
+			s.Also = append(s.Also, m)
+		}
+	}
+	for _, m := range files {
+		// A file projects import is listed for what none of them declares.
+		if !named[name(m.Ref)] {
+			named[name(m.Ref)] = true
+			s.Also = append(s.Also, m)
+		}
+	}
+}
+
+// readsFrom reports whether c takes its version from ref, the entry an
+// imported file has of its own.
+func readsFrom(c, ref Ref) bool {
+	d, o := ref.Dependency(), c.Dependency()
+	return ref.Project.Imported && d.VersionOwner == ref.Project.Manifest && !c.Project.Imported && o.EffectiveSpec == d.EffectiveSpec && o.Condition == d.Condition
+}
+
+// lacks reports whether ref's source answered and does not list version, in
+// the one spelling a definition gives it when ref is another package.
+func lacks(ref Ref, version string, same bool) bool {
+	a := ref.Assessment()
+	if a == nil || a.Err != "" || len(a.Versions) == 0 {
 		return false
 	}
-	return a.Err != "" && !ecosystem.Deliberate(a.Err) || len(a.Unanswered) > 0
+	if same {
+		_, ok := findVersion(ref.Project.Adapter.Versioning(), a.Versions, version)
+		return !ok
+	}
+	return !spells(ref, version)
+}
+
+// failed reports whether a source of ref's package did not answer.
+func failed(ref Ref) bool {
+	a := ref.Assessment()
+	return unread(ref) || a != nil && len(a.Unanswered) > 0 && FromRegistry(ref.Dependency()) && ref.Dependency().Role != ecosystem.RoleVendored
+}
+
+// unread reports whether nothing is known of ref's package because of that.
+func unread(ref Ref) bool {
+	a, d := ref.Assessment(), ref.Dependency()
+	return a != nil && FromRegistry(d) && d.Role != ecosystem.RoleVendored && a.Err != "" && !ecosystem.Deliberate(a.Err)
+}
+
+// reach is what an update may write.
+type reach struct {
+	// all is set when it may write every declaration.
+	all bool
+	// written are the entries (entryKey) it writes, or with needed packages
+	// (AddNeeded) those its projects use, and projects its projects.
+	written  map[string]bool
+	projects map[string]bool
+	adds     bool
+}
+
+func newReach(req SettleRequest) *reach {
+	r := &reach{written: map[string]bool{}, projects: map[string]bool{}, adds: req.Needs == AddNeeded}
+	r.all = r.adds && req.EveryProject
+	for _, refs := range req.Packages {
+		for _, ref := range refs {
+			if d := ref.Dependency(); d.VersionOwner != "" {
+				r.written[entryKey(ref.Project.Ecosystem, d)] = true
+			}
+			if !r.adds || r.projects[ref.Project.Manifest] {
+				continue
+			}
+			r.projects[ref.Project.Manifest] = true
+			for _, d := range ref.Project.Dependencies {
+				if d.VersionOwner != "" {
+					r.written[entryKey(ref.Project.Ecosystem, d)] = true
+				}
+			}
+		}
+	}
+	return r
+}
+
+// takes reports whether the update may write ref.
+func (r *reach) takes(ref Ref) bool {
+	return r == nil || r.all || r.projects[ref.Project.Manifest] || r.written[entryKey(ref.Project.Ecosystem, ref.Dependency())]
 }
 
 // entryKey is the package a file gives a version to, for the declarations
@@ -327,10 +555,10 @@ func unreadBeside(outside []Ref, written map[string]bool) string {
 // chooseWithUsers is ChooseUpdate of refs and outside, the declarations that
 // share an entry with them. The update leaves the other packages of outside's
 // projects where they are, so a version that needs one of those moved
-// (ecosystem.UpdateBlockers) is not one its project can use. written are the
-// entries the update may write (entryKey), which SettleBulk weighs. users are
-// refs and outside as they were judged.
-func chooseWithUsers(refs, outside []Ref, written map[string]bool, opts UpdateOptions, pick UpdatePick) (c UpdateChoice, users []Ref) {
+// (ecosystem.UpdateBlockers) is not one its project can use. reach is what the
+// update may write, which settle weighs. users are refs and outside as they
+// were judged.
+func chooseWithUsers(refs, outside []Ref, reach *reach, opts UpdateOptions, pick UpdatePick) (c UpdateChoice, users []Ref) {
 	users = append(slices.Clone(refs), outside...)
 	for {
 		c = ChooseUpdate(users, opts, pick)
@@ -338,7 +566,7 @@ func chooseWithUsers(refs, outside []Ref, written map[string]bool, opts UpdateOp
 		for i := len(refs); i < len(users); i++ {
 			user := users[i]
 			at := slices.IndexFunc(c.Edited, func(e Ref) bool { return e == user || SharesEntry(e, user) })
-			if at < 0 || !updates.PolicyOrDefault(string(user.Project.Policy)).ChecksCompatibility() || !needsOutside(user, c.Versions[at], written) {
+			if at < 0 || !updates.PolicyOrDefault(string(user.Project.Policy)).ChecksCompatibility() || !needsOutside(user, users, c.Versions[at], reach) {
 				continue
 			}
 			if without, ok := withoutVersion(user, c.Versions[at]); ok {
@@ -357,13 +585,29 @@ func chooseWithUsers(refs, outside []Ref, written map[string]bool, opts UpdateOp
 }
 
 // needsOutside reports whether user's project needs a package moved, that the
-// update does not write, before it can take version.
-func needsOutside(user Ref, version string, written map[string]bool) bool {
+// update does not write, before it can take version. An update that adds what
+// it needs passes the needs of projects without a user of the entry
+// (Settlement.Passed).
+func needsOutside(user Ref, users []Ref, version string, reach *reach) bool {
 	return slices.ContainsFunc(needsOf(user.Project, user.Project.Project, user.Dep, publishedAs(user, version), false), func(b ecosystem.Blocker) bool {
 		need, ok := blockerOf(user, b)
-		return ok && !slices.ContainsFunc(user.Project.Dependencies, func(d ecosystem.Dependency) bool {
-			return SamePackage(user.Project.Ecosystem, d.Name, need.Name) && written[entryKey(user.Project.Ecosystem, d)]
-		})
+		if !ok {
+			return false
+		}
+		in := user.Project
+		if reach.adds {
+			at := slices.IndexFunc(users, func(u Ref) bool { return u.Project.Manifest == need.Project })
+			if at < 0 {
+				return false
+			}
+			in = users[at].Project
+		}
+		for i, d := range in.Dependencies {
+			if SamePackage(in.Ecosystem, d.Name, need.Name) && reach.takes(Ref{in, i}) {
+				return false
+			}
+		}
+		return true
 	})
 }
 

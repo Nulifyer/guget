@@ -86,6 +86,13 @@ func settled(t *testing.T, req model.SettleRequest, projects []*model.Project, s
 		}
 	}
 	s := model.Settle(&model.Workspace{Projects: projects}, req)
+	out := moveLines(s)
+	slices.Sort(out)
+	return out, s
+}
+
+// moveLines are the moves of s as settled has them, in order.
+func moveLines(s model.Settlement) []string {
 	whys := map[model.Why]string{model.WhyNothing: "", model.WhyLoading: "loading", model.WhyUnanswered: "unanswered", model.WhyReadOnly: "read-only",
 		model.WhyPinned: "pinned", model.WhyHeld: "held", model.WhyLinked: "linked"}
 	var out []string
@@ -112,8 +119,7 @@ func settled(t *testing.T, req model.SettleRequest, projects []*model.Project, s
 		}
 		out = append(out, line)
 	}
-	slices.Sort(out)
-	return out, s
+	return out
 }
 
 func TestSettle(t *testing.T) {
@@ -264,4 +270,128 @@ func TestSettleLeavesAnEntryBesideAnUnreadPackage(t *testing.T) {
 	if !slices.Equal(got, []string{"one a stays (unanswered)"}) || !strings.Contains(s.Moves[0].Unread, "404 Not Found (gone, beside it in two)") {
 		t.Errorf("got %q, %q", got, s.Moves[0].Unread)
 	}
+}
+
+// An update of one package moves what its version needs and what shares it
+// along, or nothing when that cannot be.
+func TestSettleOnePackage(t *testing.T) {
+	const catalog, property, root = "/w/catalog", "/w/pom.xml", "/w/root/manifest"
+	npmAdapter, cargoAdapter := pastSpec(npmAdapter), pastSpec(cargoAdapter)
+	peers := needingAdapter{npmAdapter, map[string]string{"plugin 1.5.0": "host >=1.0.0", "plugin 2.0.0": "host >=2.0.0"}}
+	held := func(d *ecosystem.Dependency) { d.Held, d.Spec, d.EffectiveSpec = true, "~"+d.Resolved, "~"+d.Resolved }
+	shared := func(name string, versions ...string) offering {
+		return offer(name, "1.0.0", versions...).from(property, ecosystem.ViaProperty, "v")
+	}
+	entry := func(name string, versions ...string) offering {
+		return offer(name, "1.0.0", versions...).from(catalog, ecosystem.ViaCatalog, name)
+	}
+	failing := shared("b")
+	failing.err = "connection refused"
+	newest := func(r model.Row) (string, bool) { return r.UpdateTo(), r.State == model.Loading }
+	write := func(version string) model.UpdatePick {
+		return func(model.Row) (string, bool) { return version, false }
+	}
+	for _, tc := range []struct {
+		name string
+		// The first declaration of the first project is asked for, or with
+		// all that package in every project.
+		projects []*model.Project
+		all      bool
+		version  string // picked with v
+		moves    []string
+		also     []string // "needed two host 2.0.0", with "!" for one to say yes to
+		stop     string
+		passed   string
+	}{
+		{name: "what it needs", projects: []*model.Project{settleProject(peers, "one", offer("plugin", "1.0.0", "2.0.0", "1.0.0"), offer("host", "1.0.0", "2.0.0", "1.0.0").with(held))},
+			moves: []string{"one plugin 2.0.0"}, also: []string{"needed one host 2.0.0!"}},
+		{name: "what it needs has no such version", projects: []*model.Project{settleProject(peers, "one", offer("plugin", "1.0.0", "2.0.0", "1.0.0"), offer("host", "1.0.0", "1.0.0"))},
+			moves: []string{"one plugin stays (needs host)"}, stop: "host"},
+		{name: "a version picked needs nothing", version: "2.0.0", projects: []*model.Project{settleProject(peers, "one", offer("plugin", "1.0.0", "2.0.0", "1.0.0"), offer("host", "1.0.0", "2.0.0", "1.0.0"))},
+			moves: []string{"one plugin 2.0.0"}},
+		{name: "a definition", projects: []*model.Project{settleProject(npmAdapter, "one", shared("a", "1.2.0", "1.1.0", "1.0.0"), shared("b", "1.3.0", "1.1.0", "1.0.0"))},
+			moves: []string{"one a 1.1.0 (shared with b)"}, also: []string{"sharer one b 1.1.0"}},
+		{name: "a definition of another project", projects: []*model.Project{settleProject(npmAdapter, "one", shared("a", "1.2.0", "1.1.0", "1.0.0")), settleProject(npmAdapter, "two", shared("b", "1.3.0", "1.1.0", "1.0.0"))},
+			moves: []string{"one a 1.1.0 (shared with b)"}, also: []string{"sharer two b 1.1.0"}},
+		{name: "a definition with nothing newer in common", projects: []*model.Project{settleProject(npmAdapter, "one", shared("a", "1.2.0", "1.0.0"), shared("b", "1.3.0", "1.0.0"))},
+			moves: []string{"one a stays (shared with b)"}},
+		{name: "a definition one user of which has no answer", projects: []*model.Project{settleProject(npmAdapter, "one", shared("a", "1.2.0", "1.0.0"), failing)},
+			moves: []string{"one a stays (shared with b)"}},
+		{name: "a version picked that a user of the definition lacks", version: "1.2.0", projects: []*model.Project{settleProject(npmAdapter, "one", shared("a", "1.2.0", "1.1.0", "1.0.0"), shared("b", "1.3.0", "1.1.0", "1.0.0"))},
+			moves: []string{"one a 1.2.0"}, also: []string{"sharer one b 1.2.0 (lacks it)"}},
+		{name: "an entry", projects: []*model.Project{settleProject(npmAdapter, "one", entry("a", "3.0.0", "2.0.0", "1.0.0")), settleProject(npmAdapter, "two", entry("a", "3.0.0~x", "2.0.0", "1.0.0"))},
+			moves: []string{"one a 2.0.0 (entry of two)"}, also: []string{"sharer two a 2.0.0"}},
+		{name: "an entry in all projects", all: true, projects: []*model.Project{settleProject(npmAdapter, "one", entry("a", "3.0.0", "2.0.0", "1.0.0")), settleProject(npmAdapter, "two", entry("a", "3.0.0~x", "2.0.0", "1.0.0"))},
+			moves: []string{"one a 2.0.0 (entry of two)", "two a 2.0.0"}},
+		{name: "an entry with a need in the project left out", projects: []*model.Project{
+			settleProject(peers, "one", entry("plugin", "2.0.0", "1.5.0", "1.0.0")), settleProject(peers, "two", entry("plugin", "2.0.0", "1.5.0", "1.0.0"), offer("host", "1.0.0", "2.0.0", "1.0.0"))},
+			moves: []string{"one plugin 1.5.0 (entry of two)"}, also: []string{"sharer two plugin 1.5.0"}},
+		{name: "the same in all projects", all: true, projects: []*model.Project{
+			settleProject(peers, "one", entry("plugin", "2.0.0", "1.5.0", "1.0.0")), settleProject(peers, "two", entry("plugin", "2.0.0", "1.5.0", "1.0.0"), offer("host", "1.0.0", "2.0.0", "1.0.0"))},
+			moves: []string{"one plugin 2.0.0", "two plugin 2.0.0"}, also: []string{"needed two host 2.0.0"}},
+		{name: "a needed package that shares a definition", projects: []*model.Project{
+			settleProject(peers, "one", offer("plugin", "1.0.0", "2.0.0", "1.0.0"), shared("host", "2.1.0", "2.0.0", "1.0.0"), shared("b", "2.0.0", "1.0.0"))},
+			moves: []string{"one plugin 2.0.0"}, also: []string{"needed one host 2.0.0", "sharer one b 2.0.0"}},
+		{name: "the workspace's own entry", projects: []*model.Project{
+			settleProject(cargoAdapter, "root", offer("a", "1.0.0", "2.0.0", "1.0.0").with(func(d *ecosystem.Dependency) { d.Role, d.VersionOwner = ecosystem.RoleManaged, root })),
+			settleProject(cargoAdapter, "one", offer("a", "1.0.0", "2.0.0", "1.0.0").from(root, ecosystem.ViaWorkspace, "a"))},
+			moves: []string{"root a 2.0.0"}, also: []string{"sharer one a 2.0.0"}},
+		{name: "a linked project", projects: []*model.Project{settleProject(linkedNeeds{npmAdapter}, "one", offer("a", "1.0.0", "2.0.0", "1.0.0")), settleProject(linkedNeeds{npmAdapter}, "two", offer("host", "1.0.0", "2.0.0", "1.0.0"))},
+			moves: []string{"one a 2.0.0"}, passed: "host"},
+		{name: "a linked project, all projects", all: true, projects: []*model.Project{settleProject(linkedNeeds{npmAdapter}, "one", offer("a", "1.0.0", "2.0.0", "1.0.0")), settleProject(linkedNeeds{npmAdapter}, "two", offer("host", "1.0.0", "2.0.0", "1.0.0"))},
+			moves: []string{"one a 2.0.0"}, also: []string{"needed two host 2.0.0"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			req := model.SettleRequest{Pick: newest, Needs: model.AddNeeded, EveryProject: tc.all, Packages: [][]model.Ref{{{Project: tc.projects[0]}}}}
+			if tc.all {
+				for _, p := range tc.projects[1:] {
+					if p.Dependencies[0].Name == tc.projects[0].Dependencies[0].Name {
+						req.Packages[0] = append(req.Packages[0], model.Ref{Project: p})
+					}
+				}
+			}
+			if tc.version != "" {
+				req.Pick, req.Needs = write(tc.version), model.IgnoreNeeds
+			}
+			s := model.Settle(&model.Workspace{Projects: tc.projects}, req)
+			if got := moveLines(s); !slices.Equal(got, tc.moves) {
+				t.Errorf("moves %q, want %q", got, tc.moves)
+			}
+			var also []string
+			for _, m := range s.Also {
+				line := map[model.Role]string{model.RoleNeeded: "needed ", model.RoleSharer: "sharer "}[m.Role] + m.Ref.Project.Name + " " + m.Ref.Dependency().Name + " " + m.To
+				if m.NeedsYes() {
+					line += "!"
+				}
+				if m.Lacks {
+					line += " (lacks it)"
+				}
+				also = append(also, line)
+			}
+			if !slices.Equal(also, tc.also) {
+				t.Errorf("also %q, want %q", also, tc.also)
+			}
+			stop, passed := "", ""
+			if s.Stop != nil {
+				stop = s.Stop.Name
+			}
+			for _, b := range s.Passed {
+				passed += b.Name
+			}
+			if stop != tc.stop || passed != tc.passed {
+				t.Errorf("stop %q, passed %q; want %q, %q", stop, passed, tc.stop, tc.passed)
+			}
+		})
+	}
+}
+
+// linkedNeeds is an adapter whose project two builds against one, and needs
+// host at the version one's a has.
+type linkedNeeds struct{ fakeAdapter }
+
+func (a linkedNeeds) Blockers(p ecosystem.Project, at int, to ecosystem.PublishedVersion) []ecosystem.Blocker {
+	if p.Dependencies[at].Name != "a" {
+		return nil
+	}
+	return []ecosystem.Blocker{{Name: "host", Project: "/w/two/manifest", Requested: "1.0.0", Minimum: ">=" + to.Version}}
 }

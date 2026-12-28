@@ -29,19 +29,25 @@ func Together(ws *Workspace, refs []Ref, to []string, policy updates.Policy, eve
 		return nil, nil, ""
 	}
 	t := &coupling{ws: ws, sharers: newSharers(ws), policy: policy, everyProject: everyProject}
-	set := moveSet{}
-	for i, ref := range refs {
-		t.set(set, ref, to[i])
-	}
 	start := make([]Move, len(refs))
 	for i, ref := range refs {
 		start[i] = Move{ref, to[i]}
 	}
-	all, stop, ok := t.solve(start, set)
+	all, stop, ok := t.together(start)
 	if !ok {
 		return nil, stop, t.waiting
 	}
 	return all[len(refs):], nil, ""
+}
+
+// together is start and, after it, the moves it needs; ok is false when stop
+// or t.waiting keeps it from going ahead.
+func (t *coupling) together(start []Move) (all []Move, stop *Blocker, ok bool) {
+	set := moveSet{}
+	for _, move := range start {
+		t.set(set, move.Ref, move.To)
+	}
+	return t.solve(start, set)
 }
 
 // Move is one declaration and the version it moves to.
@@ -71,8 +77,15 @@ type coupling struct {
 	policy  updates.Policy
 	// everyProject is Together's.
 	everyProject bool
-	tries        int
-	waiting      string
+	// definitions counts the other packages that take their version from the
+	// definition a move writes (VersionDefinition) as its consumers, and
+	// reach, when set, is what the moves may write: a need of a project
+	// linked to them is passed over (passedBy).
+	definitions bool
+	reach       *reach
+	users       map[string][]Ref // by definition, built when first asked
+	tries       int
+	waiting     string
 	// offers are what each declaration can move to, worked out once: the
 	// search asks again for every set of versions it weighs.
 	offers map[Ref]*offers
@@ -119,10 +132,13 @@ func (t *coupling) offersOf(ref Ref) *offers {
 
 // usableBy reports whether every project the entry gives a version to can
 // use version.
-func (o *offers) usableBy(version string) bool {
+func (t *coupling) usableBy(o *offers, version string) bool {
 	usable, ok := o.usable[version]
 	if !ok {
 		usable = !slices.ContainsFunc(o.consumers, func(c Ref) bool {
+			if t.definitions && !SamePackage(c.Project.Ecosystem, c.Dependency().Name, o.row.Name) && !spells(c, version) {
+				return true
+			}
 			p := publishedAs(c, version)
 			return p.Compat == ecosystem.Incompatible || p.Compat == ecosystem.Dropped
 		})
@@ -139,7 +155,29 @@ func (t *coupling) consumers(ref Ref) []Ref {
 			out = append(out, other)
 		}
 	}
+	if key := VersionDefinition(ref.Project.Ecosystem, ref.Dependency()); t.definitions && key != "" {
+		for _, other := range t.usersOf(key) {
+			if !SamePackage(ref.Project.Ecosystem, other.Dependency().Name, ref.Dependency().Name) {
+				out = append(out, other)
+			}
+		}
+	}
 	return out
+}
+
+// usersOf are the declarations taking their version from the definition key.
+func (t *coupling) usersOf(key string) []Ref {
+	if t.users == nil {
+		t.users = map[string][]Ref{}
+		for _, p := range t.ws.Projects {
+			for i, d := range p.Dependencies {
+				if k := VersionDefinition(p.Ecosystem, d); k != "" && FromRegistry(d) && d.Role != ecosystem.RoleVendored && d.Role != ecosystem.RoleIndirect {
+					t.users[k] = append(t.users[k], Ref{p, i})
+				}
+			}
+		}
+	}
+	return t.users[key]
 }
 
 func (t *coupling) set(set moveSet, ref Ref, to string) {
@@ -190,9 +228,40 @@ func (t *coupling) solve(moves []Move, set moveSet) ([]Move, *Blocker, bool) {
 
 // unmet is the first need of moves that set does not meet, and the index
 // of its declaration in its project, or -1 for one known by name.
-func (t *coupling) unmet(moves []Move, set moveSet) (Blocker, int, bool) {
+func (t *coupling) unmet(moves []Move, set moveSet) (first Blocker, dep int, ok bool) {
+	dep = -1
+	t.eachUnmet(moves, set, func(need Blocker, at int, passed bool) bool {
+		if !passed {
+			first, dep, ok = need, at, true
+		}
+		return passed
+	})
+	return first, dep, ok
+}
+
+// passedBy are the needs of moves in projects they leave alone (reach).
+func (t *coupling) passedBy(moves []Move) []Blocker {
+	set := moveSet{}
 	for _, move := range moves {
-		for _, c := range t.consumers(move.Ref) {
+		t.set(set, move.Ref, move.To)
+	}
+	var out []Blocker
+	t.eachUnmet(moves, set, func(need Blocker, _ int, passed bool) bool {
+		if passed && !slices.Contains(out, need) {
+			out = append(out, need)
+		}
+		return true
+	})
+	return out
+}
+
+// eachUnmet calls yield with each need of moves that set does not meet, until
+// it returns false. passed is set for one in a project linked to theirs that
+// the update leaves alone.
+func (t *coupling) eachUnmet(moves []Move, set moveSet, yield func(need Blocker, dep int, passed bool) bool) {
+	for _, move := range moves {
+		consumers := t.consumers(move.Ref)
+		for _, c := range consumers {
 			for _, b := range needsOf(c.Project, t.after(c.Project, set), c.Dep, publishedAs(c, move.To), t.everyProject) {
 				need, ok := blockerOf(c, b)
 				if !ok {
@@ -205,11 +274,14 @@ func (t *coupling) unmet(moves []Move, set moveSet) (Blocker, int, bool) {
 				if b.Project != "" {
 					dep = -1
 				}
-				return need, dep, true
+				passed := t.reach != nil && !t.reach.all && !t.reach.projects[need.Project] &&
+					!slices.ContainsFunc(consumers, func(o Ref) bool { return o.Project.Manifest == need.Project })
+				if !yield(need, dep, passed) {
+					return
+				}
 			}
 		}
 	}
-	return Blocker{}, -1, false
 }
 
 // needsOf are what the declaration dep of p, as after has it, needs moved
@@ -277,10 +349,13 @@ func (t *coupling) declarations(id ecosystem.ID, need Blocker, dep int) []Ref {
 			continue
 		}
 		if dep >= 0 && dep < len(p.Dependencies) {
-			return []Ref{{p, dep}}
+			if ref := (Ref{p, dep}); t.reach.takes(ref) {
+				return []Ref{ref}
+			}
+			return nil
 		}
 		for i, d := range p.Dependencies {
-			if nameKey(id, d.Name) == nameKey(id, need.Name) && d.Role != ecosystem.RolePeer {
+			if nameKey(id, d.Name) == nameKey(id, need.Name) && d.Role != ecosystem.RolePeer && t.reach.takes(Ref{p, i}) {
 				out = append(out, Ref{p, i})
 			}
 		}
@@ -332,17 +407,17 @@ func (t *coupling) candidates(ref Ref, need Blocker, moves []Move) []string {
 		if !SamePackage(ref.Project.Ecosystem, move.Ref.Dependency().Name, d.Name) {
 			continue
 		}
-		if _, ok := findVersion(v, row.Assessment.Versions, move.To); ok && o.usableBy(move.To) {
+		if _, ok := findVersion(v, row.Assessment.Versions, move.To); ok && t.usableBy(o, move.To) {
 			add(move.To)
 		}
 	}
 	for _, own := range []string{row.UpdatePastHolds(), row.PastHold} {
-		if len(o.consumers) == 1 || own != "" && o.usableBy(own) {
+		if len(o.consumers) == 1 || own != "" && t.usableBy(o, own) {
 			add(own)
 		}
 	}
 	for _, version := range o.newest {
-		if MeetsMinimum(v, version, need.Minimum) && o.usableBy(version) {
+		if MeetsMinimum(v, version, need.Minimum) && t.usableBy(o, version) {
 			add(version)
 		}
 	}
