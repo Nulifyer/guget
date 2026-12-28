@@ -1,0 +1,489 @@
+package main
+
+import (
+	"cmp"
+	"context"
+	"io/fs"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/nulifyer/guget/internal/ecosystem"
+	ui "github.com/nulifyer/guget/internal/ui"
+)
+
+// Ctrl+U and update without PACKAGE are given the same workspace, and should
+// leave every declaration of it at the same version.
+
+// answeringAdapter is a real adapter with the test's answers in place of a
+// registry's: versions by package name, or by "folder package" where one
+// project gets an answer of its own.
+type answeringAdapter struct {
+	ecosystem.Adapter
+	answers map[string]ecosystem.Assessment
+	// readOnly are the declarations, "folder package", guget cannot edit, and
+	// references the folders each folder's project builds against.
+	readOnly   []string
+	references map[string][]string
+}
+
+func (a *answeringAdapter) Load(root string, files []string) ([]ecosystem.Project, []string) {
+	projects, warnings := a.Adapter.Load(root, files)
+	for i := range projects {
+		p := &projects[i]
+		dir := filepath.Base(filepath.Dir(p.Manifest))
+		for j := range p.Dependencies {
+			if slices.Contains(a.readOnly, dir+" "+p.Dependencies[j].Name) {
+				p.Dependencies[j].Edit = ecosystem.EditSupport{Reason: "a script sets it"}
+			}
+		}
+		for _, other := range projects {
+			if slices.Contains(a.references[dir], filepath.Base(filepath.Dir(other.Manifest))) {
+				p.References = append(p.References, other.Manifest)
+			}
+		}
+	}
+	return projects, warnings
+}
+
+func (a *answeringAdapter) Assess(_ context.Context, projects []ecosystem.Project, emit func(project, dep int, a ecosystem.Assessment)) {
+	for i, project := range projects {
+		for j, d := range project.Dependencies {
+			answer, ok := a.answers[filepath.Base(filepath.Dir(project.Manifest))+" "+d.Name]
+			if !ok {
+				answer, ok = a.answers[d.Name]
+			}
+			if !ok {
+				answer.Err = d.Name + ": not found"
+			}
+			emit(i, j, answer)
+		}
+	}
+}
+
+// listing is a registry's answer of versions, newest first; one ending in
+// "!" is not for the project's platform.
+func listing(versions ...string) ecosystem.Assessment {
+	var a ecosystem.Assessment
+	for _, v := range versions {
+		name, unusable := strings.CutSuffix(v, "!")
+		pv := ecosystem.PublishedVersion{Version: name, Prerelease: strings.Contains(name, "-")}
+		if unusable {
+			pv.Compat = ecosystem.Incompatible
+		}
+		a.Versions = append(a.Versions, pv)
+	}
+	return a
+}
+
+func unanswered(a ecosystem.Assessment) ecosystem.Assessment {
+	a.Unanswered = []ecosystem.SourceProblem{{Source: "https://corp.example/", Err: "connection refused"}}
+	return a
+}
+
+// bulkCase is a workspace both paths update.
+type bulkCase struct {
+	name  string
+	files map[string]string
+	// npm serves the npm packages, and goMods and goLatest the Go modules;
+	// answers are the other ecosystems' packages.
+	npm              peerDocs
+	goMods, goLatest map[string]string
+	answers          map[string]ecosystem.Assessment
+	readOnly         []string
+	references       map[string][]string
+	// file is the one project to update; empty updates all of them.
+	file   string
+	policy string
+	// moves are the declarations Ctrl+U leaves at another version, sorted,
+	// as "folder package spec". update leaves the same ones there, unless
+	// differs is set: updated are then its own.
+	moves   []string
+	differs bool
+	updated []string
+}
+
+func (tc bulkCase) write(t *testing.T) string {
+	t.Helper()
+	root := filepath.Join(t.TempDir(), "root")
+	for name, content := range tc.files {
+		mustWriteFile(t, filepath.Join(root, filepath.FromSlash(name)), content)
+	}
+	return root
+}
+
+func (tc bulkCase) serve(t *testing.T) {
+	t.Helper()
+	isolateNuGetUser(t)
+	isolateEcosystemHome(t)
+	t.Setenv("GRADLE_USER_HOME", t.TempDir())
+	t.Setenv("MAVEN_HOME", "")
+	t.Setenv("M2_HOME", "")
+	resetEcosystemsAfter(t)
+	npmRegistryWith(t, tc.npm)
+	serveGoModules(t, tc.goMods, tc.goLatest)
+	useFakeManagers(t, func(a ecosystem.Adapter) ecosystem.Adapter {
+		switch a.ID() {
+		case ecosystem.Maven, ecosystem.Cargo, ecosystem.PyPI:
+			return &answeringAdapter{Adapter: a, answers: tc.answers, readOnly: tc.readOnly, references: tc.references}
+		}
+		return a
+	})
+}
+
+// declaredIn are the declarations of the workspace at root, sorted, as
+// "folder package spec".
+func declaredIn(t *testing.T, root string) []string {
+	t.Helper()
+	var files []string
+	if err := filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
+		if err == nil && !d.IsDir() {
+			files = append(files, path)
+		}
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	adapters := cliEcosystemAdapters()
+	load := loadEcosystemProjects(root, adapters, files, nil, false)
+	var out []string
+	for i := range adapters {
+		for _, p := range load.projects[i] {
+			for _, d := range p.Dependencies {
+				out = append(out, filepath.Base(filepath.Dir(p.Manifest))+" "+d.Name+" "+cmp.Or(d.EffectiveSpec, d.Spec))
+			}
+		}
+	}
+	slices.Sort(out)
+	return out
+}
+
+// movedIn are the declarations of root that are not in before, and the moves
+// that wait for a restore, given as "package version".
+func movedIn(t *testing.T, root string, before []string, waiting []string) []string {
+	t.Helper()
+	out := slices.DeleteFunc(declaredIn(t, root), func(d string) bool { return slices.Contains(before, d) })
+	for _, move := range waiting {
+		out = append(out, "waits "+move)
+	}
+	slices.Sort(out)
+	return slices.Compact(out)
+}
+
+// ctrlUMoves is what Ctrl+U changes in tc's workspace.
+func (tc bulkCase) ctrlUMoves(t *testing.T) (moves []string, said string) {
+	t.Helper()
+	root := tc.write(t)
+	before := declaredIn(t, root)
+	g := newGoldenAppWith(t, root, 160, 40, nil, BuiltFlags{NoUpdateCheck: true, NoMouse: true, UpdateTarget: tc.policy})
+	captureAppLog(t, g)
+	if tc.file == "" {
+		g.selectProject("All Projects")
+	} else {
+		selectProjectFile(t, g.m, filepath.Join(root, filepath.FromSlash(tc.file)))
+	}
+	g.m.focus = focusPackages
+	g.handle(ctrl('u'))
+	g.settle()
+	said = g.m.ctx.StatusLine
+	if g.m.confirmShown.active {
+		g.handle(ui.KeyPress(ui.Key{Code: 'y'}))
+		g.pumpUntil("the run", hangLimit, func() bool { return g.m.shown == nil })
+		g.settle()
+		said = g.m.ctx.StatusLine
+	}
+	var waiting []string
+	for _, move := range g.m.eco.moves {
+		waiting = append(waiting, move.name+" "+move.version)
+	}
+	return movedIn(t, root, before, waiting), said + "\n" + g.logged()
+}
+
+// updateMoves is what update without PACKAGE changes in tc's workspace; its
+// dry run lists the same changes.
+func (tc bulkCase) updateMoves(t *testing.T) (moves []string, said string) {
+	t.Helper()
+	root := tc.write(t)
+	before := declaredIn(t, root)
+	args := []string{"update", "--project", root, "--format", "json"}
+	if tc.file != "" {
+		args = append(args, "--file", filepath.Join(root, filepath.FromSlash(tc.file)))
+	}
+	if tc.policy != "" {
+		args = append(args, "--update-target", tc.policy)
+	}
+	_, planned, _ := runHermetic(t, append(slices.Clone(args), "--dry-run")...)
+	_, written, stderr := runHermetic(t, args...)
+	doc := decodePlan(t, written)
+	if plan := decodePlan(t, planned); planSummary(plan) != planSummary(doc) {
+		t.Errorf("the dry run planned %s, the run wrote %s", planSummary(plan), planSummary(doc))
+	}
+	var waiting []string
+	for _, row := range doc.LockfilesBehind {
+		for _, move := range row.PendingMoves {
+			waiting = append(waiting, move.Package+" "+move.Version)
+		}
+	}
+	return movedIn(t, root, before, waiting), stderr
+}
+
+func pom(properties string, dependencies ...string) string {
+	s := "<project><groupId>g</groupId><artifactId>app</artifactId><version>1</version>\n<properties>" + properties + "</properties>\n<dependencies>\n"
+	for _, d := range dependencies {
+		name, version, _ := strings.Cut(d, " ")
+		s += "  <dependency><groupId>g</groupId><artifactId>" + name + "</artifactId><version>" + version + "</version></dependency>\n"
+	}
+	return s + "</dependencies></project>\n"
+}
+
+func crate(name string, dependencies ...string) string {
+	return "[package]\nname = \"" + name + "\"\nversion = \"0.1.0\"\n\n[dependencies]\n" + strings.Join(dependencies, "\n") + "\n"
+}
+
+func packageJSON(name, rest string) string { return `{"name":"` + name + `",` + rest + `}` }
+
+const (
+	catalogOfTwo = "packages:\n  - a\n  - b\ncatalog:\n"
+	node18       = `"engines":{"node":">=18"},`
+	needsNode22  = `},"engines":{"node":">=22"`
+	parentPOM    = "<project><groupId>g</groupId><artifactId>parent</artifactId><version>1</version><packaging>pom</packaging>\n<properties><shared>1.0.0</shared></properties>\n<modules><module>one</module><module>two</module></modules></project>\n"
+)
+
+func childPOM(name string, dependencies ...string) string {
+	return strings.Replace(pom("", dependencies...), "<groupId>g</groupId><artifactId>app</artifactId><version>1</version>",
+		"<parent><groupId>g</groupId><artifactId>parent</artifactId><version>1</version></parent><artifactId>"+name+"</artifactId>", 1)
+}
+
+var bulkCases = []bulkCase{
+	{name: "npm ranges and exact versions",
+		files: map[string]string{"web/package.json": packageJSON("web", `"dependencies":{"a":"^1.0.0","b":"1.0.0","c":"^2.0.0","held":"~1.0.0","stuck":"~1.0.0"}`)},
+		npm: peerDocs{"a": {{"1.0.0", ""}, {"2.0.0", ""}}, "b": {{"1.0.0", ""}, {"1.3.0", ""}}, "c": {{"2.0.0", ""}},
+			"held": {{"1.0.0", ""}, {"1.0.5", ""}, {"3.0.0", ""}}, "stuck": {{"1.0.0", ""}, {"3.0.0", ""}}},
+		moves: []string{"web a ^2.0.0", "web b 1.3.0", "web held ~1.0.5"}},
+	{name: "npm package in two sections, one held",
+		files: map[string]string{"web/package.json": packageJSON("web", `"dependencies":{"a":"~1.0.0"},"devDependencies":{"a":"^1.0.0"}`)},
+		npm:   peerDocs{"a": {{"1.0.0", ""}, {"2.0.0", ""}}},
+		moves: []string{"web a ^2.0.0"}},
+	{name: "Cargo pins and holds",
+		files: map[string]string{"one/Cargo.toml": crate("one", `a = "=1.0.0"`, `b = "~1.0.0"`, `c = "~1.0.0"`, `d = "1.0.0"`)},
+		answers: map[string]ecosystem.Assessment{"a": listing("1.2.0", "1.0.0"), "b": listing("2.0.0", "1.0.0"), "c": listing("2.0.0", "1.0.4", "1.0.0"),
+			"d": listing("2.0.0", "1.0.0")},
+		moves: []string{"one c ~1.0.4", "one d 2.0.0"}},
+	{name: "pinned in one project, not in the other",
+		files:   map[string]string{"one/Cargo.toml": crate("one", `a = "=1.0.0"`), "two/Cargo.toml": crate("two", `a = "1.0.0"`)},
+		answers: map[string]ecosystem.Assessment{"a": listing("2.0.0", "1.0.0")},
+		moves:   []string{"two a 2.0.0"}},
+	{name: "read-only in the first project",
+		files:    map[string]string{"one/Cargo.toml": crate("one", `a = "1.0.0"`, `b = "1.0.0"`), "two/Cargo.toml": crate("two", `a = "1.0.0"`)},
+		answers:  map[string]ecosystem.Assessment{"a": listing("2.0.0", "1.0.0"), "b": listing("2.0.0", "1.0.0")},
+		readOnly: []string{"one a"},
+		moves:    []string{"one b 2.0.0"},
+		differs:  true, updated: []string{"one b 2.0.0", "two a 2.0.0"}},
+	{name: "read-only in the second project",
+		files:    map[string]string{"one/Cargo.toml": crate("one", `a = "1.0.0"`), "two/Cargo.toml": crate("two", `a = "1.0.0"`)},
+		answers:  map[string]ecosystem.Assessment{"a": listing("2.0.0", "1.0.0")},
+		readOnly: []string{"two a"},
+		moves:    []string{"one a 2.0.0"}},
+	{name: "each project its own platform",
+		files:   map[string]string{"one/Cargo.toml": crate("one", `a = "1.0.0"`), "two/Cargo.toml": crate("two", `a = "1.0.0"`)},
+		answers: map[string]ecosystem.Assessment{"one a": listing("3.0.0", "2.0.0", "1.0.0"), "two a": listing("3.0.0!", "2.0.0", "1.0.0")},
+		moves:   []string{"one a 3.0.0", "two a 2.0.0"}},
+	{name: "prerelease line",
+		files: map[string]string{"one/Cargo.toml": crate("one", `a = "2.0.0-rc.1"`, `b = "2.0.0-rc.1"`, `c = "1.0.0"`)},
+		answers: map[string]ecosystem.Assessment{"a": listing("2.0.0-rc.3", "2.0.0-rc.1", "1.0.0"), "b": listing("3.0.0-rc.1", "2.0.0", "2.0.0-rc.1"),
+			"c": listing("2.0.0-rc.1", "1.1.0", "1.0.0")},
+		moves: []string{"one a 2.0.0-rc.3", "one b 2.0.0", "one c 1.1.0"}},
+	{name: "no answer",
+		files:   map[string]string{"one/Cargo.toml": crate("one", `a = "1.0.0"`, `b = "1.0.0"`)},
+		answers: map[string]ecosystem.Assessment{"b": listing("2.0.0", "1.0.0")},
+		moves:   []string{"one b 2.0.0"}},
+	{name: "no answer for the first project",
+		files:   map[string]string{"one/Cargo.toml": crate("one", `a = "1.0.0"`), "two/Cargo.toml": crate("two", `a = "1.0.0"`)},
+		answers: map[string]ecosystem.Assessment{"one a": {Err: "a: not found"}, "a": listing("2.0.0", "1.0.0")},
+		differs: true, updated: []string{"two a 2.0.0"}},
+	{name: "no answer for the second project",
+		files:   map[string]string{"one/Cargo.toml": crate("one", `a = "1.0.0"`), "two/Cargo.toml": crate("two", `a = "1.0.0"`)},
+		answers: map[string]ecosystem.Assessment{"two a": {Err: "a: not found"}, "a": listing("2.0.0", "1.0.0")},
+		moves:   []string{"one a 2.0.0"}},
+	{name: "one source of one project did not answer",
+		files:   map[string]string{"one/Cargo.toml": crate("one", `a = "1.0.0"`, `b = "1.0.0"`), "two/Cargo.toml": crate("two", `a = "1.0.0"`)},
+		answers: map[string]ecosystem.Assessment{"two a": unanswered(listing("2.0.0", "1.0.0")), "a": listing("2.0.0", "1.0.0"), "b": listing("2.0.0", "1.0.0")},
+		moves:   []string{"one b 2.0.0"},
+		differs: true, updated: []string{"one a 2.0.0", "one b 2.0.0", "two a 2.0.0"}},
+	{name: "Maven property, one lacks the newest",
+		files:   map[string]string{"one/pom.xml": pom("<shared>1.0.0</shared>", "a ${shared}", "b ${shared}")},
+		answers: map[string]ecosystem.Assessment{"g:a": listing("1.2.0", "1.1.0", "1.0.0"), "g:b": listing("1.3.0", "1.1.0", "1.0.0")},
+		moves:   []string{"one g:a 1.1.0", "one g:b 1.1.0"}},
+	{name: "Maven property, nothing newer in common",
+		files:   map[string]string{"one/pom.xml": pom("<shared>1.0.0</shared>", "a ${shared}", "b ${shared}")},
+		answers: map[string]ecosystem.Assessment{"g:a": listing("1.2.0", "1.0.0"), "g:b": listing("1.3.0", "1.0.0")}},
+	{name: "Maven property, one read-only",
+		files:    map[string]string{"one/pom.xml": pom("<shared>1.0.0</shared>", "a ${shared}", "b ${shared}")},
+		answers:  map[string]ecosystem.Assessment{"g:a": listing("1.2.0", "1.0.0"), "g:b": listing("1.2.0", "1.0.0")},
+		readOnly: []string{"one g:b"},
+		moves:    []string{"one g:a 1.2.0", "one g:b 1.2.0"}},
+	{name: "Maven property, one without an answer",
+		files:   map[string]string{"one/pom.xml": pom("<shared>1.0.0</shared>", "a ${shared}", "b ${shared}")},
+		answers: map[string]ecosystem.Assessment{"g:a": listing("1.2.0", "1.0.0")}},
+	{name: "Maven property of another project, one project",
+		files: map[string]string{"pom.xml": parentPOM, "one/pom.xml": childPOM("one", "a ${shared}"), "two/pom.xml": childPOM("two", "b ${shared}")},
+		file:  "one/pom.xml", answers: map[string]ecosystem.Assessment{"g:a": listing("1.2.0", "1.1.0", "1.0.0"), "g:b": listing("1.1.0", "1.0.0")},
+		moves: []string{"one g:a 1.1.0", "two g:b 1.1.0"}},
+	{name: "Maven property, one version each project can use",
+		files: map[string]string{"pom.xml": parentPOM, "one/pom.xml": childPOM("one", "a ${shared}"), "two/pom.xml": childPOM("two", "a ${shared}")},
+		answers: map[string]ecosystem.Assessment{"one g:a": listing("1.2.0", "1.1.0", "1.0.0"),
+			"two g:a": listing("1.2.0!", "1.1.0", "1.0.0")},
+		moves: []string{"one g:a 1.1.0", "two g:a 1.1.0"}},
+	{name: "linked projects",
+		files:      map[string]string{"one/Cargo.toml": crate("one", `a = "1.0.0"`), "two/Cargo.toml": crate("two", `a = "1.0.0"`)},
+		answers:    map[string]ecosystem.Assessment{"one a": listing("3.0.0!", "2.0.0", "1.0.0"), "two a": listing("3.0.0", "2.0.0", "1.0.0")},
+		references: map[string][]string{"one": {"two"}},
+		moves:      []string{"one a 2.0.0", "two a 2.0.0"}},
+	{name: "linked projects, one pinned",
+		files:      map[string]string{"one/Cargo.toml": crate("one", `a = "=1.0.0"`), "two/Cargo.toml": crate("two", `a = "1.0.0"`)},
+		answers:    map[string]ecosystem.Assessment{"a": listing("2.0.0", "1.0.0")},
+		references: map[string][]string{"one": {"two"}}},
+	{name: "linked projects, one held",
+		files:      map[string]string{"one/Cargo.toml": crate("one", `a = "~1.0.0"`), "two/Cargo.toml": crate("two", `a = "1.0.0"`)},
+		answers:    map[string]ecosystem.Assessment{"a": listing("2.0.0", "1.0.5", "1.0.0")},
+		references: map[string][]string{"one": {"two"}},
+		moves:      []string{"one a ~1.0.5", "two a 1.0.5"}},
+	{name: "linked projects, one read-only",
+		files:      map[string]string{"one/Cargo.toml": crate("one", `a = "1.0.0"`), "two/Cargo.toml": crate("two", `a = "1.0.0"`)},
+		answers:    map[string]ecosystem.Assessment{"a": listing("2.0.0", "1.0.0")},
+		references: map[string][]string{"one": {"two"}}, readOnly: []string{"one a"}},
+	{name: "linked projects, one of them only",
+		files: map[string]string{"one/Cargo.toml": crate("one", `a = "1.0.0"`), "two/Cargo.toml": crate("two", `a = "1.0.0"`)},
+		file:  "two/Cargo.toml", answers: map[string]ecosystem.Assessment{"a": listing("2.0.0", "1.0.0")},
+		references: map[string][]string{"one": {"two"}},
+		moves:      []string{"two a 2.0.0"}},
+	{name: "npm peer that moves far enough",
+		files: map[string]string{"web/package.json": packageJSON("web", `"devDependencies":{"host":"^1.0.0","plugin":"^1.0.0"}`)},
+		npm:   peerDocs{"host": {{"1.0.0", ""}, {"2.0.0", ""}}, "plugin": {{"1.0.0", `"host":"^1.0.0"`}, {"2.0.0", `"host":"^2.0.0"`}}},
+		moves: []string{"web host ^2.0.0", "web plugin ^2.0.0"}},
+	{name: "npm peer that does not move far enough",
+		files: map[string]string{"web/package.json": packageJSON("web", `"devDependencies":{"host":"~1.0.0","plugin":"^1.0.0"}`)},
+		npm:   peerDocs{"host": {{"1.0.0", ""}, {"1.0.5", ""}, {"2.0.0", ""}}, "plugin": {{"1.0.0", `"host":"^1.0.0"`}, {"2.0.0", `"host":"^2.0.0"`}}},
+		moves: []string{"web host ~1.0.5"}},
+	{name: "npm peer that caps",
+		files: map[string]string{"web/package.json": packageJSON("web", `"devDependencies":{"host":"^1.0.0","plugin":"^1.0.0"}`)},
+		npm:   peerDocs{"host": {{"1.0.0", ""}, {"1.5.0", ""}, {"2.0.0", ""}}, "plugin": {{"1.0.0", `"host":"^1.0.0"`}}}},
+	{name: "npm peer that caps, under stable", policy: "stable",
+		files: map[string]string{"web/package.json": packageJSON("web", `"devDependencies":{"host":"^1.0.0","plugin":"^1.0.0"}`)},
+		npm:   peerDocs{"host": {{"1.0.0", ""}, {"1.5.0", ""}, {"2.0.0", ""}}, "plugin": {{"1.0.0", `"host":"^1.0.0"`}}}},
+	{name: "npm peers that clash",
+		files: map[string]string{"web/package.json": packageJSON("web", `"devDependencies":{"typescript":"^5.3.0","eslint":"^7.0.0"}`)},
+		npm:   peerDocs{"typescript": {{"5.3.0", ""}, {"7.1.0", ""}}, "eslint": {{"7.0.0", ""}, {"8.7.0", `"typescript":"<6.1.0"`}}},
+		moves: []string{"web eslint ^8.7.0"}},
+	{name: "npm peer in one project of two",
+		files: map[string]string{"one/package.json": packageJSON("one", `"devDependencies":{"host":"~1.0.0","plugin":"^1.0.0"}`), "two/package.json": packageJSON("two", `"devDependencies":{"host":"^1.0.0","plugin":"^1.0.0"}`)},
+		npm:   peerDocs{"host": {{"1.0.0", ""}, {"2.0.0", ""}}, "plugin": {{"1.0.0", `"host":"^1.0.0"`}, {"2.0.0", `"host":"^2.0.0"`}}},
+		moves: []string{"two host ^2.0.0", "two plugin ^2.0.0"}},
+	{name: "pnpm catalog, one project on an older Node.js",
+		files: map[string]string{"package.json": `{"name":"root"}`, "pnpm-workspace.yaml": catalogOfTwo + "  x: ^1.0.0\n",
+			"a/package.json": packageJSON("a", `"dependencies":{"x":"catalog:"}`), "b/package.json": packageJSON("b", node18+`"dependencies":{"x":"catalog:"}`)},
+		npm:   peerDocs{"x": {{"1.0.0", ""}, {"2.0.0", ""}, {"3.0.0", needsNode22}}},
+		moves: []string{"a x ^2.0.0", "b x ^2.0.0"}},
+	{name: "pnpm catalog, one project on an older Node.js, the other alone", file: "a/package.json",
+		files: map[string]string{"package.json": `{"name":"root"}`, "pnpm-workspace.yaml": catalogOfTwo + "  x: ^1.0.0\n",
+			"a/package.json": packageJSON("a", `"dependencies":{"x":"catalog:"}`), "b/package.json": packageJSON("b", node18+`"dependencies":{"x":"catalog:"}`)},
+		npm:     peerDocs{"x": {{"1.0.0", ""}, {"2.0.0", ""}, {"3.0.0", needsNode22}}},
+		moves:   []string{"a x ^3.0.0", "b x ^3.0.0"},
+		differs: true, updated: []string{"a x ^2.0.0", "b x ^2.0.0"}},
+	{name: "pnpm catalog, a peer beside it in the other project",
+		files: map[string]string{"package.json": `{"name":"root"}`, "pnpm-workspace.yaml": catalogOfTwo + "  host: ^1.0.0\n",
+			"a/package.json": packageJSON("a", `"dependencies":{"host":"catalog:"}`), "b/package.json": packageJSON("b", `"dependencies":{"host":"catalog:","plugin":"^1.0.0"}`)},
+		npm: peerDocs{"host": {{"1.0.0", ""}, {"1.5.0", ""}, {"2.0.0", ""}}, "plugin": {{"1.0.0", `"host":"^1.0.0"`}}}},
+	{name: "pnpm catalog, a peer beside it in the project left out", file: "a/package.json",
+		files: map[string]string{"package.json": `{"name":"root"}`, "pnpm-workspace.yaml": catalogOfTwo + "  host: ^1.0.0\n",
+			"a/package.json": packageJSON("a", `"dependencies":{"host":"catalog:"}`), "b/package.json": packageJSON("b", `"dependencies":{"host":"catalog:","plugin":"^1.0.0"}`)},
+		npm:     peerDocs{"host": {{"1.0.0", ""}, {"1.5.0", ""}, {"2.0.0", ""}}, "plugin": {{"1.0.0", `"host":"^1.0.0"`}}},
+		differs: true, updated: []string{"a host ^1.5.0", "b host ^1.5.0"}},
+	{name: "pnpm catalog, a peer beside it in the project left out, under stable", file: "a/package.json", policy: "stable",
+		files: map[string]string{"package.json": `{"name":"root"}`, "pnpm-workspace.yaml": catalogOfTwo + "  host: ^1.0.0\n",
+			"a/package.json": packageJSON("a", `"dependencies":{"host":"catalog:"}`), "b/package.json": packageJSON("b", `"dependencies":{"host":"catalog:","plugin":"^1.0.0"}`)},
+		npm:     peerDocs{"host": {{"1.0.0", ""}, {"1.5.0", ""}, {"2.0.0", ""}}, "plugin": {{"1.0.0", `"host":"^1.0.0"`}}},
+		differs: true, updated: []string{"a host ^2.0.0", "b host ^2.0.0"}},
+	{name: "pnpm catalog, a peer it needs in the project left out", file: "a/package.json",
+		files: map[string]string{"package.json": `{"name":"root"}`, "pnpm-workspace.yaml": catalogOfTwo + "  plugin: ^1.0.0\n",
+			"a/package.json": packageJSON("a", `"dependencies":{"plugin":"catalog:"}`), "b/package.json": packageJSON("b", `"dependencies":{"plugin":"catalog:","host":"^1.0.0"}`)},
+		npm:     peerDocs{"host": {{"1.0.0", ""}, {"2.0.0", ""}}, "plugin": {{"1.0.0", ""}, {"1.5.0", `"host":"^1.0.0"`}, {"2.0.0", `"host":"^2.0.0"`}}},
+		differs: true, updated: []string{"a plugin ^1.5.0", "b plugin ^1.5.0"}},
+	{name: "Go modules, one listed for another",
+		files:    map[string]string{"one/go.mod": "module example.com/one\n\ngo 1.21\n\nrequire example.com/a v1.0.0\n\nrequire example.com/b v1.0.0 // indirect\n"},
+		goMods:   map[string]string{"a@v1.0.0": "module example.com/a\n", "a@v1.1.0": "module example.com/a\n", "b@v1.0.0": "module example.com/b\n", "b@v1.1.0": "module example.com/b\n"},
+		goLatest: map[string]string{"a": "v1.1.0", "b": "v1.1.0"},
+		moves:    []string{"one example.com/a v1.1.0", "one example.com/b v1.1.0"},
+		differs:  true, updated: []string{"one example.com/a v1.1.0"}},
+	{name: "Go module direct in one project and indirect in another",
+		files: map[string]string{"one/go.mod": "module example.com/one\n\ngo 1.21\n\nrequire example.com/b v1.0.0\n",
+			"two/go.mod": "module example.com/two\n\ngo 1.21\n\nrequire example.com/b v1.0.0 // indirect\n"},
+		goMods:   map[string]string{"b@v1.0.0": "module example.com/b\n", "b@v1.1.0": "module example.com/b\n"},
+		goLatest: map[string]string{"b": "v1.1.0"},
+		moves:    []string{"one example.com/b v1.1.0", "two example.com/b v1.1.0"}},
+	{name: "Maven property held in one project, the package alone in another",
+		files:   map[string]string{"one/pom.xml": pom("<shared>1.0.0</shared>", "a ${shared}", "b ${shared}"), "two/pom.xml": pom("", "a 1.0.0")},
+		answers: map[string]ecosystem.Assessment{"g:a": listing("1.2.0", "1.0.0"), "g:b": listing("1.3.0", "1.0.0")},
+		moves:   []string{"two g:a 1.2.0"},
+		differs: true, updated: []string{"one g:a 1.2.0", "one g:b 1.2.0", "two g:a 1.2.0"}},
+	{name: "Maven property lowered in one project, the package alone in another",
+		files:   map[string]string{"one/pom.xml": pom("<shared>1.0.0</shared>", "a ${shared}", "b ${shared}"), "two/pom.xml": pom("", "a 1.0.0")},
+		answers: map[string]ecosystem.Assessment{"g:a": listing("1.2.0", "1.1.0", "1.0.0"), "g:b": listing("1.3.0", "1.1.0", "1.0.0")},
+		moves:   []string{"one g:a 1.1.0", "one g:b 1.1.0", "two g:a 1.2.0"}},
+	{name: "Maven property, no answer for one in the other project, one project",
+		files: map[string]string{"pom.xml": parentPOM, "one/pom.xml": childPOM("one", "a ${shared}"), "two/pom.xml": childPOM("two", "b ${shared}")},
+		file:  "one/pom.xml", answers: map[string]ecosystem.Assessment{"g:a": listing("1.2.0", "1.1.0", "1.0.0")}},
+	{name: "Maven property, one version each project can use, one project",
+		files: map[string]string{"pom.xml": parentPOM, "one/pom.xml": childPOM("one", "a ${shared}"), "two/pom.xml": childPOM("two", "a ${shared}")},
+		file:  "one/pom.xml", answers: map[string]ecosystem.Assessment{"one g:a": listing("1.2.0", "1.1.0", "1.0.0"),
+			"two g:a": listing("1.2.0!", "1.1.0", "1.0.0")},
+		moves: []string{"one g:a 1.2.0", "two g:a 1.2.0"}},
+	{name: "registries with no version in common",
+		files:   map[string]string{"one/Cargo.toml": crate("one", `a = "1.0.0"`), "two/Cargo.toml": crate("two", `a = "4.0.0"`)},
+		answers: map[string]ecosystem.Assessment{"one a": listing("2.0.0", "1.0.0"), "two a": listing("5.0.0", "4.0.0")},
+		differs: true, updated: []string{"one a 2.0.0", "two a 5.0.0"}},
+	{name: "from a path in the first project",
+		files:   map[string]string{"one/Cargo.toml": crate("one", `a = { path = "../a" }`), "two/Cargo.toml": crate("two", `a = "1.0.0"`), "a/Cargo.toml": crate("a")},
+		answers: map[string]ecosystem.Assessment{"one a": {}, "a": listing("2.0.0", "1.0.0")},
+		differs: true, updated: []string{"two a 2.0.0"}},
+	{name: "from the workspace in the first npm project",
+		files:   map[string]string{"one/package.json": packageJSON("one", `"dependencies":{"x":"file:../x"}`), "two/package.json": packageJSON("two", `"dependencies":{"x":"^1.0.0"}`), "x/package.json": `{"name":"x","version":"1.0.0"}`},
+		npm:     peerDocs{"x": {{"1.0.0", ""}, {"2.0.0", ""}}},
+		differs: true, updated: []string{"two x ^2.0.0"}},
+	{name: "Cargo workspace dependency, one crate on an older Rust",
+		files: map[string]string{"Cargo.toml": "[workspace]\nmembers = [\"one\", \"two\"]\n\n[workspace.dependencies]\na = \"1.0.0\"\n",
+			"one/Cargo.toml": crate("one", `a = { workspace = true }`), "two/Cargo.toml": crate("two", `a = { workspace = true }`)},
+		answers: map[string]ecosystem.Assessment{"two a": listing("3.0.0!", "2.0.0", "1.0.0"), "a": listing("3.0.0", "2.0.0", "1.0.0")}},
+	{name: "Cargo workspace dependency, one crate on an older Rust, the other alone", file: "one/Cargo.toml",
+		files: map[string]string{"Cargo.toml": "[workspace]\nmembers = [\"one\", \"two\"]\n\n[workspace.dependencies]\na = \"1.0.0\"\n",
+			"one/Cargo.toml": crate("one", `a = { workspace = true }`), "two/Cargo.toml": crate("two", `a = { workspace = true }`)},
+		answers: map[string]ecosystem.Assessment{"two a": listing("3.0.0!", "2.0.0", "1.0.0"), "a": listing("3.0.0", "2.0.0", "1.0.0")},
+		moves:   []string{"one a 3.0.0", "root a 3.0.0", "two a 3.0.0"}},
+	{name: "requirements file two others include",
+		files:   map[string]string{"one/requirements.txt": "-r ../base/requirements.txt\nb==1.0\n", "two/requirements.txt": "-r ../base/requirements.txt\nb===1.0\n", "base/requirements.txt": "a==1.0\n"},
+		answers: map[string]ecosystem.Assessment{"a": listing("2.0", "1.0"), "b": listing("2.0", "1.0")},
+		moves:   []string{"base a ==2.0", "one a ==2.0", "one b ==2.0", "two a ==2.0"}},
+}
+
+// Every difference between the two is recorded in its case, so that a new
+// one fails and one that is gone must be taken out.
+func TestCtrlUAndUpdateWriteTheSameVersions(t *testing.T) {
+	for _, tc := range bulkCases {
+		t.Run(tc.name, func(t *testing.T) {
+			tc.serve(t)
+			shown, status := tc.ctrlUMoves(t)
+			updated, stderr := tc.updateMoves(t)
+			want := tc.moves
+			if tc.differs {
+				want = tc.updated
+			}
+			if !slices.Equal(shown, tc.moves) {
+				t.Errorf("ctrl+u moved %q, want %q\n%s", shown, tc.moves, status)
+			}
+			if !slices.Equal(updated, want) {
+				t.Errorf("update moved %q, want %q\n%s", updated, want, stderr)
+			}
+		})
+	}
+}
