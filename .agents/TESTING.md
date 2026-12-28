@@ -7,6 +7,7 @@
 - A test about wording checks the value that matters; golden frames own full layouts (`GUGET_GOLDEN_RECORD=1` records them again).
 - A change to updates or lockfiles also needs a run of the built binary on a real project.
 - A tag needs the full checks locally, then green CI and Integration on main for that commit.
+- Never fix a flaky test by raising its limit. Find what it waits for and wait for that; a long limit (`hangLimit`) only ends a hang. Prove "does not wait for X" by holding X open, "does little work" by counting, and in-memory timing with `testing/synctest` and `internal/memhttp`. Speed belongs in the timing bench, which gates nothing.
 - Test private package names without network access, or through a local proxy.
 
 ## Fast checks
@@ -22,8 +23,11 @@ Run from `guget/`:
 ```bash
 go vet ./... && go vet -tags=integration ./... && go vet -tags=profile ./...
 GOOS=windows go vet . ./internal/... && GOOS=darwin go vet .
-go test -race -timeout=15m ./...
+mkdir -p /tmp/guget-real && ln -sfn /tmp/guget-real /tmp/guget-link
+TMPDIR=/tmp/guget-link go test -race -timeout=15m ./...
 ```
+
+The linked temporary folder stands in for macOS, where `/var` is a link to `/private/var`. Run this before every push. Before a tag, and after a change to paths, processes, the console, or file writes, also run the suite in the Windows VM.
 
 For the extension, run [its checks](../CONTRIBUTING.md#check-extension-changes) and `npm run test:host`. Before a tag, also run `gh workflow run integration.yml --ref main`.
 
