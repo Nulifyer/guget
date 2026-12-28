@@ -21,10 +21,10 @@ All decisions here are the owner's unless the line says otherwise.
 - 2026-12-21-go-raises-requirements: A Go update or add raises requirements as `go get MODULE@VERSION` does.
 - 2026-12-24-private-names: Private package names never reach public registries. Choosing an ecosystem or project is consent for its registries, with no NuGet-only extra rules. Evidence: f2f42b10.
 - 2026-12-04-prerelease-rule: A prerelease reference is offered newer prereleases until a stable newer than it exists. Evidence: docs/tui.md.
-- 2026-12-06-u-is-the-main-path: `u` takes the newest version the project's platform can use, across majors; `a` takes the latest stable. Exact versions that tools write by default move with `u`. Evidence: docs/settings.md, update-target.
+- 2026-12-06-u-is-the-main-path: `u` takes the newest version the project's platform can use, across majors. Exact versions that tools write by default move with `u`. Evidence: docs/settings.md, update-target.
 - 2026-12-06-pins-hold: Deliberate pins and narrowed ranges hold: `u` stays inside, a single move past one asks, bulk updates respect them silently. Evidence: dd22323a.
 - 2026-12-09-linked-projects: On All Projects, projects linked by ProjectReference share the newest version all can use. Evidence: docs/tui.md.
-- 2026-12-09-latest-flags: CLI `--latest` is the update target, as in 1.12; `--latest-stable` is `a`, ignores compatibility, and warns. Evidence: 656fabca, e3970173.
+- 2026-12-09-latest-flags: CLI `--latest` is the update target, as in 1.12. Evidence: 656fabca, e3970173.
 - 2026-12-10-one-project-scope: One project's `u` or `update --file` changes that project only and warns about linked projects left lower; it never offers to change them. Evidence: 0b0d36c9.
 - 2026-12-15-add-target: `add` without a version writes the update target; npm and LibMan choose as npm does. Evidence: fc8038fb.
 - 2026-12-17-dropped-net: `u` and bulk pass over a version that stopped building for the project's .NET. Evidence: 9a322088, [model](reference/nuget-dropped-model.md).
@@ -45,7 +45,8 @@ All decisions here are the owner's unless the line says otherwise.
 - 2026-12-24-add-from-all-projects: `/` from All Projects starts on the first ecosystem present and does not ask.
 - 2026-12-16-manages-guget: The extension offers to install guget and keeps it updated without asking, across majors too (rejected: a prompt); only a `guget.binaryPath` binary is asked about, and that setting is user level only. Evidence: cad9b9af.
 - 2026-12-24-sessions: Opening a folder or project that is already open shows its tab; unsaved project files are offered for saving first. Evidence: 53b9a339.
-- 2026-12-28-shared-definitions: Packages that share one property or catalog version move together to the newest release all have, spelled alike, also with --latest-stable; with none they stay. The agent's choice, not yet confirmed by the owner. Evidence: docs/tui.md.
+- 2026-12-28-shared-definitions: Packages that share one property or catalog version move together to the newest release all have, spelled alike; with none they stay. The agent's choice, not yet confirmed by the owner. Evidence: docs/tui.md.
+- 2026-12-28-no-latest-stable-action: No key or flag writes the latest stable version regardless of compatibility; `a`, `A`, `Ctrl+A` and `--latest-stable` are removed. Past the update target only by picking a version, `v` or `--version`; a newer stable version an update will not take is still shown (rejected: a compatibility shim, new uses for the keys). Evidence: e308e0b5, docs/upgrading.md. Revisit when: users need a bulk move past limits.
 
 ## Open decisions
 - Should a transitive-pin row need a project that actually receives the package?
@@ -56,3 +57,4 @@ All decisions here are the owner's unless the line says otherwise.
 - 2026-12-07-tools-write-lockfiles: lockfiles were left to the package managers; replaced by 2026-12-20-native-lockfiles.
 - 2026-12-10-mapped-query: only a query equal to a privately mapped name stayed off nuget.org; replaced by 2026-12-24-private-names.
 - 2026-12-23-search-everywhere: `search` asked every ecosystem; replaced by 2026-12-24-search-one-ecosystem.
+- 2026-12-09-latest-stable-action: `a` and `--latest-stable` wrote the latest stable version whatever the project could use; replaced by 2026-12-28-no-latest-stable-action.

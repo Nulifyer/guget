@@ -11,7 +11,7 @@ Request source: user, 2026-12-28: "we should really make a simple to understand 
 Every update, add and remove takes one path from the package indexes to the files on disk, in the TUI and the CLI, so `u` and `Ctrl+U` write what builds and the user reviews only the exceptions: pins, read-only rows, and what could not move.
 
 ## Acceptance checks
-- [ ] `Ctrl+A`, `a`, `A` and `--latest-stable` are gone from keys, flags, help, completion, docs and the skill; docs/upgrading.md names `v` and `--version` as the replacement.
+- [x] `Ctrl+A`, `a`, `A` and `--latest-stable` are gone from keys, flags, help, completion, docs and the skill; docs/upgrading.md names `v` and `--version` as the replacement.
 - [ ] Every entry point (`u`, `U`, `v`, `Ctrl+U`, `update PACKAGE`, `update`, `add`, `remove`, a transitive fix) settles through one function into one move list; a test gives one fixture to the TUI and the CLI and gets the same versions.
 - [ ] The question, the dry run, the log and the JSON read that move list; none computes its own.
 - [ ] No status or warning asks for another press or another run: two edits of one file are planned together or are an error.
@@ -26,9 +26,9 @@ In: guget/ update, add and remove planning and writing in TUI and CLI; `internal
 Out: how adapters read registries (Assess); lockfile writers' own resolution; restore; the VS Code extension beyond wording that names a removed key or flag.
 
 ## Current state
-Phase: the adapter half of step 2 is on main; step 1 is reviewed and back with its worker for one regression; the open questions below block step 4 at the earliest
+Phase: step 1 and the adapter half of step 2 are on main; the open questions below block step 4 at the earliest
 Plan:
-1. Remove `Ctrl+A`, `a`, `A` and `--latest-stable`, with their tests, docs and the code only they reach (`model.UnmetNeeds`, the unmet warnings).
+1. Done: `Ctrl+A`, `a`, `A` and `--latest-stable` are removed (e308e0b5).
 2. Adapter contract: `UpdateVersion` plans on top of edits not yet written. Done in the adapters as `ecosystem.PendingUpdater`. Left: the callers use it, then `FollowUpdater`, `JointUpdater`, the `Again` counts and `leaveConflicts` go, and `UpdateVersionWith` becomes `UpdateVersion`.
 3. One file planner, from `ecoUpdate.makeChanges` and `writeShownBatch`, used by TUI single, TUI bulk and CLI single; one write boundary.
 4. One settle function in `internal/model` that returns the move list; single updates get the shared-definition rule.
@@ -37,17 +37,16 @@ Plan:
 7. Before 2.0 stable, whatever the timing of step 6: fix B1 to B5 of that report, each with a test that fails first.
 Dependencies: the owner's answers to the open questions below, before step 4; until then the recommended answers stand as assumptions.
 Integration: workers (Opus, medium effort) build each step in a worktree; the supervisor reviews, runs the full checks, and fast-forwards local main. Nothing is pushed or tagged without the owner's word.
-Next action: integrate step 1 when its worker returns the fix, then hand out the caller half of step 2 and the fixes for B1 to B5 of the NuGet report.
+Next action: hand out the file planner (the caller half of step 2 with step 3) and the fixes for B1 to B5 of the NuGet report, then review each.
 
 ## Decisions
 | Decision | Reason | Evidence |
 | --- | --- | --- |
 | The flow has ten steps: read (load, assess, build rows), decide (request, choose, settle into the move list, ask once), write (plan files in memory, write, report). A dry run stops before the write | Owner, 2026-12-28: "I agree with the visual HTML flow you made" | the page was not kept |
 | Each group of projects that share a file is one transaction | Drawn so in the flow the owner agreed to | same |
-| `Ctrl+A`, `a`, `A` and `--latest-stable` are removed everywhere. Past the update target, the user picks a version: `v`, `--version` | Owner, 2026-12-28: "we only every would want something that can actually build"; chose "Everywhere" | replaces 2026-12-09-latest-flags and the `a` half of 2026-12-06-u-is-the-main-path when step 1 merges |
+| `Ctrl+A`, `a`, `A` and `--latest-stable` are removed everywhere | Owner, 2026-12-28 | DECISIONS.md 2026-12-28-no-latest-stable-action |
 | A newer stable version an update will not take is still shown (the `⇑` marker, the Available column), and the user can pick any version by hand; the picker keeps marking vulnerable and unusable versions | Owner, 2026-12-28: "we can continue to indicate when there is a newer stable version that we won't target automatically"; "users can always manually select whatever version" | |
-| The prerelease rule stays: a prerelease follows newer prereleases until a stable is newer; a stable reference stays on stable | Owner, 2026-12-28: "that can stay" | 2026-12-04-prerelease-rule |
-| Workers do the coding; the supervising agent reviews and integrates | Owner, 2026-12-28: "use opus medium agents to go do the coding and such / you are the reviewer and supervisor" | |
+| The prerelease rule stays | Owner, 2026-12-28: "that can stay" | DECISIONS.md 2026-12-04-prerelease-rule |
 
 ## Findings
 | Finding | Evidence | Status |
@@ -63,11 +62,12 @@ Next action: integrate step 1 when its worker returns the fix, then hand out the
 | The rules run in a different order per caller, and each entry point skips some: single updates skip shared definitions, `v` and `--version` skip needed packages, add, remove and a transitive fix apply none | inventory section 1 | open; step 4 |
 | The TUI and the CLI differ beyond the rules: refusals, unanswered sources, partial add and remove, buffered against flushed writes | inventory section 6 | open; steps 3 to 5, owner questions below |
 | Four possible bugs, read and not run, among them a refused `u` that forgets a waiting lockfile move | inventory sections 2, 3 and 4 | not confirmed; the step 2 callers and step 3 settle or remove each |
-| `Ctrl+A` is not in v1.12.0's docs; `--latest-stable` is | `git grep` on tag v1.12.0 | removing the flag is a breaking change for the upgrade notes |
+| `Offer.LatestCapped` has no reader outside tests since the removal. Under the `stable` update target `Ctrl+U` and CLI `update` leave a package another one limits where it is, also when a lower version fits; base did the same | the step 1 worker's probe on 89149d40 and 9dde5393 | open; goes with the `stable` question |
 
 ## Changes
 | Path or artifact | Change | Verification |
 | --- | --- | --- |
+| guget/ TUI, CLI, `internal/model`, docs/, skills/guget, vscode-guget/README.md | The keys, the flag and the code only they reached are gone; 36 golden frames recorded again; docs/upgrading.md names the replacements | supervisor read the source and doc diff, not each golden; gofmt, vets and `go test -race ./...` pass at e308e0b5's content; the README demo recordings were not checked for the old footer |
 | guget/internal/ecosystem, guget/internal/edit | `PendingUpdater.UpdateVersionWith` in all seven adapters, `edit.ReadAfter`, `PendingConflictError`; nothing calls it yet | supervisor read the diff; gofmt, vets and `go test -race ./...` pass at 3b68d556 |
 | .agents/work/one-update-flow/nuget-cli-gap.md | What moving CLI NuGet onto the adapter takes, with B1 to B5 | read-only worker; its routed copy ran 236 tests, no restore; four of its runs asked nuget.org for two fixture names |
 | .agents/work/one-update-flow/update-paths.md | Inventory of every update, add and remove path at 89149d40, with a proposal for steps 3 and 4 | read-only worker; no test run; its line references are unchecked |
