@@ -26,8 +26,8 @@ import (
 const includeNeededFlag = "include-needed"
 
 // alsoUpdateRow is one declaration that update PACKAGE must move too: one of
-// another package the version needs, or one that takes its version from the
-// entry or definition the update writes.
+// another package, which the version needs or which takes its version from
+// the definition the update writes.
 type alsoUpdateRow struct {
 	Package string `json:"package"`
 	From    string `json:"from"`
@@ -36,7 +36,7 @@ type alsoUpdateRow struct {
 	// which --include-needed moves only with --include-pinned.
 	Pinned bool   `json:"pinned"`
 	Path   string `json:"path"`
-	// ProjectPath is set for a declaration of a project outside the scope,
+	// ProjectPath is set for a declaration of a project not asked for,
 	// and in is its name.
 	ProjectPath string `json:"projectPath,omitempty"`
 	in          string
@@ -56,14 +56,13 @@ func (row alsoUpdateRow) text() string {
 	return text
 }
 
-// alsoUpdateRows are the declarations an update of refs moves along
-// (ecoUpdate.with, and along when asked about), one row for each package,
+// alsoUpdateRows are the declarations of other packages the update moves
+// along (ecoUpdate.with, and those of along it asks about), one row for each package,
 // version, and file. show names a path as the document does; nil keeps it.
-func alsoUpdateRows(up ecoUpdate, refs []ecoRef, show func(string) string) []alsoUpdateRow {
+func alsoUpdateRows(up ecoUpdate, show func(string) string) []alsoUpdateRow {
 	if show == nil {
 		show = func(path string) string { return path }
 	}
-	scope := ecoProjectsIn(refs)
 	versions := slices.Concat(up.versions, up.alongVersions)
 	var rows []alsoUpdateRow
 	for i, ref := range slices.Concat(up.edited, up.along) {
@@ -77,7 +76,7 @@ func alsoUpdateRows(up ecoUpdate, refs []ecoRef, show func(string) string) []als
 			Package: dep.Name, From: newEcoPackageRow(ref.project, ref.index).eco.At(), To: versions[i],
 			Pinned: dep.Pinned || crosses, Path: show(cmp.Or(dep.VersionOwner, ref.project.project.Manifest)), spec: dep.EffectiveSpec,
 		}
-		if sharer && !slices.Contains(scope, ref.project) {
+		if sharer && !slices.Contains(up.scope, ref.project) {
 			row.ProjectPath, row.in = show(ref.project.project.Manifest), ecoProjectName(ref.project)
 		}
 		if !slices.Contains(rows, row) {
@@ -343,7 +342,7 @@ func (r *cliRuntime) planNuGetNeeded(ctx context.Context, inv *cliInvocation, sn
 	if refusal := all.holdRefusal(func(path string) string { return path }); refusal != "" {
 		return nugetNeeded{}, false, inv.fail(ExitRefused, "edit refused: %s", refusal)
 	}
-	needed.rows = alsoUpdateRows(all, up.edited, r.pathDisplay(snapshot).show)
+	needed.rows = alsoUpdateRows(all, r.pathDisplay(snapshot).show)
 	// The command's own plan writes packageID; these are the others.
 	others := ecoUpdate{deferLocks: true, sharers: projects}
 	for i, ref := range all.edited {

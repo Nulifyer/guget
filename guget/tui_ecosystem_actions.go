@@ -203,7 +203,7 @@ func (m *App) updateEcoPackageAsked(row packageRow, scope actionScope, asked []p
 			return m.applyEcoUpdate(up, row.name, written, false)
 		})
 	}
-	if sources := unansweredOf(up.edited); len(sources) > 0 && len(up.with)+len(up.along) == 0 {
+	if sources := unansweredOf(up.edited); len(sources) > 0 && !up.asksOthers() {
 		// The target was chosen without these sources' versions.
 		m.confirmUpdate = newConfirmUpdate(m, row.name, written, nil, update)
 		m.confirmUpdate.key = key
@@ -369,7 +369,7 @@ func (m *App) confirmPinsAsked(name, version, key string, up ecoUpdate, asked []
 		return update()
 	}
 	m.confirmUpdate = newConfirmUpdate(m, name, version, m.askedPins(pins), update)
-	if sources := unansweredOf(up.edited); len(sources) > 0 && len(up.with)+len(up.along) > 0 {
+	if sources := unansweredOf(up.edited); len(sources) > 0 && up.asksOthers() {
 		m.confirmUpdate.note = unansweredHead(sources) + "; newer versions may be missing"
 	}
 	m.confirmUpdate.key = key
@@ -395,7 +395,7 @@ func (m *App) askedPins(pins []pinnedDecl) []pinnedDecl {
 
 // movedPins are what the update asks about (asks): the exact pins it moves,
 // the holds it carries past, each as its project writes it, and every
-// declaration besides those asked for that moves too.
+// declaration of another package that moves too.
 func (up *ecoUpdate) movedPins() []pinnedDecl {
 	var pins []pinnedDecl
 	versions := slices.Concat(up.versions, up.alongVersions)
@@ -429,6 +429,11 @@ func (up *ecoUpdate) movedPins() []pinnedDecl {
 		pins = append(pins, pin)
 	}
 	return pins
+}
+
+// asksOthers reports whether the question lists other packages.
+func (up *ecoUpdate) asksOthers() bool {
+	return slices.ContainsFunc(up.asks, func(ref ecoRef) bool { return slices.Contains(up.with, ref) || slices.Contains(up.along, ref) })
 }
 
 // pinsCovered reports whether every pin in pins is one asked names.

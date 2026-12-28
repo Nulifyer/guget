@@ -293,22 +293,17 @@ func (s *confirmUpdate) renderTogether(w, innerW int) string {
 		selected       bool // moves in the selected project
 	}
 	var list []line
-	var packages, projects []string
+	var packages []string
 	shares := false
 	for _, pin := range s.pins {
 		l := line{name: pin.needed, from: pin.spec, to: pin.to, pinned: !pin.loose, selected: pin.project == ""}
 		if pin.project != "" {
 			l.where = []string{pin.project}
 		}
-		switch {
-		case pin.needed == "":
+		if pin.needed == "" {
 			l.name = s.pkgName
-		case pin.needed != s.pkgName:
-			if !slices.Contains(packages, pin.needed) {
-				packages = append(packages, pin.needed)
-			}
-		case !slices.Contains(projects, pin.project):
-			projects = append(projects, pin.project)
+		} else if !slices.Contains(packages, pin.needed) {
+			packages = append(packages, pin.needed)
 		}
 		shares = shares || pin.shares
 		at := slices.IndexFunc(list, func(o line) bool {
@@ -326,12 +321,8 @@ func (s *confirmUpdate) renderTogether(w, innerW int) string {
 		}
 		list = append(list, l)
 	}
-	more := plural(len(packages), "more package")
-	if len(packages) == 0 {
-		more = plural(len(projects), "more project")
-	}
 	short := s.app.overlayHeight() < len(list)+9
-	lines := []string{overlayTitleLine("Update "+more+"?", innerW)}
+	lines := []string{overlayTitleLine("Update "+plural(len(packages), "more package")+"?", innerW)}
 	// One project for the whole list is said once.
 	needs := " needs"
 	if shares {

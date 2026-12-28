@@ -60,6 +60,9 @@ type PlanRow struct {
 	// declaration with it, as go get raises the requirements a new
 	// version needs.
 	RaisedBy string `json:"raisedBy,omitempty"`
+	// ProjectPath is the manifest of a project the update was not asked
+	// for, whose declaration moves because it takes its version from Path.
+	ProjectPath string `json:"projectPath,omitempty"`
 }
 
 // PinnedSkipOperation marks a plan row for an exact pin that a bulk update left

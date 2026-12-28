@@ -25,7 +25,7 @@ func TestNuGetCentralUpdateWritesEverySharersLockJSON(t *testing.T) {
 	m.SetSender(func(msg ui.Event) { messages <- msg })
 	selectProjectFile(t, m, filepath.Join(root, "App", "App.csproj"))
 	m.selectPackageByName("Acme.A")
-	updateWithoutSDK(t, m, messages, 'u', "Acme.A 1.5.0 Other.csproj")
+	updateWithoutSDK(t, m, messages, 'u')
 	want := feed.lock(2, "[1.5.0, )", "1.5.0", "Direct")
 	for _, name := range []string{"App", "Other"} {
 		if got := readFile(t, filepath.Join(root, name, "packages.lock.json")); got != want {

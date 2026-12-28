@@ -60,9 +60,6 @@ func (r *cliRuntime) planEcoUpdateCommand(ctx context.Context, inv *cliInvocatio
 			return samePackage(id, dep.Name, packageID) || shares(id, dep)
 		}
 		// Every package that may have to move with it is read too.
-		if route.explicitFiles {
-			leaveOut(projects, ecoProjectsIn(refs))
-		}
 		if scope := neededScope(refs, projects); len(scope) > 0 {
 			assessed, needScope, keep = scope, scope, nil
 		}
@@ -149,7 +146,11 @@ func (r *cliRuntime) planEcoUpdateCommand(ctx context.Context, inv *cliInvocatio
 	}
 	switch {
 	case up.unanswered != "":
-		return mutationPlan{}, inv.fail(ExitSource, "no registry supplied metadata for %s: %s", packageID, logging.RedactCredentials(up.unanswered))
+		others := ""
+		if len(up.scope) > 1 {
+			others = "; nothing changed, --file updates the other projects"
+		}
+		return mutationPlan{}, inv.fail(ExitSource, "no registry supplied metadata for %s: %s%s", packageID, logging.RedactCredentials(up.unanswered), others)
 	case up.stop != nil || up.waiting != "":
 		return mutationPlan{}, neededRefusal(inv, assessed, packageID, up.stop, up.waiting)
 	case len(up.edited) == 0 && len(up.stays) > 0:
@@ -163,7 +164,7 @@ func (r *cliRuntime) planEcoUpdateCommand(ctx context.Context, inv *cliInvocatio
 	}
 	if latest && len(up.edited) > 0 {
 		// As u: every other declaration that must move is asked about once.
-		doc.AlsoUpdates = alsoUpdateRows(up, refs, nil)
+		doc.AlsoUpdates = alsoUpdateRows(up, nil)
 		if code := r.confirmNeeded(ctx, inv, doc, updateNamed(packageID, up.targets)); code != ExitSuccess {
 			return mutationPlan{}, code
 		}
@@ -388,11 +389,18 @@ func updateRows(up ecoUpdate, packageID string) []nuget.PlanRow {
 			}
 		}
 	}
-	// The other packages a definition the update writes moves.
+	// What else moves with an entry or a definition the update writes. A
+	// user of the entry in a project asked for has its row above.
 	for i, ref := range up.along {
 		dep := ref.project.project.Dependencies[ref.index]
-		row := nuget.PlanRow{Operation: "update version", Package: dep.Name, Version: up.alongVersions[i], Path: dep.VersionOwner, RaisedBy: packageID}
-		if !samePackage(ref.project.project.Ecosystem, dep.Name, packageID) && !slices.Contains(rows, row) {
+		row := nuget.PlanRow{Operation: "update version", Package: dep.Name, Version: up.alongVersions[i], Path: dep.VersionOwner}
+		if !samePackage(ref.project.project.Ecosystem, dep.Name, packageID) {
+			row.RaisedBy = packageID
+		}
+		if !slices.Contains(up.scope, ref.project) {
+			row.ProjectPath = ref.project.project.Manifest
+		}
+		if !slices.Contains(rows, row) {
 			rows = append(rows, row)
 		}
 	}

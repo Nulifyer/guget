@@ -408,6 +408,10 @@ func (m *App) applyEcoUpdate(up ecoUpdate, name, written string, follow bool) ui
 		}
 	}
 	shared := up.sharedDefinitions()
+	limited := up.limited
+	if len(limited) > 1 {
+		limited = []string{fmt.Sprintf("%s (+%d more)", limited[0], len(limited)-1)}
+	}
 	var id ecosystem.ID
 	if len(up.edited) > 0 {
 		id = up.edited[0].project.project.Ecosystem
@@ -457,7 +461,7 @@ func (m *App) applyEcoUpdate(up ecoUpdate, name, written string, follow bool) ui
 				if n := skipped - len(capped) - kept; n > 0 {
 					summary += fmt.Sprintf("; %d already newer", n)
 				}
-				for _, note := range capped {
+				for _, note := range slices.Concat(capped, limited) {
 					summary += "; " + note
 				}
 				for _, note := range lockNotes {

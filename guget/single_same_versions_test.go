@@ -214,13 +214,13 @@ var singleCases = []singleCase{
 	{pkg: "g:a",
 		bulkCase: bulkCase{name: "Maven property two projects use, all projects", files: sameInTwo, answers: twoIsOlder,
 			moves: []string{"one g:a 1.1.0", "two g:a 1.1.0"}}},
-	{pkg: "g:a", asks: []string{"g:a 1.1.0"},
+	{pkg: "g:a", says: "stops at 1.1.0 in one, not 1.2.0: it shares its version with two",
 		bulkCase: bulkCase{name: "Maven property two projects use, one project", files: sameInTwo, answers: twoIsOlder, file: "one/pom.xml",
 			moves: []string{"one g:a 1.1.0", "two g:a 1.1.0"}}},
 	{pkg: "x",
 		bulkCase: bulkCase{name: "pnpm catalog, one project on an older Node.js", files: nodeCatalog, npm: nodeVersions,
 			moves: []string{"a x ^2.0.0", "b x ^2.0.0"}}},
-	{pkg: "x", asks: []string{"x 2.0.0"},
+	{pkg: "x", says: "stops at 2.0.0 in a, not 3.0.0: it shares its version with b",
 		bulkCase: bulkCase{name: "pnpm catalog, one project on an older Node.js, the other alone", files: nodeCatalog, npm: nodeVersions, file: "a/package.json",
 			moves: []string{"a x ^2.0.0", "b x ^2.0.0"}}},
 	{pkg: "x", all: true,
@@ -231,25 +231,25 @@ var singleCases = []singleCase{
 			moves: []string{"a x ^3.0.0", "b x ^3.0.0"}}},
 	{pkg: "host", says: "plugin",
 		bulkCase: bulkCase{name: "pnpm catalog, a peer beside it caps it, all projects", files: hostCatalog, npm: hostCapped}},
-	{pkg: "host", asks: []string{"host 1.5.0"},
+	{pkg: "host", says: "stops at 1.5.0 in a, not 2.0.0: it shares its version with b",
 		bulkCase: bulkCase{name: "pnpm catalog, a peer beside it in the project left out caps it", files: hostCatalog, npm: hostCapped, file: "a/package.json",
 			moves: []string{"a host ^1.5.0", "b host ^1.5.0"}}},
 	{pkg: "plugin", asks: []string{"host 2.0.0"},
 		bulkCase: bulkCase{name: "pnpm catalog, a peer it needs, all projects", files: pluginCatalog, npm: pluginNeeds,
 			moves: []string{"a plugin ^2.0.0", "b host ^2.0.0", "b plugin ^2.0.0"}}},
-	{pkg: "plugin", asks: []string{"plugin 1.5.0"},
+	{pkg: "plugin", says: "stops at 1.5.0 in a, not 2.0.0: it shares its version with b",
 		bulkCase: bulkCase{name: "pnpm catalog, a peer it needs in the project left out", files: pluginCatalog, npm: pluginNeeds, file: "a/package.json",
 			moves: []string{"a plugin ^1.5.0", "b plugin ^1.5.0"}}},
 	{pkg: "a",
 		bulkCase: bulkCase{name: "Cargo workspace dependency, one crate on an older Rust", files: cargoWorkspace, answers: crateOlder,
 			moves: []string{"one a 2.0.0", "root a 2.0.0", "two a 2.0.0"}}},
-	{pkg: "a", asks: []string{"a 2.0.0"},
+	{pkg: "a", says: "stops at 2.0.0 in one, not 3.0.0: it shares its version with two",
 		bulkCase: bulkCase{name: "Cargo workspace dependency, one crate alone", files: cargoWorkspace, answers: crateOlder, file: "one/Cargo.toml",
 			moves: []string{"one a 2.0.0", "root a 2.0.0", "two a 2.0.0"}}},
-	{pkg: "a", asks: []string{"a 2.0.0"},
+	{pkg: "a", says: "not 3.0.0: it shares its version with two",
 		bulkCase: bulkCase{name: "Cargo workspace dependency, the workspace alone", files: cargoWorkspace, answers: crateOlder, file: "Cargo.toml",
 			moves: []string{"one a 2.0.0", "root a 2.0.0", "two a 2.0.0"}}},
-	{pkg: "a", asks: []string{"a 2.0"},
+	{pkg: "a",
 		bulkCase: bulkCase{name: "requirements file two others include, one of them alone", files: includedFile, file: "one/requirements.txt",
 			answers: map[string]ecosystem.Assessment{"a": listing("2.0", "1.0"), "b": listing("2.0", "1.0")},
 			moves:   []string{"base a ==2.0", "one a ==2.0", "two a ==2.0"}}},
@@ -499,50 +499,119 @@ func TestUpdateListsRaisedGoModulesAtTheVersionWritten(t *testing.T) {
 	}
 }
 
-// The question about what shares a version counts the packages, or for one
-// package the projects, and update --file says which project each is in.
-func TestTheQuestionNamesWhatSharesTheVersion(t *testing.T) {
-	for _, tc := range []struct {
-		bulkCase
-		pkg         string
-		shows, says []string
-		project     string
-	}{
-		{bulkCase: bulkCase{files: sharedInTwo, answers: lackNewest, file: "one/pom.xml"}, pkg: "g:a",
-			shows: []string{"Update 1 more package?", "g:a 1.1.0 also updates", "g:b  1.0.0 → 1.1.0  two"}, says: []string{"g:a 1.1.0 needs 1 more update", "g:b 1.0.0 -> 1.1.0 in two", "--include-needed"}, project: "two/pom.xml"},
-		{bulkCase: bulkCase{files: nodeCatalog, npm: nodeVersions, file: "a/package.json"}, pkg: "x",
-			shows: []string{"Update 1 more project?", "x 2.0.0 also updates", "x  1.0.0 → 2.0.0  b"}, says: []string{"x 1.0.0 -> 2.0.0 in b"}, project: "b/package.json"},
-	} {
-		t.Run(tc.pkg, func(t *testing.T) {
-			tc.serve(t)
-			root := tc.write(t)
-			g := newGoldenApp(t, root, 200, 40)
-			selectProjectFile(t, g.m, filepath.Join(root, filepath.FromSlash(tc.file)))
-			g.m.focus = focusPackages
-			g.selectPackage(tc.pkg)
-			g.press("u")
-			if !g.m.confirmUpdate.active {
-				t.Fatalf("asked nothing: %s", g.m.ctx.StatusLine)
-			}
-			box := text.Strip(g.m.confirmUpdate.Render())
-			for _, want := range tc.shows {
-				if !strings.Contains(box, want) {
-					t.Errorf("the question lacks %q:\n%s", want, box)
-				}
-			}
-			code, stdout, _ := runHermetic(t, "update", tc.pkg, "--project", root, "--file", filepath.Join(root, filepath.FromSlash(tc.file)), "--format", "json")
-			doc := decodePlan(t, stdout)
-			if code != ExitRefused || doc.Error == nil || len(doc.AlsoUpdates) != 1 {
-				t.Fatalf("exit %d\n%s", code, stdout)
-			}
-			for _, want := range tc.says {
-				if !strings.Contains(*doc.Error, want) {
-					t.Errorf("the refusal lacks %q: %s", want, *doc.Error)
-				}
-			}
-			if got := doc.AlsoUpdates[0].ProjectPath; got != filepath.Join(root, filepath.FromSlash(tc.project)) {
-				t.Errorf("projectPath %q", got)
-			}
-		})
+// pressedInOne is u on pkg with the project of tc.file selected: the box it
+// opens, or "", and the app.
+func (tc bulkCase) pressedInOne(t *testing.T, root, pkg string) (box string, g *goldenApp) {
+	t.Helper()
+	g = newGoldenApp(t, root, 200, 40)
+	selectProjectFile(t, g.m, filepath.Join(root, filepath.FromSlash(tc.file)))
+	g.m.focus = focusPackages
+	g.selectPackage(pkg)
+	g.press("u")
+	if g.m.confirmUpdate.active {
+		box = text.Strip(g.m.confirmUpdate.Render())
+	}
+	g.settle()
+	return box, g
+}
+
+// commandedInOne is update pkg --file for the project of tc.file.
+func (tc bulkCase) commandedInOne(t *testing.T, root, pkg string) (planDocument, ExitCode) {
+	t.Helper()
+	code, stdout, _ := runHermetic(t, "update", pkg, "--project", root, "--file", filepath.Join(root, filepath.FromSlash(tc.file)), "--format", "json")
+	return decodePlan(t, stdout), code
+}
+
+// checkOtherProjectListed checks that doc asks nothing and that changes has
+// the row of the entry and one for the project that moves with it.
+func checkOtherProjectListed(t *testing.T, doc planDocument, code ExitCode, version, project string) {
+	t.Helper()
+	if code != ExitSuccess || len(doc.AlsoUpdates) != 0 {
+		t.Errorf("exit %d, also updates %+v", code, doc.AlsoUpdates)
+	}
+	if len(doc.Changes) != 2 || doc.Changes[0].ProjectPath != "" || doc.Changes[1].ProjectPath != project || doc.Changes[1].RaisedBy != "" ||
+		doc.Changes[0].Version != version || doc.Changes[1].Version != version || doc.Changes[0].Path != doc.Changes[1].Path {
+		t.Errorf("changes %+v", doc.Changes)
+	}
+}
+
+// Other projects that use the package's entry move with it, and nobody asks.
+func TestUpdateOfAnEntryOtherProjectsUseAsksNothing(t *testing.T) {
+	tc := bulkCase{files: nodeCatalog, npm: peerDocs{"x": {{"1.0.0", ""}, {"2.0.0", ""}}}, file: "a/package.json"}
+	tc.serve(t)
+	root := tc.write(t)
+	box, g := tc.pressedInOne(t, root, "x")
+	status := g.m.ctx.StatusLine
+	if got := readFile(t, filepath.Join(root, "pnpm-workspace.yaml")); box != "" || !strings.Contains(got, "x: ^2.0.0") || !strings.HasPrefix(status, "✓") || strings.Contains(status, "stops at") {
+		t.Errorf("asked %q, status %q\n%s", box, status, got)
+	}
+	root = tc.write(t)
+	doc, code := tc.commandedInOne(t, root, "x")
+	checkOtherProjectListed(t, doc, code, "2.0.0", filepath.Join(root, "b", "package.json"))
+}
+
+// One of them that cannot use the package's own target lowers the version;
+// that is written too, and the status line and a warning say why.
+func TestUpdateOfAnEntryAnotherProjectCapsSaysSo(t *testing.T) {
+	tc := bulkCase{files: nodeCatalog, npm: nodeVersions, file: "a/package.json"}
+	tc.serve(t)
+	root := tc.write(t)
+	const why = "stops at 2.0.0 in a, not 3.0.0: it shares its version with b"
+	box, g := tc.pressedInOne(t, root, "x")
+	if got := readFile(t, filepath.Join(root, "pnpm-workspace.yaml")); box != "" || !strings.Contains(got, "x: ^2.0.0") || !strings.Contains(g.m.ctx.StatusLine, why) {
+		t.Errorf("asked %q, status %q\n%s", box, g.m.ctx.StatusLine, got)
+	}
+	root = tc.write(t)
+	doc, code := tc.commandedInOne(t, root, "x")
+	checkOtherProjectListed(t, doc, code, "2.0.0", filepath.Join(root, "b", "package.json"))
+	if !slices.ContainsFunc(doc.Warnings, func(w string) bool { return strings.Contains(w, "x "+why) }) {
+		t.Errorf("warnings %q", doc.Warnings)
+	}
+}
+
+// Another package on the definition is in the question, and the package's
+// own users in other projects are not.
+func TestUpdateOfADefinitionAsksAboutTheOtherPackage(t *testing.T) {
+	files := map[string]string{"pom.xml": parentPOM, "one/pom.xml": childPOM("one", "a ${shared}"), "two/pom.xml": childPOM("two", "a ${shared}", "b ${shared}")}
+	tc := bulkCase{files: files, answers: lackNewest, file: "one/pom.xml"}
+	tc.serve(t)
+	root := tc.write(t)
+	box, g := tc.pressedInOne(t, root, "g:a")
+	for _, want := range []string{"Update 1 more package?", "g:a 1.1.0 also updates", "g:b  1.0.0 → 1.1.0  two"} {
+		if !strings.Contains(box, want) {
+			t.Errorf("the question lacks %q:\n%s", want, box)
+		}
+	}
+	if pins := g.m.confirmUpdate.pins; len(pins) != 1 {
+		t.Errorf("lists %+v", pins)
+	}
+	doc, code := tc.commandedInOne(t, root, "g:a")
+	if code != ExitRefused || doc.Error == nil || len(doc.AlsoUpdates) != 1 || doc.AlsoUpdates[0].Package != "g:b" || doc.AlsoUpdates[0].ProjectPath != filepath.Join(root, "two", "pom.xml") {
+		t.Fatalf("exit %d, also updates %+v", code, doc.AlsoUpdates)
+	}
+	for _, want := range []string{"g:a 1.1.0 needs 1 more update", "g:b 1.0.0 -> 1.1.0 in two", "--include-needed"} {
+		if !strings.Contains(*doc.Error, want) {
+			t.Errorf("the refusal lacks %q: %s", want, *doc.Error)
+		}
+	}
+	if got := readFile(t, filepath.Join(root, "pom.xml")); got != parentPOM {
+		t.Errorf("written before an answer:\n%s", got)
+	}
+}
+
+// update PACKAGE whose source fails for one project changes none, names that
+// project, and says how to update the others.
+func TestUpdateWithoutAnAnswerForOneProjectNamesIt(t *testing.T) {
+	tc := bulkCase{files: cargoTwo, answers: map[string]ecosystem.Assessment{"two a": {Err: "a: not found"}, "a": listing("2.0.0", "1.0.0")}}
+	tc.serve(t)
+	root := tc.write(t)
+	code, stdout, _ := runHermetic(t, "update", "a", "--all", "--project", root, "--format", "json")
+	doc := decodePlan(t, stdout)
+	if code != ExitSource || doc.Error == nil || !strings.Contains(*doc.Error, "not found (two)") || !strings.Contains(*doc.Error, "--file") {
+		t.Fatalf("exit %d\n%s", code, stdout)
+	}
+	tc.file = "one/Cargo.toml"
+	if doc, code := tc.commandedInOne(t, root, "a"); code != ExitSuccess || len(doc.Changes) != 1 {
+		t.Errorf("--file: exit %d, %s", code, planSummary(doc))
 	}
 }

@@ -56,7 +56,7 @@ func settleEco(projects []*ecoProject, packages [][]ecoRef, req model.SettleRequ
 func settleEcoPackage(projects []*ecoProject, refs []ecoRef, req model.SettleRequest) ecoUpdate {
 	s := settleEco(projects, [][]ecoRef{refs}, req)
 	up := s.update(s.Moves)
-	up.everyProject = req.EveryProject
+	up.everyProject, up.scope = req.EveryProject, ecoProjectsIn(refs)
 	up.stop, up.waiting = s.Stop, s.Waiting
 	up.linked = slices.DeleteFunc(slices.Clone(s.Linked), func(v string) bool { return !slices.Contains(up.targets, v) })
 	for _, move := range s.Moves {
@@ -81,6 +81,9 @@ func settleEcoPackage(projects []*ecoProject, refs []ecoRef, req model.SettleReq
 		case move.To != "":
 			if !slices.Contains(up.stops, note) {
 				up.stops = append(up.stops, note)
+				if move.Why == model.WhyEntry {
+					up.limited = append(up.limited, note)
+				}
 			}
 		default:
 			if up.kept++; !slices.Contains(up.stays, note) {
@@ -90,7 +93,7 @@ func settleEcoPackage(projects []*ecoProject, refs []ecoRef, req model.SettleReq
 	}
 	for _, move := range s.Also {
 		ref := s.ref(move)
-		if req.Needs == model.AddNeeded {
+		if req.Needs == model.AddNeeded && !move.SameEntry {
 			up.asks = append(up.asks, ref)
 		}
 		if move.Role == model.RoleNeeded {

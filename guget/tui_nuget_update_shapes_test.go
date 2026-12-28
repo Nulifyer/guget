@@ -179,11 +179,7 @@ func TestReadySharedLiteralUpdateNeedsNoSDKProcess(t *testing.T) {
 				if all {
 					key = 'U'
 				}
-				var asks []string
-				if !all {
-					asks = []string{"A 2.0.0 Two.csproj"}
-				}
-				updateWithoutSDK(t, m, messages, key, asks...)
+				updateWithoutSDK(t, m, messages, key)
 				if data := readFile(t, filepath.Join(root, owner)); data != strings.Replace(declaration, `Version="1.0.0"`, `Version="2.0.0"`, 1) {
 					t.Fatalf("owner: %s", data)
 				}

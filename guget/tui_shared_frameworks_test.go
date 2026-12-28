@@ -18,20 +18,19 @@ func TestUpdateFromAnImportedFileWritesFrameworkDefinitions(t *testing.T) {
 	for _, tc := range []struct {
 		from string
 		key  rune
-		asks []string
 		want *strings.Replacer
 	}{
-		{"One.csproj", 'u', []string{"A 2.0.0 Two.csproj"}, strings.NewReplacer("1.0.0", "2.0.0")},
-		{"Shared.props", 'u', []string{"A 2.0.0 One.csproj", "A 2.0.0 Two.csproj"}, strings.NewReplacer("1.0.0", "2.0.0")},
-		{"One.csproj", 'U', nil, strings.NewReplacer("1.0.0", "2.0.0", "1.1.0", "3.0.0")},
-		{"Shared.props", 'U', nil, strings.NewReplacer("1.0.0", "2.0.0", "1.1.0", "3.0.0")},
+		{"One.csproj", 'u', strings.NewReplacer("1.0.0", "2.0.0")},
+		{"Shared.props", 'u', strings.NewReplacer("1.0.0", "2.0.0")},
+		{"One.csproj", 'U', strings.NewReplacer("1.0.0", "2.0.0", "1.1.0", "3.0.0")},
+		{"Shared.props", 'U', strings.NewReplacer("1.0.0", "2.0.0", "1.1.0", "3.0.0")},
 	} {
 		t.Run(tc.from+"/"+string(tc.key), func(t *testing.T) {
 			files := map[string]string{"Shared.props": shared, "One.csproj": project, "Two.csproj": project}
 			m, messages, root := newActionTestAppFiles(t, files, actionTestPackages())
 			selectProjectFile(t, m, filepath.Join(root, tc.from))
 			m.selectPackageByName("A")
-			updateWithoutSDK(t, m, messages, tc.key, tc.asks...)
+			updateWithoutSDK(t, m, messages, tc.key)
 			if got := readFile(t, filepath.Join(root, "Shared.props")); got != tc.want.Replace(shared) {
 				t.Errorf("status %q; Shared.props:\n%s", m.ctx.StatusLine, got)
 			}

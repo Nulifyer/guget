@@ -37,7 +37,8 @@ type ecoUpdate struct {
 	// The rest is what settleEcoPackage found for one package. along are the
 	// declarations that move because edited writes the entry or definition
 	// they take their version from, to alongVersions, and asks those, of
-	// edited and along, that the user has to say yes to. lacks name the
+	// edited and along, that the user has to say yes to: pins, holds, and
+	// other packages, not the package's other users. lacks name the
 	// sharers that have no such version.
 	along         []ecoRef
 	alongVersions []string
@@ -46,14 +47,18 @@ type ecoUpdate struct {
 	// stop is the need nothing meets, and waiting a package needed that is
 	// still loading: nothing moves. stays say why declarations stay that a
 	// definition or an entry keeps, kept counts them, and stops say why
-	// others move less far than they could alone. unanswered is what a
+	// others move less far than they could alone, limited those of them that
+	// another project's use of the entry keeps back. unanswered is what a
 	// source said when one failed for the package. passed are what linked
 	// projects, left alone, have against the update.
 	stop                 *model.Blocker
 	waiting              string
 	stays, stops, passed []string
+	limited              []string
 	kept                 int
 	unanswered           string
+	// scope are the projects of the declarations asked for.
+	scope []*ecoProject
 	// reads[i] moving to readVersions[i] is what may have to be read before
 	// the update is settled (model.Settlement.Reads).
 	reads        []ecoRef

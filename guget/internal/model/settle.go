@@ -116,6 +116,10 @@ type SettledMove struct {
 	// Unread is what a source said about a package another project has beside
 	// the entry, for WhyUnanswered, when that is the reason.
 	Unread string
+	// SameEntry is set for a sharer that is another user of an entry the
+	// update writes for its package, rather than of a definition it writes
+	// for another one.
+	SameEntry bool
 	// Lacks is set for a sharer whose source does not list To (IgnoreNeeds).
 	Lacks bool
 }
@@ -425,7 +429,7 @@ func (s *Settlement) addSharers(t *coupling, refs []Ref, to []string) {
 				continue // the entry itself moves no one
 			}
 			listed[c] = true
-			m := SettledMove{Ref: c, Role: RoleSharer, Of: -1, At: CurrentVersion(c), To: to[i], Along: true, Lacks: lacks(c, to[i], same)}
+			m := SettledMove{Ref: c, Role: RoleSharer, Of: -1, At: CurrentVersion(c), To: to[i], Along: true, SameEntry: same, Lacks: lacks(c, to[i], same)}
 			if c.Project.Imported {
 				files = append(files, m)
 				continue
