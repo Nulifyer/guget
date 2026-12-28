@@ -72,6 +72,9 @@ type shownUpdatePlan struct {
 	// "" when they differ.
 	dropped    int
 	droppedWhy string
+	// shared counts the rows that take their version from one definition
+	// with another package, and have no newer version in common with it.
+	shared int
 	// platformsOf is the ecosystem the platforms belong to, and mixed is
 	// set when they belong to several: a Go version and a Python range
 	// side by side say nothing.
@@ -128,17 +131,20 @@ func (m *App) planShownUpdate(stable bool) shownUpdatePlan {
 	}
 	// A row every move of which waits for another package is no update:
 	// the run would leave it where it is.
-	held := m.heldShownMoves(ups)
+	held, lowered := m.heldShownMoves(ups, stable)
 	for i, row := range candidates {
 		if len(held[i]) > 0 && len(held[i]) == len(ups[i].edited) {
 			// Every move waits: for another package, or on a limit no
 			// version of it lifts.
-			limited := true
+			limited, shared := true, true
 			for _, need := range held[i] {
 				limited = limited && need.Minimum == "" && need.Limit != ""
+				shared = shared && need.Shares
 			}
 			if limited {
 				plan.limited++
+			} else if shared {
+				plan.shared++
 			} else {
 				plan.waiting++
 			}
@@ -151,6 +157,15 @@ func (m *App) planShownUpdate(stable bool) shownUpdatePlan {
 		if stable && !slices.Contains(up.targets, row.eco.UpdateTo(true)) {
 			// Every declaration moves inside its hold: u's move, not a's.
 			change, compat = row.eco.UpdateChange, row.eco.UpdateCompat
+		}
+		if len(lowered[i]) > 0 {
+			// Not the row's own target, but the one it shares.
+			change, compat = ecosystem.ChangeUnknown, ecosystem.CompatUnknown
+			for _, to := range up.targets {
+				if ecosystem.UpdateType(row.eco.Versioning(), row.eco.Current, to) == ecosystem.ChangeMajor {
+					change = ecosystem.ChangeMajor
+				}
+			}
 		}
 		if change == ecosystem.ChangeMajor {
 			plan.majors++
@@ -274,6 +289,9 @@ func (p shownUpdatePlan) skippedText() string {
 	}
 	if p.limited > 0 {
 		parts = append(parts, fmt.Sprintf("%d capped by another package", p.limited))
+	}
+	if p.shared > 0 {
+		parts = append(parts, fmt.Sprintf("%d sharing a version with no newer one in common", p.shared))
 	}
 	if p.loading > 0 {
 		parts = append(parts, fmt.Sprintf("%d still loading", p.loading))
@@ -561,10 +579,16 @@ func (m *App) settleShownItems(s *shownUpdate) {
 	for i, it := range s.items {
 		ups[i] = it.up
 	}
-	drop := m.heldShownMoves(ups)
+	drop, lowered := m.heldShownMoves(ups, s.stable)
 	kept := s.items[:0:0]
 	for i, it := range s.items {
+		it.up = ups[i]
 		needs := drop[i]
+		if len(needs) < len(it.up.edited) {
+			for _, note := range lowered[i] {
+				s.action.Note(logging.LevelInfo, it.name+" "+note)
+			}
+		}
 		if len(needs) == 0 {
 			kept = append(kept, it)
 			continue
@@ -596,8 +620,12 @@ func (m *App) settleShownItems(s *shownUpdate) {
 // does not move far enough, or, for a limit no version lifts
 // (Blocker.Limit), "AutoFixture.AutoNSubstitute allows NSubstitute <
 // 6.0.0 only": no update of it helps yet. For a project referencing the
-// one moving that stays (Blocker.Stays), "S6.csproj stays at 1.0.0".
+// one moving that stays (Blocker.Stays), "S6.csproj stays at 1.0.0". For
+// one whose version B's definition sets too, "shares its version with B".
 func waitReason(b model.Blocker) string {
+	if b.Shares {
+		return "shares its version with " + b.Name
+	}
 	if b.Stays {
 		return filepath.Base(b.Project) + " stays at " + b.Requested
 	}
@@ -609,8 +637,10 @@ func waitReason(b model.Blocker) string {
 
 // heldShownMoves settles the moves of ups together (model.SettleBulk):
 // for each update, the edits it holds back by index, with the need that
-// holds each.
-func (m *App) heldShownMoves(ups []ecoUpdate) map[int]map[int]*model.Blocker {
+// holds each. Packages that take their version from one definition first get
+// one version (model.SettleShared): ups then hold it, and lowered says, for
+// each update, where that is less far than the package's own target.
+func (m *App) heldShownMoves(ups []ecoUpdate, stable bool) (drop map[int]map[int]*model.Blocker, lowered map[int][]string) {
 	ws := &model.Workspace{}
 	byProject := map[*ecoProject]*model.Project{}
 	for _, p := range m.eco.projects {
@@ -633,8 +663,33 @@ func (m *App) heldShownMoves(ups []ecoUpdate) map[int]map[int]*model.Blocker {
 			where = append(where, at{i, j})
 		}
 	}
-	held := model.SettleBulk(model.BulkMovesOf(ws, refs, versions, m.updatesEveryProject(scopeSelected)))
-	drop := map[int]map[int]*model.Blocker{}
+	lowered = map[int][]string{}
+	shared := model.SettleShared(ws, refs, versions, "", stable, shownPick(stable))
+	for k, move := range shared {
+		if move.With == "" {
+			continue
+		}
+		up, ref := &ups[where[k].item], where[k].ref
+		note := fmt.Sprintf("stops at %s in %s, not %s: it shares its version with %s", move.To, ecoProjectName(up.edited[ref].project), versions[k], move.With)
+		lowered[where[k].item] = append(lowered[where[k].item], note)
+		versions[k] = move.To
+		up.versions = slices.Clone(up.versions)
+		up.versions[ref] = move.To
+		up.targets = nil
+		for _, version := range up.versions {
+			if !slices.Contains(up.targets, version) {
+				up.targets = append(up.targets, version)
+			}
+		}
+	}
+	moves := model.BulkMovesOf(ws, refs, versions, m.updatesEveryProject(scopeSelected))
+	for k, move := range shared {
+		if move.Held != nil {
+			moves[k].Needs = append([]model.Blocker{*move.Held}, moves[k].Needs...)
+		}
+	}
+	held := model.SettleBulk(moves)
+	drop = map[int]map[int]*model.Blocker{}
 	for k, need := range held {
 		if need == nil {
 			continue
@@ -644,7 +699,7 @@ func (m *App) heldShownMoves(ups []ecoUpdate) map[int]map[int]*model.Blocker {
 		}
 		drop[where[k].item][where[k].ref] = need
 	}
-	return drop
+	return drop, lowered
 }
 
 // blockerMet reports whether version meets a Blocker's Minimum
@@ -690,7 +745,8 @@ type shownSave struct {
 // its own, so one project's failure leaves the others written. A package
 // whose edit of a file overlaps another's is planned again on top of the
 // others (ecosystem.FollowUpdater), or, when its adapter cannot, left for
-// another press of key. It
+// another press of key: packages sharing a version definition already have
+// one version (model.SettleShared). It
 // runs no command: the moves inside declared specs come back to wait for
 // r, and the lockfiles of the edited projects stay behind.
 func writeShownBatch(ctx context.Context, key string, items []shownItem, projects []*ecoProject) shownWrittenMsg {

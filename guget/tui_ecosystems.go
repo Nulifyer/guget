@@ -262,7 +262,7 @@ func newTUIAdapters() []ecosystem.Adapter {
 	if ecosystemEnabled(ecosystem.NuGet) {
 		adapters = append(adapters, nuget.New(nuget.Options{}))
 	}
-	return append(adapters, newEcosystemAdapters()...)
+	return append(adapters, cliEcosystemAdapters()...)
 }
 
 // startEcosystemLoad loads every adapter's projects from the files a scan

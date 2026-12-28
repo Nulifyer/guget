@@ -175,6 +175,22 @@ func settledKey(ref model.Ref) string {
 	return ref.Project.Manifest + "\x00" + ref.Dependency().EffectiveSpec
 }
 
+// settledDefinition tells the declarations that take their version from one
+// definition apart from others, or is empty: another package's update may
+// have changed the definition, and with it settledKey, before this one's.
+func settledDefinition(ref model.Ref) string {
+	key := model.VersionDefinition(ref.Project.Ecosystem, ref.Dependency())
+	if key == "" {
+		return ""
+	}
+	return ref.Project.Manifest + "\x00" + key
+}
+
+// settledFor is the version the run settled for ref, or empty.
+func (r *cliRuntime) settledFor(ref model.Ref) string {
+	return cmp.Or(r.settled[settledKey(ref)], r.settled[settledDefinition(ref)])
+}
+
 // runUpdateOutdated is update without PACKAGE: every outdated direct
 // package of the scope, each updated as update PACKAGE would. A package is
 // outdated when it has an update target under the policy, as in guget list
@@ -319,8 +335,18 @@ func (r *cliRuntime) runUpdateOutdated(ctx context.Context, inv *cliInvocation, 
 	go func() {
 		defer ecoDone.Done()
 		assessCLIEcoProjects(metaCtx, slices.Concat(ecoTargets, pins), func(_ ecosystem.ID, dep ecosystem.Dependency) bool { return dep.Role != ecosystem.RoleIndirect })
+		if !all {
+			// What shares a definition with a target decides its version too.
+			users, keep := definitionUsers(projects, ecoTargets)
+			assessCLIEcoProjects(metaCtx, users, keep)
+		}
 	}()
-	metadata := r.fetchCLIMetadata(metaCtx, snapshot, requests)
+	asked := requests
+	if !all {
+		// What shares a property with a target decides its version too.
+		asked = withPropertyUsers(snapshot.ParsedProjects, targets, requests)
+	}
+	metadata := r.fetchCLIMetadata(metaCtx, snapshot, asked)
 	ids := make([]string, len(requests))
 	for i, request := range requests {
 		ids[i] = request.ID
@@ -493,6 +519,8 @@ func (r *cliRuntime) runUpdateOutdated(ctx context.Context, inv *cliInvocation, 
 			nugetMoves, pinMoves = append(nugetMoves, move), append(pinMoves, l)
 		}
 	}
+	// Packages one property sets the version of go to one version.
+	warnings = append(warnings, settleSharedProperties(snapshot, metadata, !stable && policy.ChecksCompatibility(), nugetMoves, stays)...)
 	// What the versions about to be written need in turn.
 	known := len(metadata.warnings)
 	if metadata, code = r.readIndirect(ctx, inv, snapshot, metadata, nugetMoves, all); code != ExitSuccess {
@@ -503,7 +531,17 @@ func (r *cliRuntime) runUpdateOutdated(ctx context.Context, inv *cliInvocation, 
 	if stable {
 		// The latest stable versions are written as asked, also where
 		// they do not work together.
-		warnings = append(warnings, unmetWarnings(nugetBulkMoves(snapshot.ParsedProjects, metadata, nugetMoves, all), nil)...)
+		// Packages sharing a property are the exception: no file can
+		// give each its own.
+		var going []nugetBulkMove
+		for _, move := range nugetMoves {
+			if move.held == nil {
+				going = append(going, move)
+				continue
+			}
+			warnings = append(warnings, fmt.Sprintf("%s left unchanged in %s: %s", move.name, move.project.FileName, blockerConflict(*move.held)))
+		}
+		warnings = append(warnings, unmetWarnings(nugetBulkMoves(snapshot.ParsedProjects, metadata, going, all), nil)...)
 	} else {
 		// As Ctrl+U: a move that needs another package of its project
 		// first goes ahead only when the run moves that one far enough.
@@ -527,7 +565,7 @@ func (r *cliRuntime) runUpdateOutdated(ctx context.Context, inv *cliInvocation, 
 	}
 	narrowed := map[string]bool{}
 	for _, move := range nugetMoves {
-		if move.held != nil && len(move.pins) == 0 {
+		if (move.held != nil || move.lowered) && len(move.pins) == 0 {
 			narrowed[strings.ToLower(move.name)] = true
 		}
 	}
@@ -567,6 +605,11 @@ func (r *cliRuntime) runUpdateOutdated(ctx context.Context, inv *cliInvocation, 
 		ecoMoves, notes = settleEntries(listed, ecoMoves, policy, args.bools["include-pinned"])
 		warnings = append(warnings, notes...)
 	}
+	{
+		var notes []string
+		ecoMoves, notes = lowerSharedVersions(projects, listed, ecoMoves, policy, stable, args.bools["include-pinned"])
+		warnings = append(warnings, notes...)
+	}
 	ecoHeld := make([]*model.Blocker, len(ecoMoves))
 	if stable {
 		warnings = append(warnings, unmetEcoWarnings(projects, listed, ecoMoves, all)...)
@@ -585,7 +628,7 @@ func (r *cliRuntime) runUpdateOutdated(ctx context.Context, inv *cliInvocation, 
 		for i, l := range ecoMoves {
 			version := settledVersion(l, args.bools["include-pinned"])
 			if stable && l.model != nil {
-				version = l.model.UpdateTo(true)
+				version = cmp.Or(l.entry, l.model.UpdateTo(true))
 			}
 			if ecoHeld[i] == nil && l.ref.Project != nil && version != "" {
 				refs, to = append(refs, l.ref), append(to, version)
@@ -608,12 +651,15 @@ func (r *cliRuntime) runUpdateOutdated(ctx context.Context, inv *cliInvocation, 
 		if ecoNarrowed[key] {
 			byKey[key].narrowed = true
 		}
-		if version := settledVersion(l, args.bools["include-pinned"]); version != "" && !stable {
+		if version := settledVersion(l, args.bools["include-pinned"]); version != "" && (!stable || l.entry != "") {
 			p := byKey[key]
 			if p.settled == nil {
 				p.settled = map[string]string{}
 			}
 			p.settled[settledKey(l.ref)] = version
+			if key := settledDefinition(l.ref); key != "" {
+				p.settled[key] = version
+			}
 		}
 	}
 	notes := warnings
@@ -1045,6 +1091,11 @@ type nugetBulkMove struct {
 	frameworks []string
 	name, to   string
 	held       *model.Blocker
+	// lowered is set when the move goes less far than its own target, and
+	// needs are the moves it goes with, for a version it shares
+	// (settleSharedProperties).
+	lowered bool
+	needs   []model.Blocker
 	// pins are the projects the move is for when it moves a central
 	// version none of them references (nuget.PinConsumers); project is
 	// then the central file.
@@ -1144,7 +1195,10 @@ func nugetBulkMoves(projects []*msbuild.ParsedProject, metadata cliMetadata, mov
 	}
 	for i, move := range moves {
 		consumers := move.consumers(projects)
-		b := model.BulkMove{Ecosystem: ecosystem.NuGet, Versioning: nugetversion.Versioning{}, Package: move.name, To: move.to}
+		b := model.BulkMove{Ecosystem: ecosystem.NuGet, Versioning: nugetversion.Versioning{}, Package: move.name, To: move.to, Needs: slices.Clone(move.needs)}
+		if move.held != nil {
+			b.Needs = append(b.Needs, *move.held)
+		}
 		if len(move.pins) > 0 {
 			b.Projects = append(b.Projects, move.project.FilePath)
 		}

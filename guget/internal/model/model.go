@@ -117,6 +117,10 @@ type Blocker struct {
 	// Project is that project, and the move would leave it below what it
 	// gets through the reference.
 	Stays bool
+	// Shares reports that the package that would move takes its version
+	// from the same definition as Name, and no newer version is known to
+	// fit both (SettleShared).
+	Shares bool
 }
 
 // OwnPin reports whether the limit is another declaration of the package

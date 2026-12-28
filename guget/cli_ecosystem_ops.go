@@ -110,8 +110,8 @@ func (s cliEcosystemScope) wantsOthers() bool {
 	return false
 }
 
-// cliEcosystemAdapters builds the adapters the commands load projects
-// with; tests replace it to answer for the registries.
+// cliEcosystemAdapters builds the adapters the commands and the TUI load
+// projects with; tests replace it to answer for the registries.
 var cliEcosystemAdapters = newEcosystemAdapters
 
 // loadCLIEcoProjects loads the projects of every ecosystem in scope other

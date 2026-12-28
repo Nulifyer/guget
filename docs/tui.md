@@ -397,8 +397,14 @@ The run writes each project's edits in one transaction; projects that share a fi
 `Directory.Packages.props`, write together. A failed write leaves that
 project's files as they were and the other projects' edits in place. When Go
 modules need different versions of the same module, `go.mod` gets the highest,
-in the same press. In other ecosystems, a package whose edit overlaps another
-package's in the same file is left for the next press.
+in the same press.
+
+Packages that take their version from one definition, such as an MSBuild or
+Maven property or a Gradle catalog version, move together: to the newest
+version every one of them has released and can use. The log says so when that
+is not a package's own target: `b stops at 1.1.0 in pom.xml, not 1.3.0: it
+shares its version with a`. With no newer version in common they stay, and the
+question counts them as `sharing a version with no newer one in common`.
 
 The run writes the edits and each project's lockfile, once for all its
 packages, and runs no tool. A lockfile Guget cannot write stays behind

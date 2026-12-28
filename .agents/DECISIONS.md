@@ -45,6 +45,7 @@ All decisions here are the owner's unless the line says otherwise.
 - 2026-12-24-add-from-all-projects: `/` from All Projects starts on the first ecosystem present and does not ask.
 - 2026-12-16-manages-guget: The extension offers to install guget and keeps it updated without asking, across majors too (rejected: a prompt); only a `guget.binaryPath` binary is asked about, and that setting is user level only. Evidence: cad9b9af.
 - 2026-12-24-sessions: Opening a folder or project that is already open shows its tab; unsaved project files are offered for saving first. Evidence: 53b9a339.
+- 2026-12-28-shared-definitions: Packages that share one property or catalog version move together to the newest release all have, spelled alike, also with --latest-stable; with none they stay. The agent's choice, not yet confirmed by the owner. Evidence: docs/tui.md.
 
 ## Open decisions
 - Should a transitive-pin row need a project that actually receives the package?

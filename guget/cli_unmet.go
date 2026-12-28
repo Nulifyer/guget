@@ -123,7 +123,7 @@ func unmetEcoWarnings(projects []*ecoProject, listed, moves []ecoListed, everyPr
 		if l.model == nil || l.ref.Project == nil {
 			continue
 		}
-		if version := l.model.UpdateTo(true); version != "" {
+		if version := cmp.Or(l.entry, l.model.UpdateTo(true)); version != "" {
 			refs, to = append(refs, l.ref), append(to, version)
 		}
 	}

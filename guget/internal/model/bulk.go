@@ -200,6 +200,7 @@ func BulkMovesOf(ws *Workspace, refs []Ref, to []string, everyProject bool) []Bu
 			}
 		}
 	}
+	sharedNeeds(refs, moves)
 	findClashes(ws, sharers, refs, moves)
 	return moves
 }

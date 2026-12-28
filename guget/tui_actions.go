@@ -61,8 +61,13 @@ func (m *App) pressUpdate(useStable bool, scope actionScope, repeat bool) ui.Eff
 // project that references the one moving and stays (Blocker.Stays), it is
 // "S6.csproj references it and stays at Db 1.0.0". For a package u itself
 // keeps back (Blocker.Ceiling), it is "it needs B >=2.0.0, kept at 1.0.0
-// (App.csproj)": updating B first with u would not help.
+// (App.csproj)": updating B first with u would not help. For a package
+// taking its version from the definition B uses (Blocker.Shares), it is "it
+// shares its version with B, and no newer version fits both".
 func blockerConflict(b model.Blocker) string {
+	if b.Shares {
+		return "it shares its version with " + b.Name + ", and no newer version fits both"
+	}
 	if b.Stays {
 		return fmt.Sprintf("%s references it and stays at %s %s", filepath.Base(b.Project), b.Name, b.Requested)
 	}

@@ -795,9 +795,16 @@ in the same run. A package left unchanged in a project also stays in the
 projects it references, where moving it would leave that project below the
 version it gets through the reference (NU1605): `Db left unchanged in
 M.csproj: S6.csproj references it and stays at Db 1.0.0`. With
-`--latest-stable` nothing is held back, and a warning names each version that
+`--latest-stable` nothing else is held back, and a warning names each version that
 does not fit the others: `typescript 7.0.2: typescript-eslint 8.7.0 allows
 typescript >=4.8.4 <6.1.0 only (package.json); restore may fail`.
+
+Packages that take their version from one definition, such as an MSBuild or
+Maven property or a Gradle catalog version, get the newest version every one of
+them has released and can use, also with `--latest-stable`: `b (maven) stops at
+1.1.0 in pom.xml, not 1.3.0: it shares its version with a`. With no newer
+version in common they are left unchanged, with a warning. `update PACKAGE`
+looks at the package you name only.
 
 npm packages with peer dependencies, and Python projects with a uv, Poetry, or
 PDM lockfile, are settled the same way. See
