@@ -187,3 +187,61 @@ func TestUpdateReadsNoPackageThatCannotMatter(t *testing.T) {
 		})
 	}
 }
+
+// A project that builds for several frameworks asks as one that builds for
+// one does, wherever the version every framework reads is written.
+func TestUpdateAsksForNeededPackagesOfSeveralFrameworks(t *testing.T) {
+	both := []string{"net8.0", "net10.0"}
+	feed := []goldenFeedPackage{
+		{id: "A", versions: []goldenFeedVersion{{version: "1.0.0", frameworks: both}, {version: "2.0.0", frameworks: both}}},
+		{id: "C", versions: []goldenFeedVersion{{version: "1.0.0", frameworks: both}, {version: "2.0.0", frameworks: both, deps: map[string]string{"A": "[2.0.0, )"}}}},
+	}
+	const before, after = "A 1.0.0, C 1.0.0", "A 2.0.0, C 2.0.0"
+	several := func(files map[string]string) map[string]string {
+		files["App/App.csproj"] = strings.Replace(files["App/App.csproj"], "<TargetFramework>net8.0</TargetFramework>", "<TargetFrameworks>net8.0;net10.0</TargetFrameworks>", 1)
+		return files
+	}
+	central := indirectProject("A", "C")
+	central["App/App.csproj"] = strings.ReplaceAll(central["App/App.csproj"], ` Version=""`, "")
+	central["Directory.Packages.props"] = `<Project><PropertyGroup><ManagePackageVersionsCentrally>true</ManagePackageVersionsCentrally></PropertyGroup>
+<ItemGroup><PackageVersion Include="A" Version="1.0.0"/><PackageVersion Include="C" Version="1.0.0"/></ItemGroup></Project>`
+	// Only net8.0 declares C.
+	conditional := several(indirectProject("A 1.0.0", "C 1.0.0"))
+	conditional["App/App.csproj"] = strings.Replace(conditional["App/App.csproj"], `Include="C" Version="1.0.0"`, `Include="C" Version="1.0.0" Condition="'$(TargetFramework)' == 'net8.0'"`, 1)
+	for _, layout := range []struct {
+		name, owner string
+		files       map[string]string
+	}{
+		{"central", "Directory.Packages.props", several(central)},
+		{"project", "App/App.csproj", several(indirectProject("A 1.0.0", "C 1.0.0"))},
+		{"one framework's reference", "App/App.csproj", conditional},
+	} {
+		for _, tc := range []struct {
+			name string
+			args []string
+			code ExitCode
+			want string
+		}{
+			{"refused", nil, ExitRefused, before},
+			{"flag", []string{"--include-needed"}, ExitSuccess, after},
+		} {
+			t.Run(layout.name+"/"+tc.name, func(t *testing.T) {
+				root := linkedCLIRoot(t, layout.files, feed)
+				code, stdout, stderr := runHermetic(t, append([]string{"update", "C", "--all", "--project", root, "--format", "json"}, tc.args...)...)
+				if got := versionsIn(t, filepath.Join(root, filepath.FromSlash(layout.owner))); code != tc.code || got != tc.want {
+					t.Fatalf("code %d, versions %s, want %d, %s\n%s", code, got, tc.code, tc.want, stderr)
+				}
+				var doc neededDoc
+				if err := json.Unmarshal([]byte(stdout), &doc); err != nil {
+					t.Fatal(err)
+				}
+				if got := neededText(doc.AlsoUpdates); got != "A 1.0.0 > 2.0.0" {
+					t.Errorf("alsoUpdates %q", got)
+				}
+				if strings.Contains(stderr, "restore fails") {
+					t.Errorf("warns about a package it asks for:\n%s", stderr)
+				}
+			})
+		}
+	}
+}

@@ -427,12 +427,11 @@ func nugetMoveNeeds(snapshot *workspaceSnapshot, metadata cliMetadata, written [
 }
 
 // readBy reports whether dep is the definition frameworks read: the one a
-// file gives for them alone, or with none the one that serves every
-// framework.
+// file gives for them alone, or its only one, which has no Condition.
 func readBy(dep ecosystem.Dependency, frameworks []string) bool {
-	if len(frameworks) == 0 {
+	if len(frameworks) == 0 || dep.Condition == "" {
 		return true
 	}
 	of := strings.Split(strings.TrimPrefix(dep.Condition, "TargetFramework "), ", ")
-	return dep.Condition != "" && slices.Equal(slices.Sorted(slices.Values(of)), slices.Sorted(slices.Values(frameworks)))
+	return slices.Equal(slices.Sorted(slices.Values(of)), slices.Sorted(slices.Values(frameworks)))
 }
