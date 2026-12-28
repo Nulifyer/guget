@@ -5,7 +5,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"path/filepath"
 	"slices"
 	"sort"
 	"strings"
@@ -562,7 +561,10 @@ func assessListRows(rows []cliPackageRow, snapshot *workspaceSnapshot, metadata 
 		}
 		assessment := assessPackageCapped(info, []msbuild.PackageReference{ref}, frameworks, policy, limits)
 		if project := projects[row.ProjectPath]; project != nil && row.Direct {
-			if version, linked := linkedFor(row.Package)[nuget.OwnerKey(filepath.Clean(project.FilePath))]; linked {
+			if row.TargetFramework != nil {
+				project = nuget.DeclarationViewFor(project, ref, *row.TargetFramework).Project
+			}
+			if version, linked := linkedChoice(linkedFor(row.Package), project); linked {
 				assessment.Target = nil
 				if version != "" {
 					assessment.Target = listedVersion(info, version)

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -132,4 +133,55 @@ func TestBulkUpdateOfASharedVersionLeavesNoLinkedProject(t *testing.T) {
 			t.Errorf("status %q", status)
 		}
 	}
+}
+
+// A linked project that defines the package once per framework moves every
+// definition to the version the linked projects share.
+func TestUpdateMovesEveryDefinitionOfALinkedProject(t *testing.T) {
+	files := map[string]string{
+		"Lib/Lib.csproj": `<Project Sdk="Microsoft.NET.Sdk"><PropertyGroup><TargetFrameworks>net8.0;net10.0</TargetFrameworks></PropertyGroup><ItemGroup><PackageReference Include="A" Version="1.0.0"/></ItemGroup></Project>`,
+		"App/App.csproj": `<Project Sdk="Microsoft.NET.Sdk"><PropertyGroup><TargetFrameworks>net8.0;net10.0</TargetFrameworks></PropertyGroup><ItemGroup><ProjectReference Include="../Lib/Lib.csproj"/>
+<PackageReference Include="A" Version="1.1.0" Condition="'$(TargetFramework)' == 'net8.0'"/>
+<PackageReference Include="A" Version="1.0.0" Condition="'$(TargetFramework)' == 'net10.0'"/></ItemGroup></Project>`,
+	}
+	feed := []goldenFeedPackage{{id: "A", versions: []goldenFeedVersion{
+		{version: "1.0.0", frameworks: []string{"net8.0", "net10.0"}}, {version: "1.1.0", frameworks: []string{"net8.0", "net10.0"}}, {version: "2.0.0", frameworks: []string{"net10.0"}},
+	}}}
+	check := func(t *testing.T, root, output string) {
+		t.Helper()
+		app, lib := versionsIn(t, filepath.Join(root, "App", "App.csproj")), versionsIn(t, filepath.Join(root, "Lib", "Lib.csproj"))
+		if app != "A 1.1.0, A 1.1.0" || lib != "A 1.1.0" {
+			t.Fatalf("App %s; Lib %s\n%s", app, lib, output)
+		}
+	}
+	for _, args := range [][]string{{"update", "--all"}, {"update", "A", "--all"}} {
+		t.Run(strings.Join(args, " "), func(t *testing.T) {
+			root := linkedCLIRoot(t, files, feed)
+			code, stdout, stderr := runHermetic(t, append(args, "--project", root)...)
+			if code != ExitSuccess {
+				t.Fatalf("code %d\n%s", code, stderr)
+			}
+			check(t, root, stdout+stderr)
+		})
+	}
+	t.Run("list --outdated", func(t *testing.T) {
+		root := linkedCLIRoot(t, files, feed)
+		_, stdout, _ := runHermetic(t, "list", "--outdated", "--project", root, "--format", "json")
+		var got []string
+		for _, row := range decodeList(t, stdout).Packages {
+			got = append(got, filepath.Base(row.ProjectPath)+" "+*row.TargetFramework+" "+*row.UpdateTarget)
+		}
+		if want := "App.csproj net10.0 1.1.0, Lib.csproj net10.0 1.1.0, Lib.csproj net8.0 1.1.0"; strings.Join(got, ", ") != want {
+			t.Fatalf("outdated %q, want %s", got, want)
+		}
+	})
+	t.Run("ctrl+u", func(t *testing.T) {
+		m, messages, root := newActionTestAppFiles(t, files, feed)
+		m.selectProjectByKey("")
+		m.rebuildPackageRows()
+		m.HandleEvent(ctrl('u'))
+		executeActionCmd(t, m, m.HandleEvent(ui.KeyPress(ui.Key{Code: 'y'})))
+		finishActionReload(t, m, messages)
+		check(t, root, m.ctx.StatusLine)
+	})
 }

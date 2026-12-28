@@ -37,16 +37,57 @@ func linkedVersions(snapshot *workspaceSnapshot, metadata cliMetadata, targets [
 	}
 	return func(project *msbuild.ParsedProject, installed msbuild.PackageReference) (string, bool) {
 		// The planner may pass an evaluated copy of the project.
-		if version, ok := chosen[nuget.OwnerKey(filepath.Clean(project.FilePath))]; ok && strings.EqualFold(installed.Name, packageID) {
+		if version, ok := linkedChoice(chosen, project); ok && strings.EqualFold(installed.Name, packageID) {
 			return version, version != ""
 		}
 		return own(project, installed)
 	}, linked, capped
 }
 
+// linkedDeclaration is one definition of a package in a project's own file:
+// the project as the frameworks reading it see it, the reference with the
+// version written for them, and the definition's key in linkedChoices.
+type linkedDeclaration struct {
+	project   *msbuild.ParsedProject
+	installed msbuild.PackageReference
+	key       string
+}
+
+// linkedDeclarations are the definitions of ref in project: one, or one
+// per group of frameworks (nuget.DeclarationViews).
+func linkedDeclarations(project *msbuild.ParsedProject, ref msbuild.PackageReference) []linkedDeclaration {
+	views := nuget.DeclarationViews(project, ref)
+	if len(views) < 2 {
+		return []linkedDeclaration{{project, ref, nuget.OwnerKey(filepath.Clean(project.FilePath))}}
+	}
+	out := make([]linkedDeclaration, len(views))
+	for i, view := range views {
+		out[i] = linkedDeclaration{view.Project, view.Ref, linkedViewKey(view.Project)}
+	}
+	return out
+}
+
+// linkedViewKey is the key of the definition that project's frameworks read.
+func linkedViewKey(project *msbuild.ParsedProject) string {
+	var frameworks []string
+	for tf := range project.TargetFrameworks {
+		frameworks = append(frameworks, tf.String())
+	}
+	return nuget.OwnerKey(filepath.Clean(project.FilePath)) + "\x00" + frameworkKey(frameworks)
+}
+
+// linkedChoice is the version linkedChoices chose for project, or for the
+// definition its frameworks read when its file has several.
+func linkedChoice(chosen map[string]string, project *msbuild.ParsedProject) (version string, ok bool) {
+	if version, ok = chosen[linkedViewKey(project)]; !ok {
+		version, ok = chosen[nuget.OwnerKey(filepath.Clean(project.FilePath))]
+	}
+	return version, ok
+}
+
 // linkedChoices is linkedVersions' choice: the version each project of a
 // linked group takes, and each project capped by one referencing it,
-// empty where it stays, by nuget.OwnerKey of its file. Other projects are
+// empty where it stays, by linkedDeclaration.key. Other projects are
 // not in it, and it is nil when there are none. With pinsStay (an update
 // that leaves exact pins where they are, as --all does without
 // --include-pinned), a pin or a hold of a project referencing another
@@ -57,10 +98,8 @@ func linkedChoices(snapshot *workspaceSnapshot, metadata cliMetadata, targets []
 	chosen, linked, groups := linkedGroupChoices(snapshot, metadata, targets, packageID, policy, !pinsStay, own)
 	// Every declaration in a project's own file, and where it ends.
 	type declared struct {
-		project   *msbuild.ParsedProject
-		installed msbuild.PackageReference
-		key       string
-		pinned    bool
+		linkedDeclaration
+		pinned bool
 	}
 	var all []declared
 	for _, project := range targets {
@@ -69,8 +108,10 @@ func linkedChoices(snapshot *workspaceSnapshot, metadata cliMetadata, targets []
 		}
 		for ref := range project.Packages {
 			if strings.EqualFold(ref.Name, packageID) {
-				requested := cmp.Or(ref.Requested, ref.Version.Raw)
-				all = append(all, declared{project, ref, nuget.OwnerKey(filepath.Clean(project.FilePath)), ref.Locked || nugetversion.Held(requested)})
+				for _, d := range linkedDeclarations(project, ref) {
+					requested := cmp.Or(d.installed.Requested, d.installed.Version.Raw)
+					all = append(all, declared{d, d.installed.Locked || nugetversion.Held(requested)})
+				}
 			}
 		}
 	}
@@ -177,11 +218,12 @@ func linkedChoices(snapshot *workspaceSnapshot, metadata cliMetadata, targets []
 	// of one group end on it.
 	shared := linked[:0:0]
 	for _, version := range linked {
-		count := map[int]int{}
+		at := map[int]string{} // a project of the group that ends on it
 		for _, d := range all {
 			if g, ok := groups[d.key]; ok && final(d).Equal(nugetversion.ParseSemVer(version)) {
-				count[g]++
-				if count[g] == 2 {
+				if at[g] == "" {
+					at[g] = d.project.FilePath
+				} else if at[g] != d.project.FilePath {
 					shared = append(shared, version)
 					break
 				}
@@ -193,13 +235,13 @@ func linkedChoices(snapshot *workspaceSnapshot, metadata cliMetadata, targets []
 
 // linkedGroupChoices are the versions of linkedChoices' groups of linked
 // projects, nil when there is no group, and the group of each project in
-// one, by nuget.OwnerKey of its file. With pinsMove (--include-pinned) an
+// one, by linkedDeclaration.key. With pinsMove (--include-pinned) an
 // exact pin or a hold moves on purpose, and joins its group: a pin keeps
 // its brackets, and a hold its form. A hold whose form cannot reach its
 // group's version (a bounded range it is past) stays out, as without
 // pinsMove.
 func linkedGroupChoices(snapshot *workspaceSnapshot, metadata cliMetadata, targets []*msbuild.ParsedProject, packageID string, policy UpdateTarget, pinsMove bool, own versionSelector) (chosen map[string]string, linked []string, groups map[string]int) {
-	var members []linkMember
+	var members []linkedDeclaration
 	for _, project := range targets {
 		if !sameOwnerFile(project.SourceFileForPackage(packageID), project.FilePath) {
 			continue // a central or imported version: one declaration already
@@ -208,8 +250,10 @@ func linkedGroupChoices(snapshot *workspaceSnapshot, metadata cliMetadata, targe
 			if !strings.EqualFold(ref.Name, packageID) {
 				continue
 			}
-			if ref.Locked && pinsMove || !ref.Locked && (pinsMove || !nugetversion.Held(cmp.Or(ref.Requested, ref.Version.Raw))) {
-				members = append(members, linkMember{project, ref})
+			for _, d := range linkedDeclarations(project, ref) {
+				if ref := d.installed; ref.Locked && pinsMove || !ref.Locked && (pinsMove || !nugetversion.Held(cmp.Or(ref.Requested, ref.Version.Raw))) {
+					members = append(members, d)
+				}
 			}
 		}
 	}
@@ -221,7 +265,7 @@ func linkedGroupChoices(snapshot *workspaceSnapshot, metadata cliMetadata, targe
 		for _, m := range members {
 			requested := cmp.Or(m.installed.Requested, m.installed.Version.Raw)
 			if !m.installed.Locked && nugetversion.Held(requested) {
-				if version := chosen[nuget.OwnerKey(filepath.Clean(m.project.FilePath))]; version != "" {
+				if version := chosen[m.key]; version != "" {
 					hold := nugetversion.Versioning{}
 					inside, _ := hold.Matches(requested, version)
 					if _, ok := hold.Rewrite(requested, version); !inside && !ok {
@@ -238,16 +282,10 @@ func linkedGroupChoices(snapshot *workspaceSnapshot, metadata cliMetadata, targe
 	}
 }
 
-// linkMember is one declaration linkedGroupChoices may link.
-type linkMember struct {
-	project   *msbuild.ParsedProject
-	installed msbuild.PackageReference
-}
-
 // linkedMemberChoices is linkedGroupChoices for members, the declarations
 // that may link.
-func linkedMemberChoices(snapshot *workspaceSnapshot, metadata cliMetadata, members []linkMember, packageID string, policy UpdateTarget, own versionSelector) (chosen map[string]string, linked []string, groups map[string]int) {
-	type member = linkMember
+func linkedMemberChoices(snapshot *workspaceSnapshot, metadata cliMetadata, members []linkedDeclaration, packageID string, policy UpdateTarget, own versionSelector) (chosen map[string]string, linked []string, groups map[string]int) {
+	type member = linkedDeclaration
 	if len(members) < 2 {
 		return nil, nil, nil
 	}
@@ -290,7 +328,7 @@ func linkedMemberChoices(snapshot *workspaceSnapshot, metadata cliMetadata, memb
 	if !linkedAny {
 		return nil, nil, nil
 	}
-	chosen = map[string]string{} // by OwnerKey of the project file
+	chosen = map[string]string{} // by linkedDeclaration.key
 	groups = map[string]int{}
 	byRoot := map[int][]int{}
 	var order []int
@@ -307,7 +345,7 @@ func linkedMemberChoices(snapshot *workspaceSnapshot, metadata cliMetadata, memb
 			continue
 		}
 		for _, i := range group {
-			groups[nuget.OwnerKey(filepath.Clean(members[i].project.FilePath))] = root
+			groups[members[i].key] = root
 		}
 		mine := make([]string, len(group))
 		for k, i := range group {
@@ -350,7 +388,7 @@ func linkedMemberChoices(snapshot *workspaceSnapshot, metadata cliMetadata, memb
 				if together.IsNewerThan(at(i)) {
 					version = together.String()
 				}
-				chosen[nuget.OwnerKey(filepath.Clean(members[i].project.FilePath))] = version
+				chosen[members[i].key] = version
 				if version != mine[k] && version != "" && !slices.Contains(linked, version) {
 					linked = append(linked, version)
 				}
@@ -382,7 +420,7 @@ func linkedMemberChoices(snapshot *workspaceSnapshot, metadata cliMetadata, memb
 			}
 		}
 		for k, i := range group {
-			chosen[nuget.OwnerKey(filepath.Clean(members[i].project.FilePath))] = versions[k]
+			chosen[members[i].key] = versions[k]
 		}
 	}
 	return chosen, linked, groups
