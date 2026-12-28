@@ -36,34 +36,53 @@ type PackageVersions struct {
 }
 
 // evaluationFrameworks returns the frameworks restore evaluates the project
-// for separately: those of a TargetFrameworks list of more than one, as
-// NuGet's restore and MSBuild's inner builds do. A project with one
-// framework is evaluated once, with nil.
+// for separately, as NuGet's restore and MSBuild's inner builds do: those of
+// TargetFrameworks, also when it names only one. A project with a
+// TargetFramework alone is evaluated once, with nil.
 func evaluationFrameworks(evaluation *Evaluation) []string {
 	text, known, set := evaluation.Property("TargetFrameworks")
-	var frameworks []string
 	switch {
 	case set && known:
-		frameworks = splitList(text)
+		return splitList(text)
 	case set:
 		// Assigned under a condition: every framework any assignment
 		// names may be one restore uses.
-		frameworks = evaluation.TargetFrameworks()
+		return evaluation.TargetFrameworks()
 	}
-	if len(frameworks) < 2 {
-		return nil
-	}
-	return frameworks
+	return nil
 }
 
-// frameworkUses evaluates the project once for each framework restore
-// evaluates separately, with TargetFramework set as a global property the
-// way NuGet's restore does, and returns every package each evaluation
-// declares. Without separate frameworks the base evaluation's packages are
-// the uses, for the project's framework.
+// onlyFramework is outer, a project's evaluation, or, when its
+// TargetFrameworks names one framework, the evaluation for that one: the
+// only one restore and build take packages from.
+func onlyFramework(outer *Evaluation, options Options) (*Evaluation, error) {
+	frameworks := evaluationFrameworks(outer)
+	if len(frameworks) != 1 {
+		return outer, nil
+	}
+	return evaluateFor(outer.ProjectPath, options, frameworks[0])
+}
+
+// evaluateFor evaluates the project at path with TargetFramework set as a
+// global property, the way NuGet's restore does.
+func evaluateFor(path string, options Options, framework string) (*Evaluation, error) {
+	global := map[string]string{"TargetFramework": framework}
+	for name, value := range options.GlobalProperties {
+		if !strings.EqualFold(name, "TargetFramework") {
+			global[name] = value
+		}
+	}
+	options.GlobalProperties = global
+	return Evaluate(path, options)
+}
+
+// frameworkUses evaluates the project once for each of several frameworks
+// restore evaluates separately (evaluateFor), and returns every package each
+// evaluation declares. With one framework the base evaluation's packages
+// are the uses, for that framework (onlyFramework).
 func frameworkUses(base *Evaluation, options Options) ([]FrameworkUse, []*Evaluation, error) {
 	frameworks := evaluationFrameworks(base)
-	if frameworks == nil {
+	if len(frameworks) < 2 {
 		framework := ""
 		if list := base.TargetFrameworks(); len(list) == 1 {
 			framework = list[0]
@@ -77,14 +96,7 @@ func frameworkUses(base *Evaluation, options Options) ([]FrameworkUse, []*Evalua
 	var uses []FrameworkUse
 	var evaluations []*Evaluation
 	for _, framework := range frameworks {
-		inner := options
-		inner.GlobalProperties = map[string]string{"TargetFramework": framework}
-		for name, value := range options.GlobalProperties {
-			if !strings.EqualFold(name, "TargetFramework") {
-				inner.GlobalProperties[name] = value
-			}
-		}
-		evaluation, err := Evaluate(base.ProjectPath, inner)
+		evaluation, err := evaluateFor(base.ProjectPath, options, framework)
 		if err != nil {
 			return nil, nil, err
 		}

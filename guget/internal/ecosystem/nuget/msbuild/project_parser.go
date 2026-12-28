@@ -386,6 +386,10 @@ func parseCsprojWith(filePath string, options Options) (*ParsedProject, error) {
 	if err != nil {
 		return nil, fmt.Errorf("%s: %w", filePath, err)
 	}
+	outer := evaluation
+	if evaluation, err = onlyFramework(outer, options); err != nil {
+		return nil, fmt.Errorf("%s: %w", filePath, err)
+	}
 	absFilePath := evaluation.ProjectPath
 	// Owners inside the project keep the caller's spelling of its path.
 	owner := func(path string) string {
@@ -415,7 +419,7 @@ func parseCsprojWith(filePath string, options Options) (*ParsedProject, error) {
 		ProjectReferences: evaluation.ProjectReferences,
 	}
 	absent := make(map[string]bool)
-	for _, e := range append([]*Evaluation{evaluation}, inner...) {
+	for _, e := range append([]*Evaluation{outer, evaluation}, inner...) {
 		for path, digest := range e.Inputs {
 			if _, read := result.InputRevisions[path]; read || absent[path] {
 				continue // the first evaluation's state of each path counts
@@ -427,7 +431,7 @@ func parseCsprojWith(filePath string, options Options) (*ParsedProject, error) {
 				result.InputRevisions[path] = digest
 			}
 		}
-		if e != evaluation {
+		if e != evaluation && e != outer {
 			result.DiscoveryErrors = append(result.DiscoveryErrors, e.Errors...)
 		}
 	}

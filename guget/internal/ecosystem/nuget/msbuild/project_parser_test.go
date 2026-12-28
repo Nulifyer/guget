@@ -723,3 +723,37 @@ func TestCentralVersionProblemIsTheFrameworks(t *testing.T) {
 		})
 	}
 }
+
+// Restore evaluates a project whose TargetFrameworks names one framework
+// with TargetFramework set to it, so what a condition on that framework
+// declares or sets is there, and what a condition on another does is not.
+func TestSingleTargetFrameworksIsEvaluatedForItsFramework(t *testing.T) {
+	root := writeTree(t, map[string]string{
+		"Directory.Build.props": `<Project><PropertyGroup Condition="'$(TargetFramework)' == 'net8.0'"><AVersion>1.0.0</AVersion></PropertyGroup></Project>`,
+		"Net8.props":            `<Project />`,
+		"App/App.csproj": `<Project Sdk="Microsoft.NET.Sdk"><PropertyGroup><TargetFrameworks>net8.0;</TargetFrameworks></PropertyGroup>
+<Import Project="../Net8.props" Condition="'$(TargetFramework)' == 'net8.0'" />
+<Import Project="../Outer.props" Condition="'$(TargetFramework)' == '' And Exists('../Outer.props')" />
+<ItemGroup><PackageReference Include="A" Version="$(AVersion)" Condition="'$(TargetFramework)' == 'net8.0'" />
+<PackageReference Include="B" Version="1.0.0" Condition="'$(TargetFramework)' == 'net9.0'" />
+<PackageReference Include="C" Version="1.0.0" Condition="'$(TargetFramework)' == ''" />
+<PackageReference Include="D" Version="1.0.0" /></ItemGroup></Project>`,
+	})
+	project, err := ParseCsproj(path(root, "App/App.csproj"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := map[string]string{}
+	for ref := range project.Packages {
+		got[ref.Name] = ref.Requested
+	}
+	if len(got) != 2 || got["A"] != "1.0.0" || got["D"] != "1.0.0" {
+		t.Errorf("packages %v, want A and D 1.0.0", got)
+	}
+	if sites := project.Versions["a"].Sites; len(sites) != 1 || sites[0].Property != "AVersion" || sites[0].Frameworks != nil {
+		t.Errorf("sites of A %+v, want the property AVersion for the whole project", sites)
+	}
+	if _, read := project.InputRevisions[path(root, "Net8.props")]; !read || project.TargetFrameworks.Len() != 1 {
+		t.Errorf("inputs %v, frameworks %v", project.InputRevisions, project.TargetFrameworks)
+	}
+}
