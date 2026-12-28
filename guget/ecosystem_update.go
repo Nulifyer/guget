@@ -66,7 +66,7 @@ type ecoUpdate struct {
 	// touches them too, so their restore is named and run.
 	lockLeftDependents []*ecoProject
 	// deferLocks leaves the lockfiles to the caller, which writes them
-	// for several updates at once (writeShownBatch): makeChanges keeps
+	// for several updates at once (writeUpdateBatch): makeChanges keeps
 	// what each moves in lockPlans and writes none.
 	deferLocks bool
 	lockPlans  []*lockPlan

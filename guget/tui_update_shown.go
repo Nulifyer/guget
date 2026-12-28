@@ -636,292 +636,22 @@ func blockerMet(v ecosystem.Versioning, minimum, version string) bool {
 }
 
 // shownWrittenMsg is the end of the run's writing: what each package's
-// edits came to, and the moves that wait for r.
-type shownWrittenMsg struct {
-	// refused and failed say why packages, by index into the run's
-	// items, were not updated: refused planned nothing, failed wrote
-	// nothing.
-	refused, failed map[int]string
-	// saves are the transactions written.
-	saves []shownSave
-	// changed are the files written; restoreChanged, those of them a
-	// .NET restore reads; paths, the written files as the adapters named
-	// them, which the watcher may report rather than changed's resolved
-	// paths.
-	changed, restoreChanged, paths []string
-	touched                        []*ecoProject
-	// moves are the moves inside declared specs, and moved the packages,
-	// by index into the run's items, whose only change they are.
-	moves []pendingMove
-	moved map[int]bool
-	// locked are the lockfiles guget wrote with the edits, which are not
-	// behind; lockNotes say what they could not move and why others were
-	// left to r.
-	locked, lockNotes []string
-}
+// edits came to, by index into the run's items, and the moves that wait
+// for r.
+type shownWrittenMsg struct{ updateBatch }
 
-// shownSave is one transaction the run wrote.
-type shownSave struct {
-	files []string
-	items []int
-}
-
-// writeShownBatch plans every package of the run and writes the edits, off
-// the event loop. The packages are planned in order, each on top of the
-// edits of those before it (filePlan); one whose update is refused, as when
-// it sets a version another already sets to something else, is left out
-// alone. Projects that share a written file (a catalog, a
-// Directory.Packages.props) are one transaction; each other project is
-// its own, so one project's failure leaves the others written. It
-// runs no command: the moves inside declared specs come back to wait for
-// r, and the lockfiles of the edited projects stay behind.
+// writeShownBatch writes the edits of the run's packages (writeUpdateBatch),
+// off the event loop. It runs no command: the moves inside declared specs
+// come back to wait for r, and the lockfiles guget does not write stay
+// behind.
 func writeShownBatch(ctx context.Context, items []shownItem, projects []*ecoProject) shownWrittenMsg {
-	msg := shownWrittenMsg{refused: map[int]string{}, failed: map[int]string{}, moved: map[int]bool{}}
-	type planned struct {
-		item    int
-		change  edit.Change
-		project *ecoProject
-	}
-	// plan adds item's update to files; ok is false when it is refused.
-	plan := func(item int, up ecoUpdate, files *filePlan) (_ ecoUpdate, changes []planned, ok bool) {
-		// The lockfiles are written below, once for every package of a
-		// transaction.
-		up.deferLocks = true
-		up.sharers = projects
-		if err := up.makeChanges(ctx, files); err != nil {
-			msg.refused[item] = err.Error()
-			return up, nil, false
-		}
-		for j, change := range up.changes {
-			changes = append(changes, planned{item, change, up.changeRefs[j].project})
-		}
-		return up, changes, true
-	}
-	files := &filePlan{}
-	var changes []planned
 	ups := make([]ecoUpdate, len(items))
 	for i, it := range items {
-		if up, edits, ok := plan(i, it.up, files); ok {
-			ups[i] = up
-			changes = append(changes, edits...)
-		}
+		ups[i] = it.up
 	}
-	// Projects joined by a file they both write are one transaction.
-	parent := map[*ecoProject]*ecoProject{}
-	var find func(p *ecoProject) *ecoProject
-	find = func(p *ecoProject) *ecoProject {
-		if q, ok := parent[p]; ok && q != p {
-			root := find(q)
-			parent[p] = root
-			return root
-		}
-		parent[p] = p
-		return p
-	}
-	byFile := map[string]*ecoProject{}
-	join := func(path string, p *ecoProject) {
-		path = filepath.Clean(path)
-		if q, ok := byFile[path]; ok {
-			parent[find(p)] = find(q)
-		} else {
-			byFile[path] = p
-			find(p)
-		}
-	}
-	for _, c := range changes {
-		join(c.change.Path, c.project)
-	}
-	// A lockfile guget writes joins the projects it locks too.
-	type lockedItem struct {
-		item int
-		plan *lockPlan
-	}
-	for i := range ups {
-		for _, plan := range ups[i].lockPlans {
-			for _, e := range plan.entries {
-				join(plan.lockfile, e.ref.project)
-				if e.via.project != nil {
-					// A sharer's or a dependent's lockfile follows the
-					// edit's project.
-					join(plan.lockfile, e.via.project)
-				}
-			}
-		}
-	}
-	var order []*ecoProject
-	groups := map[*ecoProject][]planned{}
-	groupLocks := map[*ecoProject][]lockedItem{}
-	for _, c := range changes {
-		root := find(c.project)
-		if _, seen := groups[root]; !seen {
-			order = append(order, root)
-		}
-		groups[root] = append(groups[root], c)
-	}
-	for i := range ups {
-		for _, plan := range ups[i].lockPlans {
-			root := find(plan.entries[0].ref.project)
-			if _, seen := groups[root]; !seen && !slices.Contains(order, root) {
-				order = append(order, root)
-			}
-			groupLocks[root] = append(groupLocks[root], lockedItem{i, plan})
-		}
-	}
-	notDone := func(item int) bool {
-		_, refused := msg.refused[item]
-		_, failed := msg.failed[item]
-		return !refused && !failed
-	}
-	for _, root := range order {
-		group, groupFiles := groups[root], files
-		if slices.ContainsFunc(group, func(c planned) bool { return !notDone(c.item) }) {
-			// A package an earlier transaction failed to save is left out
-			// here too: the others are planned again without its edits.
-			var others []int
-			for _, c := range group {
-				if notDone(c.item) && !slices.Contains(others, c.item) {
-					others = append(others, c.item)
-				}
-			}
-			group, groupFiles = nil, &filePlan{}
-			for _, item := range others {
-				elsewhere := map[int]*model.Blocker{}
-				for j, ref := range items[item].up.edited {
-					if find(ref.project) != root {
-						elsewhere[j] = nil
-					}
-				}
-				_, edits, _ := plan(item, items[item].up.without(elsewhere), groupFiles)
-				group = append(group, edits...)
-			}
-			if ctx.Err() != nil {
-				return msg
-			}
-		}
-		own := make([]edit.Change, len(group))
-		for i, c := range group {
-			own[i] = c.change
-		}
-		merged := groupFiles.writes(own)
-		locks := slices.DeleteFunc(slices.Clone(groupLocks[root]), func(l lockedItem) bool { return !notDone(l.item) })
-		if len(group) == 0 && len(locks) == 0 {
-			continue
-		}
-		var groupItems []int
-		restores := false
-		for _, c := range group {
-			if !slices.Contains(groupItems, c.item) {
-				groupItems = append(groupItems, c.item)
-			}
-			restores = restores || workspaceRestore(c.project)
-		}
-		// Each lockfile of the transaction, written once after all its
-		// edits, with every package's moves.
-		var lockfiles []string
-		for _, l := range locks {
-			if !slices.Contains(lockfiles, l.plan.lockfile) {
-				lockfiles = append(lockfiles, l.plan.lockfile)
-			}
-		}
-		manifests := slices.Clone(merged)
-		for _, lockfile := range lockfiles {
-			var writer ecosystem.LockWriter
-			var moves []ecosystem.LockMove
-			var users []lockedItem
-			for _, l := range locks {
-				if l.plan.lockfile == lockfile {
-					writer = l.plan.writer
-					users = append(users, l)
-					for _, e := range l.plan.entries {
-						moves = append(moves, e.moves...)
-					}
-				}
-			}
-			change, held, left, err := writeLockfile(ctx, writer, lockfile, manifests, moves)
-			if err != nil {
-				return msg // the context ended
-			}
-			for _, note := range append(held, left) {
-				if note != "" && !slices.Contains(msg.lockNotes, note) {
-					msg.lockNotes = append(msg.lockNotes, note)
-				}
-			}
-			if left != "" {
-				// The tool's moves wait for the restore, as before.
-				for _, l := range users {
-					for _, e := range l.plan.entries {
-						if len(e.commands) > 0 {
-							ups[l.item].addMove(e.ref, e.version, e.commands)
-						}
-						// A dependent whose lockfile only followed the
-						// edit is left to its restore too.
-						if e.ref.index < 0 && !slices.Contains(msg.touched, e.ref.project) {
-							msg.touched = append(msg.touched, e.ref.project)
-						}
-					}
-				}
-				continue
-			}
-			msg.locked = append(msg.locked, lockfile)
-			if change.Path != "" {
-				merged = append(merged, change)
-			}
-			for _, l := range users {
-				if !slices.Contains(groupItems, l.item) {
-					groupItems = append(groupItems, l.item)
-				}
-				for _, e := range l.plan.entries {
-					if !slices.Contains(msg.touched, e.ref.project) {
-						msg.touched = append(msg.touched, e.ref.project)
-					}
-				}
-			}
-		}
-		if len(merged) == 0 {
-			continue
-		}
-		transaction, err := edit.NewPlan(merged...)
-		var result edit.Result
-		if err == nil {
-			result, err = transaction.ApplyContextBuffered(ctx)
-			if len(result.Unrecovered) > 0 {
-				err = fmt.Errorf("%w; inspect unrecovered files before retrying: %s", err, strings.Join(result.Unrecovered, ", "))
-			}
-		}
-		if err != nil {
-			for _, item := range groupItems {
-				msg.failed[item] = "save failed: " + logging.RedactCredentials(err.Error())
-			}
-			continue
-		}
-		msg.changed = append(msg.changed, result.Changed...)
-		for _, change := range merged {
-			if !change.ReadOnly {
-				msg.paths = append(msg.paths, change.Path)
-			}
-		}
-		if restores {
-			msg.restoreChanged = append(msg.restoreChanged, result.Changed...)
-		}
-		if len(result.Changed) > 0 {
-			msg.saves = append(msg.saves, shownSave{files: result.Changed, items: groupItems})
-		}
-	}
-	for i := range items {
-		if !notDone(i) {
-			continue
-		}
-		for _, p := range touchedByUpdate(ups[i].changeRefs, projects, nil) {
-			if !slices.Contains(msg.touched, p) {
-				msg.touched = append(msg.touched, p)
-			}
-		}
-		msg.moves = append(msg.moves, ups[i].moves...)
-		if len(ups[i].moves) > 0 && len(ups[i].changes) == 0 {
-			msg.moved[i] = true
-		}
-	}
-	return msg
+	return shownWrittenMsg{writeUpdateBatch(ctx, ups, projects, func(ctx context.Context, plan edit.Plan) (edit.Result, error) {
+		return plan.ApplyContextBuffered(ctx)
+	})}
 }
 
 // handleShownWritten takes the result of the run's writing: it counts the
@@ -947,9 +677,12 @@ func (m *App) handleShownWritten(msg shownWrittenMsg) ui.Effect {
 			s.failed = addProblem(s.failed, reason, it.name)
 		}
 	}
-	for _, save := range msg.saves {
-		files := make([]string, len(save.files))
-		for i, file := range save.files {
+	for _, save := range msg.transactions {
+		if save.err != nil || len(save.result.Changed) == 0 {
+			continue
+		}
+		files := make([]string, len(save.result.Changed))
+		for i, file := range save.result.Changed {
 			files[i] = m.workspacePath(file)
 		}
 		names := make([]string, len(save.items))

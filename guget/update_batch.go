@@ -1,0 +1,312 @@
+package main
+
+import (
+	"context"
+	"fmt"
+	"path/filepath"
+	"slices"
+	"strings"
+
+	"github.com/nulifyer/guget/internal/ecosystem"
+	"github.com/nulifyer/guget/internal/edit"
+	"github.com/nulifyer/guget/internal/logging"
+	"github.com/nulifyer/guget/internal/model"
+)
+
+// updateBatch is what the updates of a batch came to (writeUpdateBatch).
+// Updates are named by index.
+type updateBatch struct {
+	// refused and failed say why updates were not made: refused planned
+	// nothing, and a transaction of failed did not save.
+	refused, failed map[int]string
+	// transactions are what the batch wrote, or of a dry run would write,
+	// in order, with those that failed.
+	transactions []batchTransaction
+	// changed are the files written; restoreChanged, those of them a
+	// .NET restore reads; paths, the written files as the adapters named
+	// them, which a file watcher may report rather than changed's resolved
+	// paths. A dry run has none.
+	changed, restoreChanged, paths []string
+	touched                        []*ecoProject
+	// moves are the moves inside declared specs, and moved the updates
+	// whose only change they are.
+	moves []pendingMove
+	moved map[int]bool
+	// locked are the lockfiles guget wrote with the edits, which are not
+	// behind; lockNotes say what they could not move and why others were
+	// left to restore.
+	locked, lockNotes []string
+}
+
+// batchTransaction is one transaction of a batch: the edits and lockfiles
+// of the projects that share a file.
+type batchTransaction struct {
+	changes []edit.Change
+	items   []int
+	// result is what the write did, empty in a dry run, and err why the
+	// transaction could not be made or saved.
+	result edit.Result
+	err    error
+}
+
+// writeUpdateBatch plans updates and writes them with apply, one call for
+// each transaction. With a nil apply it is a dry run, which plans the same
+// transactions and writes nothing. The updates are planned in order, each on
+// top of the edits of those before it (filePlan); one that is refused, as when
+// it sets a version another already sets to something else, is left out
+// alone. Projects that share a written file (a catalog, a
+// Directory.Packages.props) or a lockfile guget writes are one transaction;
+// each other project is its own, so one project's failure leaves the others
+// written. It runs no command: the moves inside declared specs come back to
+// wait for a restore, and the lockfiles guget does not write stay behind.
+func writeUpdateBatch(ctx context.Context, updates []ecoUpdate, projects []*ecoProject, apply func(context.Context, edit.Plan) (edit.Result, error)) updateBatch {
+	batch := updateBatch{refused: map[int]string{}, failed: map[int]string{}, moved: map[int]bool{}}
+	type planned struct {
+		item    int
+		change  edit.Change
+		project *ecoProject
+	}
+	// plan adds item's update to files; ok is false when it is refused.
+	plan := func(item int, up ecoUpdate, files *filePlan) (_ ecoUpdate, changes []planned, ok bool) {
+		// The lockfiles are written below, once for every package of a
+		// transaction.
+		up.deferLocks = true
+		up.sharers = projects
+		if err := up.makeChanges(ctx, files); err != nil {
+			batch.refused[item] = err.Error()
+			return up, nil, false
+		}
+		for j, change := range up.changes {
+			changes = append(changes, planned{item, change, up.changeRefs[j].project})
+		}
+		return up, changes, true
+	}
+	files := &filePlan{}
+	var changes []planned
+	ups := make([]ecoUpdate, len(updates))
+	for i, up := range updates {
+		if up, edits, ok := plan(i, up, files); ok {
+			ups[i] = up
+			changes = append(changes, edits...)
+		}
+	}
+	// Projects joined by a file they both write are one transaction.
+	parent := map[*ecoProject]*ecoProject{}
+	var find func(p *ecoProject) *ecoProject
+	find = func(p *ecoProject) *ecoProject {
+		if q, ok := parent[p]; ok && q != p {
+			root := find(q)
+			parent[p] = root
+			return root
+		}
+		parent[p] = p
+		return p
+	}
+	byFile := map[string]*ecoProject{}
+	join := func(path string, p *ecoProject) {
+		path = filepath.Clean(path)
+		if q, ok := byFile[path]; ok {
+			parent[find(p)] = find(q)
+		} else {
+			byFile[path] = p
+			find(p)
+		}
+	}
+	for _, c := range changes {
+		join(c.change.Path, c.project)
+	}
+	// A lockfile guget writes joins the projects it locks too.
+	type lockedItem struct {
+		item int
+		plan *lockPlan
+	}
+	for i := range ups {
+		for _, plan := range ups[i].lockPlans {
+			for _, e := range plan.entries {
+				join(plan.lockfile, e.ref.project)
+				if e.via.project != nil {
+					// A sharer's or a dependent's lockfile follows the
+					// edit's project.
+					join(plan.lockfile, e.via.project)
+				}
+			}
+		}
+	}
+	var order []*ecoProject
+	groups := map[*ecoProject][]planned{}
+	groupLocks := map[*ecoProject][]lockedItem{}
+	for _, c := range changes {
+		root := find(c.project)
+		if _, seen := groups[root]; !seen {
+			order = append(order, root)
+		}
+		groups[root] = append(groups[root], c)
+	}
+	for i := range ups {
+		for _, plan := range ups[i].lockPlans {
+			root := find(plan.entries[0].ref.project)
+			if _, seen := groups[root]; !seen && !slices.Contains(order, root) {
+				order = append(order, root)
+			}
+			groupLocks[root] = append(groupLocks[root], lockedItem{i, plan})
+		}
+	}
+	notDone := func(item int) bool {
+		_, refused := batch.refused[item]
+		_, failed := batch.failed[item]
+		return !refused && !failed
+	}
+	for _, root := range order {
+		group, groupFiles := groups[root], files
+		if slices.ContainsFunc(group, func(c planned) bool { return !notDone(c.item) }) {
+			// A package an earlier transaction failed to save is left out
+			// here too: the others are planned again without its edits.
+			var others []int
+			for _, c := range group {
+				if notDone(c.item) && !slices.Contains(others, c.item) {
+					others = append(others, c.item)
+				}
+			}
+			group, groupFiles = nil, &filePlan{}
+			for _, item := range others {
+				elsewhere := map[int]*model.Blocker{}
+				for j, ref := range updates[item].edited {
+					if find(ref.project) != root {
+						elsewhere[j] = nil
+					}
+				}
+				_, edits, _ := plan(item, updates[item].without(elsewhere), groupFiles)
+				group = append(group, edits...)
+			}
+			if ctx.Err() != nil {
+				return batch
+			}
+		}
+		own := make([]edit.Change, len(group))
+		for i, c := range group {
+			own[i] = c.change
+		}
+		merged := groupFiles.writes(own)
+		locks := slices.DeleteFunc(slices.Clone(groupLocks[root]), func(l lockedItem) bool { return !notDone(l.item) })
+		if len(group) == 0 && len(locks) == 0 {
+			continue
+		}
+		var groupItems []int
+		restores := false
+		for _, c := range group {
+			if !slices.Contains(groupItems, c.item) {
+				groupItems = append(groupItems, c.item)
+			}
+			restores = restores || workspaceRestore(c.project)
+		}
+		// Each lockfile of the transaction, written once after all its
+		// edits, with every package's moves.
+		var lockfiles []string
+		for _, l := range locks {
+			if !slices.Contains(lockfiles, l.plan.lockfile) {
+				lockfiles = append(lockfiles, l.plan.lockfile)
+			}
+		}
+		manifests := slices.Clone(merged)
+		for _, lockfile := range lockfiles {
+			var writer ecosystem.LockWriter
+			var moves []ecosystem.LockMove
+			var users []lockedItem
+			for _, l := range locks {
+				if l.plan.lockfile == lockfile {
+					writer = l.plan.writer
+					users = append(users, l)
+					for _, e := range l.plan.entries {
+						moves = append(moves, e.moves...)
+					}
+				}
+			}
+			change, held, left, err := writeLockfile(ctx, writer, lockfile, manifests, moves)
+			if err != nil {
+				return batch // the context ended
+			}
+			for _, note := range append(held, left) {
+				if note != "" && !slices.Contains(batch.lockNotes, note) {
+					batch.lockNotes = append(batch.lockNotes, note)
+				}
+			}
+			if left != "" {
+				// The tool's moves wait for the restore.
+				for _, l := range users {
+					for _, e := range l.plan.entries {
+						if len(e.commands) > 0 {
+							ups[l.item].addMove(e.ref, e.version, e.commands)
+						}
+						// A dependent whose lockfile only followed the
+						// edit is left to its restore too.
+						if e.ref.index < 0 && !slices.Contains(batch.touched, e.ref.project) {
+							batch.touched = append(batch.touched, e.ref.project)
+						}
+					}
+				}
+				continue
+			}
+			batch.locked = append(batch.locked, lockfile)
+			if change.Path != "" {
+				merged = append(merged, change)
+			}
+			for _, l := range users {
+				if !slices.Contains(groupItems, l.item) {
+					groupItems = append(groupItems, l.item)
+				}
+				for _, e := range l.plan.entries {
+					if !slices.Contains(batch.touched, e.ref.project) {
+						batch.touched = append(batch.touched, e.ref.project)
+					}
+				}
+			}
+		}
+		if len(merged) == 0 {
+			continue
+		}
+		written := batchTransaction{changes: merged, items: groupItems}
+		transaction, err := edit.NewPlan(merged...)
+		if err == nil && apply != nil {
+			written.result, err = apply(ctx, transaction)
+		}
+		written.err = err
+		batch.transactions = append(batch.transactions, written)
+		result := written.result
+		if len(result.Unrecovered) > 0 {
+			err = fmt.Errorf("%w; inspect unrecovered files before retrying: %s", err, strings.Join(result.Unrecovered, ", "))
+		}
+		if err != nil {
+			for _, item := range groupItems {
+				batch.failed[item] = "save failed: " + logging.RedactCredentials(err.Error())
+			}
+			continue
+		}
+		if apply == nil {
+			continue
+		}
+		batch.changed = append(batch.changed, result.Changed...)
+		for _, change := range merged {
+			if !change.ReadOnly {
+				batch.paths = append(batch.paths, change.Path)
+			}
+		}
+		if restores {
+			batch.restoreChanged = append(batch.restoreChanged, result.Changed...)
+		}
+	}
+	for i := range updates {
+		if !notDone(i) {
+			continue
+		}
+		for _, p := range touchedByUpdate(ups[i].changeRefs, projects, nil) {
+			if !slices.Contains(batch.touched, p) {
+				batch.touched = append(batch.touched, p)
+			}
+		}
+		batch.moves = append(batch.moves, ups[i].moves...)
+		if len(ups[i].moves) > 0 && len(ups[i].changes) == 0 {
+			batch.moved[i] = true
+		}
+	}
+	return batch
+}
