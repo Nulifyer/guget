@@ -47,6 +47,9 @@ All decisions here are the owner's unless the line says otherwise.
 - 2026-12-24-sessions: Opening a folder or project that is already open shows its tab; unsaved project files are offered for saving first. Evidence: 53b9a339.
 - 2026-12-28-shared-definitions: Packages that share one property or catalog version move together to the newest release all have, spelled alike; with none they stay. The agent's choice, not yet confirmed by the owner. Evidence: docs/tui.md.
 - 2026-12-28-no-latest-stable-action: No key or flag writes the latest stable version regardless of compatibility; `a`, `A`, `Ctrl+A` and `--latest-stable` are removed. Past the update target only by picking a version, `v` or `--version`; a newer stable version an update will not take is still shown (rejected: a compatibility shim, new uses for the keys). Evidence: e308e0b5, docs/upgrading.md. Revisit when: users need a bulk move past limits.
+- 2026-12-28-one-settle-function: `Ctrl+U` and `update` without PACKAGE outside NuGet decide with `model.Settle` alone; callers choose the scope and word the reasons (rejected: settling in each caller, which gave 12 differing results in 47 workspaces). Evidence: 1b947a26, guget/bulk_same_versions_test.go.
+- 2026-12-28-entry-counts-every-user: An entry several projects use (property, catalog, Cargo workspace dependency) moves to the newest version all of them can take, in the update's scope or not; a declaration that cannot be edited stays and the others move, whatever the project order. The agent's choice, not yet confirmed by the owner. Evidence: 1b947a26, docs/cli.md.
+- 2026-12-28-go-indirect-scope: `Ctrl+U` updates the Go `// indirect` rows it shows, `update` without PACKAGE the direct packages; a difference of scope. The agent's choice, not yet confirmed by the owner. Evidence: docs/cli.md, guget/bulk_same_versions_test.go.
 
 ## Open decisions
 - Should a transitive-pin row need a project that actually receives the package?
