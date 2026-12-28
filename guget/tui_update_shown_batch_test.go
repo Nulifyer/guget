@@ -208,3 +208,48 @@ func TestCtrlUBatchWritesANuGetProjectOnce(t *testing.T) {
 		t.Fatalf("saves %q", saved)
 	}
 }
+
+// Two Go modules that need different versions of a third, which has an
+// update of its own, edit one line of go.mod: one Ctrl+U writes them all,
+// the third at the highest, and go.sum with them.
+func TestCtrlUWritesOverlappingGoUpdatesInOnePress(t *testing.T) {
+	isolateEcosystemHome(t)
+	const head = "\n\ngo 1.22\n"
+	serveGoModules(t, map[string]string{
+		"a@v1.0.0": "module example.com/a" + head + "\nrequire example.com/s v1.0.0\n",
+		"a@v1.1.0": "module example.com/a" + head + "\nrequire example.com/s v1.2.0\n",
+		"c@v1.0.0": "module example.com/c" + head + "\nrequire example.com/s v1.0.0\n",
+		"c@v1.1.0": "module example.com/c" + head + "\nrequire example.com/s v1.1.0\n",
+		"s@v1.0.0": "module example.com/s" + head,
+		"s@v1.1.0": "module example.com/s" + head,
+		"s@v1.2.0": "module example.com/s" + head,
+		"s@v1.3.0": "module example.com/s" + head,
+	}, map[string]string{"a": "v1.1.0", "c": "v1.1.0", "s": "v1.3.0"})
+	root := t.TempDir()
+	goMod := filepath.Join(root, "go.mod")
+	const declared = "module example.com/app\n\ngo 1.22\n\nrequire (\n\texample.com/a %s\n\texample.com/c %s\n)\n\nrequire example.com/s %s // indirect\n"
+	mustWriteFile(t, goMod, fmt.Sprintf(declared, "v1.0.0", "v1.0.0", "v1.0.0"))
+	mustWriteFile(t, filepath.Join(root, "go.sum"), "")
+	mustWriteFile(t, filepath.Join(root, "main.go"), "package main\n\nimport (\n\t_ \"example.com/a\"\n\t_ \"example.com/c\"\n)\n\nfunc main() {}\n")
+	g := newGoldenApp(t, root, 140, 40)
+	captureAppLog(t, g)
+	g.selectProject("All Projects")
+	g.m.focus = focusPackages
+	g.handle(ctrl('u'))
+	if !g.m.confirmShown.active || len(g.m.confirmShown.plan.rows) != 3 {
+		t.Fatalf("ctrl+u plan %d rows: %q", len(g.m.confirmShown.plan.rows), g.m.ctx.StatusLine)
+	}
+	g.handle(ui.KeyPress(ui.Key{Code: 'y'}))
+	g.pumpUntil("the run", 15*time.Second, func() bool { return g.m.shown == nil })
+	g.settle()
+
+	if got, want := readFile(t, goMod), fmt.Sprintf(declared, "v1.1.0", "v1.1.0", "v1.3.0"); got != want {
+		t.Errorf("go.mod:\n%s\nwant:\n%s", got, want)
+	}
+	if sum := readFile(t, filepath.Join(root, "go.sum")); !strings.Contains(sum, "example.com/s v1.3.0 h1:") {
+		t.Errorf("go.sum:\n%s", sum)
+	}
+	if status := untimed(g.m.ctx.StatusLine); !strings.HasPrefix(status, "✓ Updated 3 packages (Go 3)") {
+		t.Errorf("status %q", status)
+	}
+}

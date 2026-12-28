@@ -395,9 +395,10 @@ package`.
 
 The run writes each project's edits in one transaction; projects that share a file, such as a pnpm catalog or a
 `Directory.Packages.props`, write together. A failed write leaves that
-project's files as they were and the other projects' edits in place. A
-package whose edit overlaps another package's in the same file is left for
-the next press.
+project's files as they were and the other projects' edits in place. When Go
+modules need different versions of the same module, `go.mod` gets the highest,
+in the same press. In other ecosystems, a package whose edit overlaps another
+package's in the same file is left for the next press.
 
 The run writes the edits and each project's lockfile, once for all its
 packages, and runs no tool. A lockfile Guget cannot write stays behind

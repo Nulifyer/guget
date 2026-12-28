@@ -579,6 +579,19 @@ type JointUpdater interface {
 	UpdateVersions(ctx context.Context, project Project, deps []int, versions []string) (Update, error)
 }
 
+// FollowUpdater is an Adapter that can plan an update from a file as edits
+// not written yet leave it. The bulk update of the TUI plans each package
+// from the file on disk and joins the edits; a package whose edit meets
+// another's is planned again on top of the joined ones. An Adapter whose
+// overlapping edits can contradict each other leaves it out.
+type FollowUpdater interface {
+	// UpdateVersionAfter is UpdateVersion's edit of
+	// project.Dependencies[index] planned from its file as changes leave
+	// it. The edit it returns holds those of changes in that file too: its
+	// Before is the file on disk, so it takes their place.
+	UpdateVersionAfter(ctx context.Context, changes []edit.Change, project Project, index int, version string) (edit.Change, error)
+}
+
 // MoveBatcher is an Adapter whose package manager moves several packages of
 // one lockfile in one run: npm update a b, uv lock --upgrade-package a
 // --upgrade-package b. guget's update of every outdated package runs the

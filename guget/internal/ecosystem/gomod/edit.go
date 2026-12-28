@@ -22,7 +22,7 @@ import (
 // kept. Lock pins the module at version, for WriteLock to write
 // go.sum.
 func (a *Adapter) UpdateVersion(ctx context.Context, project ecosystem.Project, index int, version string) (ecosystem.Update, error) {
-	change, err := a.editVersion(ctx, project, index, version)
+	change, err := a.UpdateVersionAfter(ctx, nil, project, index, version)
 	if err != nil {
 		return ecosystem.Update{}, err
 	}
@@ -33,8 +33,13 @@ func (a *Adapter) UpdateVersion(ctx context.Context, project ecosystem.Project, 
 	return up, nil
 }
 
-// editVersion is UpdateVersion's manifest edit.
-func (a *Adapter) editVersion(ctx context.Context, project ecosystem.Project, index int, version string) (edit.Change, error) {
+var _ ecosystem.FollowUpdater = (*Adapter)(nil)
+
+// UpdateVersionAfter is UpdateVersion's manifest edit, planned from the
+// file as changes leave it. A requirement of a go.mod that changes already
+// raise to version or past it stays there: another module needs it, and
+// the highest required version is the one Go selects.
+func (a *Adapter) UpdateVersionAfter(ctx context.Context, changes []edit.Change, project ecosystem.Project, index int, version string) (edit.Change, error) {
 	if index < 0 || index >= len(project.Dependencies) {
 		return edit.Change{}, fmt.Errorf("%s has no dependency %d", project.Manifest, index)
 	}
@@ -59,9 +64,15 @@ func (a *Adapter) editVersion(ctx context.Context, project ecosystem.Project, in
 	}
 
 	owner := dep.VersionOwner
-	before, err := os.ReadFile(owner)
+	disk, err := os.ReadFile(owner)
 	if err != nil {
 		return edit.Change{}, err
+	}
+	before := disk
+	if len(changes) > 0 {
+		if before, err = readThrough(changes, owner); err != nil {
+			return edit.Change{}, err
+		}
 	}
 	var lines []*modfile.Line
 	if filepath.Base(owner) == "go.work" {
@@ -81,6 +92,9 @@ func (a *Adapter) editVersion(ctx context.Context, project ecosystem.Project, in
 		}
 		for _, r := range f.Require {
 			if r.Mod.Path == name && r.Indirect == (dep.Kind == KindIndirect) {
+				if len(changes) > 0 && len(lines) == nth && cmpVersion(r.Mod.Version, version) >= 0 {
+					return edit.NewChange(owner, disk, before)
+				}
 				lines = append(lines, r.Syntax)
 			}
 		}
@@ -97,7 +111,7 @@ func (a *Adapter) editVersion(ctx context.Context, project ecosystem.Project, in
 			return edit.Change{}, err
 		}
 	}
-	return edit.NewChange(owner, before, after)
+	return edit.NewChange(owner, disk, after)
 }
 
 // replaceLastToken replaces the last token of line, which is the version on

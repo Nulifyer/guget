@@ -687,8 +687,10 @@ type shownSave struct {
 // writeShownBatch plans every package of the run and writes the edits, off
 // the event loop. Projects that share a written file (a catalog, a
 // Directory.Packages.props) are one transaction; each other project is
-// its own, so one project's failure leaves the others written. Packages
-// whose edits of one file overlap are left for another press of key. It
+// its own, so one project's failure leaves the others written. A package
+// whose edit of a file overlaps another's is planned again on top of the
+// others (ecosystem.FollowUpdater), or, when its adapter cannot, left for
+// another press of key. It
 // runs no command: the moves inside declared specs come back to wait for
 // r, and the lockfiles of the edited projects stay behind.
 func writeShownBatch(ctx context.Context, key string, items []shownItem, projects []*ecoProject) shownWrittenMsg {
@@ -697,6 +699,8 @@ func writeShownBatch(ctx context.Context, key string, items []shownItem, project
 		item    int
 		change  edit.Change
 		project *ecoProject
+		index   int // the declaration change writes, in project
+		version string
 	}
 	var changes []planned
 	ups := make([]ecoUpdate, len(items))
@@ -712,7 +716,7 @@ func writeShownBatch(ctx context.Context, key string, items []shownItem, project
 		}
 		ups[i] = up
 		for j, change := range up.changes {
-			changes = append(changes, planned{i, change, up.changeRefs[j].project})
+			changes = append(changes, planned{i, change, up.changeRefs[j].project, up.changeRefs[j].index, up.changeVersions[j]})
 		}
 	}
 	// Projects joined by a file they both write are one transaction.
@@ -784,6 +788,9 @@ func writeShownBatch(ctx context.Context, key string, items []shownItem, project
 	for _, root := range order {
 		group := slices.DeleteFunc(groups[root], func(c planned) bool { return !notDone(c.item) })
 		var merged []edit.Change
+		// held are the edits of the packages whose edits overlap others',
+		// by package, in order.
+		var held [][]planned
 		for len(group) > 0 {
 			list := make([]edit.Change, len(group))
 			for i, c := range group {
@@ -795,15 +802,54 @@ func writeShownBatch(ctx context.Context, key string, items []shownItem, project
 				break
 			}
 			// A package whose edit overlaps another's leaves the
-			// transaction whole, for the next press.
+			// transaction whole, and follows the others below.
 			out := map[int]bool{}
 			for _, k := range conflicts {
-				if !out[group[k].item] {
-					out[group[k].item] = true
-					msg.refused[group[k].item] = "it edits the same part of " + filepath.Base(group[k].change.Path) + " as another package; press " + key + " again"
+				item := group[k].item
+				if out[item] {
+					continue
 				}
+				out[item] = true
+				var edits []planned
+				for _, c := range group {
+					if c.item == item {
+						edits = append(edits, c)
+					}
+				}
+				held = append(held, edits)
 			}
 			group = slices.DeleteFunc(group, func(c planned) bool { return out[c.item] })
+		}
+		for _, edits := range held {
+			next := slices.Clone(merged)
+			var refusal string
+			for _, c := range edits {
+				follower, ok := c.project.adapter.(ecosystem.FollowUpdater)
+				if !ok {
+					refusal = "it edits the same part of " + filepath.Base(c.change.Path) + " as another package; press " + key + " again"
+					break
+				}
+				change, err := follower.UpdateVersionAfter(ctx, next, c.project.project, c.index, c.version)
+				if ctx.Err() != nil {
+					return msg
+				}
+				if err != nil {
+					refusal = err.Error()
+					break
+				}
+				same := func(o edit.Change) bool { return filepath.Clean(o.Path) == filepath.Clean(change.Path) }
+				if at := slices.IndexFunc(next, same); at >= 0 {
+					next[at] = change
+				} else {
+					next = append(next, change)
+				}
+			}
+			if refusal != "" {
+				msg.refused[edits[0].item] = refusal
+				continue
+			}
+			merged = next
+			group = append(group, edits...)
 		}
 		locks := slices.DeleteFunc(slices.Clone(groupLocks[root]), func(l lockedItem) bool { return !notDone(l.item) })
 		if len(group) == 0 && len(locks) == 0 {

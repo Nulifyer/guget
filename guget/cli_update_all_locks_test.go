@@ -261,42 +261,7 @@ func TestCLIUpdateAllDryRunSaysWhichEditItsLockfilePlanLeavesOut(t *testing.T) {
 		"b@v1.2.0": "module example.com/b\n\ngo 1.22\n",
 		"b@v1.3.0": "module example.com/b\n\ngo 1.22\n",
 	}
-	proxy := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		mod, rest, _ := strings.Cut(strings.TrimPrefix(r.URL.Path, "/example.com/"), "/@")
-		file := strings.TrimPrefix(rest, "v/")
-		version, ext := strings.TrimSuffix(file, filepath.Ext(file)), strings.TrimPrefix(filepath.Ext(file), ".")
-		goMod, known := mods[mod+"@"+version]
-		switch {
-		case rest == "v/list":
-			for v := range mods {
-				if name, version, _ := strings.Cut(v, "@"); name == mod {
-					fmt.Fprintln(w, version)
-				}
-			}
-		case rest == "latest":
-			fmt.Fprintf(w, `{"Version":%q}`, map[string]string{"a": "v1.1.0", "b": "v1.3.0"}[mod])
-		case !known:
-			http.NotFound(w, r)
-		case ext == "info":
-			fmt.Fprintf(w, `{"Version":%q}`, version)
-		case ext == "mod":
-			io.WriteString(w, goMod)
-		case ext == "zip":
-			z := zip.NewWriter(w)
-			prefix := "example.com/" + mod + "@" + version + "/"
-			f, _ := z.Create(prefix + "go.mod")
-			io.WriteString(f, goMod)
-			f, _ = z.Create(prefix + mod + ".go")
-			io.WriteString(f, "package "+mod+"\n")
-			z.Close()
-		default:
-			http.NotFound(w, r)
-		}
-	}))
-	t.Cleanup(proxy.Close)
-	t.Setenv("GOPROXY", proxy.URL)
-	t.Setenv("GOSUMDB", "off")
-	t.Setenv("GOENV", "off")
+	serveGoModules(t, mods, map[string]string{"a": "v1.1.0", "b": "v1.3.0"})
 	root := t.TempDir()
 	goMod := filepath.Join(root, "go.mod")
 	mustWriteFile(t, goMod, "module example.com/app\n\ngo 1.22\n\nrequire (\n\texample.com/a v1.0.0\n\texample.com/b v1.0.0\n)\n")
@@ -314,4 +279,52 @@ func TestCLIUpdateAllDryRunSaysWhichEditItsLockfilePlanLeavesOut(t *testing.T) {
 	if got := readFile(t, goMod); !strings.Contains(got, "example.com/a v1.1.0") || !strings.Contains(got, "example.com/b v1.3.0") {
 		t.Errorf("go.mod:\n%s", got)
 	}
+}
+
+// serveGoModules points GOPROXY at a proxy serving mods, the go.mod of each
+// "name@version" of example.com/name, with latest by name. Each module is
+// one package that imports the modules its go.mod requires.
+func serveGoModules(t *testing.T, mods, latest map[string]string) {
+	t.Helper()
+	proxy := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mod, rest, _ := strings.Cut(strings.TrimPrefix(r.URL.Path, "/example.com/"), "/@")
+		file := strings.TrimPrefix(rest, "v/")
+		version, ext := strings.TrimSuffix(file, filepath.Ext(file)), strings.TrimPrefix(filepath.Ext(file), ".")
+		goMod, known := mods[mod+"@"+version]
+		switch {
+		case rest == "v/list":
+			for v := range mods {
+				if name, version, _ := strings.Cut(v, "@"); name == mod {
+					fmt.Fprintln(w, version)
+				}
+			}
+		case rest == "latest":
+			fmt.Fprintf(w, `{"Version":%q}`, latest[mod])
+		case !known:
+			http.NotFound(w, r)
+		case ext == "info":
+			fmt.Fprintf(w, `{"Version":%q}`, version)
+		case ext == "mod":
+			io.WriteString(w, goMod)
+		case ext == "zip":
+			z := zip.NewWriter(w)
+			prefix := "example.com/" + mod + "@" + version + "/"
+			f, _ := z.Create(prefix + "go.mod")
+			io.WriteString(f, goMod)
+			f, _ = z.Create(prefix + mod + ".go")
+			io.WriteString(f, "package "+mod+"\n")
+			for _, field := range strings.Fields(goMod) {
+				if strings.HasPrefix(field, "example.com/") && field != "example.com/"+mod {
+					fmt.Fprintf(f, "\nimport _ %q\n", field)
+				}
+			}
+			z.Close()
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	t.Cleanup(proxy.Close)
+	t.Setenv("GOPROXY", proxy.URL)
+	t.Setenv("GOSUMDB", "off")
+	t.Setenv("GOENV", "off")
 }

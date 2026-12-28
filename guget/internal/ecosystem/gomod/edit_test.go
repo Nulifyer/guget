@@ -2,12 +2,14 @@ package gomod
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 
 	"github.com/nulifyer/guget/internal/ecosystem"
+	"github.com/nulifyer/guget/internal/edit"
 )
 
 func loadOne(t *testing.T, dir, file string) ecosystem.Project {
@@ -171,4 +173,38 @@ func indexOf(t *testing.T, project ecosystem.Project, name string, nth int) int 
 	}
 	t.Fatalf("%s does not declare %s", project.Manifest, name)
 	return -1
+}
+
+// UpdateVersionAfter plans from go.mod as the changes before it leave it,
+// keeps their edits, and never lowers a module they raised past its version.
+func TestUpdateVersionAfterKeepsEarlierEdits(t *testing.T) {
+	const declared = "module example.com/m\n\ngo 1.22\n\nrequire (\n\texample.com/a %s\n\texample.com/b %s\n)\n"
+	for _, tc := range []struct{ name, earlier, version, want string }{
+		{"raises further", "v1.1.0", "v1.2.0", "v1.2.0"},
+		{"same version", "v1.2.0", "v1.2.0", "v1.2.0"},
+		{"stays higher", "v1.3.0", "v1.2.0", "v1.3.0"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "go.mod")
+			disk := fmt.Sprintf(declared, "v1.0.0", "v1.0.0")
+			if err := os.WriteFile(path, []byte(disk), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			earlier, err := edit.NewChange(path, []byte(disk), []byte(fmt.Sprintf(declared, "v1.1.0", tc.earlier)))
+			if err != nil {
+				t.Fatal(err)
+			}
+			project := loadOne(t, filepath.Dir(path), "go.mod")
+			got, err := offlineAdapter().UpdateVersionAfter(context.Background(), []edit.Change{earlier}, project, 1, tc.version)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if want := fmt.Sprintf(declared, "v1.1.0", tc.want); string(got.After) != want {
+				t.Errorf("go.mod:\n%s\nwant:\n%s", got.After, want)
+			}
+			if string(got.Before) != disk {
+				t.Errorf("planned from:\n%s\nwant the file on disk", got.Before)
+			}
+		})
+	}
 }
