@@ -390,14 +390,22 @@ func plannedMoves(up ecoUpdate) []ecosystem.PlannedMove {
 
 // nugetMoveNeeds reports whether the version of any move in written asks
 // for a newer version of another package than its projects have, itself or
-// through packages no project declares, or with everyProject than another
-// project that restores with them has.
+// through packages no project declares, or is past what an installed package
+// allows until that one moves too. With everyProject the packages of the
+// other projects that restore with them count as well.
 func nugetMoveNeeds(snapshot *workspaceSnapshot, metadata cliMetadata, written []nugetBulkMove, everyProject bool) bool {
 	indirect := metadata.indirect()
 	graph := nuget.NewProjectGraph(snapshot.ParsedProjects, nil)
+	caps := newCapReader(snapshot, metadata)
 	for _, move := range written {
 		want := nugetversion.ParseSemVer(move.to)
 		for _, consumer := range move.consumers(snapshot.ParsedProjects) {
+			if caps != nil && slices.ContainsFunc(graph.Limits(consumer, move.name, want, caps.infoFor), func(limit nuget.Need) bool {
+				// One no version lifts (no Minimum) has nothing to move.
+				return limit.Minimum != "" && (everyProject || sameOwnerFile(limit.Project, consumer.FilePath))
+			}) {
+				return true
+			}
 			if everyProject && len(indirect.LinkedNeeds(graph, consumer, move.name, want)) > 0 {
 				return true
 			}

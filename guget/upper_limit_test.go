@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/json"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -442,5 +443,66 @@ func TestAddStopsBelowALimit(t *testing.T) {
 	code, stdout, stderr = runHermetic(t, "add", "Sub", "--project", root, "--file", filepath.Join(root, "T", "T.csproj"))
 	if code != ExitRefused || !strings.Contains(stderr, reason+"; --version 2.0.0 adds it anyway") {
 		t.Fatalf("nothing allowed: code=%d\nstdout=%s\nstderr=%s", code, stdout, stderr)
+	}
+}
+
+// update PACKAGE asks for the installed package whose range keeps the new
+// version out, when a newer version of it allows it: Auto 1.0.0 allows Sub
+// < 2.0.0 only, and Auto 2.0.0 allows Sub 2.x. u asks the same.
+func TestUpdatePackageAsksForThePackageThatLimitsIt(t *testing.T) {
+	const before, after = "Auto 1.0.0, Sub 1.0.0", "Auto 2.0.0, Sub 2.0.0"
+	t.Run("u", func(t *testing.T) {
+		m, _, _ := newActionTestAppFiles(t, limitFiles(), limitFeed(true, false))
+		m.selectPackageByName("Sub")
+		executeActionCmd(t, m, m.HandleEvent(ui.KeyPress(ui.Key{Code: 'u', Text: "u"})))
+		if asked := askedNeeded(m); asked != "Auto 1.0.0 → 2.0.0" {
+			t.Fatalf("asks %q, status %q", asked, m.ctx.StatusLine)
+		}
+	})
+	for _, tc := range []struct {
+		name string
+		args []string
+		code ExitCode
+		want string
+	}{
+		{"refused", []string{"--all"}, ExitRefused, before},
+		{"one project", []string{"--file", "T/T.csproj"}, ExitRefused, before},
+		{"flag", []string{"--all", "--include-needed"}, ExitSuccess, after},
+		{"dry run", []string{"--all", "--dry-run"}, ExitSuccess, before},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			root := linkedCLIRoot(t, limitFiles(), limitFeed(true, false))
+			code, stdout, stderr := runHermetic(t, append([]string{"update", "Sub", "--project", root, "--format", "json"}, tc.args...)...)
+			if got := limitVersionsIn(t, root); code != tc.code || got != tc.want {
+				t.Fatalf("code %d, versions %s, want %d, %s\n%s", code, got, tc.code, tc.want, stderr)
+			}
+			var doc neededDoc
+			if err := json.Unmarshal([]byte(stdout), &doc); err != nil {
+				t.Fatal(err)
+			}
+			if got := neededText(doc.AlsoUpdates); got != "Auto 1.0.0 > 2.0.0" {
+				t.Errorf("alsoUpdates %q", got)
+			}
+		})
+	}
+	// The package that limits it can be a linked project's. --file changes
+	// the project named only.
+	for _, tc := range []struct {
+		name string
+		args []string
+		code ExitCode
+		want string
+	}{
+		{"linked refused", []string{"--all"}, ExitRefused, "L Auto 1.0.0, T Sub 1.0.0"},
+		{"linked flag", []string{"--all", "--include-needed"}, ExitSuccess, "L Auto 2.0.0, T Sub 2.0.0"},
+		{"linked one project", []string{"--file", "T/T.csproj"}, ExitSuccess, "L Auto 1.0.0, T Sub 2.0.0"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			root := linkedCLIRoot(t, limitRefFiles("T1"), limitFeed(true, false))
+			code, _, stderr := runHermetic(t, append([]string{"update", "Sub", "--project", root}, tc.args...)...)
+			if got := limitRefVersionsIn(t, root); code != tc.code || got != tc.want {
+				t.Fatalf("code %d, versions %s, want %d, %s\n%s", code, got, tc.code, tc.want, stderr)
+			}
+		})
 	}
 }
