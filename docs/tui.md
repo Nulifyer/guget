@@ -323,9 +323,9 @@ it, `u` changes nothing and says which, and the detail panel lists what is
 needed under `! update first`.
 
 Some packages take their version from the same place, such as an MSBuild or
-Maven property, a catalog entry, or a Cargo workspace dependency. `u` moves
-them all to the newest version every one of them has and can use. It asks
-first, and lists the other packages and the projects you did not select:
+Maven property or a Gradle catalog version. `u` moves them all to the newest
+version every one of them has and can use. It asks first, and lists the other
+packages:
 
 ```text
 Update 1 more package?
@@ -333,6 +333,13 @@ com.example:a 1.1.0 also updates
 
 com.example:b  1.0.0 → 1.1.0
 ```
+
+Other projects can take the same package from one entry, such as a line of
+`Directory.Packages.props`, a pnpm catalog entry, or a Cargo workspace
+dependency. They move with it, and `u` does not ask. When one of them cannot
+use the newest version, `u` writes the newest one they all can use, and the
+status line says why: `✓ Updated x to 2.0.0 (1 file); stops at 2.0.0 in a, not
+3.0.0: it shares its version with b`.
 
 With no newer version for all of them, `u` writes nothing and names the
 package or the project in the way: `it shares its version with com.example:b,

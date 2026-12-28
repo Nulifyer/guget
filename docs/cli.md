@@ -731,11 +731,10 @@ outdated, and asks nothing.
 
 ### Packages that share a version
 
-Outside .NET, `update PACKAGE` also asks when other declarations take their
-version from the entry it writes, such as a Maven or Gradle property, a
-catalog entry, or a Cargo workspace dependency. That includes declarations in
-projects you did not name with `--file`. All of them move to the newest
-version every one of them has and can use:
+Outside .NET, `update PACKAGE` also asks when other packages take their version
+from the definition it writes, such as a Maven or Gradle property or a Gradle
+catalog version, in any project. All of them move to the newest version every
+one of them has and can use:
 
 ```text
 $ guget update com.example:a
@@ -745,11 +744,21 @@ Update all 2? [y/N]
 ```
 
 `--include-needed` answers this question too, and `alsoUpdates` lists the
-declarations. An entry has `projectPath`, the manifest of its project, when
-you did not name that project. With no newer version for all of them, the
-command writes nothing, exits 4, and names the package or the project in the
-way. When no registry answers for the package in one of the projects, nothing
-moves and the command exits 3.
+packages.
+
+Other projects can take the same package from one entry, such as a pnpm catalog
+entry or a Cargo workspace dependency. They move with it, and `update` does not
+ask. When one of them cannot use the newest version, `update` writes the newest
+one they all can use and warns: `x stops at 2.0.0 in a, not 3.0.0: it shares
+its version with b`.
+
+`changes` lists all of it. A row there, and an entry in `alsoUpdates`, has
+`projectPath` when its project is not one you asked to update. It is the
+manifest of a project that `--file` leaves out, or that does not declare the
+package.
+
+With no newer version for all of them, the command writes nothing, exits 4, and
+names the package or the project in the way.
 
 `--version` writes the version you name, for all of them. It asks the
 registries about the other packages and warns of one that does not list the
@@ -1134,6 +1143,7 @@ Plan rows, in `changes`, have these fields:
 | `property` | For `update property`, the property that holds the version. Left out otherwise. |
 | `sharedWith` | For `update property`, the other packages of the project whose version that property also sets, separated by commas. Left out otherwise. |
 | `raisedBy` | For an `update version` or `add reference` row that the edit of another package makes too, that package: Go raises and adds the requirements a new version needs, as `go get` does, and other ecosystems move the [packages that must move too](#packages-that-must-move-too) and those that [share a version](#packages-that-share-a-version). Left out otherwise. |
+| `projectPath` | The manifest of the project whose declaration moves, when [you did not ask to update that project](#packages-that-share-a-version). Left out otherwise. |
 
 The document also has `lockfilesBehind`, the projects whose lockfiles the
 command leaves behind; see
@@ -1469,8 +1479,8 @@ guget update left-pad --version 1.3.0 --project ./src --file web/package.json --
 The range keeps its style: `^1.2.3` becomes `^2.0.0`, and an exact npm
 version stays exact. A version from a shared
 entry, such as a catalog, a property, or `[workspace.dependencies]`, is
-changed in that entry, and `update` asks when
-[others use it](#packages-that-share-a-version). Each other declaration
+changed in that entry, and [moves whatever else uses
+it](#packages-that-share-a-version). Each other declaration
 moves to its own target, and a declaration already at or past its target is
 left alone, so `update` never lowers a version. Exact pins, such as Cargo's
 `=1.2.3`, Python's `===1.2.3`, Maven's `[1.2.3]`, or Gradle's `1.2.3!!`,
@@ -1511,7 +1521,8 @@ manager, as the TUI's `u` does; see
 lockfile left behind and suggests `--restore`, which restores the project
 after the edit, as `r` does: `npm install`, for example. A failed restore
 exits 6 after the edit. When no registry supplies the package for one of the
-declarations, `update PACKAGE` changes none of them and exits 3.
+declarations, `update PACKAGE` changes none of them and exits 3. The error
+names the project, and `--file` can update the others.
 
 `add` and `remove` edit other ecosystems' manifests too; see
 [add to other ecosystems](#add-to-other-ecosystems) and
@@ -1966,10 +1977,10 @@ guget update Example --project ./src --file App/App.csproj --version 2.0.0 --for
 | `1` | Usage or invalid input: unknown flag, conflicting flags, invalid version string or template, unknown `--source` name, a `--file` that is not a discovered project, an `add` that several projects could take, or a `search` without `--ecosystem` where several ecosystems have projects. |
 | `2` | Workspace failure: bad `--project`, no projects, or a project file Guget cannot read. |
 | `3` | Source, authentication, or metadata failure. |
-| `4` | Refused: an edit refused by ownership, pin, or version-selection policy; a package that more than one ecosystem declares, without `--ecosystem`; an update that moves other packages or projects too, without a yes or `--include-needed`; a removal from several projects, without a yes or `--all`; nothing to restore; or a command or `--ecosystem` that the [`ecosystems` setting](settings.md#ecosystems) turns off. |
+| `4` | Refused: an edit refused by ownership, pin, or version-selection policy; a package that more than one ecosystem declares, without `--ecosystem`; an update that moves other packages too, without a yes or `--include-needed`; a removal from several projects, without a yes or `--all`; nothing to restore; or a command or `--ecosystem` that the [`ecosystems` setting](settings.md#ecosystems) turns off. |
 | `5` | File write or rollback failure, or an unusable `--output`. Inspect changed files before retrying. |
 | `6` | Restore failure. An edit may already be present. |
-| `7` | Partial result: some requested data could not be produced. Inspect warnings before using it. |
+| `7` | Partial result: some requested data could not be produced. Inspect warnings before using it. Outside .NET, `update PACKAGE` exits 3 and writes nothing when no registry answers for one project. |
 | `124` | A time limit expired: `--timeout`, or the 30-second default for `search` and for fetching package metadata. Guget prints `guget: timed out after` and the duration, and for metadata the sources it was still waiting for. |
 | `130` | Interrupted. Check the current state before retrying a mutation. |
 
@@ -2057,8 +2068,8 @@ guget update Newtonsoft.Json --version 13.0.4 --project ./src --all --format jso
 lockfile is current, run the package manager's own frozen install, such as
 `npm ci` or `pnpm install --frozen-lockfile`.
 
-Guget never waits for an answer here: an update that moves other packages or
-projects too exits 4 and lists them in `alsoUpdates`, and `--include-needed` moves
+Guget never waits for an answer here: an update that moves other packages
+too exits 4 and lists them in `alsoUpdates`, and `--include-needed` moves
 them too. See [packages that must move too](#packages-that-must-move-too).
 
 List references whose restored version is unknown:
