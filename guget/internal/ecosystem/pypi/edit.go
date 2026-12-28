@@ -384,6 +384,9 @@ func (a *Adapter) editVersion(pending []edit.Change, project ecosystem.Project, 
 	if err != nil {
 		return edit.Change{}, err
 	}
+	if target.at == nil {
+		return edit.Change{}, errors.New("the requirement is written with escape sequences guget does not rewrite")
+	}
 	data := before
 	if len(pending) > 0 {
 		var now *decl
@@ -399,9 +402,6 @@ func (a *Adapter) editVersion(pending []edit.Change, project ecosystem.Project, 
 			return edit.NewChange(dep.VersionOwner, before, data)
 		}
 		target = now
-	}
-	if target.at == nil {
-		return edit.Change{}, errors.New("the requirement is written with escape sequences guget does not rewrite")
 	}
 	next, start, end, _ := rewriteSpec(target.spec, version)
 	from, to := target.at(start), target.at(end-1)+1
