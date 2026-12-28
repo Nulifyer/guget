@@ -47,11 +47,39 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  # CI has run every check on this commit, on each system. The release
+  # relies on that result and repeats only what can change without a commit:
+  # the known vulnerabilities.
   verify:
     name: Verify release
-    uses: ./.github/workflows/verify.yml
-    with:
-      release-version: ${{ github.ref_name }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7.0.1
+
+      - name: Require a green CI run on main for this commit
+        run: .scripts/require-green-ci.sh "$GITHUB_SHA"
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Set up Go
+        uses: actions/setup-go@v7.0.0
+        with:
+          go-version-file: guget/go.mod
+          cache-dependency-path: guget/go.sum
+
+      - name: Check reachable Go vulnerabilities
+        working-directory: guget
+        run: |
+          go install golang.org/x/vuln/cmd/govulncheck@v1.9.0
+          for os in linux darwin windows; do
+            echo "== $os"
+            GOOS=$os "$(go env GOPATH)/bin/govulncheck" ./...
+          done
 
   marketplace-preflight:
     name: Verify Marketplace publication
@@ -94,6 +122,7 @@ jobs:
         working-directory: vscode-guget
         run: |
           npm ci
+          npm audit --audit-level=moderate
           npm run --silent vsce -- verify-pat nulifyer -p "$VSCE_PAT"
         env:
           VSCE_PAT: ${{ secrets.VSCE_PAT }}

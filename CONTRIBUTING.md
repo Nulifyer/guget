@@ -218,12 +218,16 @@ Releases are tagged from `main`:
 
 1. Work happens in a worktree.
 2. Merge the work into the local `main` checkout.
-3. Push `main`.
+3. Push `main`, and wait until CI passes for that commit.
 4. From `main`, run `.scripts/release.sh VERSION` (or `release.ps1`). It tags
    the current commit and pushes the tag. It does not check the branch or push
    `main`, so do both first.
 
-The release workflow then builds and publishes the release. A version with a
+The release workflow then builds and publishes the release. It does not run the
+tests again: it needs a CI run on `main` that passed for exactly the tagged
+commit, and stops when there is none, or when CI failed or is still running.
+When CI passes later, rerun the workflow's failed jobs. It does check for known
+vulnerabilities again, because those change without a commit. A version with a
 suffix, such as `2.1.0-rc.1`, is published as a GitHub pre-release:
 
 - On a stable installation, `guget self-update`, the TUI's update notice, and
@@ -240,8 +244,8 @@ suffix, such as `2.1.0-rc.1`, is published as a GitHub pre-release:
 A release isn't done when the tag is pushed. Whoever pushes it, maintainer or
 agent, watches the workflows it starts until they finish:
 
-- the **Release** workflow for the tag, which verifies, builds, and publishes
-- the **CI** workflow for the same commit on `main`, which runs separately
+- the **CI** workflow for the commit on `main`, before you tag it
+- the **Release** workflow for the tag, which builds and publishes
 
 ```bash
 gh run list --limit 5
@@ -250,8 +254,8 @@ gh run view RUN_ID --log-failed
 ```
 
 Agents report the result of each run, not only that the tag was pushed, and
-check that the release page shows the expected assets and pre-release flag. A
-CI failure on the released commit counts even when Release passed: read its
+check that the release page shows the expected assets and pre-release flag. When
+CI passed only after a rerun, Release warns about it: read the failed attempt's
 log and report the cause.
 
 The **Integration** workflow runs only on its weekly schedule or by hand. When

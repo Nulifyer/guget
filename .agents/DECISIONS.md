@@ -10,6 +10,7 @@ All decisions here are the owner's unless the line says otherwise.
 - 2026-12-14-no-1-12-backport: Fixes ship in 2.0 only; no 1.12.x patch.
 - 2026-12-15-windows-signing-off: No certificate for now, and not a stable blocker (rejected: SignPath). Evidence: .github/workflows/release.yml. Revisit when: signing is needed; then Azure Artifact Signing.
 - 2026-12-22-green-before-tag: Tag only after `go test -race ./...` locally and green CI and Integration on main for that commit.
+- 2026-12-28-release-reuses-ci: A release relies on the green CI run on main for exactly the tagged commit, stops without one, and repeats only the vulnerability checks (rejected: running every check again). Evidence: .scripts/require-green-ci.sh.
 - 2026-12-24-marketplace-token: Keep publishing the extension with the `VSCE_PAT` token; it worked for v1.12.0 on 2026-11-25 (not taken: Trusted Publishing). Evidence: .github/workflows/release.yml. Revisit when: `verify-pat` fails, or before the date in UPKEEP.md.
 - 2026-12-28-tracked-records: Agent records are tracked in git under `.agents/`, also in this public repository; raw research, screenshots and audit reports stay out. Evidence: CONTRIBUTING.md, Submit changes.
 - 2026-12-04-one-model: Each ecosystem, NuGet included, is an adapter behind one contract and one central model; TUI and CLI are written once against it. Evidence: guget/internal/ecosystem, guget/internal/model.
