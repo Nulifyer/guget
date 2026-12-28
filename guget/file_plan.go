@@ -11,9 +11,9 @@ import (
 
 // filePlan plans updates, adds, removals and transitive fixes one on top of
 // another: each reads the files as the ones before it leave them, so two
-// edits of one file are planned together, or the second is refused. It is the only caller of
-// the adapters' UpdateVersion for an update, and of their AddDependency and
-// RemoveDependency.
+// edits of one file are planned together, or the second is refused. It is
+// the only caller of the adapters' UpdateVersion for an update, and of their
+// AddDependency and RemoveDependency.
 type filePlan struct {
 	// pending is what the steps planned come to: one change for each file
 	// they write, from the file on disk to what the last step leaves, and
