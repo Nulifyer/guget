@@ -564,3 +564,20 @@ func ReadBefore(changes []Change, path string) ([]byte, error) {
 	}
 	return os.ReadFile(path)
 }
+
+// ReadAfter reads path as changes leave it, before they are written: the
+// After of the last change that writes it, or the file on disk when none
+// does. A file that change deletes does not exist. Guards are passed over.
+func ReadAfter(changes []Change, path string) ([]byte, error) {
+	for i := len(changes) - 1; i >= 0; i-- {
+		c := changes[i]
+		if c.ReadOnly || c.identity() != (Change{Path: path}).identity() {
+			continue
+		}
+		if c.Delete {
+			return nil, &os.PathError{Op: "open", Path: path, Err: os.ErrNotExist}
+		}
+		return append([]byte(nil), c.After...), nil
+	}
+	return os.ReadFile(path)
+}

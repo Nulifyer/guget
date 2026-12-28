@@ -592,6 +592,62 @@ type FollowUpdater interface {
 	UpdateVersionAfter(ctx context.Context, changes []edit.Change, project Project, index int, version string) (edit.Change, error)
 }
 
+// PendingUpdater is an Adapter that plans an update from its files as edits
+// not written yet leave them, so several updates of one file are planned
+// one on top of another instead of merged as text.
+type PendingUpdater interface {
+	// UpdateVersionWith is UpdateVersion planned from the files as
+	// pending leaves them (edit.ReadAfter). A change it returns of a file
+	// pending changes too has pending's Before, the file on disk, and an
+	// After with both edits, so it takes the pending change's place. Files
+	// pending does not change are planned as UpdateVersion plans them, and
+	// guards in pending are passed over.
+	//
+	// project and dep are as Load read them from disk, before pending; the
+	// declaration must still be there in the pending files, or the update
+	// is refused.
+	//
+	// When pending already sets the declaration's version, or the property
+	// or catalog version it takes it from, to the text this update writes,
+	// the change returned adds nothing to pending's. When it sets another
+	// one, the error is a *PendingConflictError, except where the
+	// ecosystem has a rule of its own: a go.mod keeps the highest
+	// requirement.
+	//
+	// Commands and Lock are as UpdateVersion returns them, and with nil
+	// pending so is everything else.
+	UpdateVersionWith(ctx context.Context, pending []edit.Change, project Project, dep int, version string) (Update, error)
+}
+
+// PendingConflictError refuses an update of a version that edits not
+// written yet already set to another one.
+type PendingConflictError struct {
+	// File holds the version and Place names it there: a declaration, or
+	// the property or catalog entry several share.
+	File, Place string
+	// Pending is the version as the pending edits leave it, Wanted as the
+	// refused update would write it.
+	Pending, Wanted string
+}
+
+func (e *PendingConflictError) Error() string {
+	return fmt.Sprintf("%s in %s is already being set to %s and cannot also be set to %s", e.Place, filepath.Base(e.File), e.Pending, e.Wanted)
+}
+
+// PendingTakes reports whether an update still has to write wanted at place
+// in file, whose text is disk in the file on disk and pending as the
+// pending edits leave it. It has not when they wrote wanted there already;
+// anything else they wrote is a *PendingConflictError.
+func PendingTakes(file, place, disk, pending, wanted string) (bool, error) {
+	switch pending {
+	case disk:
+		return true, nil
+	case wanted:
+		return false, nil
+	}
+	return false, &PendingConflictError{File: file, Place: place, Pending: pending, Wanted: wanted}
+}
+
 // MoveBatcher is an Adapter whose package manager moves several packages of
 // one lockfile in one run: npm update a b, uv lock --upgrade-package a
 // --upgrade-package b. guget's update of every outdated package runs the
