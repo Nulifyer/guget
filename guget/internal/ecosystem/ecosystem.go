@@ -234,8 +234,8 @@ const (
 	ViaProperty  Via = "property"  // a Maven property, gradle.properties, or a build-script variable
 	ViaWorkspace Via = "workspace" // inherited from the workspace (Cargo workspace = true)
 	ViaOverride  Via = "override"  // an npm override or yarn resolution
-	ViaCentral   Via = "central"   // a central package version (Directory.Packages.props); VersionRef is the package ID
-	ViaImport    Via = "import"    // declared in a file the project imports (NuGet's Directory.Build.props, a GlobalPackageReference); VersionRef is the package ID
+	ViaCentral   Via = "central"   // a central package version (Directory.Packages.props); VersionRef is the package ID, numbered ("A #2") when projects read different entries of it
+	ViaImport    Via = "import"    // declared in a file the project imports (NuGet's Directory.Build.props, a GlobalPackageReference); VersionRef as for ViaCentral
 )
 
 // EditSupport says whether guget can change the dependency's version.

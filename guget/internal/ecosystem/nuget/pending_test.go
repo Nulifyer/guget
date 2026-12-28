@@ -34,12 +34,27 @@ func TestPendingUpdatesMatchUpdateVersions(t *testing.T) {
   <Import Project="Shared.targets" />
 </Project>
 `
+	// The central file sets a version and another for one framework.
+	const central = `<Project>
+  <PropertyGroup><ManagePackageVersionsCentrally>true</ManagePackageVersionsCentrally></PropertyGroup>
+  <ItemGroup>
+    <PackageVersion Include="Db" Version="1.0.0" Condition="'$(TargetFramework)' != 'net8.0'" />
+    <PackageVersion Include="Db" Version="2.0.0" Condition="'$(TargetFramework)' == 'net8.0'" />
+  </ItemGroup>
+</Project>
+`
+	const centralUser = `<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup><TargetFrameworks>net48;net8.0</TargetFrameworks></PropertyGroup>
+  <ItemGroup><PackageReference Include="Db" /></ItemGroup>
+</Project>
+`
 	for _, tc := range []struct {
 		name  string
 		files map[string]string
 	}{
 		{"in the project", map[string]string{"App.csproj": twoGroups}},
 		{"in an imported file", map[string]string{"App.csproj": user, "Shared.targets": imported}},
+		{"in a central file", map[string]string{"App.csproj": centralUser, "Directory.Packages.props": central}},
 	} {
 		for _, versions := range [][]string{{"3.0.0", "8.0.0"}, {"3.0.0", "3.0.0"}} {
 			t.Run(tc.name+" to "+strings.Join(versions, " and "), func(t *testing.T) {

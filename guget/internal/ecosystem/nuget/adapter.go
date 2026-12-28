@@ -2,6 +2,7 @@ package nuget
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"errors"
@@ -268,10 +269,62 @@ func (a *Adapter) Load(root string, files []string) ([]ecosystem.Project, []stri
 		p.References = references[project.FilePath]
 		projects = append(projects, p)
 	}
+	numberEntries(projects, parsed)
 	for _, file := range imported {
 		projects = append(projects, a.importedProject(file, parsed, sources, err == nil))
 	}
 	return projects, warnings
+}
+
+// numberEntries tells apart the entries one shared file has for a package
+// under different conditions, when the projects, read from parsed, do not all
+// take its version from the same place: their VersionRefs get a number in
+// file order ("A #1", "A #2"), so an update of one is no update of the others.
+func numberEntries(projects []ecosystem.Project, parsed []*msbuild.ParsedProject) {
+	type entry struct {
+		places string
+		start  int
+		deps   []*ecosystem.Dependency
+	}
+	shared := map[string][]*entry{}
+	for i := range projects {
+		for j := range projects[i].Dependencies {
+			dep := &projects[i].Dependencies[j]
+			if dep.Condition != "" || dep.Via != ecosystem.ViaCentral && dep.Via != ecosystem.ViaImport {
+				continue
+			}
+			name := strings.ToLower(dep.Name)
+			sites := parsed[i].Versions[name].Sites
+			if len(sites) == 0 {
+				continue
+			}
+			places, start := make([]string, len(sites)), sites[0].Start
+			for k, site := range sites {
+				places[k], start = site.Key(), min(start, site.Start)
+			}
+			slices.Sort(places)
+			key, at := OwnerKey(dep.VersionOwner)+"\x00"+name, strings.Join(places, "\x01")
+			found := slices.IndexFunc(shared[key], func(e *entry) bool { return e.places == at })
+			if found < 0 {
+				found = len(shared[key])
+				shared[key] = append(shared[key], &entry{places: at, start: start})
+			}
+			shared[key][found].deps = append(shared[key][found].deps, dep)
+		}
+	}
+	for _, entries := range shared {
+		if len(entries) < 2 {
+			continue
+		}
+		slices.SortFunc(entries, func(a, b *entry) int {
+			return cmp.Or(cmp.Compare(a.start, b.start), strings.Compare(a.places, b.places))
+		})
+		for n, e := range entries {
+			for _, dep := range e.deps {
+				dep.VersionRef = fmt.Sprintf("%s #%d", dep.Name, n+1)
+			}
+		}
+	}
 }
 
 // importedFiles parses the .props files that own a package version of one
