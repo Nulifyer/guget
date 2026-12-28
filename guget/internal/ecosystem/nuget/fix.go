@@ -75,7 +75,7 @@ func (a *Adapter) Override(ctx context.Context, project ecosystem.Project, name,
 		if places := a.AddPlaces(project); len(places) > 0 {
 			kind = places[0].Kind
 		}
-		changes, err := a.AddDependency(ctx, project, name, version, kind)
+		changes, err := a.AddDependency(ctx, nil, project, name, version, kind)
 		if err != nil {
 			return nil, err
 		}
@@ -175,7 +175,7 @@ func sharedCentralVersion(parsed *msbuild.ParsedProject, name, version string) e
 // pinCentral plans the central PackageVersion that pins name at version
 // for every project using central with transitive pinning on.
 func (a *Adapter) pinCentral(ctx context.Context, parsed *msbuild.ParsedProject, central, name, version string) ([]edit.Change, error) {
-	addCentral, err := planCentralAdd(parsed, central, name, version)
+	addCentral, err := planCentralAdd(nil, parsed, central, name, version)
 	if err != nil {
 		return nil, err
 	}

@@ -83,7 +83,7 @@ func (a *Adapter) lockGraph(project ecosystem.Project) (ecosystem.Graph, error) 
 		}
 		roots = found[:1]
 	} else {
-		ws, err := a.workspaceOf(project)
+		ws, err := a.workspaceOf(project, os.ReadFile)
 		if err != nil {
 			return ecosystem.Graph{}, err
 		}

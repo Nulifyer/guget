@@ -92,7 +92,7 @@ func TestAddDependency(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			a := newTestAdapter(t, Options{})
 			root, projects := loadTree(t, a, map[string]string{"Cargo.toml": tc.before})
-			changes, err := a.AddDependency(context.Background(), projects[0], tc.dep, tc.version, tc.kind)
+			changes, err := a.AddDependency(context.Background(), nil, projects[0], tc.dep, tc.version, tc.kind)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -154,7 +154,7 @@ func TestAddDependencyWorkspace(t *testing.T) {
 			a := newTestAdapter(t, Options{})
 			root, projects := loadTree(t, a, wsFiles())
 			b := projectFor(t, projects, filepath.Join(root, "b", "Cargo.toml"))
-			changes, err := a.AddDependency(context.Background(), b, tc.dep, tc.version, tc.kind)
+			changes, err := a.AddDependency(context.Background(), nil, b, tc.dep, tc.version, tc.kind)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -172,7 +172,7 @@ func TestAddDependencyDefaultRegistry(t *testing.T) {
 		"Cargo.toml":         pkg + "\n[dependencies]\nanyhow = \"1\"\n",
 		".cargo/config.toml": "[registry]\ndefault = \"corp\"\n[registries.corp]\nindex = \"sparse+https://corp.example/\"\n",
 	})
-	changes, err := a.AddDependency(context.Background(), projects[0], "log", "0.4.20", "dependencies")
+	changes, err := a.AddDependency(context.Background(), nil, projects[0], "log", "0.4.20", "dependencies")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -188,7 +188,7 @@ func TestAddDependencyDefaultRegistry(t *testing.T) {
 		return ""
 	}})
 	projects, _ = a.Load(root, []string{filepath.Join(root, "Cargo.toml")})
-	changes, err = a.AddDependency(context.Background(), projects[0], "log", "0.4.20", "dependencies")
+	changes, err = a.AddDependency(context.Background(), nil, projects[0], "log", "0.4.20", "dependencies")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -217,7 +217,7 @@ func TestAddDependencyRefusals(t *testing.T) {
 			root := writeTree(t, map[string]string{"Cargo.toml": tc.manifest})
 			project := ecosystem.Project{Ecosystem: ecosystem.Cargo, Manifest: filepath.Join(root, "Cargo.toml")}
 			before, _ := os.ReadFile(project.Manifest)
-			_, err := a.AddDependency(context.Background(), project, tc.dep, tc.version, tc.kind)
+			_, err := a.AddDependency(context.Background(), nil, project, tc.dep, tc.version, tc.kind)
 			if err == nil || !strings.Contains(err.Error(), tc.want) {
 				t.Errorf("err = %v, want %q", err, tc.want)
 			}
@@ -252,7 +252,7 @@ func removeAt(t *testing.T, a *Adapter, root string, projects []ecosystem.Projec
 	entries := append(append([]*depEntry(nil), m.deps...), m.wsDeps...)
 	for i, e := range entries {
 		if e.key == key && e.kind == kind && e.target == target {
-			changes, err := a.RemoveDependency(context.Background(), projectFor(t, projects, path), i)
+			changes, err := a.RemoveDependency(context.Background(), nil, projectFor(t, projects, path), i)
 			if err != nil {
 				return nil, err
 			}
@@ -444,12 +444,12 @@ func TestRemoveDependencyRefusals(t *testing.T) {
 	if _, err := removeAt(t, a, root, projects, "Cargo.toml", "rand", "dependencies", "cfg(unix)"); err == nil || !strings.Contains(err.Error(), "inline table") {
 		t.Errorf("inline: %v", err)
 	}
-	if _, err := a.RemoveDependency(context.Background(), projects[0], 5); err == nil {
+	if _, err := a.RemoveDependency(context.Background(), nil, projects[0], 5); err == nil {
 		t.Error("out of range index accepted")
 	}
 	// A file changed since Load is not edited blindly.
 	os.WriteFile(projects[0].Manifest, []byte(pkg+"\n[dependencies]\nlog = \"0.4\"\n"), 0o644)
-	if _, err := a.RemoveDependency(context.Background(), projects[0], 0); err == nil || !strings.Contains(err.Error(), "changed since it was read") {
+	if _, err := a.RemoveDependency(context.Background(), nil, projects[0], 0); err == nil || !strings.Contains(err.Error(), "changed since it was read") {
 		t.Errorf("stale: %v", err)
 	}
 }

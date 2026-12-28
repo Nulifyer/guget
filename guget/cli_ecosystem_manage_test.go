@@ -257,8 +257,8 @@ type twoFileRemover struct {
 	other string
 }
 
-func (f *twoFileRemover) RemoveDependency(ctx context.Context, project ecosystem.Project, dep int) ([]edit.Change, error) {
-	changes, err := f.fakeManager.RemoveDependency(ctx, project, dep)
+func (f *twoFileRemover) RemoveDependency(ctx context.Context, pending []edit.Change, project ecosystem.Project, dep int) ([]edit.Change, error) {
+	changes, err := f.fakeManager.RemoveDependency(ctx, pending, project, dep)
 	if err != nil {
 		return nil, err
 	}

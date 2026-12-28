@@ -2,6 +2,7 @@ package maven
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -15,7 +16,7 @@ import (
 // AddDependency declares name at version in kind: a <dependency> in a POM's
 // <dependencies>, or a declaration in a Gradle build script (and its
 // version catalog when the build has one).
-func (a *Adapter) AddDependency(_ context.Context, project ecosystem.Project, name, version, kind string) ([]edit.Change, error) {
+func (a *Adapter) AddDependency(_ context.Context, pending []edit.Change, project ecosystem.Project, name, version, kind string) ([]edit.Change, error) {
 	group, artifact, ok := isCoordinate(name)
 	if !ok {
 		return nil, fmt.Errorf("%q is not a package name; write it as group:artifact", name)
@@ -31,24 +32,24 @@ func (a *Adapter) AddDependency(_ context.Context, project ecosystem.Project, na
 		return nil, fmt.Errorf("can't add to %q in %s; choose one of %s", kind, project.Name, strings.Join(kinds, ", "))
 	}
 	if project.Tool == "gradle" {
-		return a.addGradle(project, group, artifact, version, kind)
+		return a.addGradle(pending, project, group, artifact, version, kind)
 	}
-	return addPOM(project, group, artifact, version, kind)
+	return addPOM(pending, project, group, artifact, version, kind)
 }
 
 // RemoveDependency deletes the declaration project.Dependencies[index].
-func (a *Adapter) RemoveDependency(_ context.Context, project ecosystem.Project, index int) ([]edit.Change, error) {
+func (a *Adapter) RemoveDependency(_ context.Context, pending []edit.Change, project ecosystem.Project, index int) ([]edit.Change, error) {
 	if index < 0 || index >= len(project.Dependencies) {
 		return nil, fmt.Errorf("%s has no dependency %d", project.Manifest, index)
 	}
 	if project.Tool == "gradle" {
-		changes, err := a.removeGradle(project, index)
+		changes, err := a.removeGradle(pending, project, index)
 		if err == nil {
 			a.noteRemoved(project.Manifest, project.Dependencies[index].Name)
 		}
 		return changes, err
 	}
-	return removePOM(project, index)
+	return removePOM(pending, project, index)
 }
 
 // pomOrder is the order of <project>'s children as Maven writes a model;
@@ -114,19 +115,26 @@ func xmlEscape(s string) string {
 // element where Maven's model order puts it when there is none, in the
 // POM's own indentation and line endings. The scope is written only when
 // it is not compile, as Maven's default.
-func addPOM(project ecosystem.Project, group, artifact, version, scope string) ([]edit.Change, error) {
+func addPOM(pending []edit.Change, project ecosystem.Project, group, artifact, version, scope string) ([]edit.Change, error) {
+	before, err := edit.ReadBefore(pending, project.Manifest)
+	if err != nil {
+		return nil, err
+	}
 	set := newPomSet("")
+	set.read = func(path string) ([]byte, error) { return edit.ReadAfter(pending, path) }
 	p, err := set.load(project.Manifest)
 	if err != nil {
 		return nil, err
 	}
 	name := group + ":" + artifact
 	deps := p.root.child("dependencies")
+	added := ""
 	for _, n := range deps.all("dependency") {
-		if set.interpolate(p, n.childText("groupId"))+":"+set.interpolate(p, n.childText("artifactId")) == name {
-			declared := n.childText("scope")
-			if declared == "" {
-				declared = "compile"
+		if pomCoordinates(set, p, n) == name {
+			declared := pomScope(n)
+			if declared == scope && !pomDeclares(project.Manifest, before, name) {
+				added = cmp.Or(n.childText("version"), "the managed version")
+				continue
 			}
 			return nil, fmt.Errorf("%s already declares %s (scope %s); change it there instead", project.Name, name, declared)
 		}
@@ -141,6 +149,12 @@ func addPOM(project ecosystem.Project, group, artifact, version, scope string) (
 		version = ""
 	}
 	data := p.data
+	if added != "" {
+		if err := ecosystem.PendingAdded(project.Manifest, name, added, cmp.Or(version, "the managed version")); err != nil {
+			return nil, err
+		}
+		return changes(project.Manifest, before, data)
+	}
 	nl := newline(data)
 	unit := pomIndentUnit(data, p.root)
 	var at int
@@ -167,7 +181,7 @@ func addPOM(project ecosystem.Project, group, artifact, version, scope string) (
 		if deps.start == deps.end && bytes.HasSuffix(data[:deps.tagEnd], []byte("/>")) {
 			// <dependencies/>
 			after := splice(data, deps.tagStart, deps.tagEnd, "<dependencies>"+block+nl+outer+"</dependencies>")
-			return changes(project.Manifest, data, after)
+			return changes(project.Manifest, before, after)
 		}
 		content := data[deps.start:deps.end]
 		at = deps.start + len(bytes.TrimRight(content, " \t\r\n"))
@@ -178,7 +192,23 @@ func addPOM(project ecosystem.Project, group, artifact, version, scope string) (
 	default:
 		at, insert = newDependenciesElement(data, p.root, unit, nl, dependencyXML(group, artifact, version, scope, unit+unit, unit, nl))
 	}
-	return changes(project.Manifest, data, splice(data, at, at, insert))
+	return changes(project.Manifest, before, splice(data, at, at, insert))
+}
+
+// pomCoordinates is the groupId:artifactId of a <dependency> of p.
+func pomCoordinates(set *pomSet, p *pomFile, n *xmlNode) string {
+	return set.interpolate(p, n.childText("groupId")) + ":" + set.interpolate(p, n.childText("artifactId"))
+}
+
+// pomScope is a <dependency>'s scope, compile when it has none.
+func pomScope(n *xmlNode) string { return cmp.Or(n.childText("scope"), "compile") }
+
+// pomDeclares reports whether the <dependencies> of the POM data declare
+// name.
+func pomDeclares(path string, data []byte, name string) bool {
+	set := newPomSet("")
+	p, err := parsePOM(path, data)
+	return err == nil && slices.ContainsFunc(dependencyNodes(p), func(n *xmlNode) bool { return pomCoordinates(set, p, n) == name })
 }
 
 // newDependenciesElement is where a new <dependencies> holding dep goes in
@@ -260,7 +290,7 @@ func removeLines(data []byte, start, end int) []byte {
 // other POM inherits from. Parents, dependencyManagement entries, BOM
 // imports, and build plugins are refused: removing them changes other
 // declarations.
-func removePOM(project ecosystem.Project, index int) ([]edit.Change, error) {
+func removePOM(pending []edit.Change, project ecosystem.Project, index int) ([]edit.Change, error) {
 	dep := project.Dependencies[index]
 	switch dep.Kind {
 	case "parent":
@@ -272,8 +302,23 @@ func removePOM(project ecosystem.Project, index int) ([]edit.Change, error) {
 	case "plugin", "extension":
 		return nil, errors.New("guget does not remove build plugins or extensions; edit <build> by hand")
 	}
-	set := newPomSet("")
-	p, err := set.load(project.Manifest)
+	// alike are the declarations dep can be: those of its coordinates and
+	// scope.
+	alike := func(read func([]edit.Change, string) ([]byte, error)) (p *pomFile, nodes []*xmlNode, texts []string, err error) {
+		set := newPomSet("")
+		set.read = func(path string) ([]byte, error) { return read(pending, path) }
+		if p, err = set.load(project.Manifest); err != nil {
+			return nil, nil, nil, err
+		}
+		for _, n := range dependencyNodes(p) {
+			if pomCoordinates(set, p, n) == dep.Name && pomScope(n) == dep.Kind {
+				nodes = append(nodes, n)
+				texts = append(texts, string(p.data[n.tagStart:n.tagEnd]))
+			}
+		}
+		return p, nodes, texts, nil
+	}
+	p, nodes, was, err := alike(edit.ReadBefore)
 	if err != nil {
 		return nil, err
 	}
@@ -283,30 +328,40 @@ func removePOM(project ecosystem.Project, index int) ([]edit.Change, error) {
 			ordinal++
 		}
 	}
-	var target *xmlNode
-	for _, n := range dependencyNodes(p) {
-		scope := n.childText("scope")
-		if scope == "" {
-			scope = "compile"
-		}
-		if set.interpolate(p, n.childText("groupId"))+":"+set.interpolate(p, n.childText("artifactId")) != dep.Name ||
-			scope != dep.Kind || n.childText("version") != dep.Spec {
+	at := -1
+	for i, n := range nodes {
+		if n.childText("version") != dep.Spec {
 			continue
 		}
 		if ordinal == 0 {
-			target = n
+			at = i
 			break
 		}
 		ordinal--
 	}
-	if target == nil {
+	if at < 0 {
 		return nil, fmt.Errorf("%s: no <dependency> on %s found; it changed since it was read", project.Manifest, dep.Name)
 	}
+	before := p.data
+	if len(pending) > 0 {
+		var now []string
+		if p, nodes, now, err = alike(edit.ReadAfter); err != nil {
+			return nil, err
+		}
+		gone := false
+		if at, gone, err = ecosystem.PendingAt(was, now, at); err != nil {
+			return nil, fmt.Errorf("%s: %s: %w", project.Manifest, dep.Name, err)
+		}
+		if gone {
+			return changes(project.Manifest, before, p.data)
+		}
+	}
+	target := nodes[at]
 	after := removeLines(p.data, target.tagStart, target.tagEnd)
 	if dep.Via == ecosystem.ViaProperty && dep.VersionRef != "" && dep.VersionOwner == project.Manifest {
 		after = dropUnusedProperty(project.Manifest, after, dep.VersionRef)
 	}
-	return changes(project.Manifest, p.data, after)
+	return changes(project.Manifest, before, after)
 }
 
 // dropUnusedProperty removes property name from the POM's <properties>

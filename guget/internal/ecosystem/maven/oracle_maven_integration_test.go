@@ -232,7 +232,7 @@ func TestMavenAddAndRemoveAcceptedByMaven(t *testing.T) {
 				root := writeProject(t, map[string]string{"pom.xml": pom})
 				a := o.adapter(t)
 				project := loadTree(t, a, root)[0]
-				changes, err := a.AddDependency(context.Background(), project, "com.example:delta", "1.1", scope)
+				changes, err := a.AddDependency(context.Background(), nil, project, "com.example:delta", "1.1", scope)
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -247,7 +247,7 @@ func TestMavenAddAndRemoveAcceptedByMaven(t *testing.T) {
 				if got := project.Dependencies[dep].Kind; got != scope {
 					t.Errorf("reloaded kind = %s", got)
 				}
-				changes, err = a.RemoveDependency(context.Background(), project, dep)
+				changes, err = a.RemoveDependency(context.Background(), nil, project, dep)
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -288,7 +288,7 @@ func TestMavenRemoveKeepsSharedProperty(t *testing.T) {
 	a := o.adapter(t)
 	for _, name := range []string{"com.example:beta", "com.example:delta", "com.example:alpha"} {
 		project := loadTree(t, a, root)[0]
-		changes, err := a.RemoveDependency(context.Background(), project, depIndex(t, project, name))
+		changes, err := a.RemoveDependency(context.Background(), nil, project, depIndex(t, project, name))
 		if err != nil {
 			t.Fatal(err)
 		}

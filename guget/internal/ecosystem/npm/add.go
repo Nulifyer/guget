@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	"fmt"
-	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -39,7 +38,7 @@ import (
 //
 // It refuses when name is already declared in kind: changing its version is
 // UpdateVersion's job.
-func (a *Adapter) AddDependency(_ context.Context, project ecosystem.Project, name, version, kind string) ([]edit.Change, error) {
+func (a *Adapter) AddDependency(_ context.Context, pending []edit.Change, project ecosystem.Project, name, version, kind string) ([]edit.Change, error) {
 	if !slices.Contains(dependencySections, kind) {
 		return nil, fmt.Errorf("package.json has no %q section; use one of %s", kind, strings.Join(dependencySections, ", "))
 	}
@@ -49,27 +48,32 @@ func (a *Adapter) AddDependency(_ context.Context, project ecosystem.Project, na
 	if _, err := npmsemver.Parse(version); err != nil {
 		return nil, fmt.Errorf("%q is not a version: %w", version, err)
 	}
-	before, err := os.ReadFile(project.Manifest)
+	before, err := edit.ReadBefore(pending, project.Manifest)
 	if err != nil {
 		return nil, err
 	}
-	m, err := parseManifest(project.Manifest, before)
+	data, err := edit.ReadAfter(pending, project.Manifest)
 	if err != nil {
 		return nil, err
+	}
+	m, err := parseManifest(project.Manifest, data)
+	if err != nil {
+		return nil, err
+	}
+	disk := m
+	if len(pending) > 0 {
+		if disk, err = parseManifest(project.Manifest, before); err != nil {
+			return nil, err
+		}
 	}
 	declared := func(section string) bool {
 		_, ok := m.sections[section][name]
 		return ok
 	}
-	if declared(kind) {
+	if _, onDisk := disk.sections[kind][name]; declared(kind) && onDisk {
 		return nil, fmt.Errorf("%s already declares %s in %s; change its version instead", filepath.Base(project.Manifest), name, kind)
 	}
 	flavor := a.client.projectFlavor(project)
-	write, remove, err := placement(flavor, kind, name, declared)
-	if err != nil {
-		return nil, err
-	}
-
 	prefix := a.client.savePrefix(project)
 	spec := prefix + version
 	if flavor == flavorYarnBerry && kind == "peerDependencies" {
@@ -78,7 +82,7 @@ func (a *Adapter) AddDependency(_ context.Context, project ecosystem.Project, na
 	// pnpm add, given a bare name it already declares, keeps that spec
 	// when it moves the package to another section.
 	kept := ""
-	if flavor == flavorPnpm {
+	if flavor == flavorPnpm && !declared(kind) {
 		for _, s := range dependencySections {
 			if declared(s) {
 				kept = m.sections[s][name]
@@ -91,7 +95,7 @@ func (a *Adapter) AddDependency(_ context.Context, project ecosystem.Project, na
 		spec = kept
 	} else if kind != "peerDependencies" {
 		var catalogSpec string
-		catalogSpec, extra, err = a.catalogForAdd(project, flavor, name, version, prefix)
+		catalogSpec, extra, err = a.catalogForAdd(pending, project, flavor, name, version, prefix)
 		if err != nil {
 			return nil, err
 		}
@@ -100,8 +104,21 @@ func (a *Adapter) AddDependency(_ context.Context, project ecosystem.Project, na
 		}
 	}
 
-	after := before
-	st := detectJSONStyle(before)
+	if declared(kind) {
+		// pending added it: with the same spec, nothing is left to write.
+		if err := ecosystem.PendingAdded(project.Manifest, kind+"."+name, m.sections[kind][name], spec); err != nil {
+			return nil, err
+		}
+		change, err := edit.NewChange(project.Manifest, before, data)
+		return []edit.Change{change}, err
+	}
+	write, remove, err := placement(flavor, kind, name, declared)
+	if err != nil {
+		return nil, err
+	}
+
+	after := data
+	st := detectJSONStyle(data)
 	for _, section := range remove {
 		if after, err = deleteDeclaration(after, section, name, flavor); err != nil {
 			return nil, fmt.Errorf("%s: %w", project.Manifest, err)
@@ -319,12 +336,12 @@ func validatePackageName(name string) error {
 //
 // Other declarations of the same package in other sections stay. It
 // refuses when an npm override still refers to the dependency as $name.
-func (a *Adapter) RemoveDependency(_ context.Context, project ecosystem.Project, index int) ([]edit.Change, error) {
+func (a *Adapter) RemoveDependency(_ context.Context, pending []edit.Change, project ecosystem.Project, index int) ([]edit.Change, error) {
 	if index < 0 || index >= len(project.Dependencies) {
 		return nil, fmt.Errorf("%s has no dependency %d", project.Manifest, index)
 	}
 	dep := project.Dependencies[index]
-	before, err := os.ReadFile(project.Manifest)
+	before, err := edit.ReadBefore(pending, project.Manifest)
 	if err != nil {
 		return nil, err
 	}
@@ -339,11 +356,20 @@ func (a *Adapter) RemoveDependency(_ context.Context, project ecosystem.Project,
 	if current := jsonText(before[obj.members[i].valueStart:obj.members[i].valueEnd]); current != dep.Spec {
 		return nil, fmt.Errorf("%s.%s changed since it was read (found %q, expected %q)", dep.Kind, dep.Name, current, dep.Spec)
 	}
+	data, err := edit.ReadAfter(pending, project.Manifest)
+	if err != nil {
+		return nil, err
+	}
+	if section, ok := jsonObjectAt(data, dep.Kind); !ok || section.member(dep.Name) < 0 {
+		// pending already removed it.
+		change, err := edit.NewChange(project.Manifest, before, data)
+		return []edit.Change{change}, err
+	}
 	flavor := a.client.projectFlavor(project)
-	if flavor == flavorNPM && overrideRefersTo(before, dep.Name) {
+	if flavor == flavorNPM && overrideRefersTo(data, dep.Name) {
 		return nil, fmt.Errorf("the overrides in %s refer to %s as $%s; npm cannot install once it is gone, so remove that override first", filepath.Base(project.Manifest), dep.Name, dep.Name)
 	}
-	after, err := deleteDeclaration(before, dep.Kind, dep.Name, flavor)
+	after, err := deleteDeclaration(data, dep.Kind, dep.Name, flavor)
 	if err != nil {
 		return nil, fmt.Errorf("%s: %w", project.Manifest, err)
 	}
@@ -362,7 +388,7 @@ func (a *Adapter) RemoveDependency(_ context.Context, project ecosystem.Project,
 	}
 	changes := []edit.Change{change}
 	if dep.Via == ecosystem.ViaCatalog && flavor == flavorPnpm {
-		prune, err := pruneCatalogEntry(project, dep)
+		prune, err := pruneCatalogEntry(pending, project, dep)
 		if err != nil {
 			return nil, err
 		}

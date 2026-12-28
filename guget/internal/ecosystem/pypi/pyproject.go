@@ -46,6 +46,15 @@ type decl struct {
 	lineStart, lineEnd int
 }
 
+// section is the path of the array or table that holds the declaration;
+// empty in a requirements file.
+func (d *decl) section() []string {
+	if len(d.loc) == 0 {
+		return nil
+	}
+	return d.loc[:len(d.loc)-1]
+}
+
 // namedIndex is a package index a manifest configures.
 type namedIndex struct {
 	name, url, priority string

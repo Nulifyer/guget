@@ -385,6 +385,9 @@ func (a *Adapter) editVersion(pending []edit.Change, project ecosystem.Project, 
 		if data, now, err = pendingDecl(pending, project, index, before, target); err != nil {
 			return edit.Change{}, err
 		}
+		if now == nil {
+			return edit.Change{}, fmt.Errorf("%s: the edits not written yet remove %s", dep.VersionOwner, dep.Name)
+		}
 		wanted, _, _, _ := rewriteSpec(target.spec, version)
 		takes, err := ecosystem.PendingTakes(dep.VersionOwner, dep.Name, target.spec, now.spec, wanted)
 		if err != nil {
@@ -410,12 +413,8 @@ func (a *Adapter) editVersion(pending []edit.Change, project ecosystem.Project, 
 	return edit.NewChange(dep.VersionOwner, before, after)
 }
 
-// locateDecl re-reads the file that owns project.Dependencies[index] and
-// finds the declaration in it.
-func locateDecl(project ecosystem.Project, index int) ([]byte, *decl, error) {
-	return locateDeclIn(project, index, os.ReadFile)
-}
-
+// locateDeclIn reads the file that owns project.Dependencies[index] through
+// read and finds the declaration in it.
 func locateDeclIn(project ecosystem.Project, index int, read func(string) ([]byte, error)) ([]byte, *decl, error) {
 	dep := &project.Dependencies[index]
 	before, err := read(dep.VersionOwner)
@@ -453,40 +452,47 @@ func locateDeclIn(project ecosystem.Project, index int, read func(string) ([]byt
 
 // pendingDecl finds target, the declaration of project.Dependencies[index]
 // in before, in its file as pending leaves it, and returns the file's bytes
-// with it. The declarations of one package and kind keep their order
-// whatever their versions.
+// with it: nil when pending removed it (ecosystem.PendingAt).
 func pendingDecl(pending []edit.Change, project ecosystem.Project, index int, before []byte, target *decl) ([]byte, *decl, error) {
 	dep := &project.Dependencies[index]
 	data, err := edit.ReadAfter(pending, dep.VersionOwner)
 	if err != nil {
 		return nil, nil, err
 	}
-	alike := func(data []byte) ([]*decl, error) {
+	alike := func(data []byte) ([]*decl, []string, error) {
 		decls, err := ownerDecls(dep.VersionOwner, data)
 		if err != nil {
-			return nil, fmt.Errorf("%s: %w", dep.VersionOwner, err)
+			return nil, nil, fmt.Errorf("%s: %w", dep.VersionOwner, err)
 		}
 		var out []*decl
+		var texts []string
 		for i := range decls {
 			if d := &decls[i]; normalize(d.name) == normalize(target.name) && d.kind == target.kind && (d.at == nil) == (target.at == nil) {
 				out = append(out, d)
+				line := strings.TrimSpace(string(data[d.lineStart:d.lineEnd]))
+				texts = append(texts, strings.Join([]string{d.spec, d.url, d.dir, d.marker, d.source, strings.Join(d.extras, ","), line}, "\x00"))
 			}
 		}
-		return out, nil
+		return out, texts, nil
 	}
-	was, err := alike(before)
+	was, wasTexts, err := alike(before)
 	if err != nil {
 		return nil, nil, err
 	}
-	is, err := alike(data)
+	is, isTexts, err := alike(data)
 	if err != nil {
 		return nil, nil, err
 	}
-	at := slices.IndexFunc(was, func(d *decl) bool {
-		return target.at != nil && d.spec == target.spec && d.at(0) == target.at(0)
-	})
-	if at < 0 || len(was) != len(is) {
-		return nil, nil, fmt.Errorf("%s: the edits not written yet add or remove %s", dep.VersionOwner, dep.Name)
+	at := slices.IndexFunc(was, func(d *decl) bool { return d.lineStart == target.lineStart && slices.Equal(d.loc, target.loc) })
+	if at < 0 {
+		return nil, nil, fmt.Errorf("%s: %s %s changed since it was read", dep.VersionOwner, dep.Name, dep.Spec)
+	}
+	at, gone, err := ecosystem.PendingAt(wasTexts, isTexts, at)
+	switch {
+	case err != nil:
+		return nil, nil, fmt.Errorf("%s: %s: %w", dep.VersionOwner, dep.Name, err)
+	case gone:
+		return data, nil, nil
 	}
 	return data, is[at], nil
 }

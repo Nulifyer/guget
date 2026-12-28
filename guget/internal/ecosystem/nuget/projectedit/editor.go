@@ -169,21 +169,16 @@ func RemovePackageReference(filePath, pkgName string) error {
 }
 
 func PlanRemovePackageReference(filePath, pkgName string) (editplan.Change, error) {
-	return planRemoveElement(filePath, pkgName, "PackageReference")
+	return planRemoveElement(nil, filePath, pkgName, "PackageReference")
 }
 
-// PlanRemoveGlobalPackageReference removes a GlobalPackageReference, which
-// every project importing the file references.
-func PlanRemoveGlobalPackageReference(filePath, pkgName string) (editplan.Change, error) {
-	return planRemoveElement(filePath, pkgName, globalTag)
-}
-
+// globalTag is a reference every project importing its file has.
 const globalTag = "GlobalPackageReference"
 
-func planRemoveElement(filePath, pkgName, tag string) (editplan.Change, error) {
-	data, err := os.ReadFile(filePath)
+func planRemoveElement(pending []editplan.Change, filePath, pkgName, tag string) (editplan.Change, error) {
+	before, data, err := readBoth(pending, filePath)
 	if err != nil {
-		return editplan.Change{}, fmt.Errorf("read %s: %w", filePath, err)
+		return editplan.Change{}, err
 	}
 
 	elements, err := scanPackageElements(data)
@@ -210,17 +205,24 @@ func planRemoveElement(filePath, pkgName, tag string) (editplan.Change, error) {
 			break
 		}
 	}
-	return newProjectChange(filePath, data, after)
+	return newProjectChange(filePath, before, after)
+}
+
+// readBoth is the file at path on disk and as pending leaves it.
+func readBoth(pending []editplan.Change, path string) (before, data []byte, err error) {
+	if before, err = editplan.ReadBefore(pending, path); err == nil {
+		data, err = editplan.ReadAfter(pending, path)
+	}
+	if err != nil {
+		return nil, nil, fmt.Errorf("read %s: %w", path, err)
+	}
+	return before, data, nil
 }
 
 // AddPackageReference inserts a new <PackageReference> element into a project or props file.
 // If version is empty, the element is written without a Version attribute (for CPM projects).
 func AddPackageReference(filePath, pkgName, version string) error {
 	return addXMLElement(filePath, "PackageReference", pkgName, version)
-}
-
-func PlanAddPackageReference(filePath, pkgName, version string) (editplan.Change, error) {
-	return planAddXMLElement(filePath, "PackageReference", pkgName, version)
 }
 
 // FrameworkReference is a PackageReference only some target frameworks
@@ -276,14 +278,10 @@ func AddPackageVersion(filePath, pkgName, version string) error {
 	return addXMLElement(filePath, "PackageVersion", pkgName, version)
 }
 
-func PlanAddPackageVersion(filePath, pkgName, version string) (editplan.Change, error) {
-	return planAddXMLElement(filePath, "PackageVersion", pkgName, version)
-}
-
 // addXMLElement inserts a new XML element (PackageReference or PackageVersion) into a
 // project or props file without altering any other formatting.
 func addXMLElement(filePath, elementTag, pkgName, version string) error {
-	change, err := planAddXMLElement(filePath, elementTag, pkgName, version)
+	change, err := planAddXMLElement(nil, filePath, elementTag, pkgName, version)
 	if err != nil {
 		return err
 	}
@@ -295,7 +293,7 @@ func addXMLElement(filePath, elementTag, pkgName, version string) error {
 	return err
 }
 
-func planAddXMLElement(filePath, elementTag, pkgName, version string) (editplan.Change, error) {
+func planAddXMLElement(pending []editplan.Change, filePath, elementTag, pkgName, version string) (editplan.Change, error) {
 	if version != "" {
 		if err := ValidateVersion(version); err != nil {
 			return editplan.Change{}, err
@@ -304,15 +302,15 @@ func planAddXMLElement(filePath, elementTag, pkgName, version string) (editplan.
 	if strings.Contains(version, "$(") {
 		return editplan.Change{}, fmt.Errorf("MSBuild property expressions are read-only edit targets: %q", version)
 	}
-	data, err := os.ReadFile(filePath)
+	before, data, err := readBoth(pending, filePath)
 	if err != nil {
-		return editplan.Change{}, fmt.Errorf("read %s: %w", filePath, err)
+		return editplan.Change{}, err
 	}
 	after, err := addXMLElementData(data, filePath, elementTag, pkgName, version, "")
 	if err != nil {
 		return editplan.Change{}, err
 	}
-	return newProjectChange(filePath, data, after)
+	return newProjectChange(filePath, before, after)
 }
 
 func newProjectChange(filePath string, before, after []byte) (editplan.Change, error) {

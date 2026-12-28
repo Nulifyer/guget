@@ -551,7 +551,7 @@ func TestOracleAddDependency(t *testing.T) {
 			o.tool.must(getDir, "get", add+"@"+version)
 			o.tool.must(getDir, "mod", "tidy")
 
-			o.apply(o.a.AddDependency(context.Background(), project, add, version, KindRequire))
+			o.apply(o.a.AddDependency(context.Background(), nil, project, add, version, KindRequire))
 			got := readFile(t, filepath.Join(gugetDir, "go.mod"))
 			tidied, gotten := readFile(t, filepath.Join(goDir, "go.mod")), readFile(t, filepath.Join(getDir, "go.mod"))
 			if g, w := requirements(t, got), requirements(t, gotten); !reflect.DeepEqual(g, w) {
@@ -584,7 +584,7 @@ func TestOracleRemoveDependency(t *testing.T) {
 			gugetDir, project := o.project(files)
 			goDir := writeTree(t, files)
 			o.tool.must(goDir, "mod", "edit", "-droprequire="+tc.drop)
-			o.apply(o.a.RemoveDependency(context.Background(), project, indexByName(t, project, tc.drop)))
+			o.apply(o.a.RemoveDependency(context.Background(), nil, project, indexByName(t, project, tc.drop)))
 			got, want := readFile(t, filepath.Join(gugetDir, "go.mod")), readFile(t, filepath.Join(goDir, "go.mod"))
 			if got != want {
 				t.Errorf("go.mod:\n--- guget\n%s--- go mod edit\n%s", got, want)
@@ -641,7 +641,7 @@ func TestOracleRefresh(t *testing.T) {
 				t.Fatal(err)
 			}
 		}
-		o.apply(o.a.AddDependency(context.Background(), o.load(gugetDir), "example.com/extra", "v1.0.0", KindRequire))
+		o.apply(o.a.AddDependency(context.Background(), nil, o.load(gugetDir), "example.com/extra", "v1.0.0", KindRequire))
 		project := o.load(gugetDir)
 		o.refresh(project, []int{indexByName(t, project, "example.com/extra")})
 		o.accepts(gugetDir)
@@ -652,7 +652,7 @@ func TestOracleRefresh(t *testing.T) {
 	t.Run("add not yet imported", func(t *testing.T) {
 		o := o.with(t)
 		gugetDir, goDir := setup(t)
-		o.apply(o.a.AddDependency(context.Background(), o.load(gugetDir), "example.com/fresh", "v1.0.0", KindRequire))
+		o.apply(o.a.AddDependency(context.Background(), nil, o.load(gugetDir), "example.com/fresh", "v1.0.0", KindRequire))
 		project := o.load(gugetDir)
 		o.refresh(project, []int{indexByName(t, project, "example.com/fresh")})
 		o.accepts(gugetDir)
@@ -672,7 +672,7 @@ func TestOracleRefresh(t *testing.T) {
 			}
 		}
 		project := o.load(gugetDir)
-		o.apply(o.a.RemoveDependency(context.Background(), project, indexByName(t, project, "example.com/needs")))
+		o.apply(o.a.RemoveDependency(context.Background(), nil, project, indexByName(t, project, "example.com/needs")))
 		o.refresh(o.load(gugetDir), nil)
 		o.accepts(gugetDir)
 		o.tool.must(goDir, "mod", "edit", "-droprequire=example.com/needs")
@@ -688,7 +688,7 @@ func TestOracleRefresh(t *testing.T) {
 		if project.Lockfile != "" {
 			t.Fatalf("Lockfile = %s", project.Lockfile)
 		}
-		o.apply(o.a.AddDependency(context.Background(), project, "example.com/fresh", "v1.0.0", KindRequire))
+		o.apply(o.a.AddDependency(context.Background(), nil, project, "example.com/fresh", "v1.0.0", KindRequire))
 		project = o.load(gugetDir)
 		o.refresh(project, []int{indexByName(t, project, "example.com/fresh")})
 		o.accepts(gugetDir)

@@ -237,7 +237,7 @@ func override(name, version string) func(*testing.T, *Adapter, ecosystem.Project
 
 func add(name, version string) func(*testing.T, *Adapter, ecosystem.Project) ecosystem.Update {
 	return func(t *testing.T, a *Adapter, p ecosystem.Project) ecosystem.Update {
-		changes, err := a.AddDependency(context.Background(), p, name, version, "")
+		changes, err := a.AddDependency(context.Background(), nil, p, name, version, "")
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -247,7 +247,7 @@ func add(name, version string) func(*testing.T, *Adapter, ecosystem.Project) eco
 
 func drop(name string) func(*testing.T, *Adapter, ecosystem.Project) ecosystem.Update {
 	return func(t *testing.T, a *Adapter, p ecosystem.Project) ecosystem.Update {
-		changes, err := a.RemoveDependency(context.Background(), p, depIndex(t, p, name))
+		changes, err := a.RemoveDependency(context.Background(), nil, p, depIndex(t, p, name))
 		if err != nil {
 			t.Fatal(err)
 		}

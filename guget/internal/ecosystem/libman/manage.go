@@ -309,8 +309,8 @@ func (a *Adapter) AddSources(project ecosystem.Project) []string {
 }
 
 // AddDependency is AddDependencySource from the default provider.
-func (a *Adapter) AddDependency(ctx context.Context, project ecosystem.Project, name, version, kind string) ([]edit.Change, error) {
-	return a.AddDependencySource(ctx, project, name, version, kind, "")
+func (a *Adapter) AddDependency(ctx context.Context, pending []edit.Change, project ecosystem.Project, name, version, kind string) ([]edit.Change, error) {
+	return a.AddDependencySource(ctx, pending, project, name, version, kind, "")
 }
 
 // AddDependencySource writes the libraries entry `libman install
@@ -326,7 +326,7 @@ func (a *Adapter) AddDependency(ctx context.Context, project ecosystem.Project, 
 //
 // libman.json may define a library once, so a name already there is
 // refused (LibMan reports LIB019 for a second definition).
-func (a *Adapter) AddDependencySource(_ context.Context, project ecosystem.Project, name, version, kind, source string) ([]edit.Change, error) {
+func (a *Adapter) AddDependencySource(_ context.Context, pending []edit.Change, project ecosystem.Project, name, version, kind, source string) ([]edit.Change, error) {
 	name, version = strings.TrimSpace(name), strings.TrimSpace(version)
 	switch {
 	case name == "":
@@ -348,20 +348,37 @@ func (a *Adapter) AddDependencySource(_ context.Context, project ecosystem.Proje
 		return nil, err
 	}
 	path := libmanPath(project)
-	before, err := os.ReadFile(path)
+	before, err := edit.ReadBefore(pending, path)
 	if errors.Is(err, os.ErrNotExist) {
 		return nil, fmt.Errorf("%s has no libman.json; run libman init in that folder first", filepath.Dir(path))
 	} else if err != nil {
 		return nil, err
 	}
-	doc, err := scanManifest(path, before)
+	data, err := edit.ReadAfter(pending, path)
 	if err != nil {
 		return nil, err
 	}
-	for _, lib := range doc.libs {
-		if existing, _ := splitLibrary(doc.str(lib, "library")); existing == name {
+	doc, err := scanManifest(path, data)
+	if err != nil {
+		return nil, err
+	}
+	if existing, from, ok := doc.library(name); ok {
+		disk, err := scanManifest(path, before)
+		if err != nil {
+			return nil, err
+		}
+		if _, _, ok := disk.library(name); ok {
 			return nil, fmt.Errorf("%s is already in %s; LibMan allows one definition of a library", name, path)
 		}
+		wanted := version
+		if from != provider {
+			existing, wanted = existing+" from "+from, version+" from "+provider
+		}
+		if err := ecosystem.PendingAdded(path, name, existing, wanted); err != nil {
+			return nil, err
+		}
+		change, err := edit.NewChange(path, before, data)
+		return []edit.Change{change}, err
 	}
 	defaultProvider := doc.str(doc.root, "defaultProvider")
 	defaultDestination := doc.str(doc.root, "defaultDestination")
@@ -386,6 +403,21 @@ func (a *Adapter) AddDependencySource(_ context.Context, project ecosystem.Proje
 		return nil, err
 	}
 	return []edit.Change{change}, nil
+}
+
+// library is the version and provider of the entry that defines name.
+func (d *manifestDoc) library(name string) (version, provider string, ok bool) {
+	for _, lib := range d.libs {
+		defined, at := splitLibrary(d.str(lib, "library"))
+		if defined != name {
+			continue
+		}
+		if provider = d.str(lib, "provider"); provider == "" {
+			provider = d.str(d.root, "defaultProvider")
+		}
+		return at, provider, true
+	}
+	return "", "", false
 }
 
 // libraryPath is the folder a library goes in below a lib folder: its name
@@ -433,7 +465,7 @@ func destinationFor(doc *manifestDoc, dir, name string) string {
 // list; when the provider cannot be asked, nothing is removed, as libman
 // uninstall removes nothing when it cannot work them out. A vendored copy
 // has no entry to remove.
-func (a *Adapter) RemoveDependency(_ context.Context, project ecosystem.Project, index int) ([]edit.Change, error) {
+func (a *Adapter) RemoveDependency(_ context.Context, pending []edit.Change, project ecosystem.Project, index int) ([]edit.Change, error) {
 	if index < 0 || index >= len(project.Dependencies) {
 		return nil, fmt.Errorf("%s has no dependency %d", project.Manifest, index)
 	}
@@ -449,7 +481,7 @@ func (a *Adapter) RemoveDependency(_ context.Context, project ecosystem.Project,
 			nth++
 		}
 	}
-	before, err := os.ReadFile(dep.VersionOwner)
+	before, err := edit.ReadBefore(pending, dep.VersionOwner)
 	if err != nil {
 		return nil, err
 	}
@@ -463,6 +495,27 @@ func (a *Adapter) RemoveDependency(_ context.Context, project ecosystem.Project,
 	}
 	if nth >= len(doc.libs) || doc.str(doc.libs[nth], "library") != want {
 		return nil, fmt.Errorf("%s changed since it was read; reload and try again", dep.VersionOwner)
+	}
+	if len(pending) > 0 {
+		data, err := edit.ReadAfter(pending, dep.VersionOwner)
+		if err != nil {
+			return nil, err
+		}
+		now, err := scanManifest(dep.VersionOwner, data)
+		if err != nil {
+			return nil, err
+		}
+		was, at := doc.entriesOf(dep.Name, nth)
+		is, _ := now.entriesOf(dep.Name, -1)
+		i, gone, err := ecosystem.PendingAt(doc.texts(was), now.texts(is), at)
+		if err != nil {
+			return nil, fmt.Errorf("%s: %s: %w", dep.VersionOwner, dep.Name, err)
+		}
+		if gone {
+			change, err := edit.NewChange(dep.VersionOwner, before, data)
+			return []edit.Change{change}, err
+		}
+		doc, nth = now, is[i]
 	}
 	change, err := edit.NewChange(dep.VersionOwner, before, doc.removeLibrary(nth))
 	if err != nil {
@@ -479,6 +532,9 @@ func (a *Adapter) RemoveDependency(_ context.Context, project ecosystem.Project,
 		return nil, err
 	}
 	for _, file := range files {
+		if _, err := edit.ReadAfter(pending, file); errors.Is(err, os.ErrNotExist) {
+			continue // another library's removal deletes it
+		}
 		deletion, err := edit.NewDeletion(file, dir)
 		if err != nil {
 			return nil, err
@@ -486,6 +542,29 @@ func (a *Adapter) RemoveDependency(_ context.Context, project ecosystem.Project,
 		changes = append(changes, deletion)
 	}
 	return changes, nil
+}
+
+// entriesOf are the indexes of name's entries in libs, and which of them
+// is nth.
+func (d *manifestDoc) entriesOf(name string, nth int) (indexes []int, at int) {
+	for i, lib := range d.libs {
+		if i == nth {
+			at = len(indexes)
+		}
+		if existing, _ := splitLibrary(d.str(lib, "library")); existing == name {
+			indexes = append(indexes, i)
+		}
+	}
+	return indexes, at
+}
+
+// texts are the libraries at indexes, as written.
+func (d *manifestDoc) texts(indexes []int) []string {
+	out := make([]string, len(indexes))
+	for i, at := range indexes {
+		out[i] = string(d.data[d.libs[at].open:d.libs[at].close])
+	}
+	return out
 }
 
 // addLibrary returns the file with a library object holding fields appended

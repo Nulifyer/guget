@@ -3,7 +3,6 @@ package cargo
 import (
 	"context"
 	"fmt"
-	"os"
 	"slices"
 	"sort"
 	"strings"
@@ -40,8 +39,8 @@ func (a *Adapter) addKinds(project ecosystem.Project) []string {
 // AddDependency plans what cargo add name@version (with --dev or --build
 // for those kinds) writes to project's Cargo.toml, taking the crate from the
 // registry cargo add uses without --registry. See AddDependencySource.
-func (a *Adapter) AddDependency(ctx context.Context, project ecosystem.Project, name, version, kind string) ([]edit.Change, error) {
-	return a.AddDependencySource(ctx, project, name, version, kind, "")
+func (a *Adapter) AddDependency(ctx context.Context, pending []edit.Change, project ecosystem.Project, name, version, kind string) ([]edit.Change, error) {
+	return a.AddDependencySource(ctx, pending, project, name, version, kind, "")
 }
 
 // AddDependencySource plans what cargo add --registry source name@version
@@ -61,7 +60,7 @@ func (a *Adapter) AddDependency(ctx context.Context, project ecosystem.Project, 
 // table is sorted, at its end when not, and in a new table at the end of
 // the file when there is none. Cargo.lock is not changed; Restore
 // brings it up to date.
-func (a *Adapter) AddDependencySource(_ context.Context, project ecosystem.Project, name, version, kind, source string) ([]edit.Change, error) {
+func (a *Adapter) AddDependencySource(_ context.Context, pending []edit.Change, project ecosystem.Project, name, version, kind, source string) ([]edit.Change, error) {
 	if err := checkCrateName(name); err != nil {
 		return nil, err
 	}
@@ -73,7 +72,11 @@ func (a *Adapter) AddDependencySource(_ context.Context, project ecosystem.Proje
 	if err != nil {
 		return nil, fmt.Errorf("%q is not a version: %w", version, err)
 	}
-	data, err := os.ReadFile(project.Manifest)
+	before, err := edit.ReadBefore(pending, project.Manifest)
+	if err != nil {
+		return nil, err
+	}
+	data, err := edit.ReadAfter(pending, project.Manifest)
 	if err != nil {
 		return nil, err
 	}
@@ -87,10 +90,23 @@ func (a *Adapter) AddDependencySource(_ context.Context, project ecosystem.Proje
 	if !slices.Contains(addKinds, kind) {
 		return nil, fmt.Errorf("Cargo has no %q table; use dependencies, dev-dependencies, or build-dependencies", kind)
 	}
-	for _, e := range m.deps {
-		if e.kind == kind && e.target == "" && (e.key == name || e.crate() == name) {
+	inherits := registry == "" && a.inherits(pending, project, m, name, v)
+	if e := declaredIn(m, kind, name); e != nil {
+		disk, err := parseManifest(project.Manifest, before)
+		if err != nil {
+			return nil, fmt.Errorf("%s: %w", project.Manifest, err)
+		}
+		if declaredIn(disk, kind, name) != nil {
 			return nil, fmt.Errorf("%s already declares %s in [%s]", project.Manifest, name, kind)
 		}
+		wanted := depEntry{version: version, registry: registry}
+		if inherits {
+			wanted = depEntry{workspace: true}
+		}
+		if err := ecosystem.PendingAdded(project.Manifest, e.place(), e.source(), wanted.source()); err != nil {
+			return nil, err
+		}
+		return oneChange(project.Manifest, before, data)
 	}
 	l := newLayout(data)
 	if under := strings.ReplaceAll(kind, "-", "_"); under != kind && l.declares(under) {
@@ -101,18 +117,45 @@ func (a *Adapter) AddDependencySource(_ context.Context, project ecosystem.Proje
 	switch {
 	case registry != "":
 		line = keyText(name) + " = { version = " + toml.Quote(version) + ", registry = " + toml.Quote(registry) + " }"
-	case a.inherits(project, m, name, v):
+	case inherits:
 		line = keyText(name) + ".workspace = true"
 	}
 	after, err := l.insertKey([]string{kind}, name, line)
 	if err != nil {
 		return nil, fmt.Errorf("%s: %w", project.Manifest, err)
 	}
-	change, err := edit.NewChange(project.Manifest, data, after)
+	return oneChange(project.Manifest, before, after)
+}
+
+func oneChange(path string, before, after []byte) ([]edit.Change, error) {
+	change, err := edit.NewChange(path, before, after)
 	if err != nil {
 		return nil, err
 	}
 	return []edit.Change{change}, nil
+}
+
+// declaredIn is the entry that declares the crate name, or uses it as its
+// key, in m's kind table, or nil.
+func declaredIn(m *manifest, kind, name string) *depEntry {
+	for _, e := range m.deps {
+		if e.kind == kind && e.target == "" && (e.key == name || e.crate() == name) {
+			return e
+		}
+	}
+	return nil
+}
+
+// source is where the entry takes its version from, as a conflict names
+// it: "1.0", "1.0 from my-registry", or "the workspace's version".
+func (d *depEntry) source() string {
+	switch {
+	case d.workspace:
+		return "the workspace's version"
+	case d.registry != "":
+		return d.version + " from " + d.registry
+	}
+	return d.version
 }
 
 // checkCrateName applies crates.io's naming rules, which every registry
@@ -135,11 +178,14 @@ func checkCrateName(name string) error {
 // inherits reports whether cargo add would write name.workspace = true in
 // project: its workspace declares name in [workspace.dependencies], at a
 // requirement v satisfies (or at none, for a path or git dependency).
-func (a *Adapter) inherits(project ecosystem.Project, m *manifest, name string, v version) bool {
+func (a *Adapter) inherits(pending []edit.Change, project ecosystem.Project, m *manifest, name string, v version) bool {
 	root := m
 	if project.WorkspaceRoot != "" && project.WorkspaceRoot != project.Manifest {
-		var err error
-		if root, err = readManifest(project.WorkspaceRoot); err != nil {
+		data, err := edit.ReadAfter(pending, project.WorkspaceRoot)
+		if err != nil {
+			return false
+		}
+		if root, err = parseManifest(project.WorkspaceRoot, data); err != nil {
 			return false
 		}
 	} else if !m.hasWorkspace {

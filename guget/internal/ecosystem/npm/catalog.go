@@ -2,7 +2,6 @@ package npm
 
 import (
 	"fmt"
-	"os"
 	"path/filepath"
 	"strings"
 
@@ -26,7 +25,10 @@ func workspaceDir(project ecosystem.Project) string {
 // "catalog:<name>"). pnpm with catalogMode prefer or strict adds a missing
 // entry, prefix+version, to the catalog it saves to, and strict refuses a
 // version outside the catalog's range. An empty spec means no catalog.
-func (a *Adapter) catalogForAdd(project ecosystem.Project, flavor, name, version, prefix string) (string, []edit.Change, error) {
+//
+// The catalogs are read as pending leaves them. An entry pending adds that
+// is not prefix+version is a *PendingConflictError.
+func (a *Adapter) catalogForAdd(pending []edit.Change, project ecosystem.Project, flavor, name, version, prefix string) (string, []edit.Change, error) {
 	v, _ := npmsemver.Parse(version)
 	allows := func(spec string) bool {
 		r, err := npmsemver.ParseRangeLoose(spec)
@@ -35,7 +37,7 @@ func (a *Adapter) catalogForAdd(project ecosystem.Project, flavor, name, version
 	root := workspaceDir(project)
 	switch flavor {
 	case flavorBun:
-		m, err := readManifest(filepath.Join(root, "package.json"))
+		m, err := readPending(pending, filepath.Join(root, "package.json"))
 		if err != nil {
 			return "", nil, nil
 		}
@@ -45,9 +47,13 @@ func (a *Adapter) catalogForAdd(project ecosystem.Project, flavor, name, version
 		return "", nil, nil
 	case flavorPnpm:
 		path := filepath.Join(root, "pnpm-workspace.yaml")
-		data, err := os.ReadFile(path)
+		data, err := edit.ReadAfter(pending, path)
 		if err != nil {
 			return "", nil, nil
+		}
+		before, err := edit.ReadBefore(pending, path)
+		if err != nil {
+			return "", nil, err
 		}
 		doc := parseYAMLite(data)
 		mode := doc.str("catalogMode")
@@ -57,6 +63,10 @@ func (a *Adapter) catalogForAdd(project ecosystem.Project, flavor, name, version
 			ref += catalog
 		}
 		if entry := yamlCatalogEntry(doc, catalog, name); entry != nil {
+			if len(pending) > 0 && yamlCatalogEntry(parseYAMLite(before), catalog, name) == nil {
+				place := strings.Join(append(catalogHeader(catalog), name), ".")
+				return ref, nil, ecosystem.PendingAdded(path, place, entry.scalar, prefix+version)
+			}
 			switch {
 			case allows(entry.scalar):
 				return ref, nil, nil
@@ -72,7 +82,7 @@ func (a *Adapter) catalogForAdd(project ecosystem.Project, flavor, name, version
 		if err != nil {
 			return "", nil, fmt.Errorf("%s: %w", path, err)
 		}
-		change, err := edit.NewChange(path, data, after)
+		change, err := edit.NewChange(path, before, after)
 		if err != nil {
 			return "", nil, err
 		}
@@ -84,13 +94,18 @@ func (a *Adapter) catalogForAdd(project ecosystem.Project, flavor, name, version
 // pruneCatalogEntry removes the pnpm catalog entry dep refers to when the
 // workspace turns on catalogPrune (or its old name cleanupUnusedCatalogs)
 // and nothing else in the workspace refers to it: no other declaration in
-// a workspace package.json, and no override in pnpm-workspace.yaml.
-func pruneCatalogEntry(project ecosystem.Project, dep ecosystem.Dependency) ([]edit.Change, error) {
+// a workspace package.json, and no override in pnpm-workspace.yaml. All of
+// them are read as pending leaves them.
+func pruneCatalogEntry(pending []edit.Change, project ecosystem.Project, dep ecosystem.Dependency) ([]edit.Change, error) {
 	path := filepath.Join(workspaceDir(project), "pnpm-workspace.yaml")
 	if dep.VersionOwner != path {
 		return nil, nil
 	}
-	data, err := os.ReadFile(path)
+	before, err := edit.ReadBefore(pending, path)
+	if err != nil {
+		return nil, err
+	}
+	data, err := edit.ReadAfter(pending, path)
 	if err != nil {
 		return nil, err
 	}
@@ -120,7 +135,7 @@ func pruneCatalogEntry(project ecosystem.Project, dep ecosystem.Dependency) ([]e
 		manifests = append(manifests, filepath.Join(dir, "package.json"))
 	}
 	for _, manifestPath := range manifests {
-		m, err := readManifest(manifestPath)
+		m, err := readPending(pending, manifestPath)
 		if err != nil {
 			return nil, fmt.Errorf("cannot tell whether the catalog entry for %s is still used: %w", dep.Name, err)
 		}
@@ -137,11 +152,20 @@ func pruneCatalogEntry(project ecosystem.Project, dep ecosystem.Dependency) ([]e
 	if err != nil {
 		return nil, fmt.Errorf("%s: %w", path, err)
 	}
-	change, err := edit.NewChange(path, data, after)
+	change, err := edit.NewChange(path, before, after)
 	if err != nil {
 		return nil, err
 	}
 	return []edit.Change{change}, nil
+}
+
+// readPending is readManifest of the file as pending leaves it.
+func readPending(pending []edit.Change, path string) (*manifest, error) {
+	data, err := edit.ReadAfter(pending, path)
+	if err != nil {
+		return nil, err
+	}
+	return parseManifest(path, data)
 }
 
 func normalCatalog(name string) string {

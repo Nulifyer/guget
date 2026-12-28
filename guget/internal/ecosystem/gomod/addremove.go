@@ -7,8 +7,8 @@ import (
 	"go/parser"
 	"go/token"
 	"io/fs"
-	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -33,7 +33,7 @@ import (
 // puts it. Every other byte is kept: the go command also reformats the
 // whole file, moves requirements between blocks, and re-sorts blocks, which
 // guget does not. WriteLock writes go.sum, or leaves it to Restore.
-func (a *Adapter) AddDependency(ctx context.Context, project ecosystem.Project, name, version, kind string) ([]edit.Change, error) {
+func (a *Adapter) AddDependency(ctx context.Context, pending []edit.Change, project ecosystem.Project, name, version, kind string) ([]edit.Change, error) {
 	if filepath.Base(project.Manifest) != "go.mod" {
 		return nil, fmt.Errorf("%s declares no requirements; add the module to the go.mod of a module the workspace uses", filepath.Base(project.Manifest))
 	}
@@ -43,7 +43,7 @@ func (a *Adapter) AddDependency(ctx context.Context, project ecosystem.Project, 
 	if kind != KindRequire {
 		return nil, fmt.Errorf("Go modules have one kind of requirement, %q; the go command writes // indirect itself", KindRequire)
 	}
-	return a.addRequirement(ctx, project, name, version, false)
+	return a.addRequirement(ctx, pending, project, name, version, false)
 }
 
 // addRequirement plans a new require line for name at version: a direct
@@ -51,8 +51,10 @@ func (a *Adapter) AddDependency(ctx context.Context, project ecosystem.Project, 
 // the last block of indirect requirements, as go get name@version writes a
 // module no package of the main module imports. Without such a statement
 // an indirect one goes where a direct one would. What go get raises and
-// adds with the new one is written too (raise.go).
-func (a *Adapter) addRequirement(ctx context.Context, project ecosystem.Project, name, version string, indirect bool) ([]edit.Change, error) {
+// adds with the new one is written too (raise.go). A requirement pending
+// already adds, for another module or for this one, stays when it is version
+// or higher: the highest required version is the one Go selects.
+func (a *Adapter) addRequirement(ctx context.Context, pending []edit.Change, project ecosystem.Project, name, version string, indirect bool) ([]edit.Change, error) {
 	if filepath.Base(project.Manifest) != "go.mod" {
 		return nil, fmt.Errorf("%s declares no requirements; add the module to the go.mod of a module the workspace uses", filepath.Base(project.Manifest))
 	}
@@ -70,7 +72,11 @@ func (a *Adapter) addRequirement(ctx context.Context, project ecosystem.Project,
 	}
 
 	path := project.Manifest
-	data, err := os.ReadFile(path)
+	disk, err := edit.ReadBefore(pending, path)
+	if err != nil {
+		return nil, err
+	}
+	data, err := edit.ReadAfter(pending, path)
 	if err != nil {
 		return nil, err
 	}
@@ -83,6 +89,12 @@ func (a *Adapter) addRequirement(ctx context.Context, project ecosystem.Project,
 	}
 	for _, r := range f.Require {
 		if r.Mod.Path == name {
+			if !requires(path, disk, name) {
+				if cmpVersion(r.Mod.Version, version) >= 0 {
+					return oneChange(path, disk, data)
+				}
+				return nil, ecosystem.PendingAdded(path, name, r.Mod.Version, version)
+			}
 			marker := ""
 			if r.Indirect {
 				marker = " // indirect"
@@ -106,11 +118,21 @@ func (a *Adapter) addRequirement(ctx context.Context, project ecosystem.Project,
 	} else {
 		after = addRequire(raised, f, tokens)
 	}
-	change, err := edit.NewChange(path, data, after)
+	return oneChange(path, disk, after)
+}
+
+func oneChange(path string, before, after []byte) ([]edit.Change, error) {
+	change, err := edit.NewChange(path, before, after)
 	if err != nil {
 		return nil, err
 	}
 	return []edit.Change{change}, nil
+}
+
+// requires reports whether the go.mod data requires the module name.
+func requires(path string, data []byte, name string) bool {
+	f, err := modfile.Parse(path, data, keepVersion)
+	return err == nil && slices.ContainsFunc(f.Require, func(r *modfile.Require) bool { return r.Mod.Path == name })
 }
 
 // separateIndirect reports whether the go command keeps direct and indirect
@@ -327,7 +349,7 @@ func appendStatement(data []byte, stmt, nl string) []byte {
 // requirement back. WriteLock writes go.sum (or leaves it to Restore,
 // `go mod tidy`, when tidy would also drop requirements only the removed
 // module needed).
-func (a *Adapter) RemoveDependency(_ context.Context, project ecosystem.Project, index int) ([]edit.Change, error) {
+func (a *Adapter) RemoveDependency(_ context.Context, pending []edit.Change, project ecosystem.Project, index int) ([]edit.Change, error) {
 	if index < 0 || index >= len(project.Dependencies) {
 		return nil, fmt.Errorf("%s has no dependency %d", project.Manifest, index)
 	}
@@ -336,7 +358,11 @@ func (a *Adapter) RemoveDependency(_ context.Context, project ecosystem.Project,
 		return nil, fmt.Errorf("%s is a replace directive in go.work, not a requirement; remove it with `go work edit -dropreplace=%s`", dep.Name, dep.Name)
 	}
 	path := project.Manifest
-	data, err := os.ReadFile(path)
+	disk, err := edit.ReadBefore(pending, path)
+	if err != nil {
+		return nil, err
+	}
+	data, err := edit.ReadAfter(pending, path)
 	if err != nil {
 		return nil, err
 	}
@@ -351,17 +377,16 @@ func (a *Adapter) RemoveDependency(_ context.Context, project ecosystem.Project,
 		}
 	}
 	if len(drop) == 0 {
+		if requires(path, disk, dep.Name) {
+			return oneChange(path, disk, data) // pending dropped it
+		}
 		return nil, fmt.Errorf("%s no longer requires %s", path, dep.Name)
 	}
 	if user := usesOf(filepath.Dir(path), f, dep.Name); user != "" {
 		return nil, fmt.Errorf("%s still uses %s (%s), so `go mod tidy` would add the requirement back; remove that use first", moduleName(f, path), dep.Name, user)
 	}
 	after := dropLines(data, f, drop)
-	change, err := edit.NewChange(path, data, after)
-	if err != nil {
-		return nil, err
-	}
-	return []edit.Change{change}, nil
+	return oneChange(path, disk, after)
 }
 
 func moduleName(f *modfile.File, path string) string {

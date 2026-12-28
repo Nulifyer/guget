@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -220,7 +221,7 @@ func nearDependencies(word string) bool {
 // uv add, poetry add, or pdm add for a pyproject.toml, and a name==version
 // line for a requirements file. kind is one of addKinds, a new dependency
 // group's name, or "optional:<extra>" for a new extra.
-func (a *Adapter) AddDependency(_ context.Context, project ecosystem.Project, name, version, kind string) ([]edit.Change, error) {
+func (a *Adapter) AddDependency(_ context.Context, pending []edit.Change, project ecosystem.Project, name, version, kind string) ([]edit.Change, error) {
 	name = strings.TrimSpace(name)
 	if !validName.MatchString(name) {
 		return nil, fmt.Errorf("%q is not a Python package name", name)
@@ -232,11 +233,15 @@ func (a *Adapter) AddDependency(_ context.Context, project ecosystem.Project, na
 	if kind == "" {
 		kind = "dependencies"
 	}
-	before, err := os.ReadFile(project.Manifest)
+	before, err := edit.ReadBefore(pending, project.Manifest)
 	if err != nil {
 		return nil, err
 	}
-	var after []byte
+	data, err := edit.ReadAfter(pending, project.Manifest)
+	if err != nil {
+		return nil, err
+	}
+	add := func(data []byte) ([]byte, error) { return a.addToPyproject(project, data, name, v, kind) }
 	if filepath.Base(project.Manifest) != "pyproject.toml" {
 		if kind != "dependencies" {
 			return nil, fmt.Errorf("a requirements file has no %q section; it lists dependencies only", kind)
@@ -248,9 +253,19 @@ func (a *Adapter) AddDependency(_ context.Context, project ecosystem.Project, na
 				return nil, fmt.Errorf("%s is already listed in %s, which %s includes; change its version there", dep.Name, dep.VersionOwner, filepath.Base(project.Manifest))
 			}
 		}
-		after, err = addRequirement(before, name, v)
-	} else {
-		after, err = a.addToPyproject(project, before, name, v, kind)
+		add = func(data []byte) ([]byte, error) { return addRequirement(data, name, v) }
+	}
+	after, err := add(data)
+	if err != nil && len(pending) > 0 {
+		if alone, aloneErr := add(before); aloneErr == nil {
+			// Refused for what pending adds.
+			if now, wanted := addedDecls(project.Manifest, before, data, alone, name); now != nil {
+				if err := ecosystem.PendingAdded(project.Manifest, name, now.spec, wanted.spec); err != nil {
+					return nil, err
+				}
+				after, err = data, nil
+			}
+		}
 	}
 	if err != nil {
 		return nil, fmt.Errorf("%s: %w", project.Manifest, err)
@@ -260,6 +275,40 @@ func (a *Adapter) AddDependency(_ context.Context, project ecosystem.Project, na
 		return nil, err
 	}
 	return []edit.Change{c}, nil
+}
+
+// addedDecls finds the declaration of name that alone, the file on disk
+// with one add, has and before, the file on disk, lacks, and the one
+// pending declares in the same section. Both are nil when it declares none
+// there.
+func addedDecls(path string, before, pending, alone []byte, name string) (now, wanted *decl) {
+	named := func(data []byte) []*decl {
+		decls, _ := ownerDecls(path, data)
+		var out []*decl
+		for i := range decls {
+			if normalize(decls[i].name) == normalize(name) {
+				out = append(out, &decls[i])
+			}
+		}
+		return out
+	}
+	in := func(decls []*decl, section []string) *decl {
+		for _, d := range decls {
+			if slices.Equal(d.section(), section) {
+				return d
+			}
+		}
+		return nil
+	}
+	disk, is := named(before), named(pending)
+	for _, d := range named(alone) {
+		if in(disk, d.section()) == nil {
+			if now := in(is, d.section()); now != nil {
+				return now, d
+			}
+		}
+	}
+	return nil, nil
 }
 
 // withoutLocal is v's normalized text without a local label, which uv and
@@ -747,24 +796,32 @@ func checked(data []byte) ([]byte, error) {
 // RemoveDependency deletes the declaration project.Dependencies[dep] the
 // way uv remove or poetry remove does, and for a requirements file deletes
 // its line.
-func (a *Adapter) RemoveDependency(_ context.Context, project ecosystem.Project, index int) ([]edit.Change, error) {
+func (a *Adapter) RemoveDependency(_ context.Context, pending []edit.Change, project ecosystem.Project, index int) ([]edit.Change, error) {
 	if index < 0 || index >= len(project.Dependencies) {
 		return nil, fmt.Errorf("%s has no dependency %d", project.Manifest, index)
 	}
 	dep := project.Dependencies[index]
-	before, d, err := locateDecl(project, index)
+	before, d, err := locateDeclIn(project, index, func(path string) ([]byte, error) { return edit.ReadBefore(pending, path) })
 	if err != nil {
 		return nil, err
 	}
+	data := before
+	if len(pending) > 0 {
+		if data, d, err = pendingDecl(pending, project, index, before, d); err != nil {
+			return nil, err
+		}
+	}
 	var after []byte
-	if filepath.Base(dep.VersionOwner) != "pyproject.toml" {
-		after = splice(before, d.lineStart, d.lineEnd, "")
+	if d == nil {
+		after = data // pending already removed it
+	} else if filepath.Base(dep.VersionOwner) != "pyproject.toml" {
+		after = splice(data, d.lineStart, d.lineEnd, "")
 	} else {
 		style := styleTomlEdit
 		if project.Tool == "poetry" {
 			style = styleTomlkit
 		}
-		after, err = removeFromPyproject(before, d, style, project.Tool == "uv")
+		after, err = removeFromPyproject(data, d, style, project.Tool == "uv")
 		if err != nil {
 			return nil, fmt.Errorf("%s: %w", dep.VersionOwner, err)
 		}

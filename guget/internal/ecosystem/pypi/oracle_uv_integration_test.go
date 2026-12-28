@@ -31,7 +31,7 @@ type manifestCase struct {
 
 func add(name, version, kind string) func(a *Adapter, p ecosystem.Project) ([]edit.Change, error) {
 	return func(a *Adapter, p ecosystem.Project) ([]edit.Change, error) {
-		return a.AddDependency(context.Background(), p, name, version, kind)
+		return a.AddDependency(context.Background(), nil, p, name, version, kind)
 	}
 }
 
@@ -39,7 +39,7 @@ func remove(name, kind string) func(a *Adapter, p ecosystem.Project) ([]edit.Cha
 	return func(a *Adapter, p ecosystem.Project) ([]edit.Change, error) {
 		for i, d := range p.Dependencies {
 			if normalize(d.Name) == normalize(name) && d.Kind == kind {
-				return a.RemoveDependency(context.Background(), p, i)
+				return a.RemoveDependency(context.Background(), nil, p, i)
 			}
 		}
 		return nil, nil

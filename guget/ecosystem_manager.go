@@ -177,11 +177,11 @@ func planEcoAddFrom(ctx context.Context, targets []*ecoProject, kinds []string, 
 		}
 		var changes []edit.Change
 		if chooser, ok := p.adapter.(ecosystem.SourceChooser); ok && source != "" {
-			changes, err = chooser.AddDependencySource(ctx, p.project, name, version, kinds[i], source)
+			changes, err = chooser.AddDependencySource(ctx, nil, p.project, name, version, kinds[i], source)
 		} else if source != "" {
 			err = errSourceFromConfiguration(p)
 		} else {
-			changes, err = pm.AddDependency(ctx, p.project, name, version, kinds[i])
+			changes, err = pm.AddDependency(ctx, nil, p.project, name, version, kinds[i])
 		}
 		if err != nil {
 			plan.refuse(fmt.Errorf("%s: %w", ecoProjectName(p), err))
@@ -206,7 +206,7 @@ func planEcoRemove(ctx context.Context, refs []ecoRef, sharers []*ecoProject) (e
 			return plan, err
 		}
 		dep := ref.project.project.Dependencies[ref.index]
-		changes, err := pm.RemoveDependency(ctx, ref.project.project, ref.index)
+		changes, err := pm.RemoveDependency(ctx, nil, ref.project.project, ref.index)
 		if err != nil {
 			plan.refuse(err)
 			continue

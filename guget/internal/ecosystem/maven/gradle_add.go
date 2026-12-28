@@ -161,7 +161,7 @@ func declaration(kotlin bool, style declStyle, conf, arg string, accessor bool) 
 // in the catalog's own style, and a [versions] entry when the catalog keeps
 // versions there, then declares conf(libs.alias); without one it declares
 // conf("group:artifact:version") in the script's own quoting.
-func (a *Adapter) addGradle(project ecosystem.Project, group, artifact, version, kind string) ([]edit.Change, error) {
+func (a *Adapter) addGradle(pending []edit.Change, project ecosystem.Project, group, artifact, version, kind string) ([]edit.Change, error) {
 	manifest := project.Manifest
 	if !isBuild(filepath.Base(manifest)) {
 		return nil, fmt.Errorf("%s has no build script to declare dependencies in; create build.gradle.kts or build.gradle next to it", project.Name)
@@ -172,7 +172,11 @@ func (a *Adapter) addGradle(project ecosystem.Project, group, artifact, version,
 			return nil, fmt.Errorf("%s already declares %s in %s", project.Name, name, kind)
 		}
 	}
-	data, err := os.ReadFile(manifest)
+	before, err := edit.ReadBefore(pending, manifest)
+	if err != nil {
+		return nil, err
+	}
+	data, err := edit.ReadAfter(pending, manifest)
 	if err != nil {
 		return nil, err
 	}
@@ -182,7 +186,7 @@ func (a *Adapter) addGradle(project ecosystem.Project, group, artifact, version,
 	var out []edit.Change
 	arg, accessor := group+":"+artifact+":"+version, false
 	if fileExists(catalogPath) {
-		alias, change, err := addCatalogLibrary(catalogPath, group, artifact, version)
+		alias, change, err := addCatalogLibrary(pending, catalogPath, group, artifact, version)
 		if err != nil {
 			return nil, err
 		}
@@ -191,12 +195,37 @@ func (a *Adapter) addGradle(project ecosystem.Project, group, artifact, version,
 		}
 		arg, accessor = "libs."+normAlias(alias), true
 	}
-	after := insertDeclaration(s, kind, arg, accessor)
-	c, err := edit.NewChange(manifest, data, after)
+	after := data
+	switch declared := gradleDeclared(s, kind, name, arg, accessor); declared {
+	case "":
+		after = insertDeclaration(s, kind, arg, accessor)
+	default:
+		// project does not declare it on disk: pending added it.
+		if err := ecosystem.PendingAdded(manifest, name, declared, arg); err != nil {
+			return nil, err
+		}
+	}
+	c, err := edit.NewChange(manifest, before, after)
 	if err != nil {
 		return nil, err
 	}
 	return append([]edit.Change{c}, out...), nil
+}
+
+// gradleDeclared is how the script declares name in kind, as addGradle
+// writes it: arg for the catalog accessor arg, or its coordinates with the
+// version. It is empty when the script does not declare it there.
+func gradleDeclared(s *script, kind, name, arg string, accessor bool) string {
+	for _, d := range s.decls() {
+		switch {
+		case d.plugin || d.kind != kind:
+		case accessor && d.accessor == arg:
+			return arg
+		case d.accessor == "" && d.name == name:
+			return name + ":" + d.ver.text
+		}
+	}
+	return ""
 }
 
 // insertDeclaration adds a kind declaration of arg to the script's
@@ -374,9 +403,10 @@ func catalogAliasCandidates(group, artifact string) []string {
 
 // addCatalogLibrary adds group:artifact at version to the catalog and
 // returns its alias. A library the catalog already has at that version is
-// reused as it is (change is nil); one at another version is refused.
-func addCatalogLibrary(path, group, artifact, version string) (string, *edit.Change, error) {
-	c, err := loadCatalog("libs", path)
+// reused as it is (change is nil); one at another version is refused. The
+// catalog is read as pending leaves it.
+func addCatalogLibrary(pending []edit.Change, path, group, artifact, version string) (string, *edit.Change, error) {
+	c, err := loadCatalogReading("libs", path, func(path string) ([]byte, error) { return edit.ReadAfter(pending, path) })
 	if err != nil {
 		return "", nil, fmt.Errorf("%s: %w", path, err)
 	}
@@ -394,6 +424,15 @@ func addCatalogLibrary(path, group, artifact, version string) (string, *edit.Cha
 		v := c.version(e)
 		if !v.present || v.value == version {
 			return e.alias, nil, nil
+		}
+		if len(pending) > 0 {
+			disk, err := loadCatalogReading("libs", path, func(path string) ([]byte, error) { return edit.ReadBefore(pending, path) })
+			if err != nil {
+				return "", nil, fmt.Errorf("%s: %w", path, err)
+			}
+			if _, ok := disk.libraries[alias]; !ok {
+				return "", nil, ecosystem.PendingAdded(path, name, v.value, version)
+			}
 		}
 		return "", nil, fmt.Errorf("the version catalog already has %s as libs.%s at %s; add it at that version, or update the catalog entry", name, alias, v.value)
 	}
@@ -445,7 +484,11 @@ func addCatalogLibrary(path, group, artifact, version string) (string, *edit.Cha
 	if _, exists := c.versions[normAlias(versionKey)]; versionKey != "" && !exists {
 		after = tomlInsert(after, "versions", versionKey, versionKey+` = "`+version+`"`, nl)
 	}
-	change, err := edit.NewChange(path, data, after)
+	before, err := edit.ReadBefore(pending, path)
+	if err != nil {
+		return "", nil, err
+	}
+	change, err := edit.NewChange(path, before, after)
 	if err != nil {
 		return "", nil, err
 	}
@@ -615,7 +658,7 @@ func aliasOrder(key string) string { return normAlias(strings.ToLower(strings.Tr
 // removeGradle deletes a declaration from the project's build script, and
 // the catalog entry it used when nothing else in the build refers to it.
 // Plugins, bundles, and declarations outside the build script are refused.
-func (a *Adapter) removeGradle(project ecosystem.Project, index int) ([]edit.Change, error) {
+func (a *Adapter) removeGradle(pending []edit.Change, project ecosystem.Project, index int) ([]edit.Change, error) {
 	dep := project.Dependencies[index]
 	switch {
 	case dep.Kind == "plugin":
@@ -625,11 +668,10 @@ func (a *Adapter) removeGradle(project ecosystem.Project, index int) ([]edit.Cha
 	case !isBuild(filepath.Base(project.Manifest)):
 		return nil, errors.New("this project has no build script")
 	}
-	data, err := os.ReadFile(project.Manifest)
+	before, err := edit.ReadBefore(pending, project.Manifest)
 	if err != nil {
 		return nil, err
 	}
-	s := lexScript(project.Manifest, data)
 	ordinal := 0
 	for _, d := range project.Dependencies[:index] {
 		if d.Name == dep.Name && d.Kind == dep.Kind && d.Spec == dep.Spec {
@@ -637,36 +679,61 @@ func (a *Adapter) removeGradle(project ecosystem.Project, index int) ([]edit.Cha
 		}
 	}
 	accessor := dep.Via == ecosystem.ViaCatalog && strings.Count(dep.Spec, ".") > 0 && !strings.Contains(dep.Spec, "$") && !strings.Contains(dep.Spec, ":")
-	found := -1
-	for _, d := range s.decls() {
-		if d.plugin || d.kind != dep.Kind {
-			continue
+	// alike are the declarations dep can be: those of its configuration
+	// with its accessor, or with its coordinates.
+	alike := func(s *script) (decls []gradleStatement, texts []string) {
+		for _, d := range s.decls() {
+			match := d.accessor == "" && d.name == dep.Name
+			if accessor {
+				match = d.accessor == dep.Spec
+			}
+			if d.plugin || d.kind != dep.Kind || !match {
+				continue
+			}
+			st := gradleStatement{start: s.toks[d.at].pos, end: s.statementEnd(d.at), spec: d.ver.text}
+			decls = append(decls, st)
+			texts = append(texts, string(s.src[st.start:st.end]))
 		}
-		match := d.accessor == "" && d.name == dep.Name && d.ver.text == dep.Spec
-		if accessor {
-			match = d.accessor == dep.Spec
-		}
-		if !match {
+		return decls, texts
+	}
+	decls, was := alike(lexScript(project.Manifest, before))
+	at := -1
+	for i, d := range decls {
+		if !accessor && d.spec != dep.Spec {
 			continue
 		}
 		if ordinal == 0 {
-			found = d.at
+			at = i
 			break
 		}
 		ordinal--
 	}
-	if found < 0 {
+	if at < 0 {
 		return nil, fmt.Errorf("%s: no %s declaration of %s found; it changed since it was read", filepath.Base(project.Manifest), dep.Kind, dep.Name)
 	}
-	start := s.toks[found].pos
-	after := removeStatement(data, start, s.statementEnd(found))
-	c, err := edit.NewChange(project.Manifest, data, after)
+	data := before
+	if len(pending) > 0 {
+		if data, err = edit.ReadAfter(pending, project.Manifest); err != nil {
+			return nil, err
+		}
+		var now []string
+		decls, now = alike(lexScript(project.Manifest, data))
+		gone := false
+		if at, gone, err = ecosystem.PendingAt(was, now, at); err != nil {
+			return nil, fmt.Errorf("%s: %s: %w", project.Manifest, dep.Name, err)
+		}
+		if gone {
+			return changes(project.Manifest, before, data)
+		}
+	}
+	after := removeStatement(data, decls[at].start, decls[at].end)
+	c, err := edit.NewChange(project.Manifest, before, after)
 	if err != nil {
 		return nil, err
 	}
 	out := []edit.Change{c}
 	if accessor && strings.HasSuffix(dep.VersionOwner, ".toml") {
-		cc, err := a.dropCatalogLibrary(project, dep, map[string][]byte{project.Manifest: after})
+		cc, err := a.dropCatalogLibrary(pending, project, dep, after)
 		if err != nil {
 			return nil, err
 		}
@@ -675,6 +742,13 @@ func (a *Adapter) removeGradle(project ecosystem.Project, index int) ([]edit.Cha
 		}
 	}
 	return out, nil
+}
+
+// gradleStatement is where a declaration is written in a script, and its
+// version as written.
+type gradleStatement struct {
+	start, end int
+	spec       string
 }
 
 // removeStatement deletes data[start:end) with its line when the line
@@ -698,12 +772,18 @@ func removeStatement(data []byte, start, end int) []byte {
 }
 
 // dropCatalogLibrary removes the catalog's [libraries] entry for dep, and
-// the [versions] entry it referred to, when no build script of the build
-// (edited holds the scripts as they will be) and no other catalog entry or
-// bundle refers to them.
-func (a *Adapter) dropCatalogLibrary(project ecosystem.Project, dep ecosystem.Dependency, edited map[string][]byte) (*edit.Change, error) {
+// the [versions] entry it referred to, when no build script of the build and
+// no other catalog entry or bundle refers to them. The files are read as
+// pending leaves them, project's script as script.
+func (a *Adapter) dropCatalogLibrary(pending []edit.Change, project ecosystem.Project, dep ecosystem.Dependency, script []byte) (*edit.Change, error) {
 	catName, rest, _ := strings.Cut(dep.Spec, ".")
-	c, err := loadCatalog(catName, dep.VersionOwner)
+	read := func(path string) ([]byte, error) {
+		if path == project.Manifest {
+			return script, nil
+		}
+		return edit.ReadAfter(pending, path)
+	}
+	c, err := loadCatalogReading(catName, dep.VersionOwner, read)
 	if err != nil {
 		return nil, nil
 	}
@@ -719,7 +799,7 @@ func (a *Adapter) dropCatalogLibrary(project ecosystem.Project, dep ecosystem.De
 		}
 	}
 	ref := a.gradleTarget(project)
-	chains := buildChains(ref.dir, edited)
+	chains := buildChains(ref.dir, read)
 	if chains[catName+"."+norm] {
 		return nil, nil
 	}
@@ -761,7 +841,11 @@ func (a *Adapter) dropCatalogLibrary(project ecosystem.Project, dep ecosystem.De
 			}
 		}
 	}
-	change, err := edit.NewChange(dep.VersionOwner, data, after)
+	before, err := edit.ReadBefore(pending, dep.VersionOwner)
+	if err != nil {
+		return nil, err
+	}
+	change, err := edit.NewChange(dep.VersionOwner, before, after)
 	if err != nil {
 		return nil, err
 	}
@@ -770,8 +854,8 @@ func (a *Adapter) dropCatalogLibrary(project ecosystem.Project, dep ecosystem.De
 
 // buildChains lists every dotted identifier chain (libs.foo.bar,
 // libs.versions.x) in the build scripts under dir, normalized as catalog
-// aliases, reading edited files from edited.
-func buildChains(dir string, edited map[string][]byte) map[string]bool {
+// aliases, reading them through read.
+func buildChains(dir string, read func(string) ([]byte, error)) map[string]bool {
 	out := map[string]bool{}
 	_ = filepath.WalkDir(dir, func(path string, d os.DirEntry, err error) error {
 		if err != nil {
@@ -787,12 +871,9 @@ func buildChains(dir string, edited map[string][]byte) map[string]bool {
 		if !strings.HasSuffix(name, ".gradle") && !strings.HasSuffix(name, ".gradle.kts") {
 			return nil
 		}
-		data, ok := edited[path]
-		if !ok {
-			var err error
-			if data, err = os.ReadFile(path); err != nil {
-				return nil
-			}
+		data, err := read(path)
+		if err != nil {
+			return nil
 		}
 		s := lexScript(path, data)
 		for i := range s.toks {

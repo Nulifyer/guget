@@ -164,7 +164,7 @@ func TestGradleAddAndRemoveAcceptedByGradle(t *testing.T) {
 		}
 		for _, kind := range kinds {
 			t.Run(build+"/"+kind, func(t *testing.T) {
-				changes, err := a.AddDependency(context.Background(), p, "com.example:delta", "1.1", kind)
+				changes, err := a.AddDependency(context.Background(), nil, p, "com.example:delta", "1.1", kind)
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -192,7 +192,7 @@ func TestGradleAddAndRemoveAcceptedByGradle(t *testing.T) {
 				if idx < 0 {
 					t.Fatalf("guget does not read the added declaration back: %+v", reloaded.Dependencies)
 				}
-				changes, err = a.RemoveDependency(context.Background(), reloaded, idx)
+				changes, err = a.RemoveDependency(context.Background(), nil, reloaded, idx)
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -238,7 +238,7 @@ func TestGradleRemoveKeepsSharedCatalogEntry(t *testing.T) {
 	a := o.adapter(t)
 	for i, project := range []string{"app", "lib"} {
 		p := findProject(t, loadTree(t, a, root), project)
-		changes, err := a.RemoveDependency(context.Background(), p, depIndex(t, p, "com.example:alpha"))
+		changes, err := a.RemoveDependency(context.Background(), nil, p, depIndex(t, p, "com.example:alpha"))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -419,7 +419,7 @@ func TestGradleLockfileRefreshAfterEdits(t *testing.T) {
 		t.Error("lockfile does not lock alpha 1.2")
 	}
 
-	changes, err := a.AddDependency(context.Background(), p, "com.example:delta", "1.1", "runtimeOnly")
+	changes, err := a.AddDependency(context.Background(), nil, p, "com.example:delta", "1.1", "runtimeOnly")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -430,7 +430,7 @@ func TestGradleLockfileRefreshAfterEdits(t *testing.T) {
 		t.Error("lockfile does not lock the added delta 1.1")
 	}
 
-	changes, err = a.RemoveDependency(context.Background(), p, depIndex(t, p, "com.example:delta"))
+	changes, err = a.RemoveDependency(context.Background(), nil, p, depIndex(t, p, "com.example:delta"))
 	if err != nil {
 		t.Fatal(err)
 	}

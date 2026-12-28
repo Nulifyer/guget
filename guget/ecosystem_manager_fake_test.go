@@ -3,7 +3,6 @@ package main
 import (
 	"context"
 	"errors"
-	"os"
 	"strings"
 	"testing"
 
@@ -87,15 +86,23 @@ func (f *fakeManager) AddPlaces(project ecosystem.Project) []ecosystem.AddPlace 
 	return ecosystem.PlacesIn(project.Manifest, f.kinds...)
 }
 
+// readPending is the file at path on disk, and as pending leaves it.
+func readPending(pending []edit.Change, path string) (before, data []byte, err error) {
+	if before, err = edit.ReadBefore(pending, path); err == nil {
+		data, err = edit.ReadAfter(pending, path)
+	}
+	return before, data, err
+}
+
 // AddDependency writes "name": "^version" first in the manifest's kind
 // object, as npm would.
-func (f *fakeManager) AddDependency(_ context.Context, project ecosystem.Project, name, version, kind string) ([]edit.Change, error) {
+func (f *fakeManager) AddDependency(_ context.Context, pending []edit.Change, project ecosystem.Project, name, version, kind string) ([]edit.Change, error) {
 	for _, dep := range project.Dependencies {
 		if dep.Name == name && dep.Kind == kind {
 			return nil, errors.New(name + " is already in " + kind)
 		}
 	}
-	data, err := os.ReadFile(project.Manifest)
+	before, data, err := readPending(pending, project.Manifest)
 	if err != nil {
 		return nil, err
 	}
@@ -105,17 +112,17 @@ func (f *fakeManager) AddDependency(_ context.Context, project ecosystem.Project
 		return nil, errors.New("no " + kind + " section")
 	}
 	text = strings.Replace(text, section, section+"\n    \""+name+"\": \"^"+version+"\",", 1)
-	change, err := edit.ReadChange(project.Manifest, []byte(text))
+	change, err := edit.NewChange(project.Manifest, before, []byte(text))
 	return []edit.Change{change}, err
 }
 
 // RemoveDependency deletes the declaration's line.
-func (f *fakeManager) RemoveDependency(_ context.Context, project ecosystem.Project, dep int) ([]edit.Change, error) {
+func (f *fakeManager) RemoveDependency(_ context.Context, pending []edit.Change, project ecosystem.Project, dep int) ([]edit.Change, error) {
 	d := project.Dependencies[dep]
 	if !d.Edit.Supported {
 		return nil, errors.New(d.Edit.Reason)
 	}
-	data, err := os.ReadFile(project.Manifest)
+	before, data, err := readPending(pending, project.Manifest)
 	if err != nil {
 		return nil, err
 	}
@@ -131,7 +138,7 @@ func (f *fakeManager) RemoveDependency(_ context.Context, project ecosystem.Proj
 	text := strings.Join(kept, "\n")
 	// Keep the JSON valid when the last entry went.
 	text = strings.ReplaceAll(text, ",\n  }", "\n  }")
-	change, err := edit.ReadChange(project.Manifest, []byte(text))
+	change, err := edit.NewChange(project.Manifest, before, []byte(text))
 	return []edit.Change{change}, err
 }
 

@@ -183,7 +183,8 @@ func (a *Adapter) editVersionWith(pending []edit.Change, project ecosystem.Proje
 
 // pendingEntry finds e, an entry of the manifest at path on disk, in the
 // file as pending leaves it: its table and key name it there too. It
-// returns the file's bytes with it.
+// returns the file's bytes with it, also with errPendingGone, when pending
+// no longer declares it.
 func pendingEntry(pending []edit.Change, path string, e *depEntry) (*depEntry, []byte, error) {
 	data, err := edit.ReadAfter(pending, path)
 	if err != nil {
@@ -199,8 +200,10 @@ func pendingEntry(pending []edit.Change, path string, e *depEntry) (*depEntry, [
 			return now, data, nil
 		}
 	}
-	return nil, nil, fmt.Errorf("%s: the edits not written yet no longer declare %s", path, e.place())
+	return nil, data, fmt.Errorf("%s: %w %s", path, errPendingGone, e.place())
 }
+
+var errPendingGone = errors.New("the edits not written yet no longer declare")
 
 // place names the entry in its manifest, as "dependencies.serde".
 func (d *depEntry) place() string {

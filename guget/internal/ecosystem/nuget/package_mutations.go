@@ -40,6 +40,9 @@ type MutationOptions struct {
 	// the one it is at unchanged: an update the user did not name a
 	// version for never moves a declaration down.
 	NoDowngrade bool
+	// Pending are edits not written yet that an add or a remove is planned
+	// on top of. The targets' projects are read with them.
+	Pending []editplan.Change
 }
 
 // PlanRow is one file change in a mutation plan, as the CLI reports it.
@@ -150,7 +153,7 @@ func PlanPackageMutation(verb, packageID, version string, targets []MutationTarg
 				return editplan.Plan{}, nil, skipped, fmt.Errorf("unsupported add target %s; choose a project or .props file", location.FilePath)
 			}
 			if location.Kind == msbuild.AddTargetCPM {
-				addCentral, err := planCentralAdd(project, location.FilePath, packageID, version)
+				addCentral, err := planCentralAdd(options.Pending, project, location.FilePath, packageID, version)
 				if err != nil {
 					return editplan.Plan{}, nil, skipped, err
 				}
@@ -199,7 +202,7 @@ func PlanPackageMutation(verb, packageID, version string, targets []MutationTarg
 				appendOperation(projectedit.RemoveGlobalReference, declaration.ReferenceOwner, "remove global reference", "")
 				continue
 			}
-			local, err := projectedit.IncludesReference(project.FilePath, packageID)
+			local, err := projectedit.IncludesReferenceOn(options.Pending, project.FilePath, packageID)
 			if err != nil {
 				return editplan.Plan{}, nil, skipped, err
 			}
@@ -224,7 +227,7 @@ func PlanPackageMutation(verb, packageID, version string, targets []MutationTarg
 	if verb != "add" && !packageSeen {
 		return editplan.Plan{}, nil, skipped, fmt.Errorf("package %q is not installed in the selected scope", packageID)
 	}
-	plan, err := projectedit.BuildPlan(operations...)
+	plan, err := projectedit.BuildPlanOn(options.Pending, operations...)
 	if err != nil {
 		return editplan.Plan{}, nil, skipped, err
 	}
@@ -287,8 +290,6 @@ func ProjectCPMTarget(project *msbuild.ParsedProject) string {
 	return ""
 }
 
-func fileDefinesPackage(path, id string) (bool, error) { return projectedit.DefinesPackage(path, id) }
-
 func sameMutationFile(a, b string) bool {
 	first, errA := projectedit.CanonicalPath(a)
 	second, errB := projectedit.CanonicalPath(b)
@@ -305,7 +306,7 @@ func sameMutationFile(a, b string) bool {
 // (NuGet MSBuildAPIUtility.cs:251-257). Guget adds only the reference when
 // the existing central version is the requested one, and otherwise refuses
 // rather than changing the version every consumer uses.
-func planCentralAdd(project *msbuild.ParsedProject, central, packageID, version string) (bool, error) {
+func planCentralAdd(pending []editplan.Change, project *msbuild.ParsedProject, central, packageID, version string) (bool, error) {
 	if entry, ok := project.CentralVersions[strings.ToLower(packageID)]; ok {
 		owner := entry.Owner
 		switch {
@@ -318,7 +319,7 @@ func planCentralAdd(project *msbuild.ParsedProject, central, packageID, version 
 		}
 		return false, nil
 	}
-	defined, err := fileDefinesPackage(central, packageID)
+	defined, err := projectedit.DefinesPackageOn(pending, central, packageID)
 	if err != nil {
 		return false, err
 	}

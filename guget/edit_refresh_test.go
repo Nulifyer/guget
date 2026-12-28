@@ -75,7 +75,7 @@ func TestGoRestoreAfterAnUpdateGetsTheWrittenVersion(t *testing.T) {
 // tidy does not take it out again.
 func TestGoRestoreKeyGetsTheNewModule(t *testing.T) {
 	root, p := goEditModule(t)
-	changes, err := p.adapter.(*gomod.Adapter).AddDependency(context.Background(), p.project, "example.com/new", "v1.2.0", "")
+	changes, err := p.adapter.(*gomod.Adapter).AddDependency(context.Background(), nil, p.project, "example.com/new", "v1.2.0", "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -102,7 +102,7 @@ func TestGoRestoreKeyGetsTheNewModule(t *testing.T) {
 // get that keeps it.
 func TestGoRestoreAfterAnAddGetsTheNewModule(t *testing.T) {
 	root, p := goEditModule(t)
-	changes, err := p.adapter.(*gomod.Adapter).AddDependency(context.Background(), p.project, "example.com/new", "v1.2.0", "")
+	changes, err := p.adapter.(*gomod.Adapter).AddDependency(context.Background(), nil, p.project, "example.com/new", "v1.2.0", "")
 	if err != nil {
 		t.Fatal(err)
 	}

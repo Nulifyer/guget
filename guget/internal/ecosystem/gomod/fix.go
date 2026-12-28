@@ -33,5 +33,5 @@ func (a *Adapter) Override(ctx context.Context, project ecosystem.Project, name,
 			return u.Changes, err
 		}
 	}
-	return a.addRequirement(ctx, project, name, version, true)
+	return a.addRequirement(ctx, nil, project, name, version, true)
 }

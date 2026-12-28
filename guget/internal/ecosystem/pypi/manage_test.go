@@ -159,7 +159,7 @@ func TestAddDependency(t *testing.T) {
 				manifest = "pyproject.toml"
 			}
 			a, p := loadManaged(t, tc.files, manifest)
-			changes, err := a.AddDependency(context.Background(), p, tc.pkg, tc.ver, tc.kind)
+			changes, err := a.AddDependency(context.Background(), nil, p, tc.pkg, tc.ver, tc.kind)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -192,7 +192,7 @@ func TestAddDependencyRefuses(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			a, p := loadManaged(t, tc.files, tc.manifest)
-			_, err := a.AddDependency(context.Background(), p, tc.pkg, tc.ver, tc.kind)
+			_, err := a.AddDependency(context.Background(), nil, p, tc.pkg, tc.ver, tc.kind)
 			if err == nil || !strings.Contains(err.Error(), tc.want) {
 				t.Errorf("err = %v, want %q", err, tc.want)
 			}
@@ -260,7 +260,7 @@ func TestRemoveDependency(t *testing.T) {
 			if i < 0 {
 				t.Fatalf("no %s %s in %+v", tc.kind, tc.dep, p.Dependencies)
 			}
-			changes, err := a.RemoveDependency(context.Background(), p, i)
+			changes, err := a.RemoveDependency(context.Background(), nil, p, i)
 			if err != nil {
 				t.Fatal(err)
 			}

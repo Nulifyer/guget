@@ -507,13 +507,15 @@ func placeKind(project *msbuild.ParsedProject, target msbuild.AddTarget) string 
 // .props file it imports, and under central package management a
 // PackageVersion in Directory.Packages.props with the reference in the
 // project. A project that static evaluation cannot read completely needs
-// MSBuild evaluation, which runs only with Options.Runner.
-func (a *Adapter) AddDependency(ctx context.Context, project ecosystem.Project, name, version, kind string) ([]edit.Change, error) {
-	parsed, err := a.readAgain(project)
+// MSBuild evaluation, which runs only with Options.Runner. With pending
+// edits the project is evaluated from the files as they leave them.
+func (a *Adapter) AddDependency(ctx context.Context, pending []edit.Change, project ecosystem.Project, name, version, kind string) ([]edit.Change, error) {
+	disk, parsed, err := readOn(pending, project)
 	if err != nil {
 		return nil, err
 	}
-	if _, ok := findReference(parsed, name); ok {
+	reference, referenced := findReference(parsed, name)
+	if _, ok := findReference(disk, name); ok && referenced {
 		return nil, fmt.Errorf("%s already references %s", parsed.FileName, name)
 	}
 	target := MutationTarget{Project: parsed}
@@ -536,7 +538,42 @@ func (a *Adapter) AddDependency(ctx context.Context, project ecosystem.Project, 
 		}
 		target.AddTarget = found
 	}
-	plan, _, _, err := PlanPackageMutation("add", name, version, []MutationTarget{target}, MutationOptions{Context: ctx})
+	guards := func() []edit.Change {
+		if project.Imported {
+			return nil
+		}
+		return a.guards(project, name)
+	}
+	central := ProjectCPMTarget(parsed) != ""
+	if entry, ok := parsed.CentralVersions[strings.ToLower(name)]; ok && central {
+		if _, onDisk := disk.CentralVersions[strings.ToLower(name)]; !onDisk {
+			if err := ecosystem.PendingAdded(entry.Owner, name, entry.Version, version); err != nil {
+				return nil, err
+			}
+		}
+	}
+	if referenced {
+		// pending added the reference: nothing is left to write when it
+		// did so in the same place.
+		file := parsed.FilePath
+		if target.AddTarget != nil && !central {
+			file = target.AddTarget.FilePath
+		}
+		if !sameFile(parsed.ReferenceFileForPackage(name), file) {
+			return nil, fmt.Errorf("%s already references %s", parsed.FileName, name)
+		}
+		if !central {
+			if err := ecosystem.PendingAdded(file, name, reference.Requested, version); err != nil {
+				return nil, err
+			}
+		}
+		change, err := asPending(pending, file)
+		if err != nil {
+			return nil, err
+		}
+		return append([]edit.Change{change}, guards()...), nil
+	}
+	plan, _, _, err := PlanPackageMutation("add", name, version, []MutationTarget{target}, MutationOptions{Context: ctx, Pending: pending})
 	if err != nil {
 		return nil, err
 	}
@@ -544,16 +581,39 @@ func (a *Adapter) AddDependency(ctx context.Context, project ecosystem.Project, 
 	if err != nil {
 		return nil, err
 	}
-	if project.Imported {
-		return changes, nil
+	return append(changes, guards()...), nil
+}
+
+// readOn is project's file read again from disk, and as pending leaves the
+// files.
+func readOn(pending []edit.Change, project ecosystem.Project) (disk, now *msbuild.ParsedProject, err error) {
+	if disk, err = parseReading(project, nil); err != nil || len(pending) == 0 {
+		return disk, disk, err
 	}
-	return append(changes, a.guards(project, name)...), nil
+	now, err = parseReading(project, func(path string) ([]byte, error) { return edit.ReadAfter(pending, path) })
+	if err != nil {
+		return nil, nil, fmt.Errorf("with the edits not written yet: %w", err)
+	}
+	return disk, now, nil
+}
+
+// asPending is the change of path that adds nothing to pending's.
+func asPending(pending []edit.Change, path string) (edit.Change, error) {
+	before, err := edit.ReadBefore(pending, path)
+	if err != nil {
+		return edit.Change{}, err
+	}
+	after, err := edit.ReadAfter(pending, path)
+	if err != nil {
+		return edit.Change{}, err
+	}
+	return edit.NewChange(path, before, after)
 }
 
 // RemoveDependency plans removing the reference as the TUI's remove does.
 // It refuses a GlobalPackageReference or a reference inherited from an
 // imported file, which other projects share, and a PackageDownload.
-func (a *Adapter) RemoveDependency(ctx context.Context, project ecosystem.Project, dep int) ([]edit.Change, error) {
+func (a *Adapter) RemoveDependency(ctx context.Context, pending []edit.Change, project ecosystem.Project, dep int) ([]edit.Change, error) {
 	if dep < 0 || dep >= len(project.Dependencies) {
 		return nil, fmt.Errorf("no dependency %d in %s", dep, project.Manifest)
 	}
@@ -561,9 +621,23 @@ func (a *Adapter) RemoveDependency(ctx context.Context, project ecosystem.Projec
 	if reason := a.RemoveRefusal(project, dep); reason != "" {
 		return nil, errors.New(reason)
 	}
-	parsed, err := a.readAgain(project)
+	disk, parsed, err := readOn(pending, project)
 	if err != nil {
 		return nil, err
+	}
+	if _, ok := findReference(disk, d.Name); ok {
+		if _, ok := findReference(parsed, d.Name); !ok {
+			// pending already removed it.
+			change, err := asPending(pending, disk.ReferenceFileForPackage(d.Name))
+			if err != nil {
+				return nil, err
+			}
+			changes := []edit.Change{change}
+			if !project.Imported {
+				changes = append(changes, a.guards(project, d.Name)...)
+			}
+			return changes, nil
+		}
 	}
 	if project.Imported {
 		// The file's own declaration: remove it there, for every project
@@ -571,13 +645,14 @@ func (a *Adapter) RemoveDependency(ctx context.Context, project ecosystem.Projec
 		plan, _, _, err := PlanPackageMutation("remove", d.Name, "", []MutationTarget{{Project: parsed}}, MutationOptions{
 			Context:         ctx,
 			RemoveInherited: true,
+			Pending:         pending,
 		})
 		if err != nil {
 			return nil, err
 		}
 		return changesOf(plan, "removing "+d.Name)
 	}
-	plan, _, _, err := PlanPackageMutation("remove", d.Name, "", []MutationTarget{{Project: parsed}}, MutationOptions{Context: ctx})
+	plan, _, _, err := PlanPackageMutation("remove", d.Name, "", []MutationTarget{{Project: parsed}}, MutationOptions{Context: ctx, Pending: pending})
 	if err != nil {
 		return nil, err
 	}

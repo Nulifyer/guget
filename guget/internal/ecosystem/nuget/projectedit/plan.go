@@ -29,6 +29,12 @@ type Operation struct {
 // BuildPlan prepares the whole operation before any writes. Identical edits to
 // a shared props file are planned once; conflicting edits are refused.
 func BuildPlan(operations ...Operation) (edit.Plan, error) {
+	return BuildPlanOn(nil, operations...)
+}
+
+// BuildPlanOn is BuildPlan on top of edits not written yet: each file is
+// edited as pending leaves it, and its change's Before is the file on disk.
+func BuildPlanOn(pending []edit.Change, operations ...Operation) (edit.Plan, error) {
 	seen := make(map[string]Operation)
 	var changes []edit.Change
 	for _, op := range operations {
@@ -47,13 +53,13 @@ func BuildPlan(operations ...Operation) (edit.Plan, error) {
 		var change edit.Change
 		switch op.Kind {
 		case AddReference:
-			change, err = PlanAddPackageReference(path, op.Package, op.Version)
+			change, err = planAddXMLElement(pending, path, "PackageReference", op.Package, op.Version)
 		case AddVersion:
-			change, err = PlanAddPackageVersion(path, op.Package, op.Version)
+			change, err = planAddXMLElement(pending, path, "PackageVersion", op.Package, op.Version)
 		case RemoveReference:
-			change, err = PlanRemovePackageReference(path, op.Package)
+			change, err = planRemoveElement(pending, path, op.Package, "PackageReference")
 		case RemoveGlobalReference:
-			change, err = PlanRemoveGlobalPackageReference(path, op.Package)
+			change, err = planRemoveElement(pending, path, op.Package, globalTag)
 		default:
 			err = fmt.Errorf("unknown package edit kind %d", op.Kind)
 		}
@@ -68,7 +74,12 @@ func BuildPlan(operations ...Operation) (edit.Plan, error) {
 // IncludesReference reports whether path has a PackageReference Include for
 // packageID. An Update changes an earlier item and declares nothing.
 func IncludesReference(path, packageID string) (bool, error) {
-	data, err := os.ReadFile(path)
+	return IncludesReferenceOn(nil, path, packageID)
+}
+
+// IncludesReferenceOn is IncludesReference of the file as pending leaves it.
+func IncludesReferenceOn(pending []edit.Change, path, packageID string) (bool, error) {
+	data, err := edit.ReadAfter(pending, path)
 	if err != nil {
 		return false, err
 	}
@@ -85,11 +96,16 @@ func IncludesReference(path, packageID string) (bool, error) {
 }
 
 func DefinesPackage(path, packageID string) (bool, error) {
-	return hasPackageElement(path, packageID, "")
+	return DefinesPackageOn(nil, path, packageID)
 }
 
-func hasPackageElement(path, packageID, tag string) (bool, error) {
-	data, err := os.ReadFile(path)
+// DefinesPackageOn is DefinesPackage of the file as pending leaves it.
+func DefinesPackageOn(pending []edit.Change, path, packageID string) (bool, error) {
+	return hasPackageElement(pending, path, packageID, "")
+}
+
+func hasPackageElement(pending []edit.Change, path, packageID, tag string) (bool, error) {
+	data, err := edit.ReadAfter(pending, path)
 	if err != nil {
 		return false, err
 	}

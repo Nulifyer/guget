@@ -30,18 +30,26 @@ import (
 //
 // A [workspace.dependencies] entry is removed directly only when no member
 // inherits it. Cargo.lock is not changed; Restore updates it.
-func (a *Adapter) RemoveDependency(_ context.Context, project ecosystem.Project, dep int) ([]edit.Change, error) {
+func (a *Adapter) RemoveDependency(_ context.Context, pending []edit.Change, project ecosystem.Project, dep int) ([]edit.Change, error) {
 	if dep < 0 || dep >= len(project.Dependencies) {
 		return nil, fmt.Errorf("%s has no dependency %d", project.Manifest, dep)
 	}
 	d := project.Dependencies[dep]
-	data, err := os.ReadFile(project.Manifest)
+	data, err := edit.ReadBefore(pending, project.Manifest)
 	if err != nil {
 		return nil, err
 	}
 	entry, err := declaration(project.Manifest, data, dep, d)
 	if err != nil {
 		return nil, err
+	}
+	if len(pending) > 0 {
+		before := data
+		if entry, data, err = pendingEntry(pending, project.Manifest, entry); errors.Is(err, errPendingGone) {
+			return oneChange(project.Manifest, before, data)
+		} else if err != nil {
+			return nil, err
+		}
 	}
 
 	var table []string
@@ -62,7 +70,7 @@ func (a *Adapter) RemoveDependency(_ context.Context, project ecosystem.Project,
 		}
 	}
 
-	ws, err := a.workspaceOf(project)
+	ws, err := a.workspaceOf(project, func(path string) ([]byte, error) { return edit.ReadAfter(pending, path) })
 	if err != nil {
 		return nil, err
 	}
@@ -94,11 +102,9 @@ func (a *Adapter) RemoveDependency(_ context.Context, project ecosystem.Project,
 	}
 	var changes []edit.Change
 	for _, path := range slices.Sorted(maps.Keys(edited)) {
-		before := data
-		if path != project.Manifest {
-			if before, err = os.ReadFile(path); err != nil {
-				return nil, err
-			}
+		before, err := edit.ReadBefore(pending, path)
+		if err != nil {
+			return nil, err
 		}
 		change, err := edit.NewChange(path, before, edited[path])
 		if err != nil {
@@ -431,10 +437,19 @@ func rewriteString(data []byte, el arrayElem, value string) []byte {
 type cargoWorkspace struct {
 	root    string
 	members []string // member manifests, the root first when it is a package
+	read    func(string) ([]byte, error)
 }
 
-// workspaceOf finds the workspace project belongs to, or nil.
-func (a *Adapter) workspaceOf(project ecosystem.Project) (*cargoWorkspace, error) {
+// workspaceOf finds the workspace project belongs to, or nil, reading
+// manifests through read.
+func (a *Adapter) workspaceOf(project ecosystem.Project, read func(string) ([]byte, error)) (*cargoWorkspace, error) {
+	readManifest := func(path string) (*manifest, error) {
+		data, err := read(path)
+		if err != nil {
+			return nil, err
+		}
+		return parseManifest(path, data)
+	}
 	root := project.WorkspaceRoot
 	if root == "" {
 		root = project.Manifest
@@ -456,7 +471,7 @@ func (a *Adapter) workspaceOf(project ecosystem.Project) (*cargoWorkspace, error
 		}
 		return mm
 	}
-	ws := &cargoWorkspace{root: root}
+	ws := &cargoWorkspace{root: root, read: read}
 	if m.hasPackage {
 		ws.members = append(ws.members, root)
 	}
@@ -472,7 +487,7 @@ func (ws *cargoWorkspace) inheritors(key string, edited map[string][]byte) ([]st
 		data, ok := edited[path]
 		if !ok {
 			var err error
-			if data, err = os.ReadFile(path); err != nil {
+			if data, err = ws.read(path); err != nil {
 				return nil, err
 			}
 		}
@@ -501,7 +516,7 @@ func (ws *cargoWorkspace) collect(edited map[string][]byte) error {
 	data, ok := edited[ws.root]
 	if !ok {
 		var err error
-		if data, err = os.ReadFile(ws.root); err != nil {
+		if data, err = ws.read(ws.root); err != nil {
 			return err
 		}
 	}

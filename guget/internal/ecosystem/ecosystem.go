@@ -599,13 +599,14 @@ type JointUpdater interface {
 }
 
 // PendingConflictError refuses an update of a version that edits not
-// written yet already set to another one.
+// written yet already set to another one, or an add of a declaration they
+// already add with another one.
 type PendingConflictError struct {
 	// File holds the version and Place names it there: a declaration, or
 	// the property or catalog entry several share.
 	File, Place string
 	// Pending is the version as the pending edits leave it, Wanted as the
-	// refused update would write it.
+	// refused update or add would write it.
 	Pending, Wanted string
 }
 
@@ -625,6 +626,54 @@ func PendingTakes(file, place, disk, pending, wanted string) (bool, error) {
 		return false, nil
 	}
 	return false, &PendingConflictError{File: file, Place: place, Pending: pending, Wanted: wanted}
+}
+
+// PendingAdded is for an add of a declaration, or of the shared entry that
+// holds its version, that the file on disk lacks and the pending edits
+// already add: nil when they write wanted at place in file, so the add has
+// nothing left to write there, or a *PendingConflictError.
+func PendingAdded(file, place, pending, wanted string) error {
+	if pending == wanted {
+		return nil
+	}
+	return &PendingConflictError{File: file, Place: place, Pending: pending, Wanted: wanted}
+}
+
+// PendingAt finds was[at], a declaration of the file on disk, among now,
+// those of the file as pending edits leave it, for a removal. Both list the
+// text of every declaration it could be taken for, such as those of one
+// package in one section, in file order. Pending edits that only move
+// versions keep the order. Otherwise the text finds it, and it is gone when
+// each of now is still one of was. Of declarations with the same text the
+// earlier ones went first. It fails when now cannot tell.
+func PendingAt(was, now []string, at int) (index int, gone bool, err error) {
+	if len(was) == len(now) {
+		return at, false, nil
+	}
+	later := 0
+	for _, text := range was[at+1:] {
+		if text == was[at] {
+			later++
+		}
+	}
+	for i := len(now) - 1; i >= 0; i-- {
+		if now[i] != was[at] {
+			continue
+		}
+		if later == 0 {
+			return i, false, nil
+		}
+		later--
+	}
+	left := slices.Clone(was)
+	for _, text := range now {
+		i := slices.Index(left, text)
+		if i < 0 {
+			return 0, false, errors.New("the edits not written yet change its declarations")
+		}
+		left = slices.Delete(left, i, i+1)
+	}
+	return 0, true, nil
 }
 
 // MoveBatcher is an Adapter whose package manager moves several packages of
@@ -1752,7 +1801,14 @@ type PackageManager interface {
 	// than one file (a Gradle version catalog and the build script). ctx
 	// limits any request or program the plan needs (NuGet's MSBuild
 	// evaluation).
-	AddDependency(ctx context.Context, project Project, name, version, kind string) ([]edit.Change, error)
+	//
+	// pending are the edits planned and not written yet, and the add is
+	// planned on top of them as UpdateVersion plans an update. When they
+	// already declare name there, or in the shared entry that holds its
+	// version, with the text this add writes, the change returned adds
+	// nothing to theirs; with another version the error is a
+	// *PendingConflictError.
+	AddDependency(ctx context.Context, pending []edit.Change, project Project, name, version, kind string) ([]edit.Change, error)
 	// Fixes are the ways this ecosystem can move a transitive package to
 	// another version, in the order guget prefers them: FixLockMove,
 	// FixBumpParent, FixOverride. A kind left out is one the ecosystem's
@@ -1781,7 +1837,13 @@ type PackageManager interface {
 	// dependencies) that other declarations still use. It refuses, saying
 	// why, when the declaration cannot be removed by editing project's files
 	// (an inherited or vendored dependency).
-	RemoveDependency(ctx context.Context, project Project, dep int) ([]edit.Change, error)
+	//
+	// pending are the edits planned and not written yet, and the removal is
+	// planned on top of them as UpdateVersion plans an update: a shared
+	// entry goes once they leave nothing that uses it. When they already
+	// removed the declaration, the change returned adds nothing to theirs.
+	// A file they delete is not deleted a second time.
+	RemoveDependency(ctx context.Context, pending []edit.Change, project Project, dep int) ([]edit.Change, error)
 }
 
 // A NewestLockMover is a PackageManager whose LockMove takes no version
@@ -1977,7 +2039,7 @@ type SourceChooser interface {
 	// written the way the ecosystem's tool writes a dependency from that
 	// source (a LibMan "provider" field when it differs from the default, a
 	// Cargo `registry = "name"`).
-	AddDependencySource(ctx context.Context, project Project, name, version, kind, source string) ([]edit.Change, error)
+	AddDependencySource(ctx context.Context, pending []edit.Change, project Project, name, version, kind, source string) ([]edit.Change, error)
 }
 
 // SourceGate is an adapter whose configuration decides which of its
