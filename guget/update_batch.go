@@ -112,8 +112,18 @@ func writeUpdateBatch(ctx context.Context, updates []ecoUpdate, projects []*ecoP
 			find(p)
 		}
 	}
+	written := map[string]bool{}
 	for _, c := range changes {
-		join(c.change.Path, c.project)
+		if !c.change.ReadOnly {
+			written[filepath.Clean(c.change.Path)] = true
+		}
+	}
+	for _, c := range changes {
+		// A file only read (a NuGet.Config) joins no projects, unless the
+		// batch writes it: its reader would find it changed.
+		if !c.change.ReadOnly || written[filepath.Clean(c.change.Path)] {
+			join(c.change.Path, c.project)
+		}
 	}
 	// A lockfile guget writes joins the projects it locks too.
 	type lockedItem struct {
@@ -264,14 +274,14 @@ func writeUpdateBatch(ctx context.Context, updates []ecoUpdate, projects []*ecoP
 		if len(merged) == 0 {
 			continue
 		}
-		written := batchTransaction{changes: merged, items: groupItems}
+		saved := batchTransaction{changes: merged, items: groupItems}
 		transaction, err := edit.NewPlan(merged...)
 		if err == nil && apply != nil {
-			written.result, err = apply(ctx, transaction)
+			saved.result, err = apply(ctx, transaction)
 		}
-		written.err = err
-		batch.transactions = append(batch.transactions, written)
-		result := written.result
+		saved.err = err
+		batch.transactions = append(batch.transactions, saved)
+		result := saved.result
 		if len(result.Unrecovered) > 0 {
 			err = fmt.Errorf("%w; inspect unrecovered files before retrying: %s", err, strings.Join(result.Unrecovered, ", "))
 		}

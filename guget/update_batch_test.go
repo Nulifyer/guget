@@ -2,11 +2,13 @@ package main
 
 import (
 	"context"
+	"crypto/sha256"
 	"maps"
 	"path/filepath"
 	"strings"
 	"testing"
 
+	"github.com/nulifyer/guget/internal/ecosystem"
 	"github.com/nulifyer/guget/internal/edit"
 )
 
@@ -69,5 +71,59 @@ func TestBatchWritesWhatItsDryRunPlans(t *testing.T) {
 		if got := read(); !maps.Equal(got, planned) {
 			t.Errorf("%s wrote %v, want %v", name, got, planned)
 		}
+	}
+}
+
+// guardAdapter is catalogAdapter whose updates also read config.
+type guardAdapter struct {
+	catalogAdapter
+	config string
+	digest [sha256.Size]byte
+}
+
+func (a guardAdapter) UpdateVersion(ctx context.Context, pending []edit.Change, p ecosystem.Project, i int, version string) (ecosystem.Update, error) {
+	update, err := a.catalogAdapter.UpdateVersion(ctx, pending, p, i, version)
+	if p.Dependencies[i].VersionOwner != a.config {
+		update.Changes = append(update.Changes, edit.Guard(a.config, a.digest))
+	}
+	return update, err
+}
+
+// A file two projects only read does not make them one transaction; one
+// the batch writes does, or its reader would find it changed.
+func TestBatchJoinsProjectsByWhatItWrites(t *testing.T) {
+	const text = "\na: 1.0.0\n"
+	for _, tc := range []struct {
+		name         string
+		writesConfig bool
+		transactions int
+	}{{"read only", false, 2}, {"written", true, 1}} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			one, two, config := filepath.Join(dir, "one"), filepath.Join(dir, "two"), filepath.Join(dir, "config")
+			adapter := guardAdapter{config: config, digest: sha256.Sum256([]byte(text))}
+			var projects []*ecoProject
+			var ups []ecoUpdate
+			files := []string{one, two}
+			if tc.writesConfig {
+				files = append([]string{config}, files...)
+			}
+			mustWriteFile(t, config, text)
+			for _, file := range files {
+				mustWriteFile(t, file, text)
+				p := catalogProject(file, filepath.Base(file)+".gradle", adapter, "a")
+				projects = append(projects, p)
+				ups = append(ups, ecoUpdate{edited: []ecoRef{{p, 0}}, versions: []string{"2.0.0"}})
+			}
+			batch := writeUpdateBatch(t.Context(), ups, projects, flushedApply)
+			if len(batch.transactions) != tc.transactions || len(batch.refused)+len(batch.failed) != 0 {
+				t.Errorf("%d transactions, refused %v, failed %v", len(batch.transactions), batch.refused, batch.failed)
+			}
+			for _, file := range files {
+				if got := readFile(t, file); got != "\na: 2.0.0\n" {
+					t.Errorf("%s: %s", filepath.Base(file), got)
+				}
+			}
+		})
 	}
 }
