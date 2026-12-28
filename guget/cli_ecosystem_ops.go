@@ -319,13 +319,8 @@ type ecoListed struct {
 	// pinned is the declaration's exact pin (Dependency.Pinned), which
 	// update without a package leaves alone unless --include-pinned.
 	pinned bool
-	// ref is the declaration the row lists, which update without a
-	// package settles its moves by (settleEcoBulk).
+	// ref is the declaration the row lists.
 	ref model.Ref
-	// entry, when set, is the version update without a package writes to
-	// the version entry the declaration shares with other projects, where
-	// that is not the row's own (settleEntries).
-	entry string
 }
 
 // stays reports whether update without a package leaves the row where it

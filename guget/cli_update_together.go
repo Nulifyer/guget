@@ -11,14 +11,12 @@ import (
 	"github.com/nulifyer/guget/internal/ecosystem/nuget"
 	"github.com/nulifyer/guget/internal/edit"
 	"github.com/nulifyer/guget/internal/logging"
-	"github.com/nulifyer/guget/internal/model"
 )
 
-// togetherResult is what updateTogether did: how many packages it updated,
-// whether some data was missing, and the ecosystems it edited.
+// togetherResult is what updateTogether did: how many packages it updated
+// and the ecosystems it edited.
 type togetherResult struct {
 	updated int
-	partial bool
 	edited  []string
 }
 
@@ -31,36 +29,8 @@ type togetherResult struct {
 // not ExitSuccess, and doc still holds what was written.
 func (r *cliRuntime) updateTogether(ctx context.Context, inv *cliInvocation, doc *planDocument, packages []*outdatedPackage, projects []*ecoProject, fail func(*outdatedPackage, ExitCode, string)) (togetherResult, ExitCode, string) {
 	args := inv.args
-	dryRun, pinned := args.bools["dry-run"], args.bools["include-pinned"]
+	dryRun := args.bools["dry-run"]
 	var done togetherResult
-	refs := make([][]ecoRef, len(packages))
-	taken := map[ecoRef]bool{}
-	var indirect []ecoRef
-	for i, p := range packages {
-		in := slices.DeleteFunc(slices.Clone(projects), func(e *ecoProject) bool {
-			return string(e.project.Ecosystem) != p.ecosystem || (!args.bools["all"] || p.narrowed) && !slices.Contains(p.files, e.project.Manifest)
-		})
-		for _, ref := range ecoDeclarations(in, p.name) {
-			// Python names one package in several spellings.
-			if taken[ref] {
-				continue
-			}
-			taken[ref] = true
-			refs[i] = append(refs[i], ref)
-			if ref.project.project.Dependencies[ref.index].Role == ecosystem.RoleIndirect {
-				indirect = append(indirect, ref)
-			}
-		}
-	}
-	if len(indirect) > 0 {
-		metaCtx, cancel := metadataContext(ctx, inv)
-		assessAlso(metaCtx, indirect)
-		timedOut := metadataTimedOut(ctx, metaCtx)
-		cancel()
-		if timedOut {
-			return done, metadataTimeout(inv, metaCtx), inv.failure
-		}
-	}
 	if ctx.Err() != nil {
 		return done, ExitInterrupted, ""
 	}
@@ -73,37 +43,11 @@ func (r *cliRuntime) updateTogether(ctx context.Context, inv *cliInvocation, doc
 	reasons := make([]string, len(packages))
 	refuse := func(i int, code ExitCode) { refused[i], reasons[i] = code, own.failure }
 	for i, p := range packages {
-		if len(refs[i]) == 0 {
-			continue
-		}
-		if reason := readOnlyRefusal(p.name, refs[i]); reason != "" {
-			refuse(i, own.fail(ExitRefused, "%s", reason))
-			continue
-		}
-		unread, code := unreadDeclarations(&own, p.name, refs[i])
-		if code != ExitSuccess {
-			refuse(i, code)
-			continue
-		}
-		if unread != "" {
-			done.partial = true
-			warnings[i] = append(warnings[i], unread)
-		}
-		up := chooseEcoUpdate(refs[i], model.UpdateOptions{SkipPins: !pinned}, func(row model.Row) (string, bool) {
-			switch version := p.settled[settledKey(row.Refs[0])]; {
-			case version != "":
-				return versionUnlessAt(row, version), false
-			case pinned:
-				// Past holds too, rewriting each in its form.
-				return row.UpdatePastHolds(), false
-			}
-			return row.UpdateTo(), false
-		})
-		if refusal := pinRefusal(up, pinned); refusal != "" {
+		if refusal := pinRefusal(p.up, args.bools["include-pinned"]); refusal != "" {
 			refuse(i, own.fail(ExitRefused, "%s", refusal))
 			continue
 		}
-		ups[i] = up
+		ups[i] = p.up
 	}
 
 	apply := func(ctx context.Context, plan edit.Plan) (edit.Result, error) {

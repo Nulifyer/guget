@@ -192,6 +192,9 @@ func (r *Row) At() string {
 // line.
 func sameEntry(a, b Ref) bool {
 	da, db := a.Dependency(), b.Dependency()
+	if inherits(a, b) || inherits(b, a) {
+		return true
+	}
 	if da.VersionRef != "" || db.VersionRef != "" {
 		return da.Via == db.Via && da.VersionRef == db.VersionRef
 	}
@@ -204,8 +207,22 @@ func sameEntry(a, b Ref) bool {
 	return a.Project != b.Project
 }
 
+// inherits reports whether a takes its version from b, the workspace's own
+// declaration of the package, such as Cargo's [workspace.dependencies] entry.
+func inherits(a, b Ref) bool {
+	da, db := a.Dependency(), b.Dependency()
+	return da.Via == ecosystem.ViaWorkspace && db.Role == ecosystem.RoleManaged && db.Via == "" &&
+		da.VersionOwner == b.Project.Manifest && db.VersionOwner == b.Project.Manifest && da.EffectiveSpec == db.EffectiveSpec
+}
+
 // SamePackage reports whether two names of id's ecosystem are one
 // package, by the key All Projects merges rows on.
 func SamePackage(id ecosystem.ID, a, b string) bool {
 	return nameKey(id, a) == nameKey(id, b)
+}
+
+// PackageKey identifies a package of the workspace: names SamePackage
+// matches have one key.
+func PackageKey(id ecosystem.ID, name string) string {
+	return string(id) + "\x00" + nameKey(id, name)
 }

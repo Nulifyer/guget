@@ -168,15 +168,8 @@ type outdatedPackage struct {
 	// that defines the package once per group of frameworks: a narrowed
 	// update writes each its own, never one version over all of them.
 	definitions []plannedDefinition
-	// settled are, for another ecosystem's package, the versions planned
-	// for its declarations (settledKey).
-	settled map[string]string
-}
-
-// settledKey tells the declarations of one package apart: a project can
-// have several, each with a version of its own.
-func settledKey(ref model.Ref) string {
-	return ref.Project.Manifest + "\x00" + ref.Dependency().EffectiveSpec
+	// up is, for another ecosystem's package, what settleEcoUpdate settled.
+	up ecoUpdate
 }
 
 // runUpdateOutdated is update without PACKAGE: every outdated direct
@@ -315,9 +308,6 @@ func (r *cliRuntime) runUpdateOutdated(ctx context.Context, inv *cliInvocation, 
 			}
 		}
 	}
-	if !all {
-		leaveOut(projects, ecoTargets)
-	}
 	metaCtx, cancel := metadataContext(ctx, inv)
 	var ecoDone sync.WaitGroup
 	ecoDone.Add(1)
@@ -325,9 +315,12 @@ func (r *cliRuntime) runUpdateOutdated(ctx context.Context, inv *cliInvocation, 
 		defer ecoDone.Done()
 		assessCLIEcoProjects(metaCtx, slices.Concat(ecoTargets, pins), func(_ ecosystem.ID, dep ecosystem.Dependency) bool { return dep.Role != ecosystem.RoleIndirect })
 		if !all {
-			// What shares a definition with a target decides its version too.
-			users, keep := definitionUsers(projects, ecoTargets)
+			// What shares an entry or a definition with a target decides
+			// its version too.
+			users, keep := entryUsers(projects, ecoTargets)
 			assessCLIEcoProjects(metaCtx, users, keep)
+		} else if also := alsoMoving(ecoTargets, args.bools["include-pinned"]); len(also) > 0 {
+			assessAlso(metaCtx, also)
 		}
 	}()
 	asked := requests
@@ -568,55 +561,13 @@ func (r *cliRuntime) runUpdateOutdated(ctx context.Context, inv *cliInvocation, 
 	ecoWarnings, ecoPartial := ecoAssessmentProblems(ecoTargets, listedRows(listed))
 	warnings = append(warnings, ecoWarnings...)
 	partial = partial || ecoPartial
-	var ecoMoves []ecoListed
-	for _, l := range listed {
-		if rowMoves(l) {
-			ecoMoves = append(ecoMoves, l)
-		}
-	}
-	ecoMoves, settled := settleEntries(listed, ecoMoves, policy, args.bools["include-pinned"])
-	warnings = append(warnings, settled...)
-	ecoMoves, settled = lowerSharedVersions(projects, listed, ecoMoves, policy, args.bools["include-pinned"])
-	warnings = append(warnings, settled...)
-	// As Ctrl+U: a move that needs another package of its project first,
-	// such as an npm peer, goes ahead only when the run moves that one far
-	// enough.
-	ecoHeld, settled := settleEcoBulk(listed, ecoMoves, all, args.bools["include-pinned"])
-	warnings = append(warnings, settled...)
-	warnings = append(warnings, ecoLimitNotes(listed, ecoMoves, ecoHeld)...)
-	if !policy.ChecksCompatibility() {
-		var refs []model.Ref
-		var to []string
-		for i, l := range ecoMoves {
-			version := settledVersion(l, args.bools["include-pinned"])
-			if ecoHeld[i] == nil && l.ref.Project != nil && version != "" {
-				refs, to = append(refs, l.ref), append(to, version)
-			}
-		}
-		warnings = append(warnings, unusableWarnings(refs, to, ecoManifests(projects))...)
-	}
-	ecoNarrowed := map[string]bool{}
-	for i, l := range ecoMoves {
-		if ecoHeld[i] != nil {
-			ecoNarrowed[l.row.Ecosystem+"\x00"+strings.ToLower(l.row.Package)] = true
-		}
-	}
-	for i, l := range ecoMoves {
-		if ecoHeld[i] != nil {
-			continue
-		}
-		add(l.row.Ecosystem, l.row.Package, l.row.ProjectPath)
-		key := l.row.Ecosystem + "\x00" + strings.ToLower(l.row.Package)
-		if ecoNarrowed[key] {
-			byKey[key].narrowed = true
-		}
-		if version := settledVersion(l, args.bools["include-pinned"]); version != "" {
-			p := byKey[key]
-			if p.settled == nil {
-				p.settled = map[string]string{}
-			}
-			p.settled[settledKey(l.ref)] = version
-		}
+	settled := settleEcoUpdate(projects, ecoTargets, listed, all, args.bools["include-pinned"], !policy.ChecksCompatibility())
+	packages = append(packages, settled.packages...)
+	warnings = append(warnings, settled.warnings...)
+	partial = partial || settled.partial
+	pinned, held, readOnly = pinned+settled.pinned, held+settled.held, readOnly+settled.readOnly
+	for _, name := range settled.unanswered {
+		skipUnanswered(name)
 	}
 	notes := warnings
 	if pinned > 0 {
@@ -857,7 +808,6 @@ func (r *cliRuntime) runUpdateOutdated(ctx context.Context, inv *cliInvocation, 
 			return stop(code, failure)
 		}
 		updated += done.updated
-		partial = partial || done.partial
 		for _, id := range done.edited {
 			edited[id] = true
 		}
@@ -1250,111 +1200,6 @@ func nugetBulkMoves(projects []*msbuild.ParsedProject, metadata cliMetadata, mov
 		bulk[i] = b
 	}
 	return bulk
-}
-
-// settleEcoBulk settles the moves of the other ecosystems' rows as
-// settleNuGetBulk settles NuGet's (model.SettleBulk): each row moves to
-// its update target, or past its hold with --include-pinned, and needs
-// what the adapter's UpdateBlockers report, such as an npm peer. It
-// returns the need that holds back each move, or nil, and a warning for
-// each move held back. listed are the rows of every project of the run: one
-// that does not move can share a version entry with one that does.
-func settleEcoBulk(listed, moves []ecoListed, everyProject, pastHolds bool) ([]*model.Blocker, []string) {
-	held := make([]*model.Blocker, len(moves))
-	ws := &model.Workspace{}
-	for _, l := range listed {
-		if l.ref.Project != nil && !slices.Contains(ws.Projects, l.ref.Project) {
-			ws.Projects = append(ws.Projects, l.ref.Project)
-		}
-	}
-	var refs []model.Ref
-	var to []string
-	var at []int
-	for i, l := range moves {
-		version := settledVersion(l, pastHolds)
-		if version == "" {
-			continue
-		}
-		refs = append(refs, l.ref)
-		to = append(to, version)
-		at = append(at, i)
-	}
-	if len(refs) == 0 {
-		return held, nil
-	}
-	var notes []string
-	for k, need := range model.SettleBulk(model.BulkMovesOf(ws, refs, to, everyProject)) {
-		if need == nil {
-			continue
-		}
-		i := at[k]
-		held[i] = need
-		notes = append(notes, fmt.Sprintf("%s (%s) left unchanged in %s: %s", moves[i].row.Package, moves[i].row.Ecosystem, moves[i].row.Project, blockerConflict(*need)))
-	}
-	return held, notes
-}
-
-// settledVersion is the version the run plans for l: its entry's
-// (settleEntries), or its update target, or with pastHolds
-// (--include-pinned) the one past its hold. It is empty when there is none.
-func settledVersion(l ecoListed, pastHolds bool) string {
-	if l.model == nil || l.ref.Project == nil {
-		return ""
-	}
-	return cmp.Or(l.entry, rowSettles(l.model, pastHolds))
-}
-
-func rowSettles(row *model.Row, pastHolds bool) string {
-	if pastHolds && row.UpdatePastHolds() != "" {
-		return row.UpdatePastHolds()
-	}
-	return cmp.Or(row.Update, row.PastHold)
-}
-
-// settleEntries gives the moves that write one shared version entry, such
-// as a pnpm catalog's, the newest version every project of listed that uses
-// it can take (model.EntryTarget), as All Projects does, and leaves out
-// those with none. It returns the moves left, and a warning for each that
-// goes less far than its own project could.
-func settleEntries(listed, moves []ecoListed, policy UpdateTarget, pastHolds bool) (left []ecoListed, notes []string) {
-	for _, l := range moves {
-		own := settledVersion(l, pastHolds)
-		if own == "" || l.ref.Dependency().VersionOwner == "" {
-			left = append(left, l)
-			continue
-		}
-		refs := []model.Ref{l.ref}
-		differs, other := false, ""
-		for _, o := range listed {
-			if o.model == nil || o.ref.Project == nil || !samePackage(l.ref.Project.Ecosystem, o.row.Package, l.row.Package) || !model.SharesEntry(l.ref, o.ref) {
-				continue
-			}
-			refs = append(refs, o.ref)
-			if version := settledVersion(o, pastHolds); version != own {
-				differs = true
-				if other == "" && (version == "" || ecosystem.Newer(l.model.Versioning(), own, version)) {
-					other = o.row.Project
-				}
-			}
-		}
-		if !differs {
-			left = append(left, l)
-			continue
-		}
-		version, _ := model.EntryTarget(refs, policy, func(row model.Row) (string, bool) { return rowSettles(&row, pastHolds), false })
-		if version != own && other != "" {
-			does := "left unchanged in " + l.row.Project
-			if version != "" {
-				does = "stops at " + version + " in " + l.row.Project
-			}
-			notes = append(notes, fmt.Sprintf("%s (%s) %s, not %s: it shares its version with %s", l.row.Package, l.row.Ecosystem, does, own, other))
-		}
-		if version != "" {
-			l.entry = version
-			left = append(left, l)
-		}
-	}
-	return left, notes
 }
 
 // ecoLimitNotes say, for each declaration of listed that another package

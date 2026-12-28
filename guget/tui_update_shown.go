@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"path/filepath"
@@ -44,7 +45,7 @@ type shownUpdatePlan struct {
 	// pinned and readOnly are the outdated rows left alone; loading the
 	// rows whose data has not arrived; waiting the rows whose every move
 	// needs another package first, which the run does not move far
-	// enough (settleShownItems).
+	// enough (model.Settle).
 	pinned, readOnly, loading, waiting int
 	// limited are the rows whose every move another installed package
 	// caps with a limit no version of it lifts (Blocker.Limit).
@@ -69,6 +70,9 @@ type shownUpdatePlan struct {
 	// side by side say nothing.
 	platformsOf ecosystem.ID
 	mixed       bool
+	// settled is what the run writes, rows[i] being its package of[i].
+	settled bulkSettlement
+	of      []int
 }
 
 type ecoCount struct {
@@ -80,86 +84,31 @@ type ecoCount struct {
 func (m *App) planShownUpdate() shownUpdatePlan {
 	var plan shownUpdatePlan
 	byEco := map[ecosystem.ID]int{}
-	var candidates []packageRow
-	var ups []ecoUpdate
-	pick := ecoKeyPick(false)
+	var shown []packageRow
+	var packages [][]ecoRef
 	for _, row := range m.packages.rows {
-		if row.rule != nil || row.eco == nil {
-			continue
+		if row.rule == nil && row.eco != nil {
+			shown, packages = append(shown, row), append(packages, row.eco.refs)
 		}
-		if row.loading {
-			plan.loading++
-			continue
-		}
-		if row.eco.UpdateTo() == "" {
-			if row.eco.PastHold != "" && !row.eco.readOnly() {
-				// Nothing newer inside its hold; it stays pinned.
-				plan.pinned++
-			}
-			continue
-		}
-		if row.eco.readOnly() {
-			plan.readOnly++
-			continue
-		}
-		if len(row.eco.Unanswered) > 0 {
-			plan.unanswered++
-			continue
-		}
-		up := chooseEcoUpdate(row.eco.refs, model.UpdateOptions{SkipPins: true}, pick)
-		if len(up.edited) == 0 {
-			if up.pinned > 0 {
-				plan.pinned++
-			} else if up.readOnly > 0 {
-				plan.readOnly++
-			}
-			continue
-		}
-		candidates = append(candidates, row)
-		ups = append(ups, up)
 	}
-	// A row every move of which waits for another package is no update:
-	// the run would leave it where it is.
-	held, lowered, _ := m.heldShownMoves(ups)
-	for i, row := range candidates {
-		if len(held[i]) > 0 && len(held[i]) == len(ups[i].edited) {
-			// Every move waits: for another package, or on a limit no
-			// version of it lifts.
-			limited, shared := true, true
-			for _, need := range held[i] {
-				limited = limited && need.Minimum == "" && need.Limit != ""
-				shared = shared && need.Shares
-			}
-			if limited {
-				plan.limited++
-			} else if shared {
-				plan.shared++
-			} else {
-				plan.waiting++
-			}
+	plan.settled = settleEcoPackages(m.eco.projects, packages, false, m.updatesEveryProject(scopeSelected))
+	for i, row := range shown {
+		moves := plan.settled.packages[i]
+		if !writes(moves) {
+			plan.skip(moves)
 			continue
 		}
-		up := ups[i]
-		plan.rows = append(plan.rows, row)
-		byEco[row.eco.project().project.Ecosystem]++
-		// u's own change and compatibility: for a row whose projects each
-		// get their own target, the largest move and the worst of theirs.
-		change, compat := row.eco.UpdateChange, row.eco.UpdateCompat
-		if len(lowered[i]) > 0 {
-			// Not the row's own target, but the one it shares.
-			change, compat = ecosystem.ChangeUnknown, ecosystem.CompatUnknown
-			for _, to := range up.targets {
-				if ecosystem.UpdateType(row.eco.Versioning(), row.eco.Current, to) == ecosystem.ChangeMajor {
-					change = ecosystem.ChangeMajor
-				}
-			}
+		plan.rows, plan.of = append(plan.rows, row), append(plan.of, i)
+		eco := row.eco.project().project.Ecosystem
+		byEco[eco]++
+		moved := func(is func(model.SettledMove) bool) bool {
+			return slices.ContainsFunc(moves, func(move model.SettledMove) bool { return move.To != "" && is(move) })
 		}
-		if change == ecosystem.ChangeMajor {
+		if moved(func(move model.SettledMove) bool { return move.Change() == ecosystem.ChangeMajor }) {
 			plan.majors++
 		}
-		if compat == ecosystem.Incompatible {
+		if moved(func(move model.SettledMove) bool { return move.Compat() == ecosystem.Incompatible }) {
 			plan.unusable++
-			eco := row.eco.project().project.Ecosystem
 			plan.mixed = plan.mixed || plan.platformsOf != "" && plan.platformsOf != eco
 			plan.platformsOf = eco
 			for _, ref := range row.eco.refs {
@@ -177,6 +126,35 @@ func (m *App) planShownUpdate() shownUpdatePlan {
 		}
 	}
 	return plan
+}
+
+// skip counts a package none of whose moves goes ahead by why it stays; one
+// already at its target is not counted.
+func (p *shownUpdatePlan) skip(moves []model.SettledMove) {
+	waits, limited, shared := false, true, true
+	for _, move := range moves {
+		if need := move.By; need != nil {
+			waits = true
+			limited = limited && need.Minimum == "" && need.Limit != ""
+			shared = shared && need.Shares
+		}
+	}
+	switch {
+	case slices.ContainsFunc(moves, func(m model.SettledMove) bool { return m.Why == model.WhyLoading }):
+		p.loading++
+	case anyStays(moves, model.WhyUnanswered):
+		p.unanswered++
+	case waits && limited:
+		p.limited++
+	case waits && !shared:
+		p.waiting++
+	case waits, anyStays(moves, model.WhyEntry):
+		p.shared++
+	case anyStays(moves, model.WhyPinned, model.WhyHeld):
+		p.pinned++
+	case anyStays(moves, model.WhyReadOnly):
+		p.readOnly++
+	}
 }
 
 // riskText is "12 of 25 are major updates · 2 do not support net8.0", or
@@ -269,13 +247,13 @@ func (m *App) pressUpdateShown() ui.Effect {
 		return m.noticeStatus(shownUpdateKey + ": wait for the running change to finish, then press it again")
 	}
 	plan := m.planShownUpdate()
-	ups := make([]ecoUpdate, len(plan.rows))
-	for i, row := range plan.rows {
-		ups[i] = chooseEcoUpdate(row.eco.refs, model.UpdateOptions{SkipPins: true}, ecoKeyPick(false))
-		ups[i].everyProject = m.updatesEveryProject(scopeSelected)
+	reads := ecoUpdate{everyProject: m.updatesEveryProject(scopeSelected)}
+	for _, read := range plan.settled.Reads {
+		reads.edited = append(reads.edited, ecoRef{plan.settled.owners[read.Ref.Project], read.Ref.Dep})
+		reads.versions = append(reads.versions, read.To)
 	}
 	again := queuedAction{key: shownUpdateKey, name: shownUpdateKey, item: m.selectedItemKey(), run: func(m *App) ui.Effect { return m.pressUpdateShown() }}
-	if effect, ok := m.readForUpdate(ups, again); ok {
+	if effect, ok := m.readForUpdate([]ecoUpdate{reads}, again); ok {
 		return effect
 	}
 	plan.unread = m.takeUnreadNote()
@@ -316,7 +294,7 @@ type shownUpdate struct {
 	waiting         int
 	failed, refused []shownProblem
 	// heldBack name the packages updated in some projects only: the
-	// others need another package first (settleShownItems).
+	// others need another package first.
 	heldBack []shownProblem
 	// linked are the projects outside the run that stay lower than one it
 	// moves and that they are linked to by project references: restore may
@@ -405,27 +383,45 @@ func (m *App) startShownUpdate(plan shownUpdatePlan) ui.Effect {
 	if skipped := plan.skippedText(); skipped != "" {
 		action.Note(logging.LevelInfo, "skipped: "+skipped)
 	}
-	pick := ecoKeyPick(false)
-	for _, row := range plan.rows {
-		up := chooseEcoUpdate(row.eco.refs, model.UpdateOptions{SkipPins: true}, pick)
+	// say logs why moves stop or stay, and returns the first need one of them
+	// waits for.
+	say := func(moves []model.SettledMove) (first *model.Blocker) {
+		for _, move := range moves {
+			text := plan.settled.stopText(move, "stays")
+			if text == "" || move.Along {
+				continue
+			}
+			level := logging.LevelInfo
+			if move.By != nil {
+				level, first = logging.LevelWarn, cmp.Or(first, move.By)
+			}
+			action.Note(level, move.Ref.Dependency().Name+" "+text)
+		}
+		return first
+	}
+	for i, moves := range plan.settled.packages {
+		if !slices.Contains(plan.of, i) {
+			say(moves)
+		}
+	}
+	for i, row := range plan.rows {
+		moves := plan.settled.packages[plan.of[i]]
+		up := plan.settled.update(moves)
 		for _, note := range up.capped {
 			action.Note(logging.LevelWarn, row.name+": "+note)
 		}
 		for _, note := range limitStops(row.name, up) {
 			action.Note(logging.LevelInfo, note)
 		}
-		if len(up.edited) == 0 {
-			// Nothing left to move: count it as not updated.
-			s.refused = addProblem(s.refused, "already at its target", row.name)
-			continue
+		if need := say(moves); need != nil {
+			// Held back in some projects only.
+			s.heldBack = addProblem(s.heldBack, waitReason(*need), row.name)
 		}
 		s.items = append(s.items, shownItem{name: row.name, eco: row.eco.project().project.Ecosystem, up: up, all: m.ecoScopeRefs(row.eco, scopeAll), scope: row.eco.refs})
 	}
-	// A move that needs another package updated first goes along when the
-	// run moves that one far enough in the same project; otherwise it
-	// waits, as u refuses it, and so do the moves that need it, so the
-	// run leaves a workspace that restores.
-	m.settleShownItems(s)
+	for _, move := range plan.settled.Outside {
+		action.Note(logging.LevelWarn, move.Ref.Dependency().Name+" "+plan.settled.stopText(move, "stays"))
+	}
 	for _, it := range s.items {
 		names, _ := leftBehind(it.name, it.all, it.scope, it.up.edited, it.up.versions)
 		for _, name := range names {
@@ -478,55 +474,6 @@ func limitStops(name string, up ecoUpdate) []string {
 	return notes
 }
 
-// settleShownItems holds back the moves of the run that need another
-// package in their project at a version the run does not write
-// (model.SettleBulk): a package one project holds back still moves in the
-// others. A package held back everywhere is not updated; one held back in
-// some projects is updated in the rest, and the log says where it stayed.
-func (m *App) settleShownItems(s *shownUpdate) {
-	ups := make([]ecoUpdate, len(s.items))
-	for i, it := range s.items {
-		ups[i] = it.up
-	}
-	drop, lowered, sharers := m.heldShownMoves(ups)
-	for _, note := range sharers {
-		s.action.Note(logging.LevelWarn, note)
-	}
-	kept := s.items[:0:0]
-	for i, it := range s.items {
-		it.up = ups[i]
-		needs := drop[i]
-		if len(needs) < len(it.up.edited) {
-			for _, note := range lowered[i] {
-				s.action.Note(logging.LevelInfo, it.name+" "+note)
-			}
-		}
-		if len(needs) == 0 {
-			kept = append(kept, it)
-			continue
-		}
-		var first *model.Blocker
-		for j, ref := range it.up.edited {
-			need := needs[j]
-			if need == nil {
-				continue
-			}
-			if first == nil {
-				first = need
-			}
-			s.action.Note(logging.LevelWarn, fmt.Sprintf("%s stays in %s: %s", it.name, ecoProjectName(ref.project), blockerConflict(*need)))
-		}
-		if len(needs) == len(it.up.edited) {
-			s.refused = addProblem(s.refused, waitReason(*first), it.name)
-			continue
-		}
-		it.up = it.up.without(needs)
-		s.heldBack = addProblem(s.heldBack, waitReason(*first), it.name)
-		kept = append(kept, it)
-	}
-	s.items = kept
-}
-
 // waitReason is why a move of a bulk update waits, after the package's
 // name: "needs AutoFixture.AutoNSubstitute first" for a package the run
 // does not move far enough, or, for a limit no version lifts
@@ -545,86 +492,6 @@ func waitReason(b model.Blocker) string {
 		return b.Name + " allows " + b.Limit + " only"
 	}
 	return "needs " + b.Name + " first"
-}
-
-// heldShownMoves settles the moves of ups together (model.SettleBulk):
-// for each update, the edits it holds back by index, with the need that
-// holds each. Packages that take their version from one definition first get
-// one version (model.SettleShared): ups then hold it, and lowered says, for
-// each update, where that is less far than the package's own target. A
-// package outside ups whose definition one of them writes settles with them
-// (model.WithSharers), and sharers says why one of those stays.
-func (m *App) heldShownMoves(ups []ecoUpdate) (drop map[int]map[int]*model.Blocker, lowered map[int][]string, sharers []string) {
-	ws := &model.Workspace{}
-	byProject := map[*ecoProject]*model.Project{}
-	for _, p := range m.eco.projects {
-		mp := p.modelProject()
-		ws.Projects = append(ws.Projects, mp)
-		byProject[p] = mp
-	}
-	type at struct{ item, ref int }
-	var refs []model.Ref
-	var versions []string
-	var where []at
-	for i, up := range ups {
-		for j, ref := range up.edited {
-			mp := byProject[ref.project]
-			if mp == nil {
-				continue
-			}
-			refs = append(refs, model.Ref{Project: mp, Dep: ref.index})
-			versions = append(versions, up.versions[j])
-			where = append(where, at{i, j})
-		}
-	}
-	refs, versions = model.WithSharers(ws, refs, versions)
-	lowered = map[int][]string{}
-	shared := model.SettleShared(ws, refs, versions, "", ecoKeyPick(false))
-	for k, move := range shared {
-		if move.With == "" {
-			continue
-		}
-		if k >= len(where) {
-			versions[k] = move.To
-			continue
-		}
-		up, ref := &ups[where[k].item], where[k].ref
-		note := fmt.Sprintf("stops at %s in %s, not %s: it shares its version with %s", move.To, ecoProjectName(up.edited[ref].project), versions[k], move.With)
-		lowered[where[k].item] = append(lowered[where[k].item], note)
-		versions[k] = move.To
-		up.versions = slices.Clone(up.versions)
-		up.versions[ref] = move.To
-		up.targets = nil
-		for _, version := range up.versions {
-			if !slices.Contains(up.targets, version) {
-				up.targets = append(up.targets, version)
-			}
-		}
-	}
-	moves := model.BulkMovesOf(ws, refs, versions, m.updatesEveryProject(scopeSelected))
-	for k, move := range shared {
-		if move.Held != nil {
-			moves[k].Needs = append([]model.Blocker{*move.Held}, moves[k].Needs...)
-		}
-	}
-	held := model.SettleBulk(moves)
-	drop = map[int]map[int]*model.Blocker{}
-	for k, need := range held {
-		if need == nil {
-			continue
-		}
-		if k >= len(where) {
-			if !need.Shares {
-				sharers = append(sharers, fmt.Sprintf("%s stays in %s: %s", refs[k].Dependency().Name, filepath.Base(refs[k].Project.Manifest), blockerConflict(*need)))
-			}
-			continue
-		}
-		if drop[where[k].item] == nil {
-			drop[where[k].item] = map[int]*model.Blocker{}
-		}
-		drop[where[k].item][where[k].ref] = need
-	}
-	return drop, lowered, sharers
 }
 
 // blockerMet reports whether version meets a Blocker's Minimum

@@ -130,11 +130,12 @@ func entryGroups(refs []Ref) [][]int {
 }
 
 // SharesEntry reports whether a and b, declarations of one package in two
-// projects, take their version from one entry of one file.
+// projects, take their version from one entry of one file. The workspace's
+// own entry and a declaration that inherits it can be in one project.
 func SharesEntry(a, b Ref) bool {
 	da, db := a.Dependency(), b.Dependency()
-	return a.Project.Ecosystem == b.Project.Ecosystem && a.Project.Manifest != b.Project.Manifest && da.VersionOwner != "" && da.VersionOwner == db.VersionOwner &&
-		da.EffectiveSpec == db.EffectiveSpec && da.Condition == db.Condition && sameEntry(a, b)
+	return a.Project.Ecosystem == b.Project.Ecosystem && (a.Project.Manifest != b.Project.Manifest || inherits(a, b) || inherits(b, a)) && da.VersionOwner != "" && da.VersionOwner == db.VersionOwner &&
+		da.EffectiveSpec == db.EffectiveSpec && (da.Condition == db.Condition || da.Via == ecosystem.ViaWorkspace || db.Via == ecosystem.ViaWorkspace) && sameEntry(a, b)
 }
 
 // EntryTarget is what pick gives refs, the declarations sharing one version

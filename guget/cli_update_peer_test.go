@@ -217,13 +217,18 @@ func TestUpdateInAMemberMindsTheOthersOfItsCatalog(t *testing.T) {
 		args              []string
 		want              string
 		warns             string
+		// stays is said with --file, where the project left out is loaded
+		// too: the entry then stays, as Ctrl+U leaves it.
+		stays string
 	}{
-		{"a package beside it caps it", "typescript", "^5.3.0", `"typescript-eslint":"^8.0.0"`, nil, "^6.0.3", ""},
-		{"the stable policy says so", "typescript", "^5.3.0", `"typescript-eslint":"^8.0.0"`, []string{"--update-target", "stable"}, "^7.0.2", typescript},
-		{"a version named goes past it", "typescript", "^5.3.0", `"typescript-eslint":"^8.0.0"`, []string{"typescript", "--version", "7.0.2"}, "^7.0.2", ""},
-		{"it needs a package beside it", "plugin", "^1.0.0", `"host":"~1.0.0"`, nil, "^1.5.0", ""},
-		{"the stable policy says that too", "plugin", "^1.0.0", `"host":"~1.0.0"`, []string{"--update-target", "stable"}, "^2.0.0", plugin},
-		{"nothing in the way", "typescript", "^5.3.0", `"host":"~1.0.0"`, nil, "^7.0.2", ""},
+		{"a package beside it caps it", "typescript", "^5.3.0", `"typescript-eslint":"^8.0.0"`, nil, "^6.0.3", "", ""},
+		{"the stable policy says so", "typescript", "^5.3.0", `"typescript-eslint":"^8.0.0"`, []string{"--update-target", "stable"}, "^7.0.2", typescript,
+			"typescript (npm) left unchanged in a: typescript-eslint ^8.0.0 allows typescript >=4.8.4 <6.1.0 only"},
+		{"a version named goes past it", "typescript", "^5.3.0", `"typescript-eslint":"^8.0.0"`, []string{"typescript", "--version", "7.0.2"}, "^7.0.2", "", ""},
+		{"it needs a package beside it", "plugin", "^1.0.0", `"host":"~1.0.0"`, nil, "^1.5.0", "", ""},
+		{"the stable policy says that too", "plugin", "^1.0.0", `"host":"~1.0.0"`, []string{"--update-target", "stable"}, "^2.0.0", plugin,
+			"plugin (npm) left unchanged in a: Update host first: ~1.0.0 -> ^2.0.0"},
+		{"nothing in the way", "typescript", "^5.3.0", `"host":"~1.0.0"`, nil, "^7.0.2", "", ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			root := t.TempDir()
@@ -242,6 +247,12 @@ func TestUpdateInAMemberMindsTheOthersOfItsCatalog(t *testing.T) {
 			for _, scope := range [][]string{{"--project", filepath.Join(root, "a")}, {"--project", root, "--file", "a"}} {
 				mustWriteFile(t, workspace, before)
 				code, _, stderr := runHermetic(t, append(append([]string{"update"}, tc.args...), scope...)...)
+				if tc.stays != "" && len(scope) > 2 {
+					if got := readFile(t, workspace); code != ExitSuccess || got != before || !strings.Contains(stderr, tc.stays) {
+						t.Errorf("%v: code %d, %s\n%s\nwant %q", scope, code, got, stderr, tc.stays)
+					}
+					continue
+				}
 				if got := readFile(t, workspace); code != ExitSuccess || !strings.Contains(got, tc.entry+": "+tc.want) {
 					t.Errorf("%v: code %d, %s\n%s", scope, code, got, stderr)
 				}

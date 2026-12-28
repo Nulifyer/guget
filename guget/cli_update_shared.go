@@ -7,7 +7,6 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/nulifyer/guget/internal/ecosystem"
 	"github.com/nulifyer/guget/internal/ecosystem/nuget/framework"
 	"github.com/nulifyer/guget/internal/ecosystem/nuget/msbuild"
 	nugetversion "github.com/nulifyer/guget/internal/ecosystem/nuget/version"
@@ -15,95 +14,15 @@ import (
 	"github.com/nulifyer/guget/internal/set"
 )
 
-// lowerSharedVersions settles the moves of update without PACKAGE that
-// write one version definition with another package's, such as a Maven
-// property, on a version all of its packages can take
-// (model.SettleShared), as Ctrl+U does: it sets each move's entry where
-// that differs from its own version, and leaves out the moves with none.
-// projects are the workspace's, which use the definitions too. It returns
-// the moves left, and a warning for each that goes less far or stays.
-func lowerSharedVersions(projects []*ecoProject, listed, moves []ecoListed, policy UpdateTarget, pastHolds bool) (left []ecoListed, notes []string) {
-	pick := func(row model.Row) (string, bool) {
-		return rowSettles(&row, pastHolds), row.State == model.Loading
-	}
-	ws := &model.Workspace{}
-	seen := map[string]bool{}
-	for _, l := range listed {
-		if p := l.ref.Project; p != nil && !slices.Contains(ws.Projects, p) {
-			ws.Projects = append(ws.Projects, p)
-			seen[string(p.Ecosystem)+"\x00"+p.Manifest] = true
-		}
-	}
-	for _, p := range projects {
-		if !seen[string(p.project.Ecosystem)+"\x00"+p.project.Manifest] {
-			ws.Projects = append(ws.Projects, p.modelProject())
-		}
-	}
-	var refs []model.Ref
-	var to []string
-	at := make([]int, len(moves)) // the index in refs, or -1
-	for i, l := range moves {
-		at[i] = -1
-		if l.model == nil || l.ref.Project == nil {
-			continue
-		}
-		version := l.entry
-		if version == "" {
-			version, _ = pick(*l.model)
-		}
-		if version != "" {
-			at[i] = len(refs)
-			refs, to = append(refs, l.ref), append(to, version)
-		}
-	}
-	shared := model.SettleShared(ws, refs, to, policy, pick)
-	for i, l := range moves {
-		if at[i] < 0 {
-			left = append(left, l)
-			continue
-		}
-		move, own := shared[at[i]], to[at[i]]
-		what := fmt.Sprintf("%s (%s)", l.row.Package, l.row.Ecosystem)
-		if move.Held != nil {
-			notes = append(notes, fmt.Sprintf("%s left unchanged in %s: %s", what, l.row.Project, blockerConflict(*move.Held)))
-			continue
-		}
-		if move.With != "" {
-			l.entry = move.To
-			notes = append(notes, sharedStop(what, move.To, l.row.Project, own, move.With))
-		}
-		left = append(left, l)
-	}
-	return left, notes
-}
-
 // sharedStop is "b (maven) stops at 1.1.0 in pom.xml, not 1.3.0: it shares
 // its version with a".
 func sharedStop(what, to, project, own, with string) string {
-	return fmt.Sprintf("%s stops at %s in %s, not %s: it shares its version with %s", what, to, project, own, with)
+	return what + " " + stopsAt(to, project, own, with)
 }
 
-// definitionUsers are the projects outside covered with a declaration that
-// takes its version from a definition covered uses too, and which of their
-// dependencies those are.
-func definitionUsers(projects, covered []*ecoProject) (users []*ecoProject, keep func(ecosystem.ID, ecosystem.Dependency) bool) {
-	used := map[string]bool{}
-	for _, p := range covered {
-		for _, dep := range p.project.Dependencies {
-			if key := model.VersionDefinition(p.project.Ecosystem, dep); key != "" {
-				used[key] = true
-			}
-		}
-	}
-	keep = func(id ecosystem.ID, dep ecosystem.Dependency) bool {
-		return dep.Role != ecosystem.RoleIndirect && used[model.VersionDefinition(id, dep)]
-	}
-	for _, p := range projects {
-		if !slices.Contains(covered, p) && slices.ContainsFunc(p.project.Dependencies, func(dep ecosystem.Dependency) bool { return keep(p.project.Ecosystem, dep) }) {
-			users = append(users, p)
-		}
-	}
-	return users, keep
+// stopsAt is sharedStop after the package.
+func stopsAt(to, project, own, with string) string {
+	return fmt.Sprintf("stops at %s in %s, not %s: it shares its version with %s", to, project, own, with)
 }
 
 // propertyUser is a NuGet reference whose version a property sets.
@@ -147,7 +66,7 @@ func propertyUsers(projects []*msbuild.ParsedProject) map[string][]propertyUser 
 }
 
 // settleSharedProperties does for the NuGet moves of update without
-// PACKAGE what lowerSharedVersions does for the other ecosystems': the
+// PACKAGE what model.SettleShared does for the other ecosystems': the
 // packages whose version one MSBuild property sets move to the newest
 // version all of them have released and can use, none past its own target.
 // With none, or when one of them stays for a reason of its own (stays),
