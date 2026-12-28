@@ -92,7 +92,7 @@ func TestUnixTerminalReadWaitsForReadinessInsteadOfReturningEAGAIN(t *testing.T)
 		if got.err != nil || string(data[:got.count]) != "input" {
 			t.Fatalf("read=%+v data=%q", got, data[:got.count])
 		}
-	case <-time.After(time.Second):
+	case <-time.After(hangLimit):
 		t.Fatal("read did not resume when input became ready")
 	}
 }
@@ -126,7 +126,7 @@ func TestUnixTerminalWriteWaitsForBackpressureAndCompletes(t *testing.T) {
 		if got.err != nil || got.count != len("payload") {
 			t.Fatalf("write=%+v", got)
 		}
-	case <-time.After(time.Second):
+	case <-time.After(hangLimit):
 		t.Fatal("write did not resume after output drained")
 	}
 	count, err := unix.Read(peer, data)
@@ -176,7 +176,7 @@ func TestUnixTerminalCloseWakesAndJoinsPendingIO(t *testing.T) {
 			go func() { closes.Wait(); close(done) }()
 			select {
 			case <-done:
-			case <-time.After(time.Second):
+			case <-time.After(hangLimit):
 				t.Fatal("close did not wake and join pending I/O")
 			}
 			select {
@@ -184,7 +184,7 @@ func TestUnixTerminalCloseWakesAndJoinsPendingIO(t *testing.T) {
 				if !errors.Is(got.err, os.ErrClosed) {
 					t.Fatalf("canceled operation=%+v", got)
 				}
-			case <-time.After(time.Second):
+			case <-time.After(hangLimit):
 				t.Fatal("I/O operation survived Close")
 			}
 			if count, err := adapter.Read(make([]byte, 1)); count != 0 || !errors.Is(err, os.ErrClosed) {
@@ -253,7 +253,7 @@ func TestUnixTerminalInterruptStopsReadWithoutClosingItsDescriptor(t *testing.T)
 		if !errors.Is(err, os.ErrClosed) {
 			t.Fatalf("interrupt error=%v", err)
 		}
-	case <-time.After(time.Second):
+	case <-time.After(hangLimit):
 		t.Fatal("interrupt did not wake readiness wait")
 	}
 	if _, err := unix.FcntlInt(uintptr(adapter.fd), unix.F_GETFD, 0); err != nil {

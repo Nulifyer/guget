@@ -213,7 +213,7 @@ func runNativeConsoleChild(t *testing.T, scenario string) {
 			if err != io.EOF {
 				t.Fatalf("closed reader returned %v, want EOF", err)
 			}
-		case <-time.After(time.Second):
+		case <-time.After(hangLimit):
 			t.Fatal("native Read remained alive after Close returned")
 		}
 		expectNativeModes(t, raw) // Closing the duplicate preserves original handles.

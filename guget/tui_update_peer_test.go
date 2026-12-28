@@ -7,10 +7,10 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/nulifyer/guget/internal/ecosystem"
 	"github.com/nulifyer/guget/internal/ecosystem/npm"
@@ -310,8 +310,9 @@ func TestNeededPackageMovesToItsUpdateTarget(t *testing.T) {
 // Moving the cursor stays quick on a project whose packages are peers of
 // one another. Every move once parsed each published version again, for
 // every package and every set of versions weighed: 10 to 30 s for a React
-// app. The packages here take milliseconds; the limit leaves room for a
-// busy machine under the race detector, and the old code takes minutes.
+// app. The test counts allocations, which are the same on a slow machine: a
+// move here makes about 23,000, and parsing the versions again makes
+// millions.
 func TestCursorMovesOverCoupledPackagesQuickly(t *testing.T) {
 	docs, deps := peerDocs{}, []string{}
 	const packages, majors, minors = 24, 8, 60
@@ -332,12 +333,14 @@ func TestCursorMovesOverCoupledPackagesQuickly(t *testing.T) {
 		deps = append(deps, fmt.Sprintf(`"p%d":"^1.0.0"`, p))
 	}
 	m, _ := newPeerApp(t, `{"name":"web","engines":{"node":">=18"},"dependencies":{`+strings.Join(deps, ",")+`}}`, docs)
-	const limit = 10 * time.Second
+	const limit = 200_000
+	var before, after runtime.MemStats
 	for range 2 * packages {
-		start := time.Now()
+		runtime.ReadMemStats(&before)
 		m.HandleEvent(ui.KeyPress(ui.Key{Code: ui.KeyDown}))
-		if took := time.Since(start); took > limit {
-			t.Fatalf("moving to %s took %s, want less than %s", m.packageSelection().name, took, limit)
+		runtime.ReadMemStats(&after)
+		if made := after.Mallocs - before.Mallocs; made > limit {
+			t.Fatalf("moving to %s made %d allocations, want less than %d", m.packageSelection().name, made, limit)
 		}
 	}
 }

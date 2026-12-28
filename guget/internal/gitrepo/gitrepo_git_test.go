@@ -428,6 +428,11 @@ func TestConfigMatchesGitSyntax(t *testing.T) {
 func TestConfigMatchesGitIncludes(t *testing.T) {
 	home, gitPath := isolateGit(t)
 	root := initRepo(t)
+	// git matches gitdir: patterns against the resolved folder.
+	above, err := filepath.EvalSymlinks(filepath.Dir(root))
+	if err != nil {
+		t.Fatal(err)
+	}
 	run(t, root, "commit", "-q", "--allow-empty", "-m", "start")
 	write(t, filepath.Join(home, "inc", "relative"), "[core]\n\texcludesfile = from-relative-include\n")
 	write(t, filepath.Join(home, "inc", "nested"), "[include]\n\tpath = relative\n")
@@ -437,9 +442,9 @@ func TestConfigMatchesGitIncludes(t *testing.T) {
 		"[include]",
 		"\tpath = inc/nested",
 		"\tpath = missing-file",
-		"[includeIf \"gitdir:" + filepath.ToSlash(filepath.Dir(root)) + "/\"]",
+		"[includeIf \"gitdir:" + filepath.ToSlash(above) + "/\"]",
 		"\tpath = ~/inc/branch",
-		"[includeIf \"gitdir/i:" + strings.ToUpper(filepath.ToSlash(filepath.Dir(root))) + "/\"]",
+		"[includeIf \"gitdir/i:" + strings.ToUpper(filepath.ToSlash(above)) + "/\"]",
 		"\tpath = inc/branch",
 		"[includeIf \"gitdir:/nowhere/\"]",
 		"\tpath = inc/never",

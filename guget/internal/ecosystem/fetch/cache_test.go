@@ -9,10 +9,15 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 )
 
 func TestCacheSharesOneLoadAmongConcurrentCallers(t *testing.T) {
+	synctest.Test(t, testCacheSharesOneLoad)
+}
+
+func testCacheSharesOneLoad(t *testing.T) {
 	c := NewCache[int](time.Minute)
 	var loads atomic.Int32
 	release := make(chan struct{})
@@ -33,10 +38,7 @@ func TestCacheSharesOneLoadAmongConcurrentCallers(t *testing.T) {
 			results[i] = v
 		}()
 	}
-	for loads.Load() == 0 {
-		time.Sleep(time.Millisecond)
-	}
-	time.Sleep(10 * time.Millisecond) // let the rest join
+	synctest.Wait() // one loads, the rest wait for it
 	close(release)
 	wg.Wait()
 	if loads.Load() != 1 {
@@ -130,6 +132,10 @@ func TestCacheZeroTTLKeepsForever(t *testing.T) {
 }
 
 func TestCacheWaiterReloadsWhenTheLeaderIsCancelled(t *testing.T) {
+	synctest.Test(t, testCacheWaiterReloads)
+}
+
+func testCacheWaiterReloads(t *testing.T) {
 	c := NewCache[string](time.Minute)
 	leaderCtx, cancelLeader := context.WithCancel(context.Background())
 	started := make(chan struct{})
@@ -151,7 +157,7 @@ func TestCacheWaiterReloadsWhenTheLeaderIsCancelled(t *testing.T) {
 		}
 		waiterDone <- v
 	}()
-	time.Sleep(10 * time.Millisecond) // let the waiter join the leader's load
+	synctest.Wait() // the waiter joins the leader's load
 	cancelLeader()
 	if err := <-leaderDone; !errors.Is(err, context.Canceled) {
 		t.Errorf("leader err = %v", err)

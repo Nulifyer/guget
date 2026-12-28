@@ -274,7 +274,7 @@ func TestLogForwarderDoesNotBlockWriters(t *testing.T) {
 	b.Write([]byte("first\n"))
 	select {
 	case <-entered:
-	case <-time.After(time.Second):
+	case <-time.After(hangLimit):
 		t.Fatal("forwarder did not start")
 	}
 	for i := range 100 {
@@ -286,7 +286,7 @@ func TestLogForwarderDoesNotBlockWriters(t *testing.T) {
 		select {
 		case msg := <-messages:
 			got = append(got, msg.lines...)
-		case <-time.After(time.Second):
+		case <-time.After(hangLimit):
 			t.Fatal("forwarder did not drain")
 		}
 	}
@@ -370,12 +370,12 @@ func TestCanceledSearchStopsNetworkWork(t *testing.T) {
 	m.search.closeOverlay()
 	select {
 	case <-canceled:
-	case <-time.After(time.Second):
+	case <-time.After(hangLimit):
 		t.Fatal("closed search did not cancel HTTP request")
 	}
 	select {
 	case <-done:
-	case <-time.After(time.Second):
+	case <-time.After(hangLimit):
 		t.Fatal("search command did not exit")
 	}
 }

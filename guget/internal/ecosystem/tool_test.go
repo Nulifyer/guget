@@ -13,7 +13,7 @@ func TestToolErrAcceptsPipesHeldByADaemon(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("uses sh; the Gradle oracle covers Windows")
 	}
-	cmd := exec.Command("sh", "-c", "echo done; sleep 5 &")
+	cmd := exec.Command("sh", "-c", "echo done; sleep 60 &")
 	cmd.WaitDelay = 200 * time.Millisecond
 	start := time.Now()
 	out, err := cmd.Output()
@@ -23,7 +23,7 @@ func TestToolErrAcceptsPipesHeldByADaemon(t *testing.T) {
 	if string(out) != "done\n" {
 		t.Errorf("output = %q", out)
 	}
-	if took := time.Since(start); took > 3*time.Second {
+	if took := time.Since(start); took > 30*time.Second {
 		t.Errorf("waited %s for the held pipe", took)
 	}
 	if ToolErr(exec.Command("sh", "-c", "exit 3").Run()) == nil {

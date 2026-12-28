@@ -9,9 +9,11 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	nugetconfig "github.com/nulifyer/guget/internal/ecosystem/nuget/config"
+	"github.com/nulifyer/guget/internal/memhttp"
 )
 
 // Many packages with many pages each, asked at once, keep at most
@@ -47,7 +49,7 @@ func TestSourceRequestsAreBounded(t *testing.T) {
 			}
 			select {
 			case <-full:
-			case <-time.After(time.Second):
+			case <-time.After(30 * time.Second): // only so that a bug cannot hang the test
 			}
 			fmt.Fprintf(w, `{"items":[{"catalogEntry":{"id":%q,"version":"%d.0.0"}}]}`, id, page)
 			return
@@ -87,23 +89,26 @@ func TestSourceRequestsAreBounded(t *testing.T) {
 // usual half second or more.
 func TestRetryAfterIsHonoured(t *testing.T) {
 	isolateCredentials(t)
+	synctest.Test(t, testRetryAfterIsHonoured)
+}
+
+func testRetryAfterIsHonoured(t *testing.T) {
 	var calls atomic.Int32
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	client := memhttp.Client(func(w http.ResponseWriter, r *http.Request) {
 		if calls.Add(1) == 1 {
 			w.Header().Set("Retry-After", "0")
 			w.WriteHeader(http.StatusTooManyRequests)
 			return
 		}
 		fmt.Fprint(w, `{}`)
-	}))
-	t.Cleanup(server.Close)
-	service := NewServiceWithEndpoints(Endpoints{SourceName: "feed", SourceURL: server.URL, Client: server.Client()})
+	})
+	service := NewServiceWithEndpoints(Endpoints{SourceName: "feed", SourceURL: memhttp.Host(), Client: client})
 	start := time.Now()
 	var out struct{}
-	if err := service.getJSONContext(context.Background(), server.URL+"/x", &out); err != nil {
+	if err := service.getJSONContext(context.Background(), "https://feed.example/x", &out); err != nil {
 		t.Fatal(err)
 	}
-	if calls.Load() != 2 || time.Since(start) > 400*time.Millisecond {
+	if calls.Load() != 2 || time.Since(start) != 0 {
 		t.Fatalf("%d calls in %s, want a retry at once", calls.Load(), time.Since(start))
 	}
 }

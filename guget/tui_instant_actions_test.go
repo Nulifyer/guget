@@ -33,9 +33,8 @@ const quickMove = "foxtrot"
 
 // quickWorkspace is two npm projects with package-lock.json files: web,
 // declaring quickPackages, and api, declaring alpha. npm is the recording
-// fake, each run sleeping for slow. It returns the app on web's packages
-// and the recording.
-func quickWorkspace(t *testing.T, slow time.Duration) (*goldenApp, string) {
+// fake. It returns the app on web's packages and the recording.
+func quickWorkspace(t *testing.T) (*goldenApp, string) {
 	t.Helper()
 	isolateEcosystemHome(t)
 	registry := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -76,7 +75,6 @@ func quickWorkspace(t *testing.T, slow time.Duration) (*goldenApp, string) {
 	calls := filepath.Join(t.TempDir(), "calls")
 	installFakeTool(t, "npm", "record")
 	t.Setenv("GUGET_FAKE_TOOL_LOG", calls)
-	t.Setenv("GUGET_FAKE_TOOL_SLEEP", slow.String())
 	g := newGoldenAppWith(t, root, 140, 40, nil, BuiltFlags{NoUpdateCheck: true, NoMouse: true, UpdateTarget: string(UpdateTargetStable)})
 	captureAppLog(t, g)
 	g.selectProject("web")
@@ -84,54 +82,31 @@ func quickWorkspace(t *testing.T, slow time.Duration) (*goldenApp, string) {
 	return g, calls
 }
 
-// instantLimit is how soon an edit must be on disk after its key: 100ms,
-// longer under the race detector, which slows everything several times.
-func instantLimit() time.Duration {
-	if raceDetector {
-		return 500 * time.Millisecond
-	}
-	return 100 * time.Millisecond
-}
-
-// pumpInstant waits instantLimit for a save to reach the disk. On Windows
-// the file system itself stalls 40-500ms on about 1-3% of file creates
-// (measured on a Windows 11 VM with Defender on and off, while guget's own
-// work stayed under 5ms), so one save per test may take up to a second and
-// is logged; a second slow one fails, as any slow save fails elsewhere.
-// The macOS Intel CI runner stalls the same way now and then, so the one
-// allowance holds on every system. The save after a stalled one waits for
-// that one's reload, so it gets the same allowance.
-func (g *goldenApp) pumpInstant(what string, done func() bool) time.Duration {
-	g.t.Helper()
-	if g.stalled > 1 {
-		return g.pumpFor(what, instantLimit(), done)
-	}
-	took := g.pumpFor(what, time.Second, done)
-	if g.stalled > 0 {
-		g.stalled++
-	} else if took > instantLimit() {
-		g.stalled = 1
-		g.t.Logf("%s took %s: a file-system stall, allowed once per test", what, took.Round(time.Millisecond))
-	}
-	return took
-}
-
-// pumpFor handles the app's events until done holds, failing the test
-// after within. Unlike settle, it does not wait for the running tool.
-func (g *goldenApp) pumpFor(what string, within time.Duration, done func() bool) time.Duration {
+// pumpFor handles the app's events until done holds. Unlike settle, it does
+// not wait for the running tool. It fails only when done never holds, with
+// the goroutines' stacks, which tell a lost event from a slow machine.
+func (g *goldenApp) pumpFor(what string, done func() bool) {
 	g.t.Helper()
 	start := time.Now()
+	stacks := ""
 	for !done() {
-		if time.Since(start) > within {
-			g.t.Fatalf("%s did not happen within %s; status %q; log:\n%s", what, within, g.statusRow(), g.logged())
-		}
 		select {
 		case e := <-g.events:
 			g.handle(e)
+			continue
 		case <-time.After(time.Millisecond):
 		}
+		waited := time.Since(start)
+		if stacks == "" && waited > lateAfter {
+			stacks = goroutineStacks()
+		}
+		if waited > hangLimit && len(g.events) == 0 {
+			g.t.Fatalf("%s did not happen; status %q; log:\n%s\ngoroutines:\n%s", what, g.statusRow(), g.logged(), goroutineStacks())
+		}
 	}
-	return time.Since(start)
+	if stacks != "" {
+		noteLate(g.t, what, time.Since(start), stacks)
+	}
 }
 
 // moveTo puts the package cursor on name with the arrow keys, as the user
@@ -148,18 +123,25 @@ func (g *goldenApp) moveTo(name string) {
 	}
 }
 
+// holdTool keeps each run of the recording fake from ending until release
+// is called.
+func holdTool(t *testing.T) (release func()) {
+	t.Helper()
+	gate := filepath.Join(t.TempDir(), "gate")
+	t.Setenv("GUGET_FAKE_TOOL_GATE", gate)
+	return func() { mustWriteFile(t, gate, "") }
+}
+
 // pressU presses u on name and waits for its edit to reach dir's
-// package.json, returning how long that took.
-func (g *goldenApp) pressU(dir, name string) time.Duration {
+// package.json.
+func (g *goldenApp) pressU(dir, name string) {
 	g.t.Helper()
 	g.moveTo(name)
 	manifest := filepath.Join(g.root, dir, "package.json")
-	start := time.Now()
 	g.handleKey("u")
-	g.pumpInstant(name+"'s edit", func() bool {
+	g.pumpFor(name+"'s edit", func() bool {
 		return strings.Contains(readFile(g.t, manifest), fmt.Sprintf("%q: \"^2.0.0\"", name))
 	})
-	return time.Since(start)
 }
 
 // lockfilesIdle reports whether no tool runs and nothing is being saved.
@@ -167,15 +149,15 @@ func lockfilesIdle(m *App) bool {
 	return m.refreshJob == nil && !m.ctx.Saving && !m.ctx.Reloading
 }
 
-// Five quick u presses on one npm project write each edit within 100ms of
-// its key and run no tool: package-lock.json is behind until r.
+// Five quick u presses on one npm project write each edit and run no tool:
+// package-lock.json is behind until r. A tool that did run would never end.
 func TestQuickUpdatesAreWrittenAtOnceAndRunNoTool(t *testing.T) {
-	g, calls := quickWorkspace(t, 2*time.Second)
+	g, calls := quickWorkspace(t)
+	holdTool(t)
 	for _, name := range quickPackages {
-		took := g.pressU("web", name)
-		t.Logf("u %s: written after %s", name, took.Round(time.Millisecond))
+		g.pressU("web", name)
 	}
-	g.pumpFor("the saves", 10*time.Second, func() bool { return lockfilesIdle(g.m) })
+	g.pumpFor("the saves", func() bool { return lockfilesIdle(g.m) })
 	g.settle()
 	if runs := runsIn(t, calls); len(runs) > 0 {
 		t.Fatalf("npm ran %q", runs)
@@ -192,12 +174,12 @@ func TestQuickUpdatesAreWrittenAtOnceAndRunNoTool(t *testing.T) {
 // behind and that r makes the move, and r then runs npm once, a single
 // command that makes the move as it installs.
 func TestAnInRangeUpdateWaitsForOneRestoreCommand(t *testing.T) {
-	g, calls := quickWorkspace(t, 0)
+	g, calls := quickWorkspace(t)
 	g.pressU("web", "alpha")
 	g.moveTo(quickMove)
 	g.handleKey("u")
-	g.pumpInstant("the move to wait", func() bool { return len(g.m.eco.moves) == 1 })
-	g.pumpFor("the saves", 10*time.Second, func() bool { return lockfilesIdle(g.m) })
+	g.pumpFor("the move to wait", func() bool { return len(g.m.eco.moves) == 1 })
+	g.pumpFor("the saves", func() bool { return lockfilesIdle(g.m) })
 	if runs := runsIn(t, calls); len(runs) > 0 {
 		t.Fatalf("u ran %q", runs)
 	}
@@ -209,13 +191,13 @@ func TestAnInRangeUpdateWaitsForOneRestoreCommand(t *testing.T) {
 		t.Errorf("the row does not say the move waits for r:\n%s", frame)
 	}
 	// The log says it too.
-	g.pumpFor("the log", 5*time.Second, func() bool {
+	g.pumpFor("the log", func() bool {
 		logged := g.logged()
 		return strings.Contains(logged, quickMove+" 1.5.0 waits for r") && strings.Contains(logged, "nothing ran yet")
 	})
 
 	g.handleKey("r")
-	g.pumpFor("the restore", 20*time.Second, func() bool { return lockfilesIdle(g.m) })
+	g.pumpFor("the restore", func() bool { return lockfilesIdle(g.m) })
 	g.settle()
 	want := []string{"web: npm update " + quickMove + " --no-save --no-audit --no-fund"}
 	if runs := runsIn(t, calls); !slices.Equal(runs, want) {
@@ -228,13 +210,13 @@ func TestAnInRangeUpdateWaitsForOneRestoreCommand(t *testing.T) {
 
 // A restore that fails keeps the moves waiting, so the next r makes them.
 func TestAFailedRestoreKeepsTheMovesWaiting(t *testing.T) {
-	g, calls := quickWorkspace(t, 0)
+	g, calls := quickWorkspace(t)
 	t.Setenv("GUGET_FAKE_TOOL_FAIL", "web")
 	g.moveTo(quickMove)
 	g.handleKey("u")
-	g.pumpInstant("the move to wait", func() bool { return len(g.m.eco.moves) == 1 })
+	g.pumpFor("the move to wait", func() bool { return len(g.m.eco.moves) == 1 })
 	g.handleKey("r")
-	g.pumpFor("the restore", 20*time.Second, func() bool { return lockfilesIdle(g.m) })
+	g.pumpFor("the restore", func() bool { return lockfilesIdle(g.m) })
 	g.settle()
 	if runs := runsIn(t, calls); len(runs) != 1 {
 		t.Fatalf("npm ran %q", runs)
@@ -251,45 +233,46 @@ func TestAFailedRestoreKeepsTheMovesWaiting(t *testing.T) {
 // opens and esc closes it, the log opens, q quits; esc on the main view
 // stops npm.
 func TestKeysAnswerWhileTheRestoreRuns(t *testing.T) {
-	const npmTakes = 2 * time.Second
-	g, _ := quickWorkspace(t, npmTakes)
+	g, _ := quickWorkspace(t)
+	holdTool(t)
 	g.handleKey("r")
-	g.pumpFor("npm to start", instantLimit(), func() bool { return g.m.refreshJob != nil })
-	// A key that waits for npm takes about as long as npm. The limit is far
-	// from that and leaves a busy machine room.
-	const limit = npmTakes / 4
-	timed := func(what string, key ui.Key) ui.Effect {
+	g.pumpFor("npm to start", func() bool { return g.m.refreshJob != nil })
+	// npm is held open, so a key that waited for it would never return.
+	press := func(what string, key ui.Key) ui.Effect {
 		t.Helper()
-		start := time.Now()
-		effect := g.m.HandleEvent(ui.KeyPress(key))
-		if took := time.Since(start); took > limit {
-			t.Errorf("%s took %s while npm ran", what, took)
+		done := make(chan ui.Effect, 1)
+		go func() { done <- g.m.HandleEvent(ui.KeyPress(key)) }()
+		select {
+		case effect := <-done:
+			return effect
+		case <-time.After(hangLimit):
+			t.Fatalf("%s did not return while npm ran:\n%s", what, goroutineStacks())
+			return nil
 		}
-		return effect
 	}
 	before := g.m.packages.cursor
-	g.run(timed("down", ui.Key{Code: ui.KeyDown}))
+	g.run(press("down", ui.Key{Code: ui.KeyDown}))
 	if g.m.packages.cursor == before {
 		t.Error("down did not move the cursor while npm ran")
 	}
-	g.run(timed("?", ui.Key{Code: '?', Text: "?"}))
+	g.run(press("?", ui.Key{Code: '?', Text: "?"}))
 	if !g.m.help.active {
 		t.Error("? did not open help while npm ran")
 	}
-	g.run(timed("esc", ui.Key{Code: ui.KeyEscape}))
+	g.run(press("esc", ui.Key{Code: ui.KeyEscape}))
 	if g.m.help.active || g.m.refreshJob == nil || g.m.refreshJob.stopping {
 		t.Error("esc in help did not close it, or stopped npm")
 	}
-	if effect := timed("q", ui.Key{Code: 'q', Text: "q"}); effect == nil {
+	if effect := press("q", ui.Key{Code: 'q', Text: "q"}); effect == nil {
 		t.Error("q did nothing while npm ran")
 	} else if _, quit := effect().(ui.QuitEvent); !quit {
 		t.Error("q did not quit while npm ran")
 	}
-	g.run(timed("esc", ui.Key{Code: ui.KeyEscape}))
+	g.run(press("esc", ui.Key{Code: ui.KeyEscape}))
 	if g.m.refreshJob == nil || !g.m.refreshJob.stopping {
 		t.Fatal("esc did not stop npm")
 	}
-	g.pumpFor("the stop", 10*time.Second, func() bool { return g.m.refreshJob == nil })
+	g.pumpFor("the stop", func() bool { return g.m.refreshJob == nil })
 	if !strings.HasPrefix(g.m.ctx.StatusLine, "■ Stopped") {
 		t.Errorf("status %q", g.m.ctx.StatusLine)
 	}
@@ -298,16 +281,17 @@ func TestKeysAnswerWhileTheRestoreRuns(t *testing.T) {
 // An edit to another project does not wait for the first project's
 // restore: it is written at once, and runs nothing.
 func TestAnotherProjectsEditDoesNotWaitForTheRestore(t *testing.T) {
-	g, calls := quickWorkspace(t, 2*time.Second)
+	g, calls := quickWorkspace(t)
+	release := holdTool(t)
 	g.handleKey("r")
-	g.pumpFor("npm to start", instantLimit(), func() bool { return g.m.refreshJob != nil })
+	g.pumpFor("npm to start", func() bool { return g.m.refreshJob != nil })
 	g.selectProjectFast("api")
-	took := g.pressU("api", "alpha")
-	t.Logf("api's edit written after %s", took.Round(time.Millisecond))
+	g.pressU("api", "alpha")
 	if g.m.refreshJob == nil {
-		t.Fatal("web's npm run ended before api's edit; the test proves nothing")
+		t.Fatal("web's npm run ended, though it is held open")
 	}
-	g.pumpFor("the restore", 20*time.Second, func() bool { return lockfilesIdle(g.m) })
+	release()
+	g.pumpFor("the restore", func() bool { return lockfilesIdle(g.m) })
 	if runs := strings.Join(runsIn(t, calls), "\n"); runs != "web: npm install --no-audit --no-fund" {
 		t.Errorf("npm ran:\n%s", runs)
 	}

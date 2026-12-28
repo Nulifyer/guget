@@ -10,9 +10,11 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	nugetconfig "github.com/nulifyer/guget/internal/ecosystem/nuget/config"
+	"github.com/nulifyer/guget/internal/memhttp"
 )
 
 // isolateCredentials keeps credential providers and the user's NuGet
@@ -74,22 +76,28 @@ func TestFailedServiceIndexIsReadOnceInARun(t *testing.T) {
 // the index again.
 func TestConcurrentReadersShareAFailedRead(t *testing.T) {
 	isolateCredentials(t)
+	synctest.Test(t, testConcurrentReadersShareAFailedRead)
+}
+
+func testConcurrentReadersShareAFailedRead(t *testing.T) {
 	release := make(chan struct{})
-	server, hits := indexServer(t, http.StatusNotFound, release)
-	source := nugetconfig.Source{Name: "company", URL: server.URL + "/index.json"}
+	var hits atomic.Int32
+	client := memhttp.Client(func(w http.ResponseWriter, r *http.Request) {
+		hits.Add(1)
+		<-release
+		w.WriteHeader(http.StatusNotFound)
+	})
+	source := nugetconfig.Source{Name: "company", URL: memhttp.Host() + "/index.json"}
 	var wg sync.WaitGroup
 	errs := make([]error, 4)
 	for i := range errs {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			_, errs[i] = readServiceIndex(context.Background(), indexClient(source), sourceKey(source))
+			_, errs[i] = readServiceIndex(context.Background(), &NugetService{sourceURL: source.URL, sourceName: source.Name, client: client}, sourceKey(source))
 		}()
 	}
-	for hits.Load() == 0 {
-		time.Sleep(time.Millisecond)
-	}
-	time.Sleep(250 * time.Millisecond) // the others join the read in flight
+	synctest.Wait() // one reads, the others wait for it
 	close(release)
 	wg.Wait()
 	for _, err := range errs {

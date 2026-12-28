@@ -83,7 +83,7 @@ func TestWorkspacePublishesAndUpdatesReadyPackageWhileOtherFeedIsBlocked(t *test
 		return false
 	}
 	listed := false
-	deadline := time.After(2 * time.Second)
+	deadline := time.After(hangLimit)
 	for !fastReady() {
 		select {
 		case msg := <-messages:
@@ -100,7 +100,7 @@ func TestWorkspacePublishesAndUpdatesReadyPackageWhileOtherFeedIsBlocked(t *test
 	}
 	select {
 	case <-slowEntered:
-	case <-time.After(2 * time.Second):
+	case <-time.After(hangLimit):
 		t.Fatal("slow mapped source was not exercised")
 	}
 	m.selectPackageByName("Fast.Package")
@@ -148,7 +148,7 @@ func TestDeferredFeedSharesDiscoveryAndKeepsLinksNonblocking(t *testing.T) {
 	go func() { link <- svc.PackageURL("Example", "2.0.0", "https://example.invalid") }()
 	select {
 	case <-link:
-	case <-time.After(time.Second):
+	case <-time.After(hangLimit):
 		t.Fatal("rendered package URL waited for feed discovery")
 	}
 	unblock.Do(func() { close(release) })

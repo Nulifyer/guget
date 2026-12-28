@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 )
 
@@ -306,13 +307,16 @@ func TestReplayWithoutLatency(t *testing.T) {
 	t.Setenv("GUGET_TIMING_LATENCY", "none")
 	stop = Setup()
 	defer stop()
-	started := time.Now()
-	if status, _, err := get(t, d, srv.URL+"/left-pad", nil); err != nil || status != 200 {
-		t.Fatalf("replay: %d %v", status, err)
-	}
-	if took := time.Since(started); took > 15*time.Millisecond {
-		t.Errorf("replay without latency took %v", took)
-	}
+	// The bubble's clock moves only while something sleeps.
+	synctest.Test(t, func(t *testing.T) {
+		started := time.Now()
+		if status, _, err := get(t, d, srv.URL+"/left-pad", nil); err != nil || status != 200 {
+			t.Fatalf("replay: %d %v", status, err)
+		}
+		if took := time.Since(started); took != 0 {
+			t.Errorf("replay without latency took %v", took)
+		}
+	})
 }
 
 func TestHTTPSpanRecordsMemoAndBytes(t *testing.T) {

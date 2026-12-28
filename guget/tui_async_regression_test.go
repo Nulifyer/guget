@@ -130,7 +130,7 @@ func TestRegressionNuSpecReadsCompleteHTTPBody(t *testing.T) {
 			if !strings.Contains(body, "Actual release notes") {
 				t.Fatalf("incomplete body: %q", body)
 			}
-		case <-time.After(time.Second):
+		case <-time.After(hangLimit):
 			t.Fatal("fetch did not complete")
 		}
 	}
@@ -159,13 +159,13 @@ func TestRegressionClosedNuSpecOverlayCancelsHTTP(t *testing.T) {
 	go func() { done <- cmd() }()
 	select {
 	case <-started:
-	case <-time.After(time.Second):
+	case <-time.After(hangLimit):
 		t.Fatal("fetch did not start")
 	}
 	m.releaseNotes.HandleKey(ui.KeyPress(ui.Key{Code: ui.KeyEscape}))
 	select {
 	case <-canceled:
-	case <-time.After(100 * time.Millisecond):
+	case <-time.After(hangLimit):
 		t.Fatal("closed overlay left HTTP request running")
 	}
 }

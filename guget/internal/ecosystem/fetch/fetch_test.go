@@ -12,9 +12,11 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/nulifyer/guget/internal/ecosystem"
+	"github.com/nulifyer/guget/internal/memhttp"
 )
 
 // fastClient retries without real waits and records each wait asked for.
@@ -226,54 +228,62 @@ func TestCancelledContextSendsNothing(t *testing.T) {
 }
 
 func TestAttemptTimeoutIsRetried(t *testing.T) {
+	synctest.Test(t, testAttemptTimeoutIsRetried)
+}
+
+func testAttemptTimeoutIsRetried(t *testing.T) {
 	var calls atomic.Int32
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	client := memhttp.Client(func(w http.ResponseWriter, r *http.Request) {
 		if calls.Add(1) == 1 {
 			<-r.Context().Done()
 			return
 		}
 		io.WriteString(w, "ok")
-	}))
-	defer srv.Close()
-	c, _ := fastClient(t, Options{HTTP: srv.Client(), Timeout: 50 * time.Millisecond})
-	resp, err := c.Do(context.Background(), Request{URL: srv.URL})
+	})
+	c, _ := fastClient(t, Options{HTTP: client, Timeout: 50 * time.Millisecond})
+	resp, err := c.Do(context.Background(), Request{URL: "https://registry.example"})
 	if err != nil || string(resp.Body) != "ok" || calls.Load() != 2 {
 		t.Errorf("Do = %v, calls %d", err, calls.Load())
 	}
 
 	// With every attempt timing out, the error says so.
-	slow := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { <-r.Context().Done() }))
-	defer slow.Close()
-	c2, _ := fastClient(t, Options{HTTP: slow.Client(), Timeout: 20 * time.Millisecond, MaxAttempts: 2})
-	if _, err := c2.Do(context.Background(), Request{URL: slow.URL}); err == nil || !strings.Contains(err.Error(), "no response for") {
+	slow := memhttp.Client(func(w http.ResponseWriter, r *http.Request) { <-r.Context().Done() })
+	c2, _ := fastClient(t, Options{HTTP: slow, Timeout: 20 * time.Millisecond, MaxAttempts: 2})
+	if _, err := c2.Do(context.Background(), Request{URL: "https://registry.example"}); err == nil || !strings.Contains(err.Error(), "no response for") {
 		t.Errorf("err = %v", err)
 	}
 }
 
 func TestTimeoutCatchesStallsNotSlowDownloads(t *testing.T) {
+	synctest.Test(t, testTimeoutCatchesStallsNotSlowDownloads)
+}
+
+func testTimeoutCatchesStallsNotSlowDownloads(t *testing.T) {
 	// A body that keeps arriving outlasts the timeout several times over.
-	trickle := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		for i := 0; i < 6; i++ {
-			io.WriteString(w, "x")
-			w.(http.Flusher).Flush()
-			time.Sleep(30 * time.Millisecond)
-		}
-	}))
-	defer trickle.Close()
-	c := New(Options{HTTP: trickle.Client(), Timeout: 100 * time.Millisecond})
-	if resp, err := c.Do(context.Background(), Request{URL: trickle.URL}); err != nil || string(resp.Body) != "xxxxxx" {
+	trickle := roundTripper(func(r *http.Request) (*http.Response, error) {
+		reader, writer := io.Pipe()
+		go func() {
+			for range 6 {
+				io.WriteString(writer, "x")
+				time.Sleep(90 * time.Millisecond)
+			}
+			writer.Close()
+		}()
+		return &http.Response{StatusCode: http.StatusOK, Body: reader, Request: r}, nil
+	})
+	c := New(Options{HTTP: &http.Client{Transport: trickle}, Timeout: 100 * time.Millisecond})
+	if resp, err := c.Do(context.Background(), Request{URL: "https://registry.example"}); err != nil || string(resp.Body) != "xxxxxx" {
 		t.Errorf("slow download: %v", err)
 	}
 
 	// Under a caller's deadline a stalled registry still fails its own
 	// request, early, with an error rather than the caller's timeout.
-	stall := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { <-r.Context().Done() }))
-	defer stall.Close()
-	c = New(Options{HTTP: stall.Client(), Timeout: 50 * time.Millisecond, BaseDelay: time.Millisecond})
+	stall := memhttp.Client(func(w http.ResponseWriter, r *http.Request) { <-r.Context().Done() })
+	c = New(Options{HTTP: stall, Timeout: 50 * time.Millisecond, BaseDelay: time.Millisecond})
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	started := time.Now()
-	_, err := c.Do(ctx, Request{URL: stall.URL})
+	_, err := c.Do(ctx, Request{URL: "https://registry.example"})
 	if err == nil || IsContext(err) || !strings.Contains(err.Error(), "no response for 50ms") {
 		t.Errorf("stalled: %v", err)
 	}
@@ -281,13 +291,12 @@ func TestTimeoutCatchesStallsNotSlowDownloads(t *testing.T) {
 		t.Errorf("stalled request took %v", time.Since(started))
 	}
 
-	// A retry that the deadline would cut short is not started. The deadline
-	// leaves a busy machine time to report the attempt's timeout first, and
-	// less than the half timeout a retry needs.
-	c = New(Options{HTTP: stall.Client(), Timeout: 400 * time.Millisecond, BaseDelay: time.Millisecond})
+	// A retry that the deadline would cut short is not started: the deadline
+	// leaves less than the half timeout a retry needs.
+	c = New(Options{HTTP: stall, Timeout: 400 * time.Millisecond, BaseDelay: time.Millisecond})
 	ctx, cancel = context.WithTimeout(context.Background(), 590*time.Millisecond)
 	defer cancel()
-	if _, err := c.Do(ctx, Request{URL: stall.URL}); err == nil || IsContext(err) {
+	if _, err := c.Do(ctx, Request{URL: "https://registry.example"}); err == nil || IsContext(err) {
 		t.Errorf("near the deadline: %v, want the attempt's own error", err)
 	}
 }
@@ -414,8 +423,12 @@ func TestNotModifiedIsAnAnswer(t *testing.T) {
 }
 
 func TestMaxInFlight(t *testing.T) {
+	synctest.Test(t, testMaxInFlight)
+}
+
+func testMaxInFlight(t *testing.T) {
 	var inFlight, peak atomic.Int32
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	client := memhttp.Client(func(w http.ResponseWriter, r *http.Request) {
 		n := inFlight.Add(1)
 		for {
 			p := peak.Load()
@@ -425,15 +438,14 @@ func TestMaxInFlight(t *testing.T) {
 		}
 		time.Sleep(10 * time.Millisecond)
 		inFlight.Add(-1)
-	}))
-	defer srv.Close()
-	c := New(Options{HTTP: srv.Client(), MaxInFlight: 2})
+	})
+	c := New(Options{HTTP: client, MaxInFlight: 2})
 	var wg sync.WaitGroup
 	for range 8 {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			c.Do(context.Background(), Request{URL: srv.URL})
+			c.Do(context.Background(), Request{URL: "https://registry.example"})
 		}()
 	}
 	wg.Wait()
@@ -445,6 +457,10 @@ func TestMaxInFlight(t *testing.T) {
 // MaxInFlightPerHost bounds each host apart: a slow host does not hold
 // the slots of another.
 func TestMaxInFlightPerHost(t *testing.T) {
+	synctest.Test(t, testMaxInFlightPerHost)
+}
+
+func testMaxInFlightPerHost(t *testing.T) {
 	var mu sync.Mutex
 	inFlight, peak := map[string]int{}, map[string]int{}
 	handler := func(name string) http.Handler {
@@ -459,15 +475,13 @@ func TestMaxInFlightPerHost(t *testing.T) {
 			mu.Unlock()
 		})
 	}
-	one, two := httptest.NewServer(handler("one")), httptest.NewServer(handler("two"))
-	defer one.Close()
-	defer two.Close()
-	c := New(Options{MaxInFlightPerHost: 2})
+	client := memhttp.Client(func(w http.ResponseWriter, r *http.Request) { handler(r.URL.Host).ServeHTTP(w, r) })
+	c := New(Options{HTTP: client, MaxInFlightPerHost: 2})
 	var wg sync.WaitGroup
 	for i := range 12 {
-		u := one.URL
+		u := "https://one"
 		if i%2 == 1 {
-			u = two.URL
+			u = "https://two"
 		}
 		wg.Go(func() { c.Do(context.Background(), Request{URL: u}) })
 	}
@@ -580,3 +594,7 @@ func (b countingBody) Read(p []byte) (int, error) {
 	b.read.Add(int64(n))
 	return n, err
 }
+
+type roundTripper func(*http.Request) (*http.Response, error)
+
+func (f roundTripper) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }

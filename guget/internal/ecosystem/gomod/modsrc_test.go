@@ -13,6 +13,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"golang.org/x/mod/module"
@@ -208,6 +209,10 @@ func TestTreeStoreDropsTheOldestPastItsBudget(t *testing.T) {
 }
 
 func TestTreeStoreDropsItsTreesOnceIdle(t *testing.T) {
+	synctest.Test(t, testTreeStoreDropsItsTrees)
+}
+
+func testTreeStoreDropsItsTrees(t *testing.T) {
 	s := newTreeStore()
 	s.idle = 20 * time.Millisecond
 	kept := func() int {
@@ -231,12 +236,11 @@ func TestTreeStoreDropsItsTreesOnceIdle(t *testing.T) {
 		t.Fatalf("%d trees kept while a get runs, want 2", n)
 	}
 	close(release)
-	deadline := time.Now().Add(5 * time.Second)
-	for kept() != 0 {
-		if time.Now().After(deadline) {
-			t.Fatalf("%d trees kept once idle", kept())
-		}
-		time.Sleep(s.idle)
+	synctest.Wait()
+	time.Sleep(s.idle)
+	synctest.Wait()
+	if n := kept(); n != 0 {
+		t.Fatalf("%d trees kept once idle", n)
 	}
 }
 

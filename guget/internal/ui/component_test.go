@@ -99,7 +99,7 @@ func TestEffectsRunIndependentlyAndCanceledSendReturns(t *testing.T) {
 		if e != "fast" {
 			t.Fatalf("event=%v", e)
 		}
-	case <-time.After(time.Second):
+	case <-time.After(hangLimit):
 		t.Fatal("slow effect blocked independent work")
 	}
 	r.cancel()
@@ -113,7 +113,7 @@ func TestEffectsRunIndependentlyAndCanceledSendReturns(t *testing.T) {
 	go func() { r.Send("after close"); close(done) }()
 	select {
 	case <-done:
-	case <-time.After(time.Second):
+	case <-time.After(hangLimit):
 		t.Fatal("Send blocked after cancellation")
 	}
 }
@@ -126,7 +126,7 @@ func TestEffectPanicReturnsFailureToLoop(t *testing.T) {
 		if _, ok := e.(effectFailed); !ok {
 			t.Fatalf("event=%T", e)
 		}
-	case <-time.After(time.Second):
+	case <-time.After(hangLimit):
 		t.Fatal("panic lost")
 	}
 }

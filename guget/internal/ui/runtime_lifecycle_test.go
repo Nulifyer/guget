@@ -53,7 +53,7 @@ func TestShutdownCancelsAndWaitsForEffectRecovery(t *testing.T) {
 	go func() { r.shutdown(); close(done) }()
 	select {
 	case <-recovering:
-	case <-time.After(time.Second):
+	case <-time.After(hangLimit):
 		t.Fatal("shutdown did not cancel component work")
 	}
 	select {
@@ -64,7 +64,7 @@ func TestShutdownCancelsAndWaitsForEffectRecovery(t *testing.T) {
 	close(recovered)
 	select {
 	case <-done:
-	case <-time.After(time.Second):
+	case <-time.After(hangLimit):
 		t.Fatal("shutdown did not drain recovered effect")
 	}
 	if !root.disconnected {

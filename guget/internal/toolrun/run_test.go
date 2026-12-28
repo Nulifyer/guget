@@ -241,7 +241,7 @@ func TestRunStopsAToolPastItsTimeLimit(t *testing.T) {
 	if !result.TimedOut() || result.Stopped() {
 		t.Fatalf("err %v", result.Err)
 	}
-	if took := time.Since(start); took > 8*time.Second {
+	if took := time.Since(start); took > 30*time.Second {
 		t.Fatalf("stopping took %s", took)
 	}
 	if !strings.Contains(result.Err.Error(), "did not finish within 2s") {

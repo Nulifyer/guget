@@ -53,7 +53,7 @@ func init() {
 		// One line per run in GUGET_FAKE_TOOL_LOG: the directory, a tab,
 		// and the command line. A run in the folder GUGET_FAKE_TOOL_FAIL
 		// names then fails; one in GUGET_FAKE_TOOL_HANG hangs. Any other
-		// sleeps for GUGET_FAKE_TOOL_SLEEP (a Go duration) when set, fails
+		// waits until the file GUGET_FAKE_TOOL_GATE names exists, fails
 		// when it is run number GUGET_FAKE_TOOL_FAIL_FROM or later or its
 		// line holds GUGET_FAKE_TOOL_REFUSE, and otherwise makes the
 		// lockfile moves Cargo and uv are given, prints the file GUGET_FAKE_TOOL_OUTPUT names, a tool's
@@ -73,8 +73,13 @@ func init() {
 		case os.Getenv("GUGET_FAKE_TOOL_HANG"):
 			time.Sleep(time.Hour)
 		}
-		if d, err := time.ParseDuration(os.Getenv("GUGET_FAKE_TOOL_SLEEP")); err == nil {
-			time.Sleep(d)
+		if gate := os.Getenv("GUGET_FAKE_TOOL_GATE"); gate != "" {
+			for range 24000 { // two minutes, should the test die first
+				if _, err := os.Stat(gate); err == nil {
+					break
+				}
+				time.Sleep(5 * time.Millisecond)
+			}
 		}
 		if from, err := strconv.Atoi(os.Getenv("GUGET_FAKE_TOOL_FAIL_FROM")); err == nil {
 			if data, _ := os.ReadFile(os.Getenv("GUGET_FAKE_TOOL_LOG")); strings.Count(string(data), "\n") >= from {
@@ -552,6 +557,8 @@ func (s *safeBuffer) String() string {
 func TestRestoreShowsItsCommandAndStopsOnEsc(t *testing.T) {
 	initTheme("auto-dark", false)
 	installFakeTool(t, "dotnet", "hang")
+	ready := filepath.Join(t.TempDir(), "ready")
+	t.Setenv("GUGET_FAKE_TOOL_READY", ready)
 	m, _, _ := newActionTestApp(t, "")
 	m.HandleEvent(ui.ResizeEvent{Width: 100, Height: 30})
 	effect := m.HandleEvent(ui.KeyPress(ui.Key{Code: 'r', Text: "r"}))
@@ -560,12 +567,19 @@ func TestRestoreShowsItsCommandAndStopsOnEsc(t *testing.T) {
 	}
 	done := make(chan ui.Event, 1)
 	go func() { done <- effect() }()
-	time.Sleep(200 * time.Millisecond) // let the tool start
+	for start := time.Now(); ; time.Sleep(5 * time.Millisecond) {
+		if _, err := os.Stat(ready); err == nil {
+			break
+		}
+		if time.Since(start) > hangLimit {
+			t.Fatal("the tool did not start")
+		}
+	}
 	m.HandleEvent(ui.KeyPress(ui.Key{Code: ui.KeyEscape}))
 	select {
 	case result := <-done:
 		m.HandleEvent(result)
-	case <-time.After(15 * time.Second):
+	case <-time.After(hangLimit):
 		t.Fatal("the restore did not stop")
 	}
 	if m.ctx.Restoring || m.restoreJob != nil || !strings.HasPrefix(m.ctx.StatusLine, "■ Stopped dotnet restore (App.csproj)") {

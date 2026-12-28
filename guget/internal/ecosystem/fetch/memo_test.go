@@ -17,7 +17,10 @@ import (
 	"sync/atomic"
 	"syscall"
 	"testing"
+	"testing/synctest"
 	"time"
+
+	"github.com/nulifyer/guget/internal/memhttp"
 )
 
 // A request asked again in a context with a Memo is answered from it, by
@@ -162,10 +165,14 @@ func TestMemoTransportKeepsOK(t *testing.T) {
 // Requests for one URL at the same time share the first one's answer;
 // when it fails, each other asks for itself.
 func TestMemoSharesARequestInFlight(t *testing.T) {
+	synctest.Test(t, testMemoSharesARequestInFlight)
+}
+
+func testMemoSharesARequestInFlight(t *testing.T) {
 	var hits atomic.Int32
 	release := make(chan struct{})
 	fail := atomic.Bool{}
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	client := memhttp.Client(func(w http.ResponseWriter, r *http.Request) {
 		if hits.Add(1) == 1 {
 			<-release
 		}
@@ -174,22 +181,18 @@ func TestMemoSharesARequestInFlight(t *testing.T) {
 			return
 		}
 		w.Write([]byte("ok"))
-	}))
-	defer srv.Close()
+	})
 	for _, failing := range []bool{false, true} {
 		hits.Store(0)
 		fail.Store(failing)
 		release = make(chan struct{})
 		ctx := WithMemo(context.Background(), NewMemo())
-		c := New(Options{HTTP: srv.Client()})
+		c := New(Options{HTTP: client})
 		var wg sync.WaitGroup
 		for range 4 {
-			wg.Go(func() { c.Do(ctx, Request{URL: srv.URL + "/x"}) })
+			wg.Go(func() { c.Do(ctx, Request{URL: "https://registry.example/x"}) })
 		}
-		for hits.Load() == 0 {
-			time.Sleep(time.Millisecond)
-		}
-		time.Sleep(20 * time.Millisecond)
+		synctest.Wait() // one asks, the rest wait for it
 		close(release)
 		wg.Wait()
 		if want := map[bool]int32{false: 1, true: 4}[failing]; hits.Load() != want {
@@ -402,6 +405,10 @@ func TestMemoDeadHostNotFromARedirect(t *testing.T) {
 // Requests waiting for a slot of a host another finds dead fail at once
 // when they get it, without asking.
 func TestMemoDeadHostReleasesWaiters(t *testing.T) {
+	synctest.Test(t, testMemoDeadHost)
+}
+
+func testMemoDeadHost(t *testing.T) {
 	release := make(chan struct{})
 	d := &blockingRefuser{release: release}
 	ctx := WithMemo(context.Background(), NewMemo())
@@ -411,10 +418,7 @@ func TestMemoDeadHostReleasesWaiters(t *testing.T) {
 	for i := range errs {
 		wg.Go(func() { _, errs[i] = c.Do(ctx, Request{URL: fmt.Sprintf("https://repo.example/%d", i)}) })
 	}
-	for d.calls.Load() == 0 {
-		time.Sleep(time.Millisecond)
-	}
-	time.Sleep(10 * time.Millisecond)
+	synctest.Wait() // one asks, the rest wait for its slot
 	close(release)
 	wg.Wait()
 	if n := d.calls.Load(); n != 1 {
@@ -442,9 +446,13 @@ func (d *blockingRefuser) Do(req *http.Request) (*http.Response, error) {
 // others ask at the same time, as they would without a Memo, by a Client
 // or a MemoTransport.
 func TestMemoWaitersAskTogetherAfterAFailure(t *testing.T) {
+	synctest.Test(t, testMemoWaitersAskTogether)
+}
+
+func testMemoWaitersAskTogether(t *testing.T) {
 	var hits, active, peak atomic.Int32
 	release := make(chan struct{})
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	client := memhttp.Client(func(w http.ResponseWriter, r *http.Request) {
 		if hits.Add(1) == 1 {
 			<-release
 		} else {
@@ -455,33 +463,29 @@ func TestMemoWaitersAskTogetherAfterAFailure(t *testing.T) {
 			active.Add(-1)
 		}
 		w.WriteHeader(http.StatusServiceUnavailable)
-	}))
-	defer srv.Close()
+	})
 	const waiters = 4
 	for _, viaTransport := range []bool{false, true} {
 		hits.Store(0)
 		peak.Store(0)
 		release = make(chan struct{})
 		ctx := WithMemo(context.Background(), NewMemo())
-		c := New(Options{HTTP: srv.Client(), MaxAttempts: 1})
-		hc := &http.Client{Transport: MemoTransport(srv.Client().Transport)}
+		c := New(Options{HTTP: client, MaxAttempts: 1})
+		hc := &http.Client{Transport: MemoTransport(client.Transport)}
 		var wg sync.WaitGroup
 		for range waiters + 1 {
 			wg.Go(func() {
 				if !viaTransport {
-					c.Do(ctx, Request{URL: srv.URL + "/x"})
+					c.Do(ctx, Request{URL: "https://registry.example/x"})
 					return
 				}
-				req, _ := http.NewRequestWithContext(ctx, http.MethodGet, srv.URL+"/x", nil)
+				req, _ := http.NewRequestWithContext(ctx, http.MethodGet, "https://registry.example/x", nil)
 				if resp, err := hc.Do(req); err == nil {
 					resp.Body.Close()
 				}
 			})
 		}
-		for hits.Load() == 0 {
-			time.Sleep(time.Millisecond)
-		}
-		time.Sleep(20 * time.Millisecond)
+		synctest.Wait() // one asks, the rest wait for it
 		close(release)
 		wg.Wait()
 		if hits.Load() != waiters+1 || peak.Load() != waiters {

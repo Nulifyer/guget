@@ -4,14 +4,15 @@ import (
 	"context"
 	"fmt"
 	"net/http"
-	"net/http/httptest"
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	nugetconfig "github.com/nulifyer/guget/internal/ecosystem/nuget/config"
 	"github.com/nulifyer/guget/internal/ecosystem/nuget/feed"
+	"github.com/nulifyer/guget/internal/memhttp"
 )
 
 // flightFeed serves "Shared" from a registration index that waits for
@@ -19,19 +20,11 @@ import (
 // for it. hit receives each one as it arrives.
 func flightFeed(t *testing.T, status int) (services []*feed.NugetService, hits *atomic.Int32, hit chan struct{}, release chan struct{}) {
 	t.Helper()
-	home := t.TempDir()
-	for _, key := range []string{"HOME", "USERPROFILE", "XDG_CONFIG_HOME", "NUGET_PLUGIN_PATHS", "NUGET_CREDENTIALPROVIDERS_PATH", "VSS_NUGET_EXTERNAL_FEED_ENDPOINTS"} {
-		t.Setenv(key, home)
-	}
-	t.Cleanup(feed.ForgetServiceIndexes)
 	hits = new(atomic.Int32)
 	hit = make(chan struct{}, 16)
 	release = make(chan struct{})
-	var server *httptest.Server
-	server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	client := memhttp.Client(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
-		case "/index.json":
-			fmt.Fprintf(w, `{"version":"3.0.0","resources":[{"@id":"%s/registration/","@type":"RegistrationsBaseUrl/3.6.0"}]}`, server.URL)
 		case "/registration/shared/index.json":
 			hits.Add(1)
 			hit <- struct{}{}
@@ -48,9 +41,10 @@ func flightFeed(t *testing.T, status int) (services []*feed.NugetService, hits *
 		default:
 			w.WriteHeader(http.StatusNotFound)
 		}
-	}))
-	t.Cleanup(server.Close)
-	return metadataServices([]nugetconfig.Source{{Name: "feed", URL: server.URL + "/index.json"}}), hits, hit, release
+	})
+	host := memhttp.Host()
+	service := feed.NewServiceWithEndpoints(feed.Endpoints{SourceName: "feed", SourceURL: host + "/index.json", RegBase: host + "/registration/", Client: client})
+	return []*feed.NugetService{service}, hits, hit, release
 }
 
 var workspaceScope = []int{nugetconfig.WorkspaceScope}
@@ -67,6 +61,10 @@ func waitHit(t *testing.T, hit chan struct{}) {
 // Calls for a package another call is fetching share its fetch and get the
 // same answer.
 func TestScopedMetadataSharesAFetchOnItsWay(t *testing.T) {
+	synctest.Test(t, testScopedMetadataSharesAFetchOnItsWay)
+}
+
+func testScopedMetadataSharesAFetchOnItsWay(t *testing.T) {
 	services, hits, hit, release := flightFeed(t, http.StatusOK)
 	a := &Adapter{}
 	const callers = 4
@@ -84,7 +82,7 @@ func TestScopedMetadataSharesAFetchOnItsWay(t *testing.T) {
 	for i := 1; i < callers; i++ {
 		start(i)
 	}
-	time.Sleep(50 * time.Millisecond)
+	synctest.Wait() // the later calls wait for the fetch
 	close(release)
 	wg.Wait()
 	if got := hits.Load(); got != 1 {
@@ -108,6 +106,10 @@ func TestScopedMetadataSharesAFetchOnItsWay(t *testing.T) {
 
 // A call waiting for a fetch whose own context ends fetches for itself.
 func TestScopedMetadataRefetchesWhenTheFetchItWaitsForEnds(t *testing.T) {
+	synctest.Test(t, testScopedMetadataRefetchesWhenTheFetchItWaitsForEnds)
+}
+
+func testScopedMetadataRefetchesWhenTheFetchItWaitsForEnds(t *testing.T) {
 	services, hits, hit, release := flightFeed(t, http.StatusOK)
 	a := &Adapter{}
 	ctx, cancel := context.WithCancel(context.Background())
@@ -121,7 +123,7 @@ func TestScopedMetadataRefetchesWhenTheFetchItWaitsForEnds(t *testing.T) {
 	go func() {
 		result <- a.scopedMetadata(context.Background(), services, nil, "Shared", workspaceScope, nil)
 	}()
-	time.Sleep(50 * time.Millisecond)
+	synctest.Wait() // the later calls wait for the fetch
 	cancel()
 	<-done
 	waitHit(t, hit)
@@ -138,6 +140,10 @@ func TestScopedMetadataRefetchesWhenTheFetchItWaitsForEnds(t *testing.T) {
 // Calls waiting for a fetch that fails share the failure; it is not kept,
 // so a later call asks again.
 func TestScopedMetadataSharesAFailureWithoutKeepingIt(t *testing.T) {
+	synctest.Test(t, testScopedMetadataSharesAFailureWithoutKeepingIt)
+}
+
+func testScopedMetadataSharesAFailureWithoutKeepingIt(t *testing.T) {
 	services, hits, hit, release := flightFeed(t, http.StatusGone)
 	a := &Adapter{}
 	results := make([]map[int]feed.PackageMetadata, 2)
@@ -153,7 +159,7 @@ func TestScopedMetadataSharesAFailureWithoutKeepingIt(t *testing.T) {
 		defer wg.Done()
 		results[1] = a.scopedMetadata(context.Background(), services, nil, "Shared", workspaceScope, nil)
 	}()
-	time.Sleep(50 * time.Millisecond)
+	synctest.Wait() // the later calls wait for the fetch
 	close(release)
 	wg.Wait()
 	if n := hits.Load(); n != 1 {

@@ -51,7 +51,7 @@ func pagedRegistration(t *testing.T, pages int, fail map[int]int) (*NugetService
 			}
 			select {
 			case <-all:
-			case <-time.After(time.Second):
+			case <-time.After(30 * time.Second): // only so that a bug cannot hang the test
 			}
 			var page int
 			fmt.Sscanf(strings.TrimPrefix(r.URL.Path, "/registration/paged/page/"), "%d.json", &page)

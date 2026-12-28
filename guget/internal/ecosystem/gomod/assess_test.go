@@ -753,10 +753,16 @@ func TestAdvisoriesGoOutWithTheLookups(t *testing.T) {
 					return &http.Response{StatusCode: http.StatusNotFound, Body: http.NoBody, Request: r}, nil
 				}
 				if strings.HasSuffix(r.URL.Path, "/@v/list") {
+					// Where OSV is asked early, wait for it however slow
+					// the machine; elsewhere give it a chance to be.
+					limit := 200 * time.Millisecond
+					if tt.early {
+						limit = 30 * time.Second
+					}
 					select {
 					case <-asked:
 						early.Store(true)
-					case <-time.After(200 * time.Millisecond):
+					case <-time.After(limit):
 					}
 				}
 				r = r.Clone(r.Context())

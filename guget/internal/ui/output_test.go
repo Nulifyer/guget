@@ -54,7 +54,7 @@ func TestOutputBackpressureKeepsSubmissionsBoundedAndLatest(t *testing.T) {
 	output.Submit(NewFrame("first"), 20, 2)
 	select {
 	case <-sink.entered:
-	case <-time.After(time.Second):
+	case <-time.After(hangLimit):
 		t.Fatal("first frame did not enter blocked write")
 	}
 	select {
@@ -72,7 +72,7 @@ func TestOutputBackpressureKeepsSubmissionsBoundedAndLatest(t *testing.T) {
 	}()
 	select {
 	case <-submitted:
-	case <-time.After(time.Second):
+	case <-time.After(hangLimit):
 		t.Fatal("frame submission waited for terminal output")
 	}
 	output.mu.Lock()
@@ -82,7 +82,7 @@ func TestOutputBackpressureKeepsSubmissionsBoundedAndLatest(t *testing.T) {
 		t.Fatal("pending output is not bounded to the latest frame")
 	}
 	close(sink.release)
-	deadline := time.NewTimer(time.Second)
+	deadline := time.NewTimer(hangLimit)
 	defer deadline.Stop()
 	for {
 		select {
@@ -111,14 +111,14 @@ func TestOutputCancellationInterruptsWriteAndRunsCleanup(t *testing.T) {
 	output.Submit(NewFrame("blocked"), 20, 2)
 	select {
 	case <-sink.entered:
-	case <-time.After(time.Second):
+	case <-time.After(hangLimit):
 		t.Fatal("write did not block")
 	}
 	stopped := make(chan struct{})
 	go func() { output.Close(); close(stopped) }()
 	select {
 	case <-stopped:
-	case <-time.After(time.Second):
+	case <-time.After(hangLimit):
 		t.Fatal("output shutdown waited for terminal to drain")
 	}
 	select {
@@ -147,7 +147,7 @@ func TestOutputReportsInitializationFailure(t *testing.T) {
 		if commit.err == nil {
 			t.Fatal("output error was lost")
 		}
-	case <-time.After(time.Second):
+	case <-time.After(hangLimit):
 		t.Fatal("initialization failure was not reported")
 	}
 }
@@ -162,7 +162,7 @@ func TestOutputResizeInvalidationSurvivesCoalescedRoundTrip(t *testing.T) {
 	output.Submit(initial, 20, 2)
 	select {
 	case <-sink.entered:
-	case <-time.After(time.Second):
+	case <-time.After(hangLimit):
 		t.Fatal("initial frame did not block")
 	}
 	// A physical resize can reflow terminal cells even when the intermediate
@@ -174,7 +174,7 @@ func TestOutputResizeInvalidationSurvivesCoalescedRoundTrip(t *testing.T) {
 	final.OnMouse = func(MouseEvent) Effect { return func() Event { return "final" } }
 	output.Submit(final, 20, 2)
 	close(sink.release)
-	deadline := time.NewTimer(time.Second)
+	deadline := time.NewTimer(hangLimit)
 	defer deadline.Stop()
 	for {
 		select {
