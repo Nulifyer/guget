@@ -22,8 +22,8 @@ func TestUpdateFromAnImportedFileWritesFrameworkDefinitions(t *testing.T) {
 	}{
 		{"One.csproj", 'u', strings.NewReplacer("1.0.0", "2.0.0")},
 		{"Shared.props", 'u', strings.NewReplacer("1.0.0", "2.0.0")},
-		{"One.csproj", 'U', strings.NewReplacer("1.0.0", "2.0.0", "1.1.0", "2.0.0")},
-		{"Shared.props", 'U', strings.NewReplacer("1.0.0", "2.0.0", "1.1.0", "2.0.0")},
+		{"One.csproj", 'U', strings.NewReplacer("1.0.0", "2.0.0", "1.1.0", "3.0.0")},
+		{"Shared.props", 'U', strings.NewReplacer("1.0.0", "2.0.0", "1.1.0", "3.0.0")},
 	} {
 		t.Run(tc.from+"/"+string(tc.key), func(t *testing.T) {
 			files := map[string]string{"Shared.props": shared, "One.csproj": project, "Two.csproj": project}

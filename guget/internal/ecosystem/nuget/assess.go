@@ -192,18 +192,23 @@ func (a *Adapter) workspaceFor(parsed []*msbuild.ParsedProject) ([]*msbuild.Pars
 }
 
 // sharersOf are the projects whose version of dep is the one the
-// declaration sets: the project alone when the version is its own; every
-// workspace project taking the package's version from the same file when
-// that file is shared; for an imported file's own declaration, the projects
+// declaration sets, each as the target frameworks that read it there see it
+// (readersOf): the project alone when the version is its own; every
+// workspace project taking the package's version from the same place when
+// its file is shared; for an imported file's own declaration, the projects
 // that take that package's version from it, or that it pins the package
 // for (PinConsumers), or else those that import it.
 func sharersOf(workspace []*msbuild.ParsedProject, p *msbuild.ParsedProject, project ecosystem.Project, dep ecosystem.Dependency) []*msbuild.ParsedProject {
+	frameworks := declarationFrameworks(p, dep)
 	if project.Imported {
 		var out []*msbuild.ParsedProject
 		for _, consumer := range workspace {
 			if ReferencesPackage(consumer, dep.Name) && sameFile(consumer.SourceFileForPackage(dep.Name), project.Manifest) {
 				out = append(out, consumer)
 			}
+		}
+		if readers := readersOf(out, dep.Name, siteKeys(p, groupSites(p, dep.Name, frameworks))); len(readers) > 0 {
+			out = readers
 		}
 		if len(out) == 0 {
 			out = PinConsumers(workspace, project.Manifest, dep.Name)
@@ -216,14 +221,12 @@ func sharersOf(workspace []*msbuild.ParsedProject, p *msbuild.ParsedProject, pro
 		}
 		return out
 	}
-	// A declaration only some frameworks read is assessed for those.
-	frameworks := declarationFrameworks(p, dep)
-	if frameworks == nil {
-		frameworks = onlyFrameworks(p, dep.Name)
-	}
-	p = withFrameworks(p, frameworks)
 	if dep.Role == ecosystem.RoleDownload || sameFile(dep.VersionOwner, p.FilePath) {
-		return []*msbuild.ParsedProject{p}
+		// A declaration only some frameworks read is assessed for those.
+		if frameworks == nil {
+			frameworks = onlyFrameworks(p, dep.Name)
+		}
+		return []*msbuild.ParsedProject{withFrameworks(p, frameworks)}
 	}
 	out := []*msbuild.ParsedProject{p}
 	for _, other := range AffectedProjects(workspace, []*msbuild.ParsedProject{p}, dep.Name) {
@@ -231,7 +234,84 @@ func sharersOf(workspace []*msbuild.ParsedProject, p *msbuild.ParsedProject, pro
 			out = append(out, other)
 		}
 	}
+	return readersOf(out, dep.Name, siteKeys(p, groupSites(p, dep.Name, frameworks)))
+}
+
+// readersOf are those of projects that read packageID's version from one of
+// the places in sites (siteKeys), each limited to the target frameworks that
+// do. A declaration written in several places moves them all at once, so its
+// other places count too, for every project. A project with no place written,
+// whose version guget cannot follow, is kept whole.
+func readersOf(projects []*msbuild.ParsedProject, packageID string, sites map[string]bool) []*msbuild.ParsedProject {
+	if len(sites) == 0 {
+		return projects
+	}
+	groups := make([][]versionGroup, len(projects))
+	keys := make([][]map[string]bool, len(projects))
+	reads := make([][]bool, len(projects))
+	for i, p := range projects {
+		groups[i] = versionGroups(p, packageID)
+		reads[i] = make([]bool, len(groups[i]))
+		for _, group := range groups[i] {
+			keys[i] = append(keys[i], siteKeys(p, group.Sites))
+		}
+	}
+	for grown := true; grown; {
+		grown = false
+		for i := range projects {
+			for g, own := range keys[i] {
+				if reads[i][g] || !sharesKey(own, sites) {
+					continue
+				}
+				reads[i][g], grown = true, true
+				for key := range own {
+					sites[key] = true
+				}
+			}
+		}
+	}
+	var out []*msbuild.ParsedProject
+	for i, p := range projects {
+		switch {
+		case len(groups[i]) == 0:
+			out = append(out, p)
+		case len(groups[i]) == 1 && reads[i][0]:
+			out = append(out, withFrameworks(p, onlyFrameworks(p, packageID)))
+		case slices.Contains(reads[i], true):
+			var frameworks []string
+			for g, group := range groups[i] {
+				if reads[i][g] {
+					frameworks = append(frameworks, group.Frameworks...)
+				}
+			}
+			out = append(out, withFrameworks(p, frameworks))
+		}
+	}
 	return out
+}
+
+// siteKeys tell the places versions are written in p apart from those of
+// other projects, which may spell the path of a file they share otherwise.
+func siteKeys(p *msbuild.ParsedProject, sites []msbuild.VersionSite) map[string]bool {
+	keys := make(map[string]bool, len(sites))
+	for _, site := range sites {
+		at := site.Site
+		if identity := p.PackageOwnerIdentities[at.File]; identity != "" {
+			at.File = identity
+		}
+		at.File = OwnerKey(filepath.Clean(at.File))
+		keys[at.Key()] = true
+	}
+	return keys
+}
+
+func sharesKey(a, b map[string]bool) bool {
+	for key := range a {
+		if b[key] {
+			return true
+		}
+	}
+	return false
 }
 
 // sourcesKey identifies a source list, credentials only hashed.
