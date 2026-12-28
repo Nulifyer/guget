@@ -485,6 +485,7 @@ func (m *App) rebuildPackageRows() {
 	}
 
 	m.packages.rows = rows
+	m.detailRow, m.detailUpdates = nil, nil
 	if m.packages.cursor >= len(rows) {
 		m.packages.cursor = imax(0, len(rows)-1)
 	}

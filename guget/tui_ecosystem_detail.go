@@ -25,8 +25,6 @@ import (
 // rows above it.
 func (m *App) renderEcoDetail(row packageRow) string {
 	e := row.eco
-	m.detailUpdate = nil
-	defer func() { m.detailUpdate = nil }()
 	w := max(10, m.detail.vp.Width())
 	var info *ecosystem.PackageInfo
 	if e.Dep.Role != ecosystem.RoleVendored {
@@ -467,14 +465,25 @@ func shortProblem(problem string) string {
 	return problemURL.ReplaceAllString(logging.RedactCredentials(problem), "$1")
 }
 
-// settleDetail is what u writes for the row the detail shows, settled once
-// for each time it is drawn.
-func (m *App) settleDetail(e *ecoRow) *ecoUpdate {
-	if m.detailUpdate == nil {
-		up := m.settleKey(e.refs, scopeSelected, e.Update == "")
-		m.detailUpdate = &up
+// settleDetail is what u writes for the row the detail shows, or v with the
+// version picked. It is settled once for the row: every change of what the
+// workspace holds or of what is known of it makes new rows
+// (rebuildPackageRows).
+func (m *App) settleDetail(e *ecoRow, picked string) *ecoUpdate {
+	if m.detailRow != e {
+		m.detailRow, m.detailUpdates = e, map[string]*ecoUpdate{}
 	}
-	return m.detailUpdate
+	if up := m.detailUpdates[picked]; up != nil {
+		return up
+	}
+	var up ecoUpdate
+	if picked != "" {
+		up = m.settlePick(e.refs, scopeSelected, picked)
+	} else {
+		up = m.settleKey(e.refs, scopeSelected, e.Update == "")
+	}
+	m.detailUpdates[picked] = &up
+	return &up
 }
 
 // detailNeeded lists what u updates along with the row's package, as its
@@ -484,7 +493,7 @@ func (m *App) detailNeeded(e *ecoRow, w int) []string {
 	if e.Update == "" {
 		return nil
 	}
-	up := m.settleDetail(e)
+	up := m.settleDetail(e, "")
 	var lines []string
 	last := ""
 	var rows []detailRow
@@ -872,7 +881,7 @@ func (m *App) detailTargets(e *ecoRow) (targets []string, lockOnly []bool) {
 	if e.readOnly() || e.Update == "" && e.PastHold == "" {
 		return targets, lockOnly
 	}
-	up := m.settleDetail(e)
+	up := m.settleDetail(e, "")
 	for n, ref := range up.edited {
 		i := slices.Index(e.refs, ref)
 		if i < 0 {
@@ -1226,12 +1235,7 @@ func blockerTarget(e *ecoRow, project string) string {
 // ecoKeyPins are the pins u, or v with the version picked, moves on e,
 // which it asks about first. It reads no file and asks no registry.
 func (m *App) ecoKeyPins(e *ecoRow, picked string) []pinnedDecl {
-	var up ecoUpdate
-	if picked != "" {
-		up = m.settlePick(e.refs, scopeSelected, picked)
-	} else {
-		up = *m.settleDetail(e)
-	}
+	up := m.settleDetail(e, picked)
 	var pins []pinnedDecl
 	for _, ref := range up.asks {
 		if slices.Contains(up.with, ref) || slices.Contains(up.along, ref) {

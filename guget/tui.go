@@ -83,17 +83,19 @@ type App struct {
 	search        packageSearch
 	confirmRemove confirmRemove
 	confirmUpdate confirmUpdate
-	// detailUpdate is what u writes for the row the detail panel is being
-	// drawn for (settleDetail), nil otherwise.
-	detailUpdate *ecoUpdate
-	confirmShown confirmShown
-	confirmQuit  confirmQuit
-	ecoPicker    ecoVersionPicker
-	ecoChoice    ecoChooser
-	depTree      depTreeOverlay
-	releaseNotes releaseNotesOverlay
-	sources      sourcesOverlay
-	help         helpOverlay
+	// detailUpdates are what u and v write for detailRow, the row the
+	// detail panel shows, by the version picked, "" for u (settleDetail).
+	// New rows drop them.
+	detailUpdates map[string]*ecoUpdate
+	detailRow     *ecoRow
+	confirmShown  confirmShown
+	confirmQuit   confirmQuit
+	ecoPicker     ecoVersionPicker
+	ecoChoice     ecoChooser
+	depTree       depTreeOverlay
+	releaseNotes  releaseNotesOverlay
+	sources       sourcesOverlay
+	help          helpOverlay
 
 	workspaceGeneration int
 	// pendingReloadLog is the finished reload's log line, held until the
