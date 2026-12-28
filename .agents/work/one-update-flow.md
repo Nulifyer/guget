@@ -26,26 +26,26 @@ In: guget/ update, add and remove planning and writing in TUI and CLI; `internal
 Out: how adapters read registries (Assess); lockfile writers' own resolution; restore; the VS Code extension beyond wording that names a removed key or flag.
 
 ## Current state
-Phase: steps 1 and 2 in work; the open questions below block step 4 at the earliest
+Phase: the adapter half of step 2 is on main; step 1 is reviewed and back with its worker for one regression; the open questions below block step 4 at the earliest
 Plan:
 1. Remove `Ctrl+A`, `a`, `A` and `--latest-stable`, with their tests, docs and the code only they reach (`model.UnmetNeeds`, the unmet warnings).
-2. Adapter contract: `UpdateVersion` plans on top of edits not yet written, as Go's `UpdateVersionAfter` does. `FollowUpdater`, the `Again` counts and `leaveConflicts` go.
+2. Adapter contract: `UpdateVersion` plans on top of edits not yet written. Done in the adapters as `ecosystem.PendingUpdater`. Left: the callers use it, then `FollowUpdater`, `JointUpdater`, the `Again` counts and `leaveConflicts` go, and `UpdateVersionWith` becomes `UpdateVersion`.
 3. One file planner, from `ecoUpdate.makeChanges` and `writeShownBatch`, used by TUI single, TUI bulk and CLI single; one write boundary.
 4. One settle function in `internal/model` that returns the move list; single updates get the shared-definition rule.
 5. CLI `update` plans once and writes through steps 3 and 4.
-6. CLI NuGet through the adapter.
+6. CLI NuGet through the adapter, in the seven stages of the [NuGet report](one-update-flow/nuget-cli-gap.md) section 5; `list` and `show` move too, or `cli_linked.go` cannot go.
+7. Before 2.0 stable, whatever the timing of step 6: fix B1 to B5 of that report, each with a test that fails first.
 Dependencies: the owner's answers to the open questions below, before step 4; until then the recommended answers stand as assumptions.
 Integration: workers (Opus, medium effort) build each step in a worktree; the supervisor reviews, runs the full checks, and fast-forwards local main. Nothing is pushed or tagged without the owner's word.
-Next action: review and integrate step 1 (the removal) and the adapter half of step 2 as the workers return them.
+Next action: integrate step 1 when its worker returns the fix, then hand out the caller half of step 2 and the fixes for B1 to B5 of the NuGet report.
 
 ## Decisions
 | Decision | Reason | Evidence |
 | --- | --- | --- |
-| The flow has ten steps in three parts: read (load, assess, build rows), decide (request, choose, settle, move list, ask once), write (plan files in memory, write, report). A dry run stops before the write. | Owner, 2026-12-28: "I agree with the visual HTML flow you made" | this conversation; the page was not kept |
+| The flow has ten steps: read (load, assess, build rows), decide (request, choose, settle into the move list, ask once), write (plan files in memory, write, report). A dry run stops before the write | Owner, 2026-12-28: "I agree with the visual HTML flow you made" | the page was not kept |
 | Each group of projects that share a file is one transaction | Drawn so in the flow the owner agreed to | same |
 | `Ctrl+A`, `a`, `A` and `--latest-stable` are removed everywhere. Past the update target, the user picks a version: `v`, `--version` | Owner, 2026-12-28: "we only every would want something that can actually build"; chose "Everywhere" | replaces 2026-12-09-latest-flags and the `a` half of 2026-12-06-u-is-the-main-path when step 1 merges |
-| A newer stable version that an update will not take, because the project cannot use it, is still shown (the `⇑` marker, the Available column) | Owner, 2026-12-28: "we can continue to indicate when there is a newer stable version that we won't target automatically" | |
-| The user can always pick any version by hand, and the picker keeps marking which versions are vulnerable or cannot be used | Owner, 2026-12-28: "users can always manually select whatever version and we will still properly indicate what version is vulnerable, incompatible, etc" | |
+| A newer stable version an update will not take is still shown (the `⇑` marker, the Available column), and the user can pick any version by hand; the picker keeps marking vulnerable and unusable versions | Owner, 2026-12-28: "we can continue to indicate when there is a newer stable version that we won't target automatically"; "users can always manually select whatever version" | |
 | The prerelease rule stays: a prerelease follows newer prereleases until a stable is newer; a stable reference stays on stable | Owner, 2026-12-28: "that can stay" | 2026-12-04-prerelease-rule |
 | Workers do the coding; the supervising agent reviews and integrates | Owner, 2026-12-28: "use opus medium agents to go do the coding and such / you are the reviewer and supervisor" | |
 
@@ -53,32 +53,32 @@ Next action: review and integrate step 1 (the removal) and the adapter half of s
 | Finding | Evidence | Status |
 | --- | --- | --- |
 | CLI `update` settles once, then runs `update PACKAGE` once per package; each plans and writes alone, and lockfiles are one more write at the end. State reaches the nested runs through 12 runtime fields | [inventory](one-update-flow/update-paths.md) section 3 | open; step 5 |
-| `update --dry-run` merges edits planned from the files as loaded, where the real run plans each from what the last wrote | guget/cli_deferred_locks.go `changes` | open; step 5 |
-| NuGet is planned twice: the TUI through the adapter and `internal/model`, the CLI through `PlanPackageMutation`, `cli_linked.go` and `settleSharedProperties`. The CLI already uses `nuget.Adapter` for needed packages, central entries no project references, and transitive fixes | inventory section 7 | open; step 6 |
+| `update --dry-run` plans from the files as loaded; the real run plans each edit from what the last wrote | guget/cli_deferred_locks.go `changes` | open; step 5 |
+| NuGet's versions are chosen twice: the TUI through `internal/model`, the CLI through `cli_linked.go`, `settleSharedProperties` and `nugetMoveNeeds`. The file edit is shared (`PlanPackageMutation`), neither path runs MSBuild, and CLI bulk already calls `model.SettleBulk`. Routed through the adapter in a throwaway copy, 206 of 236 tests passed | NuGet report sections 2 to 4 | open; step 6 |
+| Five bugs in current code, B1 to B5: four in CLI NuGet `update`, one in `Ctrl+U` on a shared property. From dry runs against fake feeds; the supervisor reproduced none | NuGet report, first table and section 3 | open; step 7 |
 | Adapters plan one declaration from the file on disk and the edits are merged as text; an overlap is handled in nine places, and eight texts ask for another press or run. None of the eight has a test | inventory sections 4 and 7 | open; step 2 |
-| All seven adapters read the manifest inside `UpdateVersion`. Maven reads in four places and NuGet's `projectedit` does its own reads, so each of those has to read through the pending edits | inventory section 7 | in work; step 2 |
-| Five adapters find the declaration by the text they loaded (Cargo, npm, Python, Maven, LibMan). On top of a pending edit that changed that text, the second plan would refuse as changed since it was read; only Go treats "already at this version" as done | inventory section 8, read and not run; guget/internal/ecosystem/gomod/edit.go | sent to the step 2 worker |
+| Every adapter plans an update on top of pending edits and writes the bytes that writing one update and then the other gives | guget/internal/ecosystem/conformance_pending_test.go, nuget/pending_test.go | done; 9175babe, 1e95c8fd |
+| What the callers of `UpdateVersionWith` must handle: lockfile-only moves ignore pending; "same version" means same text; a dynamic Gradle version that stays leaves no trace; unlike `UpdateVersions` it lowers a NuGet definition and refuses one already at its version | the step 2 worker's report, read against the diff | open; step 2 callers |
 | `Ctrl+U` chooses versions three times and settles twice: for the question, for the run, and per project while writing | inventory section 1 | open; step 4 |
-| The rules run in a different order per caller. A single `u` and `update PACKAGE` skip shared definitions; `v` and `--version` skip needed packages; CLI `update` outside NuGet starts from the listed rows, not from `ChooseUpdate`; add, remove, adopt and a transitive fix apply no settle rule | inventory section 1 | open; step 4 |
-| The TUI and the CLI differ beyond the rules: a needed set that cannot all move (TUI refuses all, CLI has no check), a source question left unanswered (TUI asks, CLI warns and exits partial), add or remove with some refusals (TUI writes the rest, CLI refuses all), buffered writes in the TUI and flushed ones in the CLI | inventory section 6 | open; steps 3 to 5, owner questions below |
-| Possible bugs, read and not run: a refused `u` or `Ctrl+U` forgets a waiting lockfile move; `Ctrl+U` never reads an update's `again`; read-only guards join write groups, so NuGet projects that share only a `NuGet.Config` become one transaction; after `v`, "press u again" names a key that writes the update target | inventory sections 2, 3 and 4 | not confirmed; steps 2b and 3 settle or remove each |
+| The rules run in a different order per caller, and each entry point skips some: single updates skip shared definitions, `v` and `--version` skip needed packages, add, remove and a transitive fix apply none | inventory section 1 | open; step 4 |
+| The TUI and the CLI differ beyond the rules: refusals, unanswered sources, partial add and remove, buffered against flushed writes | inventory section 6 | open; steps 3 to 5, owner questions below |
+| Four possible bugs, read and not run, among them a refused `u` that forgets a waiting lockfile move | inventory sections 2, 3 and 4 | not confirmed; the step 2 callers and step 3 settle or remove each |
 | `Ctrl+A` is not in v1.12.0's docs; `--latest-stable` is | `git grep` on tag v1.12.0 | removing the flag is a breaking change for the upgrade notes |
 
 ## Changes
 | Path or artifact | Change | Verification |
 | --- | --- | --- |
-| .agents/work/one-update-flow/update-paths.md | Inventory of every update, add and remove path at 89149d40, with a proposal for the settle function and the file planner | read-only worker; `go build ./...` passed, no test run; the supervisor read it and checked none of its line references |
+| guget/internal/ecosystem, guget/internal/edit | `PendingUpdater.UpdateVersionWith` in all seven adapters, `edit.ReadAfter`, `PendingConflictError`; nothing calls it yet | supervisor read the diff; gofmt, vets and `go test -race ./...` pass at 3b68d556 |
+| .agents/work/one-update-flow/nuget-cli-gap.md | What moving CLI NuGet onto the adapter takes, with B1 to B5 | read-only worker; its routed copy ran 236 tests, no restore; four of its runs asked nuget.org for two fixture names |
+| .agents/work/one-update-flow/update-paths.md | Inventory of every update, add and remove path at 89149d40, with a proposal for steps 3 and 4 | read-only worker; no test run; its line references are unchecked |
 
 ## Risks and unknowns
 - Open: on a single `u` or `update PACKAGE` of a package that shares its version definition, should the one question list the sharers and move all to the newest version they all have? Recommended yes. The owner's answer also confirms or replaces 2026-12-28-shared-definitions, which is still the agent's choice.
 - Open: which steps land before 2.0 stable. Recommended: 1 to 5 before, 6 after with the NuGet review. Until step 6, NuGet in CLI `update` stays on nested runs.
-- Open: does the `stable` update target stay? Under it `u` and `Ctrl+U` write versions a project's platform may not use, which the goal argues against; `dotnet package update` writes the same. Not asked yet.
-- Not read: `nuget.PlanPackageMutation` and what the adapter lacks for the CLI's evaluated mode; step 6's size is a guess until then.
-- Assumed: NuGet's `JointUpdater` can go once edits are planned on top of each other. Reading `UpdateVersions` settles it.
-- Open, from the inventory (each needs the owner or a supervisor ruling before the step named):
-  - Step 3: do read-only guards, such as a shared `NuGet.Config`, join projects into one transaction? Recommended no: a guard is checked, never written.
-  - Step 3: when a needed set spans two groups of files, must all groups write or none? Recommended yes, by planning the set as one group.
-  - Step 3: flushed or buffered writes for both TUI and CLI? Recommended flushed.
-  - Step 4: should `v` and `--version` refuse a version the packages sharing the definition do not all have? Recommended no: warn and write, since the user picked it.
-  - Step 5: when one group fails in CLI `update`, do the others go on? Recommended yes, exit partial, as `Ctrl+U` does.
-  - Step 5: add or remove with some refusals: write the rest or refuse everything? Recommended write the rest and exit partial, as the TUI does.
+- Open: does the `stable` update target stay? Under it `u` and `Ctrl+U` write versions a project's platform may not use, which the goal argues against; `dotnet package update` writes the same, and `--update-target stable` is in v1.12.0's docs, so removing it breaks scripts. Under it `update PACKAGE` and `add` also pass another NuGet package's limit without a warning. Asked, not answered.
+- Step 6 is sized at 1,300 to 1,900 lines added and 2,300 to 2,800 deleted, which its author says could be off by half. Owner answers it needs: what `skipped` counts, `add --version` with no source, `add` of a package already there, and whether one target without metadata fails the command.
+- `JointUpdater` can go for the bytes in the cases tested; conditional `PackageVersion` entries were not compared.
+- Open, from the inventory section 9, with the recommended answer the work assumes until the owner says otherwise:
+  - Step 3: read-only guards such as a shared `NuGet.Config` do not join projects into one transaction; a needed set that spans groups writes all or none; TUI and CLI both write flushed.
+  - Step 4: `v` and `--version` write a version the sharers of a definition lack, with a warning.
+  - Step 5: when one group fails in CLI `update` the others go on and the exit is partial; add or remove with some refusals writes the rest and exits partial.
