@@ -573,7 +573,9 @@ type pinnedDecl struct {
 	held bool
 	// needed is set for a declaration of another package that the update
 	// moves along, to the package's name; loose is set for one that is no
-	// pin, whose spec is then the version it is at.
+	// pin, whose spec is then the version it is at. shares is set for one
+	// nothing needs moved: it takes its version from what the update writes.
 	needed string
 	loose  bool
+	shares bool
 }

@@ -124,7 +124,10 @@ func TestBulkUpdateOfASharedVersionLeavesNoLinkedProject(t *testing.T) {
 		m.focus = focusPackages
 		m.selectPackageByName("Log")
 		executeActionCmd(t, m, m.HandleEvent(key))
-		if m.confirmShown.active {
+		if asked := askedNeeded(m); m.confirmUpdate.active && asked != "Log 1.0.0 → 1.1.0" {
+			t.Errorf("asked about %q", asked)
+		}
+		if m.confirmShown.active || m.confirmUpdate.active {
 			executeActionCmd(t, m, m.HandleEvent(ui.KeyPress(ui.Key{Code: 'y'})))
 		}
 		finishActionReload(t, m, messages)

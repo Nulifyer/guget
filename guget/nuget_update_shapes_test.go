@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"maps"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -404,10 +405,20 @@ func selectProjectFile(t *testing.T, m *App, path string) {
 // updateWithoutSDK presses key with a dotnet on PATH that fails every
 // command, waits for the write and the reload after it, and fails the test
 // if anything ran dotnet.
-func updateWithoutSDK(t *testing.T, m *App, messages <-chan ui.Event, key rune) {
+func updateWithoutSDK(t *testing.T, m *App, messages <-chan ui.Event, key rune, asks ...string) {
 	t.Helper()
 	calls := noDotnet(t)
 	cmd := m.HandleEvent(ui.KeyPress(ui.Key{Code: key, Text: string(key)}))
+	if len(asks) > 0 {
+		var asked []string
+		for _, pin := range m.confirmUpdate.pins {
+			asked = append(asked, strings.TrimSpace(pin.needed+" "+pin.to+" "+pin.project))
+		}
+		if !slices.Equal(asked, asks) {
+			t.Fatalf("asked about %q, want %q; status %s", asked, asks, m.ctx.StatusLine)
+		}
+		cmd = m.HandleEvent(ui.KeyPress(ui.Key{Code: 'y', Text: "y"}))
+	}
 	if cmd == nil {
 		t.Fatalf("update did not start: %s", m.ctx.StatusLine)
 	}

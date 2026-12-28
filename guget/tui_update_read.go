@@ -99,6 +99,12 @@ func (m *App) readForUpdate(ups []ecoUpdate, again queuedAction) (ui.Effect, boo
 	}, true
 }
 
+// toRead is the update as readForUpdate takes it: its moves before they were
+// lowered to settle, as reading may show those fit after all.
+func (up *ecoUpdate) toRead() []ecoUpdate {
+	return []ecoUpdate{{edited: up.reads, versions: up.readVersions, everyProject: up.everyProject}}
+}
+
 // updateRead takes the end of a read: the rows choose again, and the queue
 // runs the update.
 func (m *App) updateRead(msg updateReadMsg) {

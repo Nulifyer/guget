@@ -246,7 +246,7 @@ func TestAllProjectsRowShowsEachProjectsTarget(t *testing.T) {
 	// The question names Cache in each project, and one yes moves both
 	// packages to versions every project can use.
 	m.HandleEvent(ui.KeyPress(ui.Key{Code: 'u', Text: "u"}))
-	if got := askedNeeded(m); got != "Cache [1.0.0] → [3.0.0] pinned, Cache 1.0.0 → 3.0.0, Cache 1.0.0 → 2.0.0" {
+	if got := askedNeeded(m); got != "Cache [1.0.0] → [3.0.0] pinned, Cache 1.0.0 → 3.0.0, Cache 1.0.0 → 2.0.0, Cache 1.0.0 → 2.0.0" {
 		t.Fatalf("asks %q", got)
 	}
 	executeActionCmd(t, m, m.HandleEvent(ui.KeyPress(ui.Key{Code: 'y', Text: "y"})))

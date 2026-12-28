@@ -179,7 +179,11 @@ func TestReadySharedLiteralUpdateNeedsNoSDKProcess(t *testing.T) {
 				if all {
 					key = 'U'
 				}
-				updateWithoutSDK(t, m, messages, key)
+				var asks []string
+				if !all {
+					asks = []string{"A 2.0.0 Two.csproj"}
+				}
+				updateWithoutSDK(t, m, messages, key, asks...)
 				if data := readFile(t, filepath.Join(root, owner)); data != strings.Replace(declaration, `Version="1.0.0"`, `Version="2.0.0"`, 1) {
 					t.Fatalf("owner: %s", data)
 				}
@@ -311,7 +315,7 @@ func TestQuickUpdateMovesEachFrameworksDeclaration(t *testing.T) {
 }
 
 // A version taken from a property is updated by editing the property, and
-// the TUI says which other packages it moves.
+// the question and the status say which other packages it moves.
 func TestQuickUpdateOfASharedPropertyNamesThePackagesSharingIt(t *testing.T) {
 	const props = `<Project><PropertyGroup><TestVersion>1.0.0</TestVersion></PropertyGroup></Project>`
 	project := `<Project Sdk="Microsoft.NET.Sdk"><PropertyGroup><TargetFramework>net8.0</TargetFramework></PropertyGroup><ItemGroup>` +
@@ -320,7 +324,7 @@ func TestQuickUpdateOfASharedPropertyNamesThePackagesSharingIt(t *testing.T) {
 	path := filepath.Join(root, "App.csproj")
 	selectProjectFile(t, m, path)
 	m.selectPackageByName("A")
-	updateWithoutSDK(t, m, messages, 'u')
+	updateWithoutSDK(t, m, messages, 'u', "B 2.0.0")
 	if data := readFile(t, filepath.Join(root, "Directory.Build.props")); data != strings.Replace(props, "1.0.0", "2.0.0", 1) {
 		t.Fatalf("props: %s", data)
 	}

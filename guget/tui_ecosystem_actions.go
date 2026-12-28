@@ -149,21 +149,16 @@ func (m *App) updateEcoPackageAsked(row packageRow, scope actionScope, asked []p
 		head := fmt.Sprintf("Nothing newer %s; v can update ", e.notOfferedWhy())
 		return m.noticeStatus(head + m.statusName(row.name, head+rest) + rest)
 	}
-	up := chooseEcoUpdate(refs, model.UpdateOptions{SkipPins: m.updateSkipsPins(scope)}, ecoKeyPick(pastHold))
-	up.everyProject = m.updatesEveryProject(scope)
-	if len(up.edited) > 0 {
-		// What restore needs moved with it goes along, named in the one
-		// question; u stops when that cannot be. v goes ahead.
-		all, stop, waiting := withNeeded(up, m.eco.projects)
-		switch {
-		case waiting != "":
-			return m.noticeStatus(row.name + " needs " + waiting + ", which is still loading")
-		case stop != nil:
-			return m.errorStatus(blockerConflict(*stop))
-		}
-		up = all
+	// What the version needs and what shares it go along, named in the one
+	// question; u stops when that cannot be. v goes ahead.
+	up := m.settleKey(refs, scope, pastHold)
+	switch {
+	case up.waiting != "":
+		return m.noticeStatus(row.name + " needs " + up.waiting + ", which is still loading")
+	case up.stop != nil:
+		return m.errorStatus(blockerConflict(*up.stop))
 	}
-	if reason := m.manifestConflict(refManifests(append(slices.Clone(refs), up.with...))); reason != "" {
+	if reason := m.manifestConflict(refManifests(slices.Concat(refs, up.with, up.along))); reason != "" {
 		// A restore, or a command that may rewrite the manifests, works
 		// on the projects guget would write.
 		return m.errorStatus("Not updated: " + reason + "; press u again when it ends")
@@ -172,6 +167,12 @@ func (m *App) updateEcoPackageAsked(row packageRow, scope actionScope, asked []p
 		return nil
 	}
 	if len(up.edited) == 0 {
+		switch {
+		case up.unanswered != "":
+			return m.errorStatus("Not updated: " + row.name + ": " + logging.RedactCredentials(up.unanswered))
+		case len(up.stays) > 0:
+			return m.errorStatus(row.name + " " + strings.Join(up.stays, "; "))
+		}
 		if sources := unansweredOf(refs); len(sources) > 0 && up.pinned == 0 {
 			return m.errorStatus(unansweredNote(row.name, sources))
 		}
@@ -183,15 +184,18 @@ func (m *App) updateEcoPackageAsked(row packageRow, scope actionScope, asked []p
 	key := updateKey(scope)
 	again, answered, askedVersion := m.updateAction(row, key, scope)
 	*answered, *askedVersion = asked, up.written(version)
-	if effect, ok := m.readForUpdate([]ecoUpdate{up}, again); ok {
+	if effect, ok := m.readForUpdate(up.toRead(), again); ok {
 		return effect
 	}
 	up.unread = m.takeUnreadNote()
 	for _, note := range limitStops(row.name, up) {
 		logging.Info("%s", note)
 	}
+	for _, note := range up.stops {
+		logging.Info("%s %s", row.name, note)
+	}
 	if scope != scopeAll {
-		up.behind = behindNote(row.name, m.ecoScopeRefs(e, scopeAll), refs, up.edited, up.versions)
+		up.behind = behindNote(row.name, "U updates", m.ecoScopeRefs(e, scopeAll), refs, up.edited, up.versions)
 	}
 	written := up.written(version)
 	update := func() ui.Effect {
@@ -199,7 +203,7 @@ func (m *App) updateEcoPackageAsked(row packageRow, scope actionScope, asked []p
 			return m.applyEcoUpdate(up, row.name, written, false)
 		})
 	}
-	if sources := unansweredOf(up.edited); len(sources) > 0 && len(up.with) == 0 {
+	if sources := unansweredOf(up.edited); len(sources) > 0 && len(up.with)+len(up.along) == 0 {
 		// The target was chosen without these sources' versions.
 		m.confirmUpdate = newConfirmUpdate(m, row.name, written, nil, update)
 		m.confirmUpdate.key = key
@@ -249,6 +253,19 @@ func ecoKeyPick(pastHold bool) model.UpdatePick {
 	}
 }
 
+// settleKey is what u or U, by scope, writes for refs, with what the version
+// needs moved and what shares it.
+func (m *App) settleKey(refs []ecoRef, scope actionScope, pastHold bool) ecoUpdate {
+	return settleEcoPackage(m.eco.projects, refs, model.SettleRequest{Pick: ecoKeyPick(pastHold), Options: model.UpdateOptions{SkipPins: m.updateSkipsPins(scope)},
+		Needs: model.AddNeeded, EveryProject: m.updatesEveryProject(scope)})
+}
+
+// settlePick is what v writes for refs: version, whatever it needs.
+func (m *App) settlePick(refs []ecoRef, scope actionScope, version string) ecoUpdate {
+	return settleEcoPackage(m.eco.projects, refs, model.SettleRequest{Pick: exactPick(version), Options: model.UpdateOptions{SkipPins: m.updateSkipsPins(scope), Downgrade: true},
+		Needs: model.IgnoreNeeds, EveryProject: m.updatesEveryProject(scope)})
+}
+
 // written names what an update writes: its one target, or for
 // declarations that each got their own, what they have in common. When
 // projects linked by project references share a version their own targets
@@ -290,15 +307,7 @@ func (m *App) updatePinsQuestion(row packageRow, scope actionScope) (string, []p
 	if version == "" || (e.Update == "" && !pastHold && scope != scopeAll) {
 		return "", nil
 	}
-	up := chooseEcoUpdate(m.ecoScopeRefs(e, scope), model.UpdateOptions{SkipPins: m.updateSkipsPins(scope)}, ecoKeyPick(pastHold))
-	up.everyProject = m.updatesEveryProject(scope)
-	if len(up.edited) > 0 {
-		all, stop, waiting := withNeeded(up, m.eco.projects)
-		if stop != nil || waiting != "" {
-			return "", nil
-		}
-		up = all
-	}
+	up := m.settleKey(m.ecoScopeRefs(e, scope), scope, pastHold)
 	if up.holdRefusal(m.relativePath) != "" {
 		return "", nil
 	}
@@ -360,7 +369,7 @@ func (m *App) confirmPinsAsked(name, version, key string, up ecoUpdate, asked []
 		return update()
 	}
 	m.confirmUpdate = newConfirmUpdate(m, name, version, m.askedPins(pins), update)
-	if sources := unansweredOf(up.edited); len(sources) > 0 && len(up.with) > 0 {
+	if sources := unansweredOf(up.edited); len(sources) > 0 && len(up.with)+len(up.along) > 0 {
 		m.confirmUpdate.note = unansweredHead(sources) + "; newer versions may be missing"
 	}
 	m.confirmUpdate.key = key
@@ -377,42 +386,47 @@ func (m *App) askedPins(pins []pinnedDecl) []pinnedDecl {
 		return pins
 	}
 	for i := range pins {
-		if len(pins) == 1 || pins[i].project == ecoProjectName(selected) && slices.ContainsFunc(pins, func(p pinnedDecl) bool { return p.needed != "" }) {
+		if len(pins) == 1 && pins[i].needed == "" || pins[i].project == ecoProjectName(selected) && slices.ContainsFunc(pins, func(p pinnedDecl) bool { return p.needed != "" }) {
 			pins[i].project = ""
 		}
 	}
 	return pins
 }
 
-// movedPins are what the update asks about: the exact pins it moves, the
-// holds it carries past (crossedHolds), each as its project writes it, and
-// every declaration of another package it moves along (ecoUpdate.with).
+// movedPins are what the update asks about (asks): the exact pins it moves,
+// the holds it carries past, each as its project writes it, and every
+// declaration besides those asked for that moves too.
 func (up *ecoUpdate) movedPins() []pinnedDecl {
 	var pins []pinnedDecl
-	for i, ref := range up.edited {
-		dep := ref.project.project.Dependencies[ref.index]
-		needed := ""
-		if slices.Contains(up.with, ref) {
-			needed = dep.Name
-		}
-		crosses, _ := model.HoldCrossing(dep, ref.project.adapter.Versioning(), up.versions[i])
-		if !dep.Pinned && !crosses {
-			if needed != "" {
-				pins = append(pins, pinnedDecl{project: ecoProjectName(ref.project), needed: needed, spec: newEcoPackageRow(ref.project, ref.index).eco.At(), to: up.versions[i], loose: true})
-			}
+	versions := slices.Concat(up.versions, up.alongVersions)
+	for i, ref := range slices.Concat(up.edited, up.along) {
+		if !slices.Contains(up.asks, ref) {
 			continue
 		}
-		spec := dep.EffectiveSpec
-		if spec == "" {
-			spec = newEcoPackageRow(ref.project, ref.index).eco.Current
+		dep, v, to := ref.project.project.Dependencies[ref.index], ref.project.adapter.Versioning(), versions[i]
+		pin := pinnedDecl{project: ecoProjectName(ref.project), to: to}
+		if i >= len(up.edited) || slices.Contains(up.with, ref) {
+			pin.needed = dep.Name
+			pin.shares = !slices.ContainsFunc(up.with, func(w ecoRef) bool {
+				return samePackage(ref.project.project.Ecosystem, w.project.project.Dependencies[w.index].Name, dep.Name)
+			})
 		}
-		to := up.versions[i]
-		if rewritten, ok := ref.project.adapter.Versioning().Rewrite(spec, to); ok && dep.Pinned {
-			to = rewritten // "[6.0.0]" to "[8.0.9]"
-		} else if _, rewritten := model.HoldCrossing(dep, ref.project.adapter.Versioning(), to); rewritten != "" {
-			to = rewritten // "~5.4.2" to "~7.0.2"
+		crosses, held := model.HoldCrossing(dep, v, to)
+		if !dep.Pinned && !crosses {
+			pin.spec, pin.loose = newEcoPackageRow(ref.project, ref.index).eco.At(), true
+			pins = append(pins, pin)
+			continue
 		}
-		pins = append(pins, pinnedDecl{project: ecoProjectName(ref.project), needed: needed, spec: spec, to: to, held: !dep.Pinned})
+		if pin.spec = dep.EffectiveSpec; pin.spec == "" {
+			pin.spec = newEcoPackageRow(ref.project, ref.index).eco.Current
+		}
+		if rewritten, ok := v.Rewrite(pin.spec, to); ok && dep.Pinned {
+			pin.to = rewritten // "[6.0.0]" to "[8.0.9]"
+		} else if held != "" {
+			pin.to = held // "~5.4.2" to "~7.0.2"
+		}
+		pin.held = !dep.Pinned
+		pins = append(pins, pin)
 	}
 	return pins
 }

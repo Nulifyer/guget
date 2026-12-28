@@ -290,22 +290,33 @@ func (s *confirmUpdate) renderTogether(w, innerW int) string {
 		name, from, to string
 		where          []string // the projects, when not the selected one
 		pinned         bool
+		selected       bool // moves in the selected project
 	}
 	var list []line
-	needed := 0
+	var packages, projects []string
+	shares := false
 	for _, pin := range s.pins {
-		l := line{name: pin.needed, from: pin.spec, to: pin.to, pinned: !pin.loose}
+		l := line{name: pin.needed, from: pin.spec, to: pin.to, pinned: !pin.loose, selected: pin.project == ""}
 		if pin.project != "" {
 			l.where = []string{pin.project}
 		}
-		if pin.needed == "" {
+		switch {
+		case pin.needed == "":
 			l.name = s.pkgName
+		case pin.needed != s.pkgName:
+			if !slices.Contains(packages, pin.needed) {
+				packages = append(packages, pin.needed)
+			}
+		case !slices.Contains(projects, pin.project):
+			projects = append(projects, pin.project)
 		}
+		shares = shares || pin.shares
 		at := slices.IndexFunc(list, func(o line) bool {
 			return o.name == l.name && o.from == l.from && o.to == l.to && o.pinned == l.pinned
 		})
 		if at >= 0 {
 			// The same move in another project.
+			list[at].selected = list[at].selected || l.selected
 			for _, where := range l.where {
 				if !slices.Contains(list[at].where, where) {
 					list[at].where = append(list[at].where, where)
@@ -313,16 +324,20 @@ func (s *confirmUpdate) renderTogether(w, innerW int) string {
 			}
 			continue
 		}
-		if pin.needed != "" {
-			needed++
-		}
 		list = append(list, l)
 	}
+	more := plural(len(packages), "more package")
+	if len(packages) == 0 {
+		more = plural(len(projects), "more project")
+	}
 	short := s.app.overlayHeight() < len(list)+9
-	lines := []string{overlayTitleLine("Update "+plural(needed, "more package")+"?", innerW)}
+	lines := []string{overlayTitleLine("Update "+more+"?", innerW)}
 	// One project for the whole list is said once.
 	needs := " needs"
-	if where := list[0].where; len(where) > 0 && !slices.ContainsFunc(list, func(l line) bool { return !slices.Equal(l.where, where) }) {
+	if shares {
+		needs = " also updates"
+	}
+	if where := list[0].where; !shares && len(where) > 0 && !slices.ContainsFunc(list, func(l line) bool { return l.selected || !slices.Equal(l.where, where) }) {
 		if len(where) == 1 {
 			needs = " in " + where[0] + " needs"
 		} else {

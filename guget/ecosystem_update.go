@@ -17,8 +17,9 @@ import (
 
 // ecoUpdate is a planned version change of one package's declarations in an
 // ecosystem other than NuGet. The TUI's u, U, and v, and the CLI's
-// update, plan it the same way: model.ChooseUpdate picks each
-// declaration's target from the rows, then makeChanges asks the adapter.
+// update, plan it the same way: model.Settle picks each declaration's
+// version from the rows (settleEcoPackage), then makeChanges asks the
+// adapter.
 type ecoUpdate struct {
 	edited   []ecoRef // the declarations the update moves
 	versions []string // versions[i] is the version edited[i] moves to
@@ -31,8 +32,32 @@ type ecoUpdate struct {
 	// it needs of any project counts, not only of those it edits.
 	everyProject bool
 	// with are the declarations of other packages among edited, which the
-	// update needs moved too (withNeeded).
+	// update needs moved too.
 	with []ecoRef
+	// The rest is what settleEcoPackage found for one package. along are the
+	// declarations that move because edited writes the entry or definition
+	// they take their version from, to alongVersions, and asks those, of
+	// edited and along, that the user has to say yes to. lacks name the
+	// sharers that have no such version.
+	along         []ecoRef
+	alongVersions []string
+	asks          []ecoRef
+	lacks         []string
+	// stop is the need nothing meets, and waiting a package needed that is
+	// still loading: nothing moves. stays say why declarations stay that a
+	// definition or an entry keeps, kept counts them, and stops say why
+	// others move less far than they could alone. unanswered is what a
+	// source said when one failed for the package. passed are what linked
+	// projects, left alone, have against the update.
+	stop                 *model.Blocker
+	waiting              string
+	stays, stops, passed []string
+	kept                 int
+	unanswered           string
+	// reads[i] moving to readVersions[i] is what may have to be read before
+	// the update is settled (model.Settlement.Reads).
+	reads        []ecoRef
+	readVersions []string
 	// changes are the manifest edits makeChanges planned, each as its own
 	// step made it (filePlan.step), for what is said of them; writes are
 	// the bytes to write. changeRefs[i] is the declaration changes[i]
@@ -106,7 +131,9 @@ type ecoUpdate struct {
 // them too". The update goes ahead: moving one project is the user's
 // choice. It logs each such declaration, and which ones restore may refuse
 // as a downgrade. "" when there are none.
-func behindNote(name string, all, scope, edited []ecoRef, versions []string) string {
+//
+// moves is how to update them too: "U updates".
+func behindNote(name, moves string, all, scope, edited []ecoRef, versions []string) string {
 	names, ats := leftBehind(name, all, scope, edited, versions)
 	if len(names) == 0 {
 		return ""
@@ -120,9 +147,9 @@ func behindNote(name string, all, scope, edited []ecoRef, versions []string) str
 		verb = "is linked and stays"
 	}
 	if len(slices.Compact(slices.Sorted(slices.Values(ats)))) == 1 {
-		return fmt.Sprintf("%s %s at %s; U updates %s too", who, verb, ats[0], map[bool]string{true: "it", false: "them"}[len(names) == 1])
+		return fmt.Sprintf("%s %s at %s; %s %s too", who, verb, ats[0], moves, map[bool]string{true: "it", false: "them"}[len(names) == 1])
 	}
-	return fmt.Sprintf("%s %s lower; U updates %s too", who, verb, map[bool]string{true: "it", false: "them"}[len(names) == 1])
+	return fmt.Sprintf("%s %s lower; %s %s too", who, verb, moves, map[bool]string{true: "it", false: "them"}[len(names) == 1])
 }
 
 // leftBehind are the projects behindNote names and the version each stays
@@ -170,43 +197,6 @@ func leftBehind(name string, all, scope, edited []ecoRef, versions []string) (na
 		}
 	}
 	return names, ats
-}
-
-// planEcoUpdate plans moving each declaration in refs to the version pick
-// returns for its row: empty leaves it alone, and loading reports that its
-// assessment has not arrived. Each declaration moves to its own target, so
-// one project's target is never written into another.
-func planEcoUpdate(ctx context.Context, refs []ecoRef, pick model.UpdatePick) (ecoUpdate, error) {
-	ctx, sp := timing.Start(ctx, timing.Phase, "plan.update", "")
-	defer sp.End()
-	up := chooseEcoUpdate(refs, model.UpdateOptions{}, pick)
-	err := up.makeChanges(ctx, &filePlan{})
-	return up, err
-}
-
-// chooseEcoUpdate is the first half of planEcoUpdate: model.ChooseUpdate
-// picks each declaration's target from the rows alone, reading no file, so
-// the TUI can run it on the event loop. opts.SkipPins leaves exact pins
-// where they are, keeps holds, and counts those it left behind their
-// target.
-func chooseEcoUpdate(refs []ecoRef, opts model.UpdateOptions, pick model.UpdatePick) ecoUpdate {
-	mrefs, owners := modelRefs(refs)
-	c := model.ChooseUpdate(mrefs, opts, pick)
-	return ecoUpdate{
-		edited:            ecoRefsOf(c.Edited, owners),
-		versions:          c.Versions,
-		targets:           c.Targets,
-		linked:            c.Linked,
-		skipped:           c.Skipped,
-		loading:           c.Loading,
-		readOnly:          c.ReadOnly,
-		pinned:            c.Pinned,
-		pins:              ecoRefsOf(c.Pins, owners),
-		readOnlyReason:    c.ReadOnlyReason,
-		unchanged:         ecoRefsOf(c.Unchanged, owners),
-		unchangedVersions: c.UnchangedVersions,
-		capped:            capNotes(c.Capped, owners),
-	}
 }
 
 // capNotes word caps for the status and the log.
@@ -293,7 +283,7 @@ func withNeeded(up ecoUpdate, projects []*ecoProject) (all ecoUpdate, stop *mode
 // withNames are the packages the update moves along, each once.
 func (up *ecoUpdate) withNames() []string {
 	var names []string
-	for _, ref := range up.with {
+	for _, ref := range slices.Concat(up.with, up.along) {
 		if name := ref.project.project.Dependencies[ref.index].Name; !slices.Contains(names, name) {
 			names = append(names, name)
 		}
@@ -360,19 +350,7 @@ func modelRefs(refs []ecoRef) ([]model.Ref, map[*model.Project]*ecoProject) {
 	return out, owners
 }
 
-// ecoRefsOf maps model references back to the TUI's projects.
-func ecoRefsOf(refs []model.Ref, owners map[*model.Project]*ecoProject) []ecoRef {
-	if len(refs) == 0 {
-		return nil
-	}
-	out := make([]ecoRef, len(refs))
-	for i, ref := range refs {
-		out[i] = ecoRef{owners[ref.Project], ref.Dep}
-	}
-	return out
-}
-
-// makeChanges is the second half of planEcoUpdate: the adapters plan each
+// makeChanges plans the edits of a settled update: the adapters plan each
 // chosen version, as a manifest edit or, inside the declared spec, as the
 // package manager's own lockfile move. They read the files, and some ask a
 // registry (LibMan for a version's file list, npm and Python for the
@@ -811,40 +789,34 @@ func touchedByUpdate(edited []ecoRef, projects []*ecoProject, mark func(*ecoProj
 	return touched
 }
 
-// sharedProperties says which other packages an update moves by editing a
-// property their versions are taken from too: "TestVersion also sets B,
-// C". Empty when no edited declaration takes its version from a property
-// another package uses.
-func (up *ecoUpdate) sharedProperties(projects []*ecoProject) string {
-	var notes []string
-	seen := make(map[string]bool)
-	for _, ref := range up.edited {
+// sharedDefinitions says which other packages the update moves by writing a
+// definition their versions are taken from too: "TestVersion also sets B,
+// C", or "" when there is none.
+func (up *ecoUpdate) sharedDefinitions() string {
+	var refs []string
+	names := map[string][]string{}
+	for _, ref := range up.along {
 		dep := ref.project.project.Dependencies[ref.index]
-		if dep.Via != ecosystem.ViaProperty || dep.VersionRef == "" {
+		if model.VersionDefinition(ref.project.project.Ecosystem, dep) == "" || slices.ContainsFunc(up.edited, func(e ecoRef) bool {
+			return samePackage(ref.project.project.Ecosystem, e.project.project.Dependencies[e.index].Name, dep.Name)
+		}) {
 			continue
 		}
-		key := dep.VersionOwner + "\x00" + dep.VersionRef
-		if seen[key] {
-			continue
+		if names[dep.VersionRef] == nil {
+			refs = append(refs, dep.VersionRef)
 		}
-		seen[key] = true
-		var names []string
-		for _, p := range projects {
-			for _, other := range p.project.Dependencies {
-				if other.Via == dep.Via && other.VersionRef == dep.VersionRef && other.VersionOwner == dep.VersionOwner &&
-					!strings.EqualFold(other.Name, dep.Name) && !slices.Contains(names, other.Name) {
-					names = append(names, other.Name)
-				}
-			}
+		if !slices.Contains(names[dep.VersionRef], dep.Name) {
+			names[dep.VersionRef] = append(names[dep.VersionRef], dep.Name)
 		}
-		if len(names) == 0 {
-			continue
+	}
+	var notes []string
+	for _, ref := range refs {
+		list := names[ref]
+		slices.SortFunc(list, func(a, b string) int { return strings.Compare(strings.ToLower(a), strings.ToLower(b)) })
+		if len(list) > 3 {
+			list = append(list[:3], fmt.Sprintf("%d more", len(list)-3))
 		}
-		slices.SortFunc(names, func(a, b string) int { return strings.Compare(strings.ToLower(a), strings.ToLower(b)) })
-		if len(names) > 3 {
-			names = append(names[:3], fmt.Sprintf("%d more", len(names)-3))
-		}
-		notes = append(notes, fmt.Sprintf("%s also sets %s", dep.VersionRef, strings.Join(names, ", ")))
+		notes = append(notes, ref+" also sets "+strings.Join(list, ", "))
 	}
 	return strings.Join(notes, "; ")
 }
@@ -898,12 +870,13 @@ func (up *ecoUpdate) holdRefusal(rel func(string) string) string {
 // project's manifest stands for them.
 func (up ecoUpdate) unusableNote() string {
 	var who, versions, dropped []string
-	for i, ref := range up.edited {
+	written := slices.Concat(up.versions, up.alongVersions)
+	for i, ref := range slices.Concat(up.edited, up.along) {
 		p := ref.project
-		if ref.index >= len(p.assessments) || i >= len(up.versions) {
+		if ref.index >= len(p.assessments) || i >= len(written) {
 			continue
 		}
-		version := up.versions[i]
+		version := written[i]
 		v := p.adapter.Versioning()
 		for _, pv := range p.assessments[ref.index].Versions {
 			if c, ok := v.Compare(pv.Version, version); ok && c == 0 && pv.Compat == ecosystem.Dropped && pv.Reason != "" {

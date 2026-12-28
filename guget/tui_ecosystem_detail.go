@@ -25,6 +25,8 @@ import (
 // rows above it.
 func (m *App) renderEcoDetail(row packageRow) string {
 	e := row.eco
+	m.detailUpdate = nil
+	defer func() { m.detailUpdate = nil }()
 	w := max(10, m.detail.vp.Width())
 	var info *ecosystem.PackageInfo
 	if e.Dep.Role != ecosystem.RoleVendored {
@@ -465,6 +467,16 @@ func shortProblem(problem string) string {
 	return problemURL.ReplaceAllString(logging.RedactCredentials(problem), "$1")
 }
 
+// settleDetail is what u writes for the row the detail shows, settled once
+// for each time it is drawn.
+func (m *App) settleDetail(e *ecoRow) *ecoUpdate {
+	if m.detailUpdate == nil {
+		up := m.settleKey(e.refs, scopeSelected, e.Update == "")
+		m.detailUpdate = &up
+	}
+	return m.detailUpdate
+}
+
 // detailNeeded lists what u updates along with the row's package, as its
 // question does, under their project when the row covers several; nil when
 // u cannot update them all.
@@ -472,13 +484,8 @@ func (m *App) detailNeeded(e *ecoRow, w int) []string {
 	if e.Update == "" {
 		return nil
 	}
-	up := chooseEcoUpdate(e.refs, model.UpdateOptions{}, ecoKeyPick(false))
-	up.everyProject = m.updatesEveryProject(scopeSelected)
-	up, stop, waiting := withNeeded(up, m.eco.projects)
-	if stop != nil || waiting != "" || len(up.with) == 0 {
-		return nil
-	}
-	lines := detailMarked(styleYellow.Render("!"), styleYellow.Render("also updates"), w)
+	up := m.settleDetail(e)
+	var lines []string
 	last := ""
 	var rows []detailRow
 	flush := func() {
@@ -487,9 +494,13 @@ func (m *App) detailNeeded(e *ecoRow, w int) []string {
 		}
 		rows = nil
 	}
-	for i, ref := range up.edited {
-		if !slices.Contains(up.with, ref) {
+	versions := slices.Concat(up.versions, up.alongVersions)
+	for i, ref := range slices.Concat(up.edited, up.along) {
+		if i < len(up.edited) && !slices.Contains(up.with, ref) {
 			continue
+		}
+		if samePackage(ref.project.project.Ecosystem, ref.project.project.Dependencies[ref.index].Name, e.Name) {
+			continue // the row's own files say who uses its entry
 		}
 		manifest := ref.project.project.Manifest
 		head := m.relativePath(manifest)
@@ -502,14 +513,17 @@ func (m *App) detailNeeded(e *ecoRow, w int) []string {
 			last = head
 		}
 		dep := ref.project.project.Dependencies[ref.index]
-		cells := []string{styleText.Render(dep.Name), styleSubtle.Render(newEcoPackageRow(ref.project, ref.index).eco.At()+" → ") + styleYellow.Render(up.versions[i])}
+		cells := []string{styleText.Render(dep.Name), styleSubtle.Render(newEcoPackageRow(ref.project, ref.index).eco.At()+" → ") + styleYellow.Render(versions[i])}
 		if dep.Pinned || dep.Held {
 			cells = append(cells, styleTextBold.Render("pinned"))
 		}
 		rows = append(rows, detailRow{cells: cells})
 	}
 	flush()
-	return lines
+	if len(lines) == 0 {
+		return nil
+	}
+	return append(detailMarked(styleYellow.Render("!"), styleYellow.Render("also updates"), w), lines...)
 }
 
 // detailBlockers lists the other packages the row's update needs changed
@@ -858,7 +872,7 @@ func (m *App) detailTargets(e *ecoRow) (targets []string, lockOnly []bool) {
 	if e.readOnly() || e.Update == "" && e.PastHold == "" {
 		return targets, lockOnly
 	}
-	up := chooseEcoUpdate(e.refs, model.UpdateOptions{}, ecoKeyPick(e.Update == ""))
+	up := m.settleDetail(e)
 	for n, ref := range up.edited {
 		i := slices.Index(e.refs, ref)
 		if i < 0 {
@@ -1212,18 +1226,19 @@ func blockerTarget(e *ecoRow, project string) string {
 // ecoKeyPins are the pins u, or v with the version picked, moves on e,
 // which it asks about first. It reads no file and asks no registry.
 func (m *App) ecoKeyPins(e *ecoRow, picked string) []pinnedDecl {
-	options, pick := model.UpdateOptions{}, ecoKeyPick(e.Update == "")
+	var up ecoUpdate
 	if picked != "" {
-		options.Downgrade = true
-		pick = func(r model.Row) (string, bool) { return versionUnlessAt(r, picked), false }
+		up = m.settlePick(e.refs, scopeSelected, picked)
+	} else {
+		up = *m.settleDetail(e)
 	}
-	up := chooseEcoUpdate(e.refs, options, pick)
 	var pins []pinnedDecl
-	for i, ref := range up.edited {
-		dep := ref.project.project.Dependencies[ref.index]
-		if crosses, _ := model.HoldCrossing(dep, ref.project.adapter.Versioning(), up.versions[i]); dep.Pinned || crosses {
-			pins = append(pins, pinnedDecl{project: ecoProjectName(ref.project), spec: dep.EffectiveSpec, held: !dep.Pinned})
+	for _, ref := range up.asks {
+		if slices.Contains(up.with, ref) || slices.Contains(up.along, ref) {
+			continue
 		}
+		dep := ref.project.project.Dependencies[ref.index]
+		pins = append(pins, pinnedDecl{project: ecoProjectName(ref.project), spec: dep.EffectiveSpec, held: !dep.Pinned})
 	}
 	return pins
 }

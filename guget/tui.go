@@ -83,14 +83,17 @@ type App struct {
 	search        packageSearch
 	confirmRemove confirmRemove
 	confirmUpdate confirmUpdate
-	confirmShown  confirmShown
-	confirmQuit   confirmQuit
-	ecoPicker     ecoVersionPicker
-	ecoChoice     ecoChooser
-	depTree       depTreeOverlay
-	releaseNotes  releaseNotesOverlay
-	sources       sourcesOverlay
-	help          helpOverlay
+	// detailUpdate is what u writes for the row the detail panel is being
+	// drawn for (settleDetail), nil otherwise.
+	detailUpdate *ecoUpdate
+	confirmShown confirmShown
+	confirmQuit  confirmQuit
+	ecoPicker    ecoVersionPicker
+	ecoChoice    ecoChooser
+	depTree      depTreeOverlay
+	releaseNotes releaseNotesOverlay
+	sources      sourcesOverlay
+	help         helpOverlay
 
 	workspaceGeneration int
 	// pendingReloadLog is the finished reload's log line, held until the

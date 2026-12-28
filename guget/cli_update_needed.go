@@ -2,6 +2,7 @@ package main
 
 import (
 	"bufio"
+	"cmp"
 	"context"
 	"fmt"
 	"io"
@@ -24,8 +25,9 @@ import (
 // includeNeededFlag answers yes to update PACKAGE's question in advance.
 const includeNeededFlag = "include-needed"
 
-// alsoUpdateRow is one declaration of another package that update PACKAGE
-// must move too, because the version PACKAGE moves to needs it to.
+// alsoUpdateRow is one declaration that update PACKAGE must move too: one of
+// another package the version needs, or one that takes its version from the
+// entry or definition the update writes.
 type alsoUpdateRow struct {
 	Package string `json:"package"`
 	From    string `json:"from"`
@@ -34,6 +36,10 @@ type alsoUpdateRow struct {
 	// which --include-needed moves only with --include-pinned.
 	Pinned bool   `json:"pinned"`
 	Path   string `json:"path"`
+	// ProjectPath is set for a declaration of a project outside the scope,
+	// and in is its name.
+	ProjectPath string `json:"projectPath,omitempty"`
+	in          string
 	// spec is a pinned declaration as written, for the question.
 	spec string
 }
@@ -44,29 +50,35 @@ func (row alsoUpdateRow) text() string {
 	if row.Pinned {
 		text += fmt.Sprintf(" (pinned at %q)", row.spec)
 	}
+	if row.in != "" {
+		text += " in " + row.in
+	}
 	return text
 }
 
-// alsoUpdateRows are the declarations up moves along (ecoUpdate.with), one
-// row for each package, version, and file. show names a path as the
-// document does; nil keeps it.
-func alsoUpdateRows(up ecoUpdate, show func(string) string) []alsoUpdateRow {
+// alsoUpdateRows are the declarations an update of refs moves along
+// (ecoUpdate.with, and along when asked about), one row for each package,
+// version, and file. show names a path as the document does; nil keeps it.
+func alsoUpdateRows(up ecoUpdate, refs []ecoRef, show func(string) string) []alsoUpdateRow {
+	if show == nil {
+		show = func(path string) string { return path }
+	}
+	scope := ecoProjectsIn(refs)
+	versions := slices.Concat(up.versions, up.alongVersions)
 	var rows []alsoUpdateRow
-	for i, ref := range up.edited {
-		if !slices.Contains(up.with, ref) {
+	for i, ref := range slices.Concat(up.edited, up.along) {
+		sharer := i >= len(up.edited)
+		if sharer && !slices.Contains(up.asks, ref) || !sharer && !slices.Contains(up.with, ref) {
 			continue
 		}
 		dep := ref.project.project.Dependencies[ref.index]
-		crosses, _ := model.HoldCrossing(dep, ref.project.adapter.Versioning(), up.versions[i])
+		crosses, _ := model.HoldCrossing(dep, ref.project.adapter.Versioning(), versions[i])
 		row := alsoUpdateRow{
-			Package: dep.Name, From: newEcoPackageRow(ref.project, ref.index).eco.At(), To: up.versions[i],
-			Pinned: dep.Pinned || crosses, Path: dep.VersionOwner, spec: dep.EffectiveSpec,
+			Package: dep.Name, From: newEcoPackageRow(ref.project, ref.index).eco.At(), To: versions[i],
+			Pinned: dep.Pinned || crosses, Path: show(cmp.Or(dep.VersionOwner, ref.project.project.Manifest)), spec: dep.EffectiveSpec,
 		}
-		if row.Path == "" {
-			row.Path = ref.project.project.Manifest
-		}
-		if show != nil {
-			row.Path = show(row.Path)
+		if sharer && !slices.Contains(scope, ref.project) {
+			row.ProjectPath, row.in = show(ref.project.project.Manifest), ecoProjectName(ref.project)
 		}
 		if !slices.Contains(rows, row) {
 			rows = append(rows, row)
@@ -130,7 +142,9 @@ func (r *cliRuntime) confirmNeeded(ctx context.Context, inv *cliInvocation, doc 
 		if row.Pinned {
 			line += "  pinned at " + row.spec
 		}
-		if len(files) > 1 {
+		if row.in != "" {
+			line += "  " + row.in
+		} else if len(files) > 1 {
 			line += "  " + relOrAbs(doc.Workspace, row.Path)
 		}
 		fmt.Fprintln(r.stderr, line)
@@ -172,7 +186,7 @@ func updateNamed(name string, versions []string) string {
 	return name
 }
 
-// neededRefusal is why an update of name cannot go ahead when withNeeded
+// neededRefusal is why an update of name cannot go ahead when settling it
 // found stop, a need nothing meets, or waiting, a package needed whose
 // versions are not known.
 func neededRefusal(inv *cliInvocation, projects []*ecoProject, name string, stop *model.Blocker, waiting string) ExitCode {
@@ -329,7 +343,7 @@ func (r *cliRuntime) planNuGetNeeded(ctx context.Context, inv *cliInvocation, sn
 	if refusal := all.holdRefusal(func(path string) string { return path }); refusal != "" {
 		return nugetNeeded{}, false, inv.fail(ExitRefused, "edit refused: %s", refusal)
 	}
-	needed.rows = alsoUpdateRows(all, r.pathDisplay(snapshot).show)
+	needed.rows = alsoUpdateRows(all, up.edited, r.pathDisplay(snapshot).show)
 	// The command's own plan writes packageID; these are the others.
 	others := ecoUpdate{deferLocks: true, sharers: projects}
 	for i, ref := range all.edited {
@@ -360,19 +374,18 @@ func (r *cliRuntime) planNuGetNeeded(ctx context.Context, inv *cliInvocation, sn
 	return needed, true, ExitSuccess
 }
 
-// readNeeded reads, with reader, what the update choose gives needs through
-// packages nothing declares, with every other declaration it moves along
-// (withNeeded), and lets it choose again until nothing more is to read. It
-// returns the packages no source supplied.
-func readNeeded(ctx context.Context, reader ecosystem.UpdateReader, projects []*ecoProject, prereleases bool, choose func() ecoUpdate) []ecosystem.ReadFailure {
+// readNeeded reads, with reader, what the update settle gives needs through
+// packages nothing declares, and lets it settle again until nothing more is
+// to read. It returns the packages no source supplied.
+func readNeeded(ctx context.Context, reader ecosystem.UpdateReader, prereleases bool, settle func() ecoUpdate) []ecosystem.ReadFailure {
 	for ctx.Err() == nil {
-		all, stop, waiting := withNeeded(choose(), projects)
-		moves := plannedMoves(all)
-		if stop != nil || waiting != "" || len(moves) == 0 || !reader.Unread(moves, prereleases) {
+		up := settle()
+		moves := plannedMoves(up.toRead()[0])
+		if len(moves) == 0 || !reader.Unread(moves, prereleases) {
 			return nil
 		}
 		if failures := reader.ReadForUpdate(ctx, moves, prereleases); len(failures) > 0 {
-			choose()
+			settle()
 			return failures // the same would fail again; what is known goes ahead
 		}
 	}

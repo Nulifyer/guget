@@ -18,7 +18,7 @@ import (
 
 // planEcoUpdateCommand plans update for one ecosystem other than NuGet:
 // the TUI's u (no selector or --latest), or an explicit --version, for each
-// declaration in route.refs, with the TUI's planner (model.ChooseUpdate
+// declaration in route.refs, with the TUI's planner (settleEcoPackage
 // and the adapter's UpdateVersion). Without --include-pinned, exact pins
 // are left where they are and listed with --all, and refused when named
 // with --file, as NuGet's are; --include-pinned moves them, keeping their
@@ -47,15 +47,17 @@ func (r *cliRuntime) planEcoUpdateCommand(ctx context.Context, inv *cliInvocatio
 
 	partial := false
 	// needScope are the projects read in full, whose other packages may
-	// have to move too (withNeeded).
+	// have to move too.
 	var needScope []*ecoProject
+	assessed := ecoProjectsIn(refs)
+	shares := versionSharers(refs)
 	if latest {
 		policy := cliUpdateTarget(args)
 		doc.UpdateTarget = stringPtr(string(policy))
 		metaCtx, cancel := metadataContext(ctx, inv)
-		assessed := ecoProjectsIn(refs)
+		// What takes its version from the same place has a say in it.
 		keep := func(id ecosystem.ID, dep ecosystem.Dependency) bool {
-			return samePackage(id, dep.Name, packageID)
+			return samePackage(id, dep.Name, packageID) || shares(id, dep)
 		}
 		// Every package that may have to move with it is read too.
 		if route.explicitFiles {
@@ -63,6 +65,11 @@ func (r *cliRuntime) planEcoUpdateCommand(ctx context.Context, inv *cliInvocatio
 		}
 		if scope := neededScope(refs, projects); len(scope) > 0 {
 			assessed, needScope, keep = scope, scope, nil
+		}
+		for _, p := range declaring(projects, shares) {
+			if !slices.Contains(assessed, p) {
+				assessed = append(assessed, p)
+			}
 		}
 		for _, p := range assessed {
 			p.updateTarget = policy
@@ -92,11 +99,20 @@ func (r *cliRuntime) planEcoUpdateCommand(ctx context.Context, inv *cliInvocatio
 		}
 	}
 	skipPins := (!route.explicitFiles || r.keepHolds) && !args.bools["include-pinned"]
-	choose := func() ecoUpdate {
-		return chooseEcoUpdate(refs, model.UpdateOptions{SkipPins: skipPins, Exact: !latest, Downgrade: !latest && !r.keepHolds}, func(row model.Row) (string, bool) {
+	if !latest && r.collectMoves == nil {
+		unchecked, ok := assessSharers(ctx, inv, packageID, version, projects, shares)
+		if !ok {
+			return mutationPlan{}, ExitInterrupted
+		}
+		warnings = append(warnings, unchecked...)
+	}
+	settle := func() ecoUpdate {
+		if !latest {
+			return settleEcoPackage(projects, refs, model.SettleRequest{Pick: exactPick(version), Options: model.UpdateOptions{SkipPins: skipPins, Exact: true, Downgrade: !r.keepHolds},
+				Needs: model.IgnoreNeeds, EveryProject: !route.explicitFiles})
+		}
+		pick := func(row model.Row) (string, bool) {
 			switch {
-			case !latest:
-				return versionUnlessAt(row, version), false
 			case args.bools["include-pinned"]:
 				// Past holds too, rewriting each in its form.
 				return row.UpdatePastHolds(), false
@@ -106,16 +122,16 @@ func (r *cliRuntime) planEcoUpdateCommand(ctx context.Context, inv *cliInvocatio
 				return row.PastHold, false
 			}
 			return row.UpdateTo(), false
-		})
+		}
+		return settleEcoPackage(projects, refs, model.SettleRequest{Pick: pick, Options: model.UpdateOptions{SkipPins: skipPins}, Needs: model.AddNeeded, EveryProject: !route.explicitFiles})
 	}
-	up := choose()
+	up := settle()
 	if reader, ok := refs[0].project.adapter.(ecosystem.UpdateReader); ok && len(needScope) > 0 {
 		// What the versions about to be written need in turn, through
 		// packages nothing declares, may lower or widen the choice.
 		readCtx, cancel := metadataContext(ctx, inv)
-		failures := readNeeded(readCtx, reader, projects, cliUpdateTarget(args).AlwaysPrerelease(), func() ecoUpdate {
-			up = choose()
-			up.everyProject = !route.explicitFiles
+		failures := readNeeded(readCtx, reader, cliUpdateTarget(args).AlwaysPrerelease(), func() ecoUpdate {
+			up = settle()
 			return up
 		})
 		timedOut := metadataTimedOut(ctx, readCtx)
@@ -131,27 +147,38 @@ func (r *cliRuntime) planEcoUpdateCommand(ctx context.Context, inv *cliInvocatio
 			warnings = append(warnings, unreadNeedWarning(failure.Name, failure.Err))
 		}
 	}
+	switch {
+	case up.unanswered != "":
+		return mutationPlan{}, inv.fail(ExitSource, "no registry supplied metadata for %s: %s", packageID, logging.RedactCredentials(up.unanswered))
+	case up.stop != nil || up.waiting != "":
+		return mutationPlan{}, neededRefusal(inv, assessed, packageID, up.stop, up.waiting)
+	case len(up.edited) == 0 && len(up.stays) > 0:
+		return mutationPlan{}, inv.fail(ExitRefused, "edit refused: %s %s", packageID, strings.Join(up.stays, "; "))
+	}
+	for _, note := range slices.Concat(up.stays, up.stops) {
+		warnings = append(warnings, packageID+" "+note)
+	}
 	if refusal := pinRefusal(up, args.bools["include-pinned"]); refusal != "" {
 		return mutationPlan{}, inv.fail(ExitRefused, "%s", refusal)
 	}
-	if len(needScope) > 0 && len(up.edited) > 0 {
-		// As u: every other package that must move is asked about once.
-		what := updateNamed(packageID, up.versions)
-		up.everyProject = !route.explicitFiles
-		all, stop, waiting := withNeeded(up, projects)
-		if stop != nil || waiting != "" {
-			return mutationPlan{}, neededRefusal(inv, needScope, packageID, stop, waiting)
-		}
-		up = all
-		if refusal := up.holdRefusal(func(path string) string { return path }); refusal != "" {
-			return mutationPlan{}, inv.fail(ExitRefused, "edit refused: %s", refusal)
-		}
-		doc.AlsoUpdates = alsoUpdateRows(up, nil)
-		if code := r.confirmNeeded(ctx, inv, doc, what); code != ExitSuccess {
+	if latest && len(up.edited) > 0 {
+		// As u: every other declaration that must move is asked about once.
+		doc.AlsoUpdates = alsoUpdateRows(up, refs, nil)
+		if code := r.confirmNeeded(ctx, inv, doc, updateNamed(packageID, up.targets)); code != ExitSuccess {
 			return mutationPlan{}, code
 		}
 		if unchecked := uncheckedWarning(needScope, packageID); unchecked != "" {
 			warnings = append(warnings, unchecked)
+		}
+	}
+	if r.collectMoves != nil {
+		up.along, up.alongVersions, up.lacks = nil, nil, nil // the run settled what shares a version
+	}
+	warnings = append(warnings, slices.Concat(up.lacks, up.passed)...)
+	if route.explicitFiles && r.collectMoves == nil {
+		same := func(id ecosystem.ID, dep ecosystem.Dependency) bool { return samePackage(id, dep.Name, packageID) }
+		if behind := behindNote(packageID, "--all updates", declarationsOf(projects, same), refs, up.edited, up.versions); behind != "" {
+			warnings = append(warnings, behind)
 		}
 	}
 	if latest && !cliUpdateTarget(args).ChecksCompatibility() {
@@ -229,6 +256,54 @@ func readOnlyRefusal(packageID string, refs []ecoRef) string {
 	return fmt.Sprintf("edit refused: %s is read-only here: %s", packageID, cmp.Or(strings.TrimSuffix(reason, "."), "Guget cannot edit its version"))
 }
 
+// declarationsOf are the declarations of projects that keep selects.
+func declarationsOf(projects []*ecoProject, keep func(ecosystem.ID, ecosystem.Dependency) bool) []ecoRef {
+	var refs []ecoRef
+	for _, p := range projects {
+		for i, dep := range p.project.Dependencies {
+			if keep(p.project.Ecosystem, dep) {
+				refs = append(refs, ecoRef{p, i})
+			}
+		}
+	}
+	return refs
+}
+
+// declaring are the projects with a declaration keep selects.
+func declaring(projects []*ecoProject, keep func(ecosystem.ID, ecosystem.Dependency) bool) []*ecoProject {
+	return ecoProjectsIn(declarationsOf(projects, keep))
+}
+
+// assessSharers asks the registries about the packages other than packageID
+// that take their version from the definition --version writes, to warn of
+// one that has no such version. It warns of those it could not read; ok is
+// false when ctx ended.
+func assessSharers(ctx context.Context, inv *cliInvocation, packageID, version string, projects []*ecoProject, shares func(ecosystem.ID, ecosystem.Dependency) bool) (warnings []string, ok bool) {
+	others := func(id ecosystem.ID, dep ecosystem.Dependency) bool {
+		return shares(id, dep) && !samePackage(id, dep.Name, packageID) && model.FromRegistry(dep)
+	}
+	users := declaring(projects, others)
+	if len(users) == 0 {
+		return nil, true
+	}
+	metaCtx, cancel := metadataContext(ctx, inv)
+	assessCLIEcoProjects(metaCtx, users, others)
+	timedOut := metadataTimedOut(ctx, metaCtx)
+	cancel()
+	if ctx.Err() != nil {
+		return nil, false
+	}
+	for _, ref := range declarationsOf(users, others) {
+		if ref.index < len(ref.project.assessments) && ref.project.assessments[ref.index].Err == "" && !timedOut {
+			continue
+		}
+		if warning := fmt.Sprintf("could not check that %s has %s", ref.project.project.Dependencies[ref.index].Name, version); !slices.Contains(warnings, warning) {
+			warnings = append(warnings, warning)
+		}
+	}
+	return warnings, true
+}
+
 // unreadDeclarations is the warning for the editable declarations of refs
 // no registry answered for, or "". When that is all of them, it fails.
 func unreadDeclarations(inv *cliInvocation, packageID string, refs []ecoRef) (warning string, code ExitCode) {
@@ -258,15 +333,18 @@ func unreadDeclarations(inv *cliInvocation, packageID string, refs []ecoRef) (wa
 // user makes on purpose, as for a NuGet pin.
 func pinRefusal(up ecoUpdate, includePinned bool) string {
 	if !includePinned {
+		// Those moved along are in the question (confirmNeeded). An exact
+		// pin is named before a hold.
 		var refused *ecoRef
-		for i, ref := range up.edited {
-			if ref.project.project.Dependencies[ref.index].Pinned {
-				refused = &up.edited[i]
-				break
+		for i, ref := range up.asks {
+			if slices.Contains(up.with, ref) || slices.Contains(up.along, ref) {
+				continue
 			}
-		}
-		if crossed := up.crossedHolds(); refused == nil && len(crossed) > 0 {
-			refused = &crossed[0].ref
+			if pinned := ref.project.project.Dependencies[ref.index].Pinned; refused == nil || pinned {
+				if refused = &up.asks[i]; pinned {
+					break
+				}
+			}
 		}
 		if refused != nil {
 			dep := refused.project.project.Dependencies[refused.index]
@@ -308,6 +386,14 @@ func updateRows(up ecoUpdate, packageID string) []nuget.PlanRow {
 			if !slices.Contains(rows, raised) {
 				rows = append(rows, raised)
 			}
+		}
+	}
+	// The other packages a definition the update writes moves.
+	for i, ref := range up.along {
+		dep := ref.project.project.Dependencies[ref.index]
+		row := nuget.PlanRow{Operation: "update version", Package: dep.Name, Version: up.alongVersions[i], Path: dep.VersionOwner, RaisedBy: packageID}
+		if !samePackage(ref.project.project.Ecosystem, dep.Name, packageID) && !slices.Contains(rows, row) {
+			rows = append(rows, row)
 		}
 	}
 	// A move inside the declared spec changes the lockfile alone; list it

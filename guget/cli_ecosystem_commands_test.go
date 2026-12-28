@@ -289,8 +289,8 @@ func TestPlanEcoUpdateRecordsUnchangedDeclarations(t *testing.T) {
 	p := &ecoProject{adapter: versioningAdapter{v: npm.Versioning{}}, updateTarget: UpdateTargetCompatibleStable,
 		project:     ecosystem.Project{Ecosystem: ecosystem.NPM, Name: "web", Manifest: "/w/package.json", Dependencies: []ecosystem.Dependency{dep}},
 		assessments: []ecosystem.Assessment{{Versions: npmVersions("18.3.1", "18.2.0")}}}
-	up, err := planEcoUpdate(context.Background(), []ecoRef{{p, 0}}, func(row model.Row) (string, bool) { return row.UpdateTo(), false })
-	if err != nil {
+	up := settleEcoPackage([]*ecoProject{p}, []ecoRef{{p, 0}}, model.SettleRequest{Needs: model.AddNeeded})
+	if err := up.makeChanges(context.Background(), &filePlan{}); err != nil {
 		t.Fatal(err)
 	}
 	if len(up.changes) != 0 || up.skipped != 1 || len(up.unchanged) != 1 || up.unchangedVersions[0] != "18.3.1" {

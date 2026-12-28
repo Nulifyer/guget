@@ -1,7 +1,10 @@
 package main
 
 import (
+	"cmp"
+	"path/filepath"
 	"slices"
+	"strings"
 
 	"github.com/nulifyer/guget/internal/ecosystem"
 	"github.com/nulifyer/guget/internal/model"
@@ -19,6 +22,11 @@ type bulkSettlement struct {
 // settleEcoPackages settles an update of packages, each the declarations in
 // scope of one package, in the workspace of projects.
 func settleEcoPackages(projects []*ecoProject, packages [][]ecoRef, includePinned, everyProject bool) bulkSettlement {
+	return settleEco(projects, packages, model.SettleRequest{IncludePinned: includePinned, EveryProject: everyProject})
+}
+
+// settleEco is settleEcoPackages for any request; packages are its Packages.
+func settleEco(projects []*ecoProject, packages [][]ecoRef, req model.SettleRequest) bulkSettlement {
 	s := bulkSettlement{owners: map[*model.Project]*ecoProject{}, packages: make([][]model.SettledMove, len(packages))}
 	ws := &model.Workspace{}
 	models := map[*ecoProject]*model.Project{}
@@ -27,7 +35,7 @@ func settleEcoPackages(projects []*ecoProject, packages [][]ecoRef, includePinne
 		ws.Projects = append(ws.Projects, mp)
 		models[p], s.owners[mp] = mp, p
 	}
-	req := model.SettleRequest{Packages: make([][]model.Ref, len(packages)), IncludePinned: includePinned, EveryProject: everyProject}
+	req.Packages = make([][]model.Ref, len(packages))
 	for i, refs := range packages {
 		for _, ref := range refs {
 			if mp := models[ref.project]; mp != nil {
@@ -40,6 +48,82 @@ func settleEcoPackages(projects []*ecoProject, packages [][]ecoRef, includePinne
 		s.packages[move.Of] = append(s.packages[move.Of], move)
 	}
 	return s
+}
+
+// settleEcoPackage settles an update of one package, whose declarations in
+// scope are refs, in the workspace of projects: u, U, v, and update PACKAGE.
+// What it moves, asks about, and says of what stays all come from there.
+func settleEcoPackage(projects []*ecoProject, refs []ecoRef, req model.SettleRequest) ecoUpdate {
+	s := settleEco(projects, [][]ecoRef{refs}, req)
+	up := s.update(s.Moves)
+	up.everyProject = req.EveryProject
+	up.stop, up.waiting = s.Stop, s.Waiting
+	up.linked = slices.DeleteFunc(slices.Clone(s.Linked), func(v string) bool { return !slices.Contains(up.targets, v) })
+	for _, move := range s.Moves {
+		if move.NeedsYes() && !move.Along {
+			up.asks = append(up.asks, s.ref(move))
+		}
+		note := ""
+		switch {
+		case move.Along || move.Why == model.WhyNeeds:
+			continue // said once, as stop
+		case move.Why != model.WhyUnanswered:
+			note = s.stopText(move, "stays")
+		case move.Unread != "":
+			up.unanswered = cmp.Or(up.unanswered, move.Unread)
+		default:
+			if a := move.Ref.Assessment(); a != nil && a.Err != "" {
+				up.unanswered = cmp.Or(up.unanswered, strings.TrimPrefix(a.Err, move.Ref.Dependency().Name+": ")+" ("+s.project(move.Ref)+")")
+			}
+		}
+		switch {
+		case note == "":
+		case move.To != "":
+			if !slices.Contains(up.stops, note) {
+				up.stops = append(up.stops, note)
+			}
+		default:
+			if up.kept++; !slices.Contains(up.stays, note) {
+				up.stays = append(up.stays, note)
+			}
+		}
+	}
+	for _, move := range s.Also {
+		ref := s.ref(move)
+		if req.Needs == model.AddNeeded {
+			up.asks = append(up.asks, ref)
+		}
+		if move.Role == model.RoleNeeded {
+			up.edited, up.versions, up.with = append(up.edited, ref), append(up.versions, move.To), append(up.with, ref)
+			continue
+		}
+		up.along, up.alongVersions = append(up.along, ref), append(up.alongVersions, move.To)
+		if note := move.Ref.Dependency().Name + " has no " + move.To; move.Lacks && !slices.Contains(up.lacks, note) {
+			up.lacks = append(up.lacks, note)
+		}
+	}
+	for _, need := range s.Passed {
+		up.passed = append(up.passed, passedNote(need))
+	}
+	for _, read := range s.Reads {
+		up.reads = append(up.reads, s.ref(model.SettledMove{Ref: read.Ref}))
+		up.readVersions = append(up.readVersions, read.To)
+	}
+	return up
+}
+
+// passedNote says what a project linked to the ones updated has against the
+// update, which leaves it alone: "Auto 1.0.0 in L.csproj needs >=2.0.0".
+func passedNote(need model.Blocker) string {
+	if need.Minimum == "" || need.Ceiling != "" {
+		return blockerConflict(need)
+	}
+	return need.Name + " " + need.Requested + " in " + filepath.Base(need.Project) + " needs " + need.Minimum
+}
+
+// exactPick is what v and update --version write: version.
+func exactPick(version string) model.UpdatePick {
+	return func(r model.Row) (string, bool) { return versionUnlessAt(r, version), false }
 }
 
 // ref is move's declaration.
@@ -118,32 +202,39 @@ func anyStays(moves []model.SettledMove, reasons ...model.Why) bool {
 	})
 }
 
+// versionSharers reports which declarations have a say in the version an
+// update of refs writes: those that take theirs from an entry or a definition
+// one of refs does.
+func versionSharers(refs []ecoRef) func(ecosystem.ID, ecosystem.Dependency) bool {
+	used := map[string]bool{}
+	entry := func(id ecosystem.ID, dep ecosystem.Dependency) string {
+		return dep.VersionOwner + "\x00" + model.PackageKey(id, dep.Name)
+	}
+	for _, ref := range refs {
+		id, dep := ref.project.project.Ecosystem, ref.project.project.Dependencies[ref.index]
+		if dep.VersionOwner != "" {
+			used[entry(id, dep)] = true
+		}
+		if key := model.VersionDefinition(id, dep); key != "" {
+			used[key] = true
+		}
+	}
+	return func(id ecosystem.ID, dep ecosystem.Dependency) bool {
+		return dep.Role != ecosystem.RoleIndirect && (used[model.VersionDefinition(id, dep)] || dep.VersionOwner != "" && used[entry(id, dep)])
+	}
+}
+
 // entryUsers are the projects outside covered with a declaration that takes
 // its version from where one of covered does, a definition or an entry of the
 // same package, and which of their dependencies decide that version: those,
 // and all that an adapter weighs versions with (ecosystem.UpdateBlockers).
 func entryUsers(projects, covered []*ecoProject) (users []*ecoProject, keep func(ecosystem.ID, ecosystem.Dependency) bool) {
-	used := map[string]bool{}
-	entry := func(id ecosystem.ID, dep ecosystem.Dependency) string {
-		return dep.VersionOwner + "\x00" + model.PackageKey(id, dep.Name)
-	}
-	for _, p := range covered {
-		for _, dep := range p.project.Dependencies {
-			if dep.VersionOwner == "" || dep.Role == ecosystem.RoleIndirect {
-				continue
-			}
-			used[entry(p.project.Ecosystem, dep)] = true
-			if key := model.VersionDefinition(p.project.Ecosystem, dep); key != "" {
-				used[key] = true
-			}
-		}
-	}
-	shares := func(id ecosystem.ID, dep ecosystem.Dependency) bool {
-		return dep.Role != ecosystem.RoleIndirect && (used[model.VersionDefinition(id, dep)] || dep.VersionOwner != "" && used[entry(id, dep)])
-	}
+	shares := versionSharers(declarationsOf(covered, func(_ ecosystem.ID, dep ecosystem.Dependency) bool {
+		return dep.VersionOwner != "" && dep.Role != ecosystem.RoleIndirect
+	}))
 	weighs := map[ecosystem.ID]bool{}
-	for _, p := range projects {
-		if !slices.Contains(covered, p) && slices.ContainsFunc(p.project.Dependencies, func(dep ecosystem.Dependency) bool { return shares(p.project.Ecosystem, dep) }) {
+	for _, p := range declaring(projects, shares) {
+		if !slices.Contains(covered, p) {
 			users = append(users, p)
 			_, weighs[p.project.Ecosystem] = p.adapter.(ecosystem.UpdateBlockers)
 		}

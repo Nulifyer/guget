@@ -55,7 +55,8 @@ func TestMergedDivergedRowListsEachDeclaration(t *testing.T) {
 	web := detailTestProject("web", "/w/web", behindDependency("hono", "^4.0.0", "4.0.5"))
 	api := detailTestProject("api", "/w/api", shared)
 
-	row := ecoRowNamed(t, m.ecoRows([]*ecoProject{web, api}, true), "hono")
+	m.eco.projects = []*ecoProject{web, api}
+	row := ecoRowNamed(t, m.ecoRows(m.eco.projects, true), "hono")
 	if !row.eco.Diverged || len(row.eco.refs) != 2 {
 		t.Fatalf("row is not a diverged merge of two projects: diverged %v, refs %d", row.eco.Diverged, len(row.eco.refs))
 	}
@@ -133,7 +134,8 @@ func TestMergedRowHeaderNamesEveryProject(t *testing.T) {
 	dev.Role = ecosystem.RoleDev
 	api := detailTestProject("api", "/w/api", dev)
 
-	row := ecoRowNamed(t, m.ecoRows([]*ecoProject{web, api}, true), "hono")
+	m.eco.projects = []*ecoProject{web, api}
+	row := ecoRowNamed(t, m.ecoRows(m.eco.projects, true), "hono")
 	if len(row.eco.refs) != 2 {
 		t.Fatalf("row merges %d declarations, want 2", len(row.eco.refs))
 	}
@@ -161,7 +163,8 @@ func TestMergedRowFilesDescribeEveryDeclaration(t *testing.T) {
 	}
 	web := detailTestProject("web", "/w/web", declared("/w/web", "^4.0.0"))
 	api := detailTestProject("api", "/w/api", declared("/w/api", "^4.2.0"))
-	row := ecoRowNamed(t, m.ecoRows([]*ecoProject{web, api}, true), "hono")
+	m.eco.projects = []*ecoProject{web, api}
+	row := ecoRowNamed(t, m.ecoRows(m.eco.projects, true), "hono")
 	if len(row.eco.refs) != 2 || !row.eco.LockBehind {
 		t.Fatalf("row merges %d declarations, lockfile behind %v", len(row.eco.refs), row.eco.LockBehind)
 	}

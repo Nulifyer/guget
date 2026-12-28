@@ -367,9 +367,7 @@ func (m *App) applyEcoVersion(row packageRow, version string, scope actionScope)
 			return m.refusalStatus("Not updated", fmt.Sprintf("%s names no version Guget can rewrite; edit %s in %s", dep.EffectiveSpec, dep.Name, filepath.Base(dep.VersionOwner)))
 		}
 	}
-	up := chooseEcoUpdate(refs, model.UpdateOptions{SkipPins: skipPins, Downgrade: true}, func(r model.Row) (string, bool) {
-		return versionUnlessAt(r, version), false
-	})
+	up := m.settlePick(refs, scope, version)
 	if len(up.edited) == 0 {
 		return m.noticeStatus(up.nothingWritten(row.name, version))
 	}
@@ -377,7 +375,7 @@ func (m *App) applyEcoVersion(row packageRow, version string, scope actionScope)
 		return m.refusalStatus("Not updated", refusal)
 	}
 	if scope != scopeAll {
-		up.behind = behindNote(row.name, m.ecoScopeRefs(e, scopeAll), refs, up.edited, up.versions)
+		up.behind = behindNote(row.name, "U updates", m.ecoScopeRefs(e, scopeAll), refs, up.edited, up.versions)
 	}
 	return m.confirmPins(row.name, version, "v", up, func() ui.Effect {
 		// The history names the pick, not the key that applied it.
@@ -397,26 +395,26 @@ func (m *App) applyEcoUpdate(up ecoUpdate, name, written string, follow bool) ui
 	}
 	touchedByUpdate(up.edited, m.eco.projects, m.eco.edited.add)
 	if len(up.edited) > 0 {
-		m.updating = &updatingPackage{name: name, ecosystem: up.edited[0].project.project.Ecosystem, manifests: refManifests(up.edited), with: up.withNames()}
+		m.updating = &updatingPackage{name: name, ecosystem: up.edited[0].project.project.Ecosystem, manifests: refManifests(slices.Concat(up.edited, up.along)), with: up.withNames()}
 	}
 	projects := m.eco.projects
-	skipped, loading, pinned, readOnly, capped := up.skipped, up.loading, up.pinned, up.readOnly, up.capped
+	skipped, kept, loading, pinned, readOnly, capped := up.skipped, up.kept, up.loading, up.pinned, up.readOnly, up.capped
 	// What v wrote that a project's platforms cannot use: the
 	// status says so, as the detail did before.
 	unusable := up.unusableNote()
-	for _, note := range []string{up.behind, up.unread} {
+	for _, note := range slices.Concat(up.lacks, up.stays, up.passed, []string{up.behind, up.unread}) {
 		if note != "" {
 			unusable = strings.TrimPrefix(unusable+"; "+note, "; ")
 		}
 	}
-	shared := up.sharedProperties(projects)
+	shared := up.sharedDefinitions()
 	var id ecosystem.ID
 	if len(up.edited) > 0 {
 		id = up.edited[0].project.project.Ecosystem
 	}
 	// Once written, the update replaces the moves of its packages waiting
 	// for r: its own move, or a manifest edit that goes past them.
-	replaces := movesReplaced{eco: id, names: append([]string{name}, up.withNames()...), manifests: refManifests(up.edited)}
+	replaces := movesReplaced{eco: id, names: append([]string{name}, up.withNames()...), manifests: refManifests(slices.Concat(up.edited, up.along))}
 	with := up.withNote()
 	start := fmt.Sprintf("Updating %s%s (%s)", name, toWritten(written), plural(len(up.edited), "declaration"))
 	up.sharers = projects
@@ -456,7 +454,7 @@ func (m *App) applyEcoUpdate(up ecoUpdate, name, written string, follow bool) ui
 				if raises != "" {
 					summary += "; " + raises
 				}
-				if n := skipped - len(capped); n > 0 {
+				if n := skipped - len(capped) - kept; n > 0 {
 					summary += fmt.Sprintf("; %d already newer", n)
 				}
 				for _, note := range capped {

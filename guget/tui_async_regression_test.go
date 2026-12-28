@@ -256,8 +256,7 @@ func TestCompatibleUpdateScopeIncludesEveryAffectedFramework(t *testing.T) {
 	if row.eco.Update != "2.0.0" {
 		t.Fatalf("selected view omitted another shared owner's framework: update %q", row.eco.Update)
 	}
-	executeActionCmd(t, m, m.handleKey(ui.KeyPress(ui.Key{Code: 'u', Text: "u"})))
-	finishActionReload(t, m, messages)
+	updateWithoutSDK(t, m, messages, 'u', "A 2.0.0 Older.csproj")
 	data, err := os.ReadFile(filepath.Join(root, "Directory.Packages.props"))
 	if err != nil || !strings.Contains(string(data), `Include="A" Version="2.0.0"`) {
 		t.Fatalf("shared owner update: %s, %v", data, err)
