@@ -402,7 +402,7 @@ func ecoListRowOf(r *model.Row, ref model.Ref, project string, assessed bool) ec
 	switch {
 	case !assessed || a == nil:
 		return ecoListed{row: row, pinned: dep.Pinned}
-	case dep.Source == "":
+	case !model.FromRegistry(dep):
 		// Built in this workspace or replaced locally: there is no
 		// registry to ask.
 		return ecoListed{row: row, pinned: dep.Pinned}

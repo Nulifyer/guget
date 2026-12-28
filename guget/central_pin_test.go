@@ -262,3 +262,15 @@ func TestConditionalCentralPinsHaveNoRow(t *testing.T) {
 		})
 	}
 }
+
+// With several sources a pin does not say which one it comes from. A bulk
+// update moves it all the same.
+func TestBulkUpdateMovesCentralPinsWithSeveralSources(t *testing.T) {
+	root := linkedCLIRoot(t, centralPinFiles("true", false), centralPinFeed())
+	first, second := newGoldenFeed(t, centralPinFeed(), false), newGoldenFeed(t, centralPinFeed(), false)
+	mustWriteFile(t, filepath.Join(root, "NuGet.Config"), `<configuration><packageSources><clear/><add key="one" value="`+first.indexURL()+`"/><add key="two" value="`+second.indexURL()+`"/></packageSources></configuration>`)
+	code, _, stderr := runHermetic(t, "update", "--all", "--project", root)
+	if got := centralVersionsIn(t, root); code != ExitSuccess || got != "Design 2.0.0, Relational 2.0.0" {
+		t.Fatalf("code %d, versions %s\n%s", code, got, stderr)
+	}
+}
