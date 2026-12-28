@@ -26,7 +26,7 @@ In: guget/ update, add and remove planning and writing in TUI and CLI; `internal
 Out: how adapters read registries (Assess); lockfile writers' own resolution; restore; the VS Code extension beyond wording that names a removed key or flag.
 
 ## Current state
-Phase: steps 1 and 7 are on main, and step 2 for updates, add and remove; step 2 for transitive fixes is with a worker; the open questions below block step 4 at the earliest
+Phase: steps 1 and 7 are on main, and step 2 for updates, add and remove; step 2 for transitive fixes and steps 3 and 5 for the ecosystems other than NuGet are with workers; the open questions below block step 4 at the earliest
 Plan:
 1. Done: `Ctrl+A`, `a`, `A` and `--latest-stable` are removed (e308e0b5).
 2. Adapter contract: done for updates, add and remove. `UpdateVersion`, `AddDependency` and `RemoveDependency` take the pending edits and `filePlan` (guget/file_plan.go) is their only caller for those; `JointUpdater` stays and takes pending too: one definition at a time lowers a place already above its target (`TestUpdateVersionsLowersNoPlace`). In work: transitive fixes.
@@ -37,7 +37,7 @@ Plan:
 7. Done: B1 to B5 of that report are fixed, each with a test that failed first (ddff1a57, 5db8e664, ea104955, 97c75c34, 17ca34ff).
 Dependencies: the owner's answers to the open questions below, before step 4; until then the recommended answers stand as assumptions.
 Integration: workers (Opus, medium effort) build each step in a worktree; the supervisor reviews, runs the full checks of TESTING.md, and fast-forwards local main. Nothing is pushed.
-Next action: review transitive fixes planning on pending edits when its worker returns; then step 3's one write boundary.
+Next action: review the two workers' branches when they return (transitive fixes on pending edits; CLI `update` through the shared batch), then step 4's bulk half.
 
 ## Decisions
 | Decision | Reason | Evidence |
@@ -82,4 +82,4 @@ Next action: review transitive fixes planning on pending edits when its worker r
 - Open, from the inventory section 9, with the recommended answer the work assumes until the owner says otherwise:
   - Step 3: read-only guards such as a shared `NuGet.Config` do not join projects into one transaction; a needed set that spans groups writes all or none; TUI and CLI both write flushed.
   - Step 4: `v` and `--version` write a version the sharers of a definition lack, with a warning.
-  - Step 5: when one group fails in CLI `update` the others go on and the exit is partial; add or remove with some refusals writes the rest and exits partial.
+  - Step 5: when one group fails in CLI `update` the others go on and the exit code stays the write failure's; add or remove with some refusals writes the rest and exits partial.
