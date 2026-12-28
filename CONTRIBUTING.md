@@ -273,5 +273,6 @@ for behavior changes, especially ownership refusals, cancellation, stale results
 and failure recovery.
 
 Keep README focused on the product. Put end-user instructions and examples in
-`docs/`. Keep research, audit reports, and implementation plans outside the
-repository.
+`docs/`. Decisions, open tasks, and the upkeep list live in `.agents/`; its
+[README](.agents/README.md) says how to keep them. Keep raw research,
+screenshots, and audit reports outside the repository.

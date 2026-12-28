@@ -1,0 +1,56 @@
+# Decisions
+
+All decisions here are the owner's unless the line says otherwise.
+
+## Binding decisions
+- 2026-12-04-major-release: The multi-ecosystem rework ships as breaking 2.0.0, pre-releases only until the owner says stable; push, tag and release need the owner's word each time. Evidence: tags v2.0.0-rc.*.
+- 2026-12-06-license: GPL-3.0, holder "nulifyer"; licensing and credit are the owner's to handle. Evidence: LICENSE, .scripts/winres.sh.
+- 2026-12-11-release-tracks: Installers and self-update take the latest stable; a pre-release install follows pre-releases until a stable is highest. Evidence: a67e50db.
+- 2026-12-11-worktrees: Work in a temporary worktree, merge into local main, push and tag from main, then remove worktree and branch. Evidence: CONTRIBUTING.md, Release.
+- 2026-12-14-no-1-12-backport: Fixes ship in 2.0 only; no 1.12.x patch.
+- 2026-12-15-windows-signing-off: No certificate for now, and not a stable blocker (rejected: SignPath). Evidence: .github/workflows/release.yml. Revisit when: signing is needed; then Azure Artifact Signing.
+- 2026-12-22-green-before-tag: Tag only after `go test -race ./...` locally and green CI and Integration on main for that commit.
+- 2026-12-24-marketplace-token: Keep publishing the extension with the `VSCE_PAT` token; it worked for v1.12.0 on 2026-11-25 (not taken: Trusted Publishing). Evidence: .github/workflows/release.yml. Revisit when: `verify-pat` fails, or before the date in UPKEEP.md.
+- 2026-12-28-tracked-records: Agent records are tracked in git under `.agents/`, also in this public repository; raw research, screenshots and audit reports stay out. Evidence: CONTRIBUTING.md, Submit changes.
+- 2026-12-04-one-model: Each ecosystem, NuGet included, is an adapter behind one contract and one central model; TUI and CLI are written once against it. Evidence: guget/internal/ecosystem, guget/internal/model.
+- 2026-12-04-opening-runs-nothing: Opening a repository never runs its code; credential provider programs run only from user-level config. Evidence: cbdcfbc2.
+- 2026-12-07-no-tools-except-restore: Guget reads, edits and looks up itself; an ecosystem's CLI runs only for a restore or install the user starts, or a registry's credential helper. Ask the owner before any other tool call. Evidence: 3545622b.
+- 2026-12-20-native-lockfiles: Guget writes existing lockfiles itself and never creates one; what it cannot write exactly it leaves to restore, saying why. `r` uses npm or bun, whichever is installed, for an npm-family lockfile. Evidence: f3db901b, [refusals](reference/lockfile-refusals.md).
+- 2026-12-21-tool-versions: A newer minor or patch of a package manager never blocks a lockfile write; a new major may. Evidence: 2bfb6ec2.
+- 2026-12-21-go-raises-requirements: A Go update or add raises requirements as `go get MODULE@VERSION` does.
+- 2026-12-24-private-names: Private package names never reach public registries. Choosing an ecosystem or project is consent for its registries, with no NuGet-only extra rules. Evidence: f2f42b10.
+- 2026-12-04-prerelease-rule: A prerelease reference is offered newer prereleases until a stable newer than it exists. Evidence: docs/tui.md.
+- 2026-12-06-u-is-the-main-path: `u` takes the newest version the project's platform can use, across majors; `a` takes the latest stable. Exact versions that tools write by default move with `u`. Evidence: docs/settings.md, update-target.
+- 2026-12-06-pins-hold: Deliberate pins and narrowed ranges hold: `u` stays inside, a single move past one asks, bulk updates respect them silently. Evidence: dd22323a.
+- 2026-12-09-linked-projects: On All Projects, projects linked by ProjectReference share the newest version all can use. Evidence: docs/tui.md.
+- 2026-12-09-latest-flags: CLI `--latest` is the update target, as in 1.12; `--latest-stable` is `a`, ignores compatibility, and warns. Evidence: 656fabca, e3970173.
+- 2026-12-10-one-project-scope: One project's `u` or `update --file` changes that project only and warns about linked projects left lower; it never offers to change them. Evidence: 0b0d36c9.
+- 2026-12-15-add-target: `add` without a version writes the update target; npm and LibMan choose as npm does. Evidence: fc8038fb.
+- 2026-12-17-dropped-net: `u` and bulk pass over a version that stopped building for the project's .NET. Evidence: 9a322088, [model](reference/nuget-dropped-model.md).
+- 2026-12-17-unchecked: Deliberate skips are "not checked" and exit 0; `update --all` leaves a package whose source failed, updates the rest, and exits 7. Evidence: 9a322088.
+- 2026-12-22-one-question: `u` and `update PACKAGE` ask once, listing every other package that must move, from what packages publish, not a list of known pairs. Evidence: 781bb51b.
+- 2026-12-23-listed-packages-target: Packages in that question move to their own update target, not the lowest version that fits. Evidence: guget/tui_update_peer_test.go.
+- 2026-12-04-one-verb: Guget's verbs are the canonical words in CLI and TUI; an alias needs to be the main command in at least two ecosystems. Evidence: guget/cli_vocabulary.go.
+- 2026-12-06-install-is-restore: `install` is an alias of `restore`.
+- 2026-12-22-agent-friendly: A CLI question never waits without a terminal or with JSON; it exits with the data and names a flag that answers in advance. Evidence: docs/cli.md.
+- 2026-12-23-no-flags: Everyday commands need no flags; flags narrow or answer in advance. Plain `update` writes without asking and covers everything below the folder. Evidence: 1352ec6d.
+- 2026-12-23-ask-when-unsure: `add` asks where when several projects fit. Evidence: e3970173.
+- 2026-12-24-search-one-ecosystem: `search` covers one ecosystem at a time, asking when several fit. Evidence: f2f42b10, 42ee4cc5.
+- 2026-12-17-minimal-skill: The agent skill is a short starter; `guget help` carries the detail. Evidence: d49d315e, CONTRIBUTING.md.
+- 2026-12-04-status-motion: Status indicators animate under reduced motion; the log reads as a history of actions.
+- 2026-12-05-questions: Questions focus Cancel, and Esc never quits the main screen. Evidence: 173df87a.
+- 2026-12-14-terse-text: The TUI shows values and short tokens; only exceptions get a sentence.
+- 2026-12-22-graph: `T` draws the whole graph and only selects (rejected: focus views); Esc and q return to the main view. Evidence: 30d93ac9.
+- 2026-12-24-add-from-all-projects: `/` from All Projects starts on the first ecosystem present and does not ask.
+- 2026-12-16-manages-guget: The extension offers to install guget and keeps it updated without asking, across majors too (rejected: a prompt); only a `guget.binaryPath` binary is asked about, and that setting is user level only. Evidence: cad9b9af.
+- 2026-12-24-sessions: Opening a folder or project that is already open shows its tab; unsaved project files are offered for saving first. Evidence: 53b9a339.
+
+## Open decisions
+- Should a transitive-pin row need a project that actually receives the package?
+- Should guget add a line for advisories that `NuGetAuditLevel` hides?
+
+## Superseded decisions
+- 2026-12-06-per-project-u: each NuGet project moved to its own newest version even when linked; replaced by 2026-12-09-linked-projects.
+- 2026-12-07-tools-write-lockfiles: lockfiles were left to the package managers; replaced by 2026-12-20-native-lockfiles.
+- 2026-12-10-mapped-query: only a query equal to a privately mapped name stayed off nuget.org; replaced by 2026-12-24-private-names.
+- 2026-12-23-search-everywhere: `search` asked every ecosystem; replaced by 2026-12-24-search-one-ecosystem.
