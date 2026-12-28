@@ -402,6 +402,10 @@ is not a package's own target: `b stops at 1.1.0 in pom.xml, not 1.3.0: it
 shares its version with a`. With no newer version in common they stay, and the
 question counts them as `sharing a version with no newer one in common`.
 
+The same goes for one entry that several projects use, such as a pnpm catalog
+entry or a Cargo workspace dependency. With one project selected, the other
+projects that use the entry count too, because the edit moves them as well.
+
 The run writes the edits and each project's lockfile, once for all its
 packages, and runs no tool. A lockfile Guget cannot write stays behind
 until `r` or `R` restores the project, and an update inside the declared

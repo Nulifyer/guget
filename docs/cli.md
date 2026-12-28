@@ -775,7 +775,8 @@ itself and is skipped and counted when nothing newer is inside it, and
 read-only declarations are skipped with a warning. A package that a source
 failed for is left unchanged, as with the TUI's `Ctrl+U`, because a newer
 version may be missing: the other packages still update, a warning names the
-skipped ones, and the command exits 7.
+skipped ones, and the command exits 7. It stays in every project of the run,
+also in those whose own source did answer.
 
 The plan is settled one project at a time, as the TUI's `Ctrl+U` settles it:
 a NuGet package whose new version needs another package of the project
@@ -795,6 +796,15 @@ them has released and can use: `b (maven) stops at
 1.1.0 in pom.xml, not 1.3.0: it shares its version with a`. With no newer
 version in common they are left unchanged, with a warning. `update PACKAGE`
 looks at the package you name only.
+
+One entry that several projects use, such as a pnpm catalog entry, a Maven
+property, or a Cargo workspace dependency, gets the newest version all of them
+can take. With `--file`, the projects you left out count too, because the edit
+moves them as well: `x (npm) stops at 2.0.0 in a, not 3.0.0: it shares its
+version with b`. If a package beside the entry in one of those projects cannot
+be read, the entry is left unchanged and the command exits 7. With
+`--update-target stable`, an entry stays when its newest version does not work
+with what a project you left out has installed.
 
 npm packages with peer dependencies, and Python projects with a uv, Poetry, or
 PDM lockfile, are settled the same way. See
