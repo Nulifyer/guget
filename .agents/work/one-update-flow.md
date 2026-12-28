@@ -69,7 +69,7 @@ Next action: hand out step 4's bulk half (one settle function for `Ctrl+U` and C
 | Step 7, ddff1a57 to 17ca34ff | B1 to B5 fixed | full checks; `list` and `show` for B3 not tested |
 | Step 2, 9175babe to d1b3a24f | Updates, add, remove and transitive fixes plan on top of pending edits; a conflict refuses with a reason | full checks at ef0b0c71 |
 | d812c78e to 070b5207 | Refused single updates keep waiting moves; Gradle constraints are never doubled; each conditional central entry and each framework definition in an imported file updates on its own (`versionRef` is then numbered, `A #1`) | full checks on the rebased tip |
-| Steps 3 and 5, 50f70695 to 1bd641cf | One batch writer for `Ctrl+U` and CLI `update`; reports say where a package was saved; waiting moves drop only where saved; a raised Go module is listed once | full checks at 1bd641cf; built binary not run on a real project |
+| Steps 3 and 5, 50f70695 to 1bd641cf | One batch writer for `Ctrl+U` and CLI `update`; reports say where a package was saved; waiting moves drop only where saved; a raised Go module is listed once | full checks at 1bd641cf; the binary built there ran CLI `update --dry-run`, `update` and `update` again on small projects with public packages (npm, Go, Cargo, a requirements file, NuGet central versions): the dry run listed what the run wrote and the second run found nothing; no lockfile, Maven, Gradle, LibMan or TUI in that run |
 | .agents/work/one-update-flow/nuget-cli-gap.md | What moving CLI NuGet onto the adapter takes | read-only worker; no restore |
 | .agents/work/one-update-flow/update-paths.md | Every update, add and remove path at 89149d40, with a proposal for steps 3 and 4 | read-only worker; no test run; line references unchecked |
 
