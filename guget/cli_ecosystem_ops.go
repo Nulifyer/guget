@@ -117,6 +117,8 @@ var cliEcosystemAdapters = newEcosystemAdapters
 // loadCLIEcoProjects loads the projects of every ecosystem in scope other
 // than NuGet from the files the scan found, in the TUI's order. Vendored
 // client libraries alone show only with --ecosystem libman, as in the TUI.
+// No NuGet project is among them: newEcosystemAdapters has no NuGet
+// adapter, and the loaders below load NuGet's.
 func loadCLIEcoProjects(snapshot *workspaceSnapshot, scope cliEcosystemScope, policy UpdateTarget) ([]*ecoProject, []string) {
 	if !scope.wantsOthers() {
 		return nil, nil

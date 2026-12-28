@@ -23,6 +23,11 @@ import (
 // are left where they are and listed with --all, and refused when named
 // with --file, as NuGet's are; --include-pinned moves them, keeping their
 // form.
+//
+// An update without PACKAGE nests it only for a central version no project
+// references (centralEntries), with --version: the version is settled, so no
+// other is chosen and nothing is asked here. The other ecosystems' packages go
+// to updateTogether.
 func (r *cliRuntime) planEcoUpdateCommand(ctx context.Context, inv *cliInvocation, doc *planDocument, route mutationRoute) (mutationPlan, ExitCode) {
 	args := inv.args
 	refs, projects, warnings := route.refs, route.projects, route.warnings

@@ -544,7 +544,8 @@ func (r *cliRuntime) runUpdateOutdated(ctx context.Context, inv *cliInvocation, 
 	}
 	for _, move := range nugetMoves {
 		if move.held == nil && len(move.pins) > 0 {
-			// Its own update, of the central file alone.
+			// Its own update, of the central file alone, and always to the
+			// settled version: planEcoUpdateCommand relies on it.
 			packages = append(packages, &outdatedPackage{ecosystem: string(ecosystem.NuGet), name: move.name, files: []string{move.project.FilePath},
 				narrowed: true, versions: map[string]string{move.project.FilePath: move.to}})
 			continue
@@ -791,12 +792,21 @@ func (r *cliRuntime) runUpdateOutdated(ctx context.Context, inv *cliInvocation, 
 			firstFailure, firstCode = warning, code
 		}
 	}
-	// NuGet's come first.
-	others := slices.IndexFunc(packages, func(p *outdatedPackage) bool { return p.ecosystem != string(ecosystem.NuGet) })
-	if others < 0 {
-		others = len(packages)
+	// Every NuGet package is a nested update of its own, which reads the
+	// files as the one before left them: central versions no project
+	// references too, since they share their file with the references'. The
+	// NuGet adapter guards the files as it loaded them, so an entry planned
+	// from this run's load would be refused once a reference's update has
+	// written the file. All others are planned and written together.
+	var nested, together []*outdatedPackage
+	for _, p := range packages {
+		if p.ecosystem == string(ecosystem.NuGet) {
+			nested = append(nested, p)
+		} else {
+			together = append(together, p)
+		}
 	}
-	for _, p := range packages[:others] {
+	for _, p := range nested {
 		var files []string
 		if !all || p.narrowed {
 			files = p.files
@@ -841,8 +851,8 @@ func (r *cliRuntime) runUpdateOutdated(ctx context.Context, inv *cliInvocation, 
 		}
 		fail(p, code, failure)
 	}
-	if others < len(packages) {
-		done, code, failure := r.updateTogether(ctx, inv, doc, packages[others:], projects, fail)
+	if len(together) > 0 {
+		done, code, failure := r.updateTogether(ctx, inv, doc, together, projects, fail)
 		if code != ExitSuccess {
 			return stop(code, failure)
 		}
