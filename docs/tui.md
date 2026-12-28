@@ -322,13 +322,34 @@ moves. When a package it needs has no version that fits, or Guget cannot edit
 it, `u` changes nothing and says which, and the detail panel lists what is
 needed under `! update first`.
 
+Some packages take their version from the same place, such as an MSBuild or
+Maven property, a catalog entry, or a Cargo workspace dependency. `u` moves
+them all to the newest version every one of them has and can use. It asks
+first, and lists the other packages and the projects you did not select:
+
+```text
+Update 1 more package?
+com.example:a 1.1.0 also updates
+
+com.example:b  1.0.0 → 1.1.0
+```
+
+With no newer version for all of them, `u` writes nothing and names the
+package or the project in the way: `it shares its version with com.example:b,
+and no newer version fits both`. `v` writes the version you pick without
+asking, and the status line then warns: `com.example:b has no 1.2.0`.
+
+When a source does not answer for a package in one project, `u` and `U` leave
+the package where it is in every project and show what the source said.
+
 Guget reads this from what the versions declare: NuGet dependency groups, npm
 `peerDependencies`, and Python requirements. Restore still validates the full
 dependency graph. `v` writes its version without this check.
 
 With All Projects selected, and with `U`, this also counts what .NET projects
-linked by `ProjectReference` declare. An update of one selected project looks
-at that project only.
+linked by `ProjectReference` declare. An update of one selected project
+leaves the linked projects alone. The status line warns when one of them needs
+a change: `Auto 1.0.0 in L.csproj needs >=2.0.0`.
 
 A requested version marked `pin` is an explicit exact-version pin such as
 `[13.0.1]`. This is separate from a dependency requirement. All Projects shows

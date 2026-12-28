@@ -614,7 +614,7 @@ too`.
 When the new version needs another package of the project newer, `update`
 asks to move that one too; see
 [packages that must move too](#packages-that-must-move-too). With `--version`,
-Guget reads no metadata and cannot tell.
+Guget does not check this.
 
 `--update-target stable` warns about a version that a project's platform
 cannot use, for `update` and `add` in every ecosystem:
@@ -720,14 +720,40 @@ guget update vitest --project ./src --include-needed --format json
 ```
 
 Each `alsoUpdates` entry has `package`, `from`, `to`, `pinned`, and `path`,
-the file it is declared in. The dry run plans them in `changes` too, with
+the file that sets its version. The dry run plans them in `changes` too, with
 `raisedBy` set to the package you named, and `notes` gives the flags the
 edit takes. A pinned package (`pinned: true`) also takes `--include-pinned`;
 on a terminal, the question marks it and `y` covers it.
 
-`--version` writes the package you name alone.
+`--version` writes the version you name and does not ask.
 `update` without a package moves packages together where every one of them is
 outdated, and asks nothing.
+
+### Packages that share a version
+
+Outside .NET, `update PACKAGE` also asks when other declarations take their
+version from the entry it writes, such as a Maven or Gradle property, a
+catalog entry, or a Cargo workspace dependency. That includes declarations in
+projects you did not name with `--file`. All of them move to the newest
+version every one of them has and can use:
+
+```text
+$ guget update com.example:a
+com.example:a 1.1.0 also updates:
+  com.example:b  1.0.0 -> 1.1.0
+Update all 2? [y/N]
+```
+
+`--include-needed` answers this question too, and `alsoUpdates` lists the
+declarations. An entry has `projectPath`, the manifest of its project, when
+you did not name that project. With no newer version for all of them, the
+command writes nothing, exits 4, and names the package or the project in the
+way. When no registry answers for the package in one of the projects, nothing
+moves and the command exits 3.
+
+`--version` writes the version you name, for all of them. It asks the
+registries about the other packages and warns of one that does not list the
+version: `com.example:b has no 1.2.0`.
 
 ### NuGet transitive pins
 
@@ -795,7 +821,8 @@ Maven property or a Gradle catalog version, get the newest version every one of
 them has released and can use: `b (maven) stops at
 1.1.0 in pom.xml, not 1.3.0: it shares its version with a`. With no newer
 version in common they are left unchanged, with a warning. `update PACKAGE`
-looks at the package you name only.
+[asks first](#packages-that-share-a-version). For a .NET package it looks at
+the package you name only.
 
 One entry that several projects use, such as a pnpm catalog entry, a Maven
 property, or a Cargo workspace dependency, gets the newest version all of them
@@ -1106,7 +1133,7 @@ Plan rows, in `changes`, have these fields:
 | `path` | File the operation edits: for `update lockfile`, the lockfile. |
 | `property` | For `update property`, the property that holds the version. Left out otherwise. |
 | `sharedWith` | For `update property`, the other packages of the project whose version that property also sets, separated by commas. Left out otherwise. |
-| `raisedBy` | For an `update version` or `add reference` row that the edit of another package makes too, that package: Go raises and adds the requirements a new version needs, as `go get` does, and other ecosystems move the [packages that must move too](#packages-that-must-move-too). Left out otherwise. |
+| `raisedBy` | For an `update version` or `add reference` row that the edit of another package makes too, that package: Go raises and adds the requirements a new version needs, as `go get` does, and other ecosystems move the [packages that must move too](#packages-that-must-move-too) and those that [share a version](#packages-that-share-a-version). Left out otherwise. |
 
 The document also has `lockfilesBehind`, the projects whose lockfiles the
 command leaves behind; see
@@ -1442,7 +1469,8 @@ guget update left-pad --version 1.3.0 --project ./src --file web/package.json --
 The range keeps its style: `^1.2.3` becomes `^2.0.0`, and an exact npm
 version stays exact. A version from a shared
 entry, such as a catalog, a property, or `[workspace.dependencies]`, is
-changed in that entry, and the plan lists that file once. Each declaration
+changed in that entry, and `update` asks when
+[others use it](#packages-that-share-a-version). Each other declaration
 moves to its own target, and a declaration already at or past its target is
 left alone, so `update` never lowers a version. Exact pins, such as Cargo's
 `=1.2.3`, Python's `===1.2.3`, Maven's `[1.2.3]`, or Gradle's `1.2.3!!`,
@@ -1482,11 +1510,8 @@ manager, as the TUI's `u` does; see
 [lockfiles follow a restore](#lockfiles-follow-a-restore). A warning names a
 lockfile left behind and suggests `--restore`, which restores the project
 after the edit, as `r` does: `npm install`, for example. A failed restore
-exits 6 after the edit. When no
-registry supplies the
-package, `update` exits 3; when some declarations get no metadata,
-the others are still updated, a warning names the problem, and the command
-exits 7.
+exits 6 after the edit. When no registry supplies the package for one of the
+declarations, `update PACKAGE` changes none of them and exits 3.
 
 `add` and `remove` edit other ecosystems' manifests too; see
 [add to other ecosystems](#add-to-other-ecosystems) and
@@ -1941,7 +1966,7 @@ guget update Example --project ./src --file App/App.csproj --version 2.0.0 --for
 | `1` | Usage or invalid input: unknown flag, conflicting flags, invalid version string or template, unknown `--source` name, a `--file` that is not a discovered project, an `add` that several projects could take, or a `search` without `--ecosystem` where several ecosystems have projects. |
 | `2` | Workspace failure: bad `--project`, no projects, or a project file Guget cannot read. |
 | `3` | Source, authentication, or metadata failure. |
-| `4` | Refused: an edit refused by ownership, pin, or version-selection policy; a package that more than one ecosystem declares, without `--ecosystem`; an update that needs other packages moved, without a yes or `--include-needed`; a removal from several projects, without a yes or `--all`; nothing to restore; or a command or `--ecosystem` that the [`ecosystems` setting](settings.md#ecosystems) turns off. |
+| `4` | Refused: an edit refused by ownership, pin, or version-selection policy; a package that more than one ecosystem declares, without `--ecosystem`; an update that moves other packages or projects too, without a yes or `--include-needed`; a removal from several projects, without a yes or `--all`; nothing to restore; or a command or `--ecosystem` that the [`ecosystems` setting](settings.md#ecosystems) turns off. |
 | `5` | File write or rollback failure, or an unusable `--output`. Inspect changed files before retrying. |
 | `6` | Restore failure. An edit may already be present. |
 | `7` | Partial result: some requested data could not be produced. Inspect warnings before using it. |
@@ -2032,8 +2057,8 @@ guget update Newtonsoft.Json --version 13.0.4 --project ./src --all --format jso
 lockfile is current, run the package manager's own frozen install, such as
 `npm ci` or `pnpm install --frozen-lockfile`.
 
-Guget never waits for an answer here: an update that needs other packages
-moved exits 4 and lists them in `alsoUpdates`, and `--include-needed` moves
+Guget never waits for an answer here: an update that moves other packages or
+projects too exits 4 and lists them in `alsoUpdates`, and `--include-needed` moves
 them too. See [packages that must move too](#packages-that-must-move-too).
 
 List references whose restored version is unknown:
