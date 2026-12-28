@@ -133,8 +133,11 @@ func pomManages(path string, data []byte, name string) bool {
 	})
 }
 
-// constrainGradle adds "constraints { implementation(...) }" to the build
-// script's dependencies block, in the script's language and quoting.
+// constrainGradle constrains group:artifact to version in the build script.
+// A constraint the script already has on it is rewritten when it is a plain
+// implementation or api one, and refused otherwise, so one module never has
+// two. Without one it adds "constraints { implementation(...) }" to the
+// dependencies block, in the script's language and quoting.
 func constrainGradle(pending []edit.Change, project ecosystem.Project, group, artifact, version string) ([]edit.Change, error) {
 	manifest := project.Manifest
 	if !isBuild(filepath.Base(manifest)) {
@@ -150,35 +153,107 @@ func constrainGradle(pending []edit.Change, project ecosystem.Project, group, ar
 	}
 	s := lexScript(manifest, data)
 	name := group + ":" + artifact
-	was := lexScript(manifest, before).constrained(name)
-	for _, declared := range s.constrained(name) {
-		if i := slices.Index(was, declared); i >= 0 {
-			was = slices.Delete(was, i, i+1)
-			continue
-		}
-		// pending wrote it.
-		if err := ecosystem.PendingAdded(manifest, name, declared, version); err != nil {
+	now, was := s.constraintsOn(name), lexScript(manifest, before).constraintsOn(name)
+	if len(now) == 0 {
+		coord := name + ":" + version
+		return changes(manifest, before, insertStatement(s, "constraints", func(style declStyle) string {
+			return "constraints { " + declaration(s.kotlin, style, "implementation", coord, false) + " }"
+		}))
+	}
+	if len(was) == 0 {
+		// pending added it.
+		if err := ecosystem.PendingAdded(manifest, name, now[0].ver.text, version); err != nil {
 			return nil, err
 		}
 		return changes(manifest, before, data)
 	}
-	coord := name + ":" + version
-	after := insertStatement(s, "constraints", func(style declStyle) string {
-		return "constraints { " + declaration(s.kotlin, style, "implementation", coord, false) + " }"
-	})
+	if len(was) != len(now) {
+		return nil, fmt.Errorf("the edits not written yet change the constraints on %s in %s", name, filepath.Base(manifest))
+	}
+	after := data
+	for i := len(now) - 1; i >= 0; i-- {
+		d := now[i]
+		if !d.ver.literal || d.strict || !isPlainVersion(d.ver.text) || d.kind != "implementation" && d.kind != "api" {
+			return nil, fmt.Errorf("%s already constrains %s; change its version there", filepath.Base(manifest), name)
+		}
+		takes, err := ecosystem.PendingTakes(manifest, name, was[i].ver.text, d.ver.text, version)
+		if err != nil {
+			return nil, err
+		}
+		if takes {
+			after = splice(after, d.ver.start, d.ver.end, version)
+		}
+	}
 	return changes(manifest, before, after)
 }
 
-// constrained are the versions the script's implementation constraints give
-// name, in order.
-func (s *script) constrained(name string) []string {
-	var out []string
-	for _, d := range s.decls() {
-		if d.kind == "implementation" && d.name == name && s.inBlock(d.at, "constraints") {
-			out = append(out, d.ver.text)
+// constraintsOn are the constraints the script itself puts on name, in
+// order: the ones decls reads, the ones that name their configuration in a
+// string (add("implementation", "g:a:v"), "implementation"("g:a:v")), and,
+// with no version guget can edit, any other mention of name in a
+// constraints block. Those for other projects or the build script's own
+// classpath are left out.
+func (s *script) constraintsOn(name string) []gdecl {
+	var out []gdecl
+	read := 0 // the end of the last constraint read
+	for i, t := range s.toks {
+		if !s.underBlock(i, "constraints") || s.forOthers(i) || s.underBlock(i, "buildscript") {
+			continue
+		}
+		if s.statementStart(i) && s.inBlock(i, "constraints") {
+			d, ok := s.depAt(i)
+			if !ok {
+				d, ok = s.stringConfDep(i)
+			}
+			if ok {
+				read = s.statementEnd(i)
+				if d.name == name {
+					out = append(out, d)
+				}
+				continue
+			}
+		}
+		if t.kind == tStr && t.pos >= read {
+			if d, ok := s.coordinate(t); ok && d.name == name {
+				out = append(out, gdecl{name: name, ver: vsrc{text: d.ver.text}})
+			}
 		}
 	}
 	return out
+}
+
+// stringConfDep reads the dependency at token i whose configuration is a
+// string: add("implementation", "g:a:v"), or Kotlin's
+// "implementation"("g:a:v").
+func (s *script) stringConfDep(i int) (gdecl, bool) {
+	conf, j := i, i+1
+	if s.isIdent(i, "add") && s.isPunct(j, "(") {
+		conf = s.skipNL(j + 1)
+		j = conf + 1
+		if !s.isPunct(j, ",") {
+			return gdecl{}, false
+		}
+	} else if !s.isPunct(j, "(") {
+		return gdecl{}, false
+	}
+	j = s.skipNL(j + 1)
+	if !s.isStr(conf) || !s.isStr(j) {
+		return gdecl{}, false
+	}
+	d, ok := s.coordinate(s.toks[j])
+	if !ok {
+		return gdecl{}, false
+	}
+	if s.isPunct(j+1, "+") {
+		d.ver = vsrc{text: d.ver.text, reason: "version comes from a build script expression"}
+	}
+	if d.ver.none {
+		if ver, strict, ok := s.versionBlock(j); ok {
+			d.ver, d.strict = ver, strict
+		}
+	}
+	d.kind, d.at = s.toks[conf].text, i
+	return d, true
 }
 
 // graphSources gives each node the Source Load gives a declaration of the
