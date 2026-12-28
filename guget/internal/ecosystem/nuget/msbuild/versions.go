@@ -130,14 +130,43 @@ func packageVersions(uses []FrameworkUse, separate bool) map[string]PackageVersi
 // declares itself is written (a central PackageVersion, a
 // GlobalPackageReference, or a PackageReference in a shared .props file),
 // by lowercase package ID, as static evaluation of the file alone finds
-// it: its own text, or a property it or its imports define. Files are read
-// through read (see Options.ReadFile).
-func fileVersions(path string, read func(string) ([]byte, error)) (map[string]PackageVersions, error) {
-	e, err := runEvaluation(path, Options{ReadFile: read})
+// it: its own text, or a property it or its imports define. A package the
+// projects' frameworks read from other places than the file alone does, such
+// as entries under a TargetFramework condition, has the places each framework
+// reads. Files are read through read (see Options.ReadFile).
+func fileVersions(path string, read func(string) ([]byte, error), frameworks []string) (map[string]PackageVersions, error) {
+	uses, err := fileUses(path, Options{ReadFile: read}, "")
 	if err != nil {
 		return nil, err
 	}
-	out := make(map[string]PackageVersions)
+	out := packageVersions(uses, false)
+	uses = nil
+	for _, framework := range frameworks {
+		own, err := fileUses(path, Options{ReadFile: read, GlobalProperties: map[string]string{"TargetFramework": framework}}, framework)
+		if err != nil {
+			return nil, err
+		}
+		uses = append(uses, own...)
+	}
+	for key, versions := range packageVersions(uses, true) {
+		alone := out[key].Sites
+		if len(alone) != len(versions.Sites) || slices.ContainsFunc(versions.Sites, func(s VersionSite) bool {
+			return !slices.ContainsFunc(alone, func(a VersionSite) bool { return a.Key() == s.Key() })
+		}) {
+			out[key] = versions
+		}
+	}
+	return out, nil
+}
+
+// fileUses are the packages the file at path declares itself, evaluated with
+// options for framework, with where each version is written.
+func fileUses(path string, options Options, framework string) ([]FrameworkUse, error) {
+	e, err := runEvaluation(path, options)
+	if err != nil {
+		return nil, err
+	}
+	var uses []FrameworkUse
 	for _, kind := range []string{typeReference, typeVersion, typeGlobal} {
 		for _, it := range e.lists[kind] {
 			var written origin
@@ -149,18 +178,8 @@ func fileVersions(path string, read func(string) ([]byte, error)) (map[string]Pa
 			if it.file != e.projectPath && !slices.ContainsFunc(written.sites, func(s Site) bool { return s.File == e.projectPath }) {
 				continue // declared in an import, not by the file itself
 			}
-			key := strings.ToLower(it.id)
-			versions := out[key]
-			if versions.Unwritten == "" {
-				versions.Unwritten = written.why
-			}
-			for _, site := range written.sites {
-				if !slices.ContainsFunc(versions.Sites, func(s VersionSite) bool { return s.Key() == site.Key() }) {
-					versions.Sites = append(versions.Sites, VersionSite{Site: site})
-				}
-			}
-			out[key] = versions
+			uses = append(uses, FrameworkUse{Framework: framework, Package: Package{ID: it.id, Sites: written.sites, Unwritten: written.why}})
 		}
 	}
-	return out, nil
+	return uses, nil
 }

@@ -859,7 +859,11 @@ func ParsePropsAsProject(filePath string) (*ParsedProject, error) {
 
 // ParsePropsAsProjectReading is ParsePropsAsProject reading the file
 // through read (see Options.ReadFile). A nil read reads the file system.
-func ParsePropsAsProjectReading(filePath string, read func(string) ([]byte, error)) (*ParsedProject, error) {
+//
+// frameworks are the target frameworks of the projects importing the file,
+// for where the versions it sets under a TargetFramework condition are
+// written.
+func ParsePropsAsProjectReading(filePath string, read func(string) ([]byte, error), frameworks ...string) (*ParsedProject, error) {
 	absPath, err := filepath.Abs(filePath)
 	if err != nil {
 		return nil, fmt.Errorf("failed to resolve path: %w", err)
@@ -896,7 +900,7 @@ func ParsePropsAsProjectReading(filePath string, read func(string) ([]byte, erro
 	// Where each version is written, for an update of the file's own
 	// declarations. A file static evaluation cannot read has none, and
 	// its updates are refused.
-	result.Versions, _ = fileVersions(absPath, read)
+	result.Versions, _ = fileVersions(absPath, read, frameworks)
 
 	cachePackageOwnerIdentities(result)
 	return result, nil

@@ -362,7 +362,7 @@ func importedFiles(projects []*msbuild.ParsedProject) ([]*msbuild.ParsedProject,
 	var files []*msbuild.ParsedProject
 	var warnings []string
 	for _, path := range paths {
-		file, err := msbuild.ParsePropsAsProject(path)
+		file, err := msbuild.ParsePropsAsProjectReading(path, nil, consumerPlatforms(consumersOf(projects, path))...)
 		if err != nil {
 			warnings = append(warnings, fmt.Sprintf("%s: %v", path, err))
 			continue
@@ -388,16 +388,7 @@ func (a *Adapter) importedProject(file *msbuild.ParsedProject, projects []*msbui
 		Inputs:    slices.Compact(slices.Sorted(slices.Values(msbuild.ProjectInputPaths(file)))),
 	}
 	consumers := consumersOf(projects, file.FilePath)
-	platforms := make(map[string]bool)
-	for _, consumer := range consumers {
-		for framework := range consumer.TargetFrameworks {
-			platforms[framework.Raw] = true
-		}
-	}
-	for platform := range platforms {
-		out.Platforms = append(out.Platforms, platform)
-	}
-	sort.Strings(out.Platforms)
+	out.Platforms = consumerPlatforms(consumers)
 	refs := file.Packages.ToSlice()
 	sort.Slice(refs, func(i, j int) bool { return strings.ToLower(refs[i].Name) < strings.ToLower(refs[j].Name) })
 	entries := map[string]int{}
@@ -419,7 +410,7 @@ func (a *Adapter) importedProject(file *msbuild.ParsedProject, projects []*msbui
 		// from elsewhere, or has an Update entry too is not one guget can
 		// move.
 		name := strings.ToLower(ref.Name)
-		if written := file.Versions[name]; entries[name] == 1 && len(written.Sites) == 1 && written.Unwritten == "" {
+		if written := file.Versions[name]; entries[name] == 1 && len(written.Sites) == 1 && written.Sites[0].Frameworks == nil && written.Unwritten == "" {
 			for _, consumer := range PinConsumers(projects, file.FilePath, ref.Name) {
 				dep.PinsFor = append(dep.PinsFor, consumer.FilePath)
 			}
@@ -436,9 +427,35 @@ func (a *Adapter) importedProject(file *msbuild.ParsedProject, projects []*msbui
 			dep.Source, dep.SourceName = onlySourceFor(sources.Mapping, sources.Sources, paths, ref.Name)
 		}
 		dep.Remote = dep.Source == ""
-		out.Dependencies = append(out.Dependencies, dep)
+		groups := versionGroups(file, ref.Name)
+		if len(groups) == 0 || len(groups) == 1 && groups[0].Sites[0].Frameworks == nil {
+			out.Dependencies = append(out.Dependencies, dep)
+			continue
+		}
+		for _, group := range groups {
+			// Each entry the projects' frameworks read, as a project reading
+			// the file lists them (references).
+			own, text := dep, group.Sites[0].Text
+			own.Spec, own.EffectiveSpec, own.Pinned = text, text, msbuild.IsExactLock(text)
+			own.Held = !own.Pinned && nugetversion.Held(text)
+			own.Condition = frameworkCondition(group.Frameworks)
+			own.VersionRef = own.Condition
+			out.Dependencies = append(out.Dependencies, own)
+		}
 	}
 	return out
+}
+
+// consumerPlatforms are the target frameworks of projects, sorted.
+func consumerPlatforms(projects []*msbuild.ParsedProject) []string {
+	var out []string
+	for _, project := range projects {
+		for framework := range project.TargetFrameworks {
+			out = append(out, framework.Raw)
+		}
+	}
+	slices.Sort(out)
+	return slices.Compact(out)
 }
 
 // consumersOf are the projects that take a package version from path, or
@@ -713,7 +730,7 @@ func (a *Adapter) readAgain(project ecosystem.Project) (*msbuild.ParsedProject, 
 // from disk when read is nil.
 func parseReading(project ecosystem.Project, read func(string) ([]byte, error)) (*msbuild.ParsedProject, error) {
 	if project.Imported {
-		return msbuild.ParsePropsAsProjectReading(project.Manifest, read)
+		return msbuild.ParsePropsAsProjectReading(project.Manifest, read, project.Platforms...)
 	}
 	return msbuild.NewProjectParserReading(nil, read)(project.Manifest)
 }
