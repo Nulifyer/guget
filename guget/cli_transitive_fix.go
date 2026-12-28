@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -107,38 +108,35 @@ func (r *cliRuntime) planTransitiveFixCommand(ctx context.Context, inv *cliInvoc
 		}
 		assessCLIEcoProjects(metaCtx, projects, nil)
 	}
-	var changes []edit.Change
+	// files are the fixes' edits, each planned on top of the ones before it.
+	var files filePlan
 	var moves []pendingMove
 	var touched []*ecoProject
-	written := map[string]bool{}
 	moved := map[string]bool{}
 	partial, applied := false, 0
 	var refusals []string
-	// apply adds the chosen fixes of one package in one project, made by
-	// fileChanges together. It reports false when another fix of this plan
-	// already writes one of the files.
-	apply := func(set *transitiveSet, steps []*remediation.Step, fileChanges []edit.Change) bool {
-		for _, c := range fileChanges {
-			if written[c.Path] {
-				return false
-			}
+	// apply adds the chosen fixes of one package in one project, which
+	// planned makes together. The error is why they are refused, and leaves
+	// the plan as it was.
+	apply := func(set *transitiveSet, steps []*remediation.Step, planned func(pending []edit.Change) ([]edit.Change, error)) error {
+		own, err := files.plan(planned)
+		if err != nil {
+			return err
 		}
 		applied++
-		for _, c := range fileChanges {
-			written[c.Path] = true
-			changes = append(changes, c)
-			if c.ReadOnly {
-				continue
+		for _, c := range own {
+			if c.ReadOnly || !c.Create && !c.Delete && bytes.Equal(c.Before, c.After) {
+				continue // a guard, or what an earlier fix already writes
 			}
 			for _, s := range steps {
 				doc.Changes = append(doc.Changes, nuget.PlanRow{Operation: fixOperation(s.Fix), Package: s.Package, Version: s.To, Path: c.Path})
 				doc.Changes = append(doc.Changes, raisedRows(set.owner.adapter, c, s.Package)...)
 			}
 		}
-		if len(fileChanges) > 0 && !slices.Contains(touched, set.owner) {
+		if len(own) > 0 && !slices.Contains(touched, set.owner) {
 			touched = append(touched, set.owner)
 		}
-		return true
+		return nil
 	}
 	// addMove waits for the restore to make the chosen fix's lockfile move.
 	addMove := func(set *transitiveSet, chosen *remediation.Step) {
@@ -165,7 +163,6 @@ func (r *cliRuntime) planTransitiveFixCommand(ctx context.Context, inv *cliInvoc
 	var fixLocks []*fixLock
 	var locked []string
 	lockAt := map[string]*fixLock{}
-	const clashes = "its fix writes a file another fix here writes; run the command again"
 	for _, set := range found {
 		name := ecoProjectName(set.owner)
 		// byFramework are the chosen fixes that each apply to some of the
@@ -188,7 +185,7 @@ func (r *cliRuntime) planTransitiveFixCommand(ctx context.Context, inv *cliInvoc
 					continue
 				}
 			}
-			steps, notes := set.fixPlan(metaCtx, nil, dep, version)
+			steps, notes := set.fixPlan(metaCtx, files.pending, dep, version)
 			for _, note := range notes {
 				warnings = append(warnings, fmt.Sprintf(transitiveNoteFormat, d.Name, d.Resolved, name, note))
 			}
@@ -217,8 +214,9 @@ func (r *cliRuntime) planTransitiveFixCommand(ctx context.Context, inv *cliInvoc
 				byFramework = append(byFramework, chosen)
 				continue
 			}
-			if !apply(set, []*remediation.Step{chosen}, chosen.Changes) {
-				warnings = append(warnings, fmt.Sprintf(transitiveNoteFormat, d.Name, d.Resolved, name, clashes))
+			// fixPlan planned it on top of files.pending.
+			if err := apply(set, []*remediation.Step{chosen}, func([]edit.Change) ([]edit.Change, error) { return chosen.Changes, nil }); err != nil {
+				refusals = append(refusals, fmt.Sprintf(transitiveNoteFormat, d.Name, d.Resolved, name, err))
 				continue
 			}
 			if writer, ok := set.owner.adapter.(ecosystem.LockWriter); ok && set.owner.project.Lockfile != "" && writer.WritesLock(set.owner.project.Lockfile) {
@@ -239,20 +237,19 @@ func (r *cliRuntime) planTransitiveFixCommand(ctx context.Context, inv *cliInvoc
 		if len(byFramework) == 0 {
 			continue
 		}
-		fileChanges, err := set.overrideFrameworks(metaCtx, nil, byFramework)
-		if err != nil {
+		if err := apply(set, byFramework, func(pending []edit.Change) ([]edit.Change, error) {
+			return set.overrideFrameworks(metaCtx, pending, byFramework)
+		}); err != nil {
 			refusals = append(refusals, fmt.Sprintf("%s in %s: %v", byFramework[0].Package, name, err))
-		} else if !apply(set, byFramework, fileChanges) {
-			warnings = append(warnings, fmt.Sprintf("%s in %s: %s", byFramework[0].Package, name, clashes))
 		}
 	}
+	var locks []edit.Change
 	for _, plan := range fixLocks {
 		var lockMoves []ecosystem.LockMove
 		for _, step := range plan.steps {
 			lockMoves = append(lockMoves, step.Lock...)
 		}
-		merged, _ := edit.Merge(changes)
-		change, held, left, err := writeLockfile(metaCtx, plan.writer, plan.lockfile, merged, lockMoves)
+		change, held, left, err := writeLockfile(metaCtx, plan.writer, plan.lockfile, files.pending, lockMoves)
 		if err != nil {
 			break // the context ended; reported below
 		}
@@ -266,7 +263,7 @@ func (r *cliRuntime) planTransitiveFixCommand(ctx context.Context, inv *cliInvoc
 		warnings = append(warnings, held...)
 		locked = append(locked, plan.lockfile)
 		if change.Path != "" {
-			changes = append(changes, change)
+			locks = append(locks, change)
 		}
 		for i, step := range plan.steps {
 			if !slices.Contains(touched, plan.sets[i].owner) {
@@ -301,6 +298,7 @@ func (r *cliRuntime) planTransitiveFixCommand(ctx context.Context, inv *cliInvoc
 	// --restore restores the projects whose files a fix wrote, and with
 	// them every project that reads a written file: a central version
 	// pinned for every project using Directory.Packages.props.
+	changes := append(slices.Clone(files.pending), locks...)
 	plan, notes := r.ecoMutationPlan(doc, args, changes, moves, touched, route.projects, locked, nil, partial)
 	plan.items, plan.columns = doc.Fixes, fixColumns
 	warnings = append(warnings, notes...)

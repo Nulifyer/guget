@@ -408,3 +408,52 @@ func TestUpdateNuGetTransitiveRefusesFrameworksUnderCentralPackageManagement(t *
 		t.Fatalf("code=%d stdout=%s stderr=%s", code, stdout, stderr)
 	}
 }
+
+// Two projects' fixes of one package are written in one run: each its own
+// PackageReference, and the central version they share, or the pin alone,
+// once.
+func TestUpdateNuGetTransitiveFixesTwoProjectsInOneRun(t *testing.T) {
+	for _, c := range []struct {
+		name         string
+		cpm, pinning bool
+		reference    string
+		changed      int
+	}{
+		{"own versions", false, false, `<PackageReference Include="Leaf" Version="1.2.0" />`, 2},
+		{"central versions", true, false, `<PackageReference Include="Leaf" />`, 3},
+		{"central pins", true, true, "", 1},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			feed := nugetFixFeed(t)
+			root, app := nugetFixWorkspace(t, feed.indexURL(), c.cpm, c.pinning)
+			reference := `<PackageReference Include="Top" Version="1.0.0" />`
+			if c.cpm {
+				reference = `<PackageReference Include="Top" />`
+			}
+			other := writeCLIProject(t, root, "Other", `<Project><PropertyGroup><TargetFramework>net8.0</TargetFramework></PropertyGroup><ItemGroup>`+reference+`</ItemGroup></Project>`)
+			writeAssetsFile(t, other, assetsTarget{
+				framework: "net8.0",
+				refs:      map[string]string{"Top": "1.0.0"},
+				libraries: map[string]map[string]string{"Top/1.0.0": {"Leaf": "[1.0.0, 2.0.0)"}, "Leaf/1.0.0": nil},
+			})
+			code, stdout, stderr := runHermetic(t, "update", "Leaf", "--project", root, "--all", "--format", "json")
+			doc := decodePlan(t, stdout)
+			if code != ExitSuccess || len(doc.Changed) != c.changed || len(doc.Changes) != c.changed {
+				t.Errorf("code=%d changed=%q changes=%+v stderr=%s", code, doc.Changed, doc.Changes, stderr)
+			}
+			if strings.Contains(stderr, "again") {
+				t.Errorf("asks for another run: %s", stderr)
+			}
+			for _, project := range []string{app, other} {
+				if text := readText(t, project); c.reference != "" && strings.Count(text, c.reference) != 1 {
+					t.Errorf("%s:\n%s", project, text)
+				}
+			}
+			if c.cpm {
+				if text := readText(t, filepath.Join(root, "Directory.Packages.props")); strings.Count(text, `<PackageVersion Include="Leaf" Version="1.2.0" />`) != 1 {
+					t.Errorf("Directory.Packages.props:\n%s", text)
+				}
+			}
+		})
+	}
+}

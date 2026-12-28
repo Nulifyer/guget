@@ -291,3 +291,148 @@ func TestTransitiveLockMoveWritesPackageLock(t *testing.T) {
 		t.Errorf("package-lock.json:\n%s", lock)
 	}
 }
+
+// A package installed at two versions gets a fix for each, and both land in
+// one package.json in one run: two parents' updates, or one override that
+// moves both.
+func TestTransitiveFixesOfOneFileAreWrittenInOneRun(t *testing.T) {
+	const qs = `{"dist-tags":{"latest":"6.7.3"},"versions":{"6.5.2":{},"6.7.0":{},"6.7.3":{}}}`
+	for _, c := range []struct {
+		name       string
+		packuments map[string]string
+		want       string
+		rows       int
+	}{
+		{"parents", map[string]string{
+			"express":     `{"dist-tags":{"latest":"4.17.2"},"versions":{"4.17.1":{"dependencies":{"qs":"6.7.0"}},"4.17.2":{"dependencies":{"qs":"6.7.3"}}}}`,
+			"body-parser": `{"dist-tags":{"latest":"1.19.2"},"versions":{"1.19.0":{"dependencies":{"qs":"6.5.2"}},"1.19.2":{"dependencies":{"qs":"6.7.3"}}}}`,
+			"qs":          qs,
+		}, `{
+  "name": "web",
+  "dependencies": {
+    "body-parser": "1.19.2",
+    "express": "4.17.2"
+  }
+}
+`, 2},
+		{"override", map[string]string{
+			"express":     `{"dist-tags":{"latest":"4.17.1"},"versions":{"4.17.1":{"dependencies":{"qs":"6.7.0"}}}}`,
+			"body-parser": `{"dist-tags":{"latest":"1.19.0"},"versions":{"1.19.0":{"dependencies":{"qs":"6.5.2"}}}}`,
+			"qs":          qs,
+		}, `{
+  "name": "web",
+  "dependencies": {
+    "body-parser": "1.19.0",
+    "express": "4.17.1"
+  },
+  "overrides": {
+    "qs": "6.7.3"
+  }
+}
+`, 1},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			t.Setenv("HOME", t.TempDir())
+			resetEcosystemsAfter(t)
+			srv, _ := transitiveRegistry(t, c.packuments, qsAdvisory)
+			root := t.TempDir()
+			manifest := filepath.Join(root, "web", "package.json")
+			mustWriteFile(t, filepath.Join(root, "web", ".npmrc"), "registry="+srv.URL+"/\n")
+			mustWriteFile(t, manifest, `{
+  "name": "web",
+  "dependencies": {
+    "body-parser": "1.19.0",
+    "express": "4.17.1"
+  }
+}
+`)
+			mustWriteFile(t, filepath.Join(root, "web", "package-lock.json"), `{
+  "name": "web",
+  "lockfileVersion": 3,
+  "requires": true,
+  "packages": {
+    "": {"name": "web", "dependencies": {"body-parser": "1.19.0", "express": "4.17.1"}},
+    "node_modules/body-parser": {"version": "1.19.0", "resolved": "`+srv.URL+`/body-parser/-/body-parser-1.19.0.tgz", "dependencies": {"qs": "6.5.2"}},
+    "node_modules/body-parser/node_modules/qs": {"version": "6.5.2", "resolved": "`+srv.URL+`/qs/-/qs-6.5.2.tgz"},
+    "node_modules/express": {"version": "4.17.1", "resolved": "`+srv.URL+`/express/-/express-4.17.1.tgz", "dependencies": {"qs": "6.7.0"}},
+    "node_modules/qs": {"version": "6.7.0", "resolved": "`+srv.URL+`/qs/-/qs-6.7.0.tgz"}
+  }
+}
+`)
+			code, stdout, stderr := runHermetic(t, "update", "qs", "--project", root, "--all", "--format", "json")
+			if code != ExitSuccess {
+				t.Fatalf("update: code %d: %s", code, stderr)
+			}
+			if got := readText(t, manifest); got != c.want {
+				t.Errorf("package.json =\n%s\nwant\n%s", got, c.want)
+			}
+			if strings.Contains(stderr, "again") {
+				t.Errorf("asks for another run: %s", stderr)
+			}
+			plan := decodePlan(t, stdout)
+			rows, chosen := 0, 0
+			for _, row := range plan.Changes {
+				if row.Path == manifest {
+					rows++
+				}
+			}
+			for _, fix := range plan.Fixes {
+				if fix.Chosen {
+					chosen++
+				}
+			}
+			if rows != c.rows || chosen != 2 {
+				t.Errorf("%d rows for package.json and %d fixes chosen, want %d and 2: %+v", rows, chosen, c.rows, plan)
+			}
+		})
+	}
+}
+
+// Two workspace packages whose fixes need different versions of one
+// override: the first is written, and the second is refused with its reason.
+func TestTransitiveFixThatConflictsWithAnotherIsRefused(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	resetEcosystemsAfter(t)
+	srv, _ := transitiveRegistry(t, map[string]string{
+		"express":     `{"dist-tags":{"latest":"4.17.1"},"versions":{"4.17.1":{"dependencies":{"qs":"6.7.0"}}}}`,
+		"body-parser": `{"dist-tags":{"latest":"1.19.0"},"versions":{"1.19.0":{"dependencies":{"qs":"6.5.2"}}}}`,
+		"qs":          `{"dist-tags":{"latest":"6.7.3"},"versions":{"6.5.2":{},"6.5.3":{},"6.7.0":{},"6.7.3":{}}}`,
+	}, strings.ReplaceAll(qsAdvisory, "<6.7.3", "<6.5.3 || >=6.7.0 <6.7.3"))
+	root := t.TempDir()
+	mustWriteFile(t, filepath.Join(root, ".npmrc"), "registry="+srv.URL+"/\n")
+	mustWriteFile(t, filepath.Join(root, "package.json"), "{\n  \"name\": \"root\",\n  \"private\": true,\n  \"workspaces\": [\"a\", \"b\"]\n}\n")
+	mustWriteFile(t, filepath.Join(root, "a", "package.json"), "{\n  \"name\": \"a\",\n  \"dependencies\": {\"body-parser\": \"1.19.0\"}\n}\n")
+	mustWriteFile(t, filepath.Join(root, "b", "package.json"), "{\n  \"name\": \"b\",\n  \"dependencies\": {\"express\": \"4.17.1\"}\n}\n")
+	mustWriteFile(t, filepath.Join(root, "package-lock.json"), `{
+  "name": "root",
+  "lockfileVersion": 3,
+  "requires": true,
+  "packages": {
+    "": {"name": "root", "workspaces": ["a", "b"]},
+    "a": {"version": "1.0.0", "dependencies": {"body-parser": "1.19.0"}},
+    "b": {"version": "1.0.0", "dependencies": {"express": "4.17.1"}},
+    "node_modules/a": {"resolved": "a", "link": true},
+    "node_modules/b": {"resolved": "b", "link": true},
+    "node_modules/body-parser": {"version": "1.19.0", "resolved": "`+srv.URL+`/body-parser/-/body-parser-1.19.0.tgz", "dependencies": {"qs": "6.5.2"}},
+    "node_modules/body-parser/node_modules/qs": {"version": "6.5.2", "resolved": "`+srv.URL+`/qs/-/qs-6.5.2.tgz"},
+    "node_modules/express": {"version": "4.17.1", "resolved": "`+srv.URL+`/express/-/express-4.17.1.tgz", "dependencies": {"qs": "6.7.0"}},
+    "node_modules/qs": {"version": "6.7.0", "resolved": "`+srv.URL+`/qs/-/qs-6.7.0.tgz"}
+  }
+}
+`)
+	code, stdout, stderr := runHermetic(t, "update", "qs", "--project", root, "--file", "a/package.json", "--file", "b/package.json", "--format", "json")
+	if code != ExitSuccess {
+		t.Fatalf("update: code %d: %s", code, stderr)
+	}
+	if got := readText(t, filepath.Join(root, "package.json")); !strings.Contains(got, `"qs": "6.5.3"`) {
+		t.Errorf("package.json:\n%s", got)
+	}
+	const reason = "overrides.qs in package.json is already being set to 6.5.3 and cannot also be set to 6.7.3"
+	if !strings.Contains(stderr, "qs 6.7.0 in b: "+reason) {
+		t.Errorf("no refusal: %s", stderr)
+	}
+	plan := decodePlan(t, stdout)
+	if last := plan.Fixes[len(plan.Fixes)-1]; last.Chosen || last.Refused == nil || *last.Refused != reason {
+		t.Errorf("fixes = %+v", plan.Fixes)
+	}
+}

@@ -9,9 +9,9 @@ import (
 	"github.com/nulifyer/guget/internal/edit"
 )
 
-// filePlan plans updates, adds and removals one on top of another: each
-// reads the files as the ones before it leave them, so two edits of one file
-// are planned together, or the second is refused. It is the only caller of
+// filePlan plans updates, adds, removals and transitive fixes one on top of
+// another: each reads the files as the ones before it leave them, so two
+// edits of one file are planned together, or the second is refused. It is the only caller of
 // the adapters' UpdateVersion for an update, and of their AddDependency and
 // RemoveDependency.
 type filePlan struct {
