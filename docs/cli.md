@@ -1071,9 +1071,8 @@ declarations still use stays in place. A `--file` manifest that does not
 declare the package is left alone, as NuGet's `remove` leaves such a project.
 `remove` exits 4 when a declaration cannot be removed by editing the target's
 own files, such as a Go module that code still imports, a Maven parent POM or
-BOM import, or a vendored client library. When two declarations share one file,
-a warning says to run the command again for the second. The lockfile stays
-behind until a restore, as after `add`; `--restore` restores the projects.
+BOM import, or a vendored client library. The lockfile stays behind until a
+restore, as after `add`; `--restore` restores the projects.
 
 Plan rows, in `changes`, have these fields:
 
