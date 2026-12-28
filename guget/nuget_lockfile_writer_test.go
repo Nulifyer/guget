@@ -251,7 +251,7 @@ func TestNuGetRemoveWritesTheLockFileOfAReferencingProject(t *testing.T) {
 	if !slices.Contains(plan.locked, appLock) || len(plan.lockLeft) > 0 {
 		t.Fatalf("locked %v, left %v", plan.locked, plan.lockLeft)
 	}
-	for _, c := range plan.changes {
+	for _, c := range plan.changes() {
 		if c.Path == appLock && strings.Contains(string(c.After), "Acme.A") {
 			t.Errorf("app/packages.lock.json keeps Acme.A:\n%s", c.After)
 		}

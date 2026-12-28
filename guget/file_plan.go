@@ -2,16 +2,18 @@ package main
 
 import (
 	"context"
+	"fmt"
 	"slices"
 
 	"github.com/nulifyer/guget/internal/ecosystem"
 	"github.com/nulifyer/guget/internal/edit"
 )
 
-// filePlan plans updates one on top of another: each reads the files as the
-// ones before it leave them, so two edits of one file are planned together,
-// or the second is refused. It is the only caller of the adapters'
-// UpdateVersion for an update.
+// filePlan plans updates, adds and removals one on top of another: each
+// reads the files as the ones before it leave them, so two edits of one file
+// are planned together, or the second is refused. It is the only caller of
+// the adapters' UpdateVersion for an update, and of their AddDependency and
+// RemoveDependency.
 type filePlan struct {
 	// pending is what the steps planned come to: one change for each file
 	// they write, from the file on disk to what the last step leaves, and
@@ -25,24 +27,28 @@ type filePlan struct {
 // an edit goes from the file as the steps before left it, and has the Path
 // the file has in pending. A refused step leaves the plan as it was.
 func (f *filePlan) step(ctx context.Context, refs []ecoRef, versions []string) (ecosystem.Update, error) {
-	first := refs[0]
 	var update ecosystem.Update
-	var err error
-	if joint, ok := first.project.adapter.(ecosystem.JointUpdater); ok && len(refs) > 1 {
-		deps := make([]int, len(refs))
-		for i, ref := range refs {
-			deps[i] = ref.index
-		}
-		update, err = joint.UpdateVersions(ctx, f.pending, first.project.project, deps, versions)
-	} else {
-		update, err = first.project.adapter.UpdateVersion(ctx, f.pending, first.project.project, first.index, versions[0])
-	}
+	own, err := f.plan(func(pending []edit.Change) (_ []edit.Change, err error) {
+		update, err = planUpdate(ctx, pending, refs, versions)
+		return update.Changes, err
+	})
 	if err != nil {
 		return ecosystem.Update{}, err
 	}
+	update.Changes = own
+	return update, nil
+}
+
+// plan plans one step with planned, which an adapter plans on top of the
+// pending edits it is given, and returns the step's own changes (step).
+func (f *filePlan) plan(planned func(pending []edit.Change) ([]edit.Change, error)) ([]edit.Change, error) {
+	changes, err := planned(f.pending)
+	if err != nil {
+		return nil, err
+	}
 	next := slices.Clone(f.pending)
-	own := make([]edit.Change, 0, len(update.Changes))
-	for _, change := range update.Changes {
+	own := make([]edit.Change, 0, len(changes))
+	for _, change := range changes {
 		change = change.Resolve()
 		// The adapter planned from pending's Before (Adapter.UpdateVersion).
 		at := slices.IndexFunc(next, func(c edit.Change) bool { return !c.ReadOnly && c.SameBefore(change) })
@@ -53,18 +59,39 @@ func (f *filePlan) step(ctx context.Context, refs []ecoRef, versions []string) (
 			}
 		case at < 0:
 			next = append(next, change)
+		case change.Delete || next[at].Delete || next[at].Create:
+			// Adapters edit no file a step creates or deletes, and delete
+			// none twice.
+			if !change.Same(next[at]) {
+				return nil, fmt.Errorf("%s: another edit not written yet creates or deletes it", change.Path)
+			}
+			continue
 		default:
 			change.Path = next[at].Path
 			whole := change
 			if change, err = edit.NewChange(change.Path, next[at].After, change.After); err != nil {
-				return ecosystem.Update{}, err
+				return nil, err
 			}
 			next[at] = whole
 		}
 		own = append(own, change)
 	}
-	f.pending, update.Changes = next, own
-	return update, nil
+	f.pending = next
+	return own, nil
+}
+
+// planUpdate has the adapter plan refs' update (step).
+func planUpdate(ctx context.Context, pending []edit.Change, refs []ecoRef, versions []string) (ecosystem.Update, error) {
+	first := refs[0].project
+	joint, ok := first.adapter.(ecosystem.JointUpdater)
+	if !ok || len(refs) == 1 {
+		return first.adapter.UpdateVersion(ctx, pending, first.project, refs[0].index, versions[0])
+	}
+	deps := make([]int, len(refs))
+	for i, ref := range refs {
+		deps[i] = ref.index
+	}
+	return joint.UpdateVersions(ctx, pending, first.project, deps, versions)
 }
 
 // writes are the changes a transaction takes for steps' own changes: the

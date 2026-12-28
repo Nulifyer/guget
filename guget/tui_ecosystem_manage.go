@@ -704,22 +704,20 @@ func (m *App) removeEcoPackage(name string, refs []ecoRef) ui.Effect {
 		if err != nil {
 			return ecoWrite{problem: err.Error()}
 		}
-		if len(plan.changes) == 0 {
+		changes := plan.changes()
+		if len(changes) == 0 {
 			if plan.refused > 0 {
 				return ecoWrite{problem: strings.TrimSuffix(plan.refusal, ".")}
 			}
 			return ecoWrite{notice: name + " unchanged"}
 		}
 		hint := ecoLockfileHint(plan.touched, plan.locked...)
-		refused, refusal, again, touched, lockLeft := plan.refused, plan.refusal, plan.again, plan.touched, lockNotesAt(dir, plan.lockLeft, plan.lockLeftFiles)
-		return ecoWrite{changes: plan.changes, restores: slices.ContainsFunc(touched, workspaceRestore), eco: refs[0].project.project.Ecosystem, touched: touched, summary: func(changed int) string {
+		refused, refusal, touched, lockLeft := plan.refused, plan.refusal, plan.touched, lockNotesAt(dir, plan.lockLeft, plan.lockLeftFiles)
+		return ecoWrite{changes: changes, restores: slices.ContainsFunc(touched, workspaceRestore), eco: refs[0].project.project.Ecosystem, touched: touched, summary: func(changed int) string {
 			summary := mutationSummary("remove", name, "", changed, 0)
 			if changed > 0 {
 				if refused > 0 {
 					summary += fmt.Sprintf("; %d not removed: %s", refused, strings.TrimSuffix(refusal, "."))
-				}
-				if again > 0 {
-					summary += fmt.Sprintf("; press d again for %d more in the same file", again)
 				}
 				for _, note := range lockLeft {
 					summary += "; " + note
@@ -779,16 +777,17 @@ func (m *App) addEcoPackageKinds(name, version string, kinds []string, targets [
 		if err != nil {
 			return ecoWrite{problem: err.Error()}
 		}
-		if len(plan.changes) == 0 {
+		changes := plan.changes()
+		if len(changes) == 0 {
 			if plan.refused > 0 {
 				return ecoWrite{problem: strings.TrimSuffix(plan.refusal, ".")}
 			}
 			return ecoWrite{notice: name + " unchanged"}
 		}
 		hint := ecoLockfileHint(plan.touched, plan.locked...)
-		refused, refusal, again, touched, lockLeft := plan.refused, plan.refusal, plan.again, plan.touched, lockNotesAt(dir, plan.lockLeft, plan.lockLeftFiles)
-		raises := raisesNote(targets[0].adapter, plan.changes, name)
-		return ecoWrite{changes: plan.changes, selects: name, restores: slices.ContainsFunc(touched, workspaceRestore), eco: targets[0].project.Ecosystem, touched: touched, summary: func(changed int) string {
+		refused, refusal, touched, lockLeft := plan.refused, plan.refusal, plan.touched, lockNotesAt(dir, plan.lockLeft, plan.lockLeftFiles)
+		raises := raisesNote(targets[0].adapter, changes, name)
+		return ecoWrite{changes: changes, selects: name, restores: slices.ContainsFunc(touched, workspaceRestore), eco: targets[0].project.Ecosystem, touched: touched, summary: func(changed int) string {
 			summary := mutationSummary("add", name, written, changed, 0)
 			if changed > 0 {
 				if raises != "" {
@@ -796,9 +795,6 @@ func (m *App) addEcoPackageKinds(name, version string, kinds []string, targets [
 				}
 				if refused > 0 {
 					summary += fmt.Sprintf("; %d not added: %s", refused, strings.TrimSuffix(refusal, "."))
-				}
-				if again > 0 {
-					summary += fmt.Sprintf("; %d more share a file, add them again", again)
 				}
 				for _, note := range lockLeft {
 					summary += "; " + note

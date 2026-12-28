@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"cmp"
 	"context"
 	"fmt"
@@ -39,15 +40,15 @@ func packageManagerOf(adapter ecosystem.Adapter) (ecosystem.PackageManager, erro
 // NuGet: the file changes, one plan row per change, and the projects whose
 // lockfiles the changes leave behind.
 type ecoChangePlan struct {
-	changes []edit.Change
+	// files plans each target's edit on top of those before it.
+	files filePlan
+	// locks are the lockfile changes written with files' (writeLocks).
+	locks   []edit.Change
 	rows    []nuget.PlanRow
 	touched []*ecoProject
-	// again counts targets left out because another target's change
-	// already writes one of their files; another run takes them from the
-	// files as written. refused counts targets the adapter refused, with
-	// the first reason.
-	again, refused int
-	refusal        string
+	// refused counts targets the adapter refused, with the first reason.
+	refused int
+	refusal string
 	// locked are the lockfiles of touched guget wrote with the changes
 	// (ecosystem.LockWriter), and lockLeft say why others were left to restore.
 	locked, lockLeft []string
@@ -58,6 +59,12 @@ type ecoChangePlan struct {
 	sharers []*ecoProject
 }
 
+// changes are what the plan writes: one change for each file, and the
+// guards.
+func (c *ecoChangePlan) changes() []edit.Change {
+	return append(slices.Clone(c.files.pending), c.locks...)
+}
+
 // writeLocks adds to the plan the lockfiles of its projects that their
 // adapters write, brought in line with the changes, with name moved to
 // version when it is not empty (an add's version). The lockfile of a
@@ -66,10 +73,9 @@ type ecoChangePlan struct {
 // written as its restore resolves the changes,
 // with nothing moved.
 func (c *ecoChangePlan) writeLocks(ctx context.Context, name, version string) error {
-	if len(c.changes) == 0 {
+	if len(c.files.pending) == 0 {
 		return nil
 	}
-	merged, _ := edit.Merge(c.changes)
 	var moves []ecosystem.LockMove
 	if version != "" {
 		moves = []ecosystem.LockMove{{Name: name, Version: version}}
@@ -94,7 +100,7 @@ func (c *ecoChangePlan) writeLocks(ctx context.Context, name, version string) er
 		if !slices.Contains(c.touched, p) {
 			moves = nil
 		}
-		change, _, left, err := writeLockfile(ctx, writer, lockfile, merged, moves)
+		change, _, left, err := writeLockfile(ctx, writer, lockfile, c.files.pending, moves)
 		if err != nil {
 			return err
 		}
@@ -110,44 +116,28 @@ func (c *ecoChangePlan) writeLocks(ctx context.Context, name, version string) er
 		}
 		c.locked = append(c.locked, lockfile)
 		if change.Path != "" {
-			c.changes = append(c.changes, change)
+			c.locks = append(c.locks, change)
 			c.rows = append(c.rows, nuget.PlanRow{Operation: lockfileMoveOperation, Package: name, Version: version, Path: lockfile})
 		}
 	}
 	return nil
 }
 
-// addTo appends one target's changes, unless an earlier target already
-// changes one of their files differently. A change identical to one
-// already planned (two projects adding the same central version) is kept
-// once, as is a guard on a file planned from the same contents.
-func (c *ecoChangePlan) addTo(p *ecoProject, changes []edit.Change, operation, name, version string) {
-	var fresh []edit.Change
-	for _, change := range changes {
-		duplicate := false
-		for _, planned := range c.changes {
-			if !samePath(planned.Path, change.Path) {
-				continue
-			}
-			switch {
-			case planned.Same(change), change.ReadOnly && planned.SameBefore(change):
-				duplicate = true
-			case planned.ReadOnly && planned.SameBefore(change):
-				// A write of a file an earlier target only read.
-			default:
-				c.again++
-				return
-			}
-		}
-		if !duplicate {
-			fresh = append(fresh, change)
-		}
+// addTo plans one target's edit with planned, on top of the targets before
+// it, and adds a row for each file the edit itself changes. The error is why
+// the target is refused, and leaves the plan as it was.
+func (c *ecoChangePlan) addTo(p *ecoProject, planned func(pending []edit.Change) ([]edit.Change, error), operation, name, version string) error {
+	own, err := c.files.plan(planned)
+	if err != nil {
+		return err
 	}
-	for _, change := range fresh {
-		c.changes = append(c.changes, change)
+	for _, change := range own {
 		op := operation
-		if change.Delete {
+		switch {
+		case change.Delete:
 			op = "delete file" // a LibMan library's installed file
+		case change.ReadOnly, !change.Create && bytes.Equal(change.Before, change.After):
+			continue // a guard, or what an earlier target already writes
 		}
 		c.rows = append(c.rows, nuget.PlanRow{Operation: op, Package: name, Version: version, Path: change.Path})
 		c.rows = append(c.rows, raisedRows(p.adapter, change, name)...)
@@ -155,6 +145,7 @@ func (c *ecoChangePlan) addTo(p *ecoProject, changes []edit.Change, operation, n
 	if !slices.Contains(c.touched, p) {
 		c.touched = append(c.touched, p)
 	}
+	return nil
 }
 
 func (c *ecoChangePlan) refuse(err error) {
@@ -175,19 +166,18 @@ func planEcoAddFrom(ctx context.Context, targets []*ecoProject, kinds []string, 
 		if err != nil {
 			return plan, err
 		}
-		var changes []edit.Change
-		if chooser, ok := p.adapter.(ecosystem.SourceChooser); ok && source != "" {
-			changes, err = chooser.AddDependencySource(ctx, nil, p.project, name, version, kinds[i], source)
-		} else if source != "" {
-			err = errSourceFromConfiguration(p)
-		} else {
-			changes, err = pm.AddDependency(ctx, nil, p.project, name, version, kinds[i])
-		}
+		err = plan.addTo(p, func(pending []edit.Change) ([]edit.Change, error) {
+			if source == "" {
+				return pm.AddDependency(ctx, pending, p.project, name, version, kinds[i])
+			}
+			if chooser, ok := p.adapter.(ecosystem.SourceChooser); ok {
+				return chooser.AddDependencySource(ctx, pending, p.project, name, version, kinds[i], source)
+			}
+			return nil, errSourceFromConfiguration(p)
+		}, "add reference", name, version)
 		if err != nil {
 			plan.refuse(fmt.Errorf("%s: %w", ecoProjectName(p), err))
-			continue
 		}
-		plan.addTo(p, changes, "add reference", name, version)
 	}
 	return plan, plan.writeLocks(ctx, name, version)
 }
@@ -206,12 +196,12 @@ func planEcoRemove(ctx context.Context, refs []ecoRef, sharers []*ecoProject) (e
 			return plan, err
 		}
 		dep := ref.project.project.Dependencies[ref.index]
-		changes, err := pm.RemoveDependency(ctx, nil, ref.project.project, ref.index)
+		err = plan.addTo(ref.project, func(pending []edit.Change) ([]edit.Change, error) {
+			return pm.RemoveDependency(ctx, pending, ref.project.project, ref.index)
+		}, "remove reference", dep.Name, "")
 		if err != nil {
 			plan.refuse(err)
-			continue
 		}
-		plan.addTo(ref.project, changes, "remove reference", dep.Name, "")
 	}
 	if len(refs) > 0 {
 		return plan, plan.writeLocks(ctx, refs[0].project.project.Dependencies[refs[0].index].Name, "")

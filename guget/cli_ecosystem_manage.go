@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/nulifyer/guget/internal/ecosystem"
+	"github.com/nulifyer/guget/internal/edit"
 	"github.com/nulifyer/guget/internal/logging"
 	"github.com/nulifyer/guget/internal/model"
 	"github.com/nulifyer/guget/internal/updates"
@@ -183,9 +184,6 @@ func (r *cliRuntime) planEcoAddCommand(ctx context.Context, inv *cliInvocation, 
 	if plan.refused > 0 {
 		return mutationPlan{}, inv.fail(ExitRefused, "edit refused: %s", strings.TrimSuffix(plan.refusal, "."))
 	}
-	if plan.again > 0 {
-		warnings = append(warnings, fmt.Sprintf("%d more target(s) share a file this add writes; run the command again to add %s to them", plan.again, name))
-	}
 	doc.Changes = append(doc.Changes, plan.rows...)
 	for _, note := range newSections {
 		doc.Notes = append(doc.Notes, note)
@@ -281,7 +279,10 @@ func (r *cliRuntime) planEcoAdoptCommand(ctx context.Context, inv *cliInvocation
 		return mutationPlan{}, inv.fail(ExitRefused, "edit refused: %s", logging.RedactCredentials(err.Error()))
 	}
 	var plan ecoChangePlan
-	plan.addTo(p, adoption.Changes, "add reference", adoption.Name, adoption.Version)
+	adopt := func([]edit.Change) ([]edit.Change, error) { return adoption.Changes, nil }
+	if err := plan.addTo(p, adopt, "add reference", adoption.Name, adoption.Version); err != nil {
+		return mutationPlan{}, inv.fail(ExitRefused, "edit refused: %v", err)
+	}
 	doc.Changes = append(doc.Changes, plan.rows...)
 	pending := pendingChanges{}
 	pending.addName(p.project.Manifest, adoption.Name, p.project.Dependencies[index].Kind)
@@ -305,9 +306,6 @@ func (r *cliRuntime) planEcoRemoveCommand(ctx context.Context, inv *cliInvocatio
 	if plan.refused > 0 {
 		return mutationPlan{}, inv.fail(ExitRefused, "edit refused: %s", strings.TrimSuffix(plan.refusal, "."))
 	}
-	if plan.again > 0 {
-		warnings = append(warnings, fmt.Sprintf("%d more declaration(s) of %s share a file this removal writes; run the command again to remove them", plan.again, packageID))
-	}
 	doc.Changes = append(doc.Changes, plan.rows...)
 	return r.finishEcoEdit(inv, doc, plan, route.projects, warnings, nil), ExitSuccess
 }
@@ -318,7 +316,7 @@ func (r *cliRuntime) planEcoRemoveCommand(ctx context.Context, inv *cliInvocatio
 // dependencies the edits change.
 func (r *cliRuntime) finishEcoEdit(inv *cliInvocation, doc *planDocument, change ecoChangePlan, projects []*ecoProject, warnings []string, pending pendingChanges) mutationPlan {
 	warnings = append(warnings, lockNotesAt(doc.Workspace, change.lockLeft, change.lockLeftFiles)...)
-	plan, notes := r.ecoMutationPlan(doc, inv.args, change.changes, nil, change.touched, projects, change.locked, pending, false)
+	plan, notes := r.ecoMutationPlan(doc, inv.args, change.changes(), nil, change.touched, projects, change.locked, pending, false)
 	warnings = append(warnings, notes...)
 	doc.Warnings = append(doc.Warnings, redactAll(warnings)...)
 	r.emitWarnings(warnings)

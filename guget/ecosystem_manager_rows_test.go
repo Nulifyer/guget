@@ -10,10 +10,13 @@ import (
 // calling each file a removed reference.
 func TestEcoChangePlanLabelsDeletedFiles(t *testing.T) {
 	var plan ecoChangePlan
-	plan.addTo(&ecoProject{}, []edit.Change{
-		{Path: "/w/libman.json"},
+	removal := []edit.Change{
+		{Path: "/w/libman.json", Before: []byte("jquery")},
 		{Path: "/w/wwwroot/lib/jquery/jquery.js", Delete: true},
-	}, "remove reference", "jquery", "")
+	}
+	if err := plan.addTo(&ecoProject{}, func([]edit.Change) ([]edit.Change, error) { return removal, nil }, "remove reference", "jquery", ""); err != nil {
+		t.Fatal(err)
+	}
 	if len(plan.rows) != 2 {
 		t.Fatalf("rows = %+v", plan.rows)
 	}
