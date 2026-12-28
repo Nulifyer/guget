@@ -16,6 +16,25 @@ delete process.env.GUGET_NO_UPDATE_CHECK;
 // The extension's global storage is real files: windows agree through them.
 const storageRoot = fs.mkdtempSync(path.join(os.tmpdir(), "guget-storage-"));
 after(() => fs.rmSync(storageRoot, { recursive: true, force: true }));
+// The storage operations started and still running, in every window.
+const storageWork = { started: 0, running: 0 };
+async function real(operation, ...args) {
+  storageWork.started++;
+  storageWork.running++;
+  try {
+    return await fs.promises[operation](...args);
+  } finally {
+    storageWork.running--;
+  }
+}
+// Waits until no storage operation runs and none follows from the last one.
+async function storageSettled() {
+  for (let seen = -1; seen !== storageWork.started || storageWork.running > 0;) {
+    seen = storageWork.started;
+    while (storageWork.running > 0) await new Promise(resolve => setTimeout(resolve, 5));
+    for (let i = 0; i < 20; i++) await new Promise(resolve => setImmediate(resolve));
+  }
+}
 const newStorage = () => path.join(fs.mkdtempSync(path.join(storageRoot, "s-")), "nulifyer.guget");
 
 function deferred() {
@@ -146,11 +165,11 @@ function session({ configured = binary, folders = [{ uri: { fsPath: path.dirname
   const stored = filePath => filePath.startsWith(storageRoot);
   const fakeFs = {
     constants: fs.constants,
-    mkdir: (...args) => fs.promises.mkdir(...args),
-    writeFile: (...args) => fs.promises.writeFile(...args),
-    unlink: (...args) => fs.promises.unlink(...args),
+    mkdir: (...args) => real("mkdir", ...args),
+    writeFile: (...args) => real("writeFile", ...args),
+    unlink: (...args) => real("unlink", ...args),
     async stat(filePath) {
-      if (stored(filePath)) return fs.promises.stat(filePath);
+      if (stored(filePath)) return real("stat", filePath);
       const item = files.get(filePath);
       if (!item) throw new Error("ENOENT");
       return { isFile: () => item.file };
@@ -159,11 +178,11 @@ function session({ configured = binary, folders = [{ uri: { fsPath: path.dirname
       if (!files.get(filePath)?.executable) throw new Error("EACCES");
     },
     async readdir(dir) {
-      if (stored(dir)) return fs.promises.readdir(dir);
+      if (stored(dir)) return real("readdir", dir);
       return [...files.keys()].filter(file => path.dirname(file) === dir).map(file => path.basename(file));
     },
     async readFile(filePath) {
-      if (stored(filePath)) return fs.promises.readFile(filePath, "utf8");
+      if (stored(filePath)) return real("readFile", filePath, "utf8");
       const item = files.get(filePath);
       if (item?.content === undefined) throw new Error("ENOENT");
       return item.content;
@@ -229,10 +248,12 @@ function session({ configured = binary, folders = [{ uri: { fsPath: path.dirname
     setOpenDialog: fn => { openDialog = fn; },
     configChanged: keys => emit("config", { affectsConfiguration: key => keys.includes(key) }),
     // Lets background work started by activation, such as the release check, finish.
-    // Storage is real files, so this waits for real time as well.
+    // Storage is real files, however slow the disk is. The fixed wait is for
+    // the watcher on them, which has no end to wait for.
     idle: async () => {
-      for (let i = 0; i < 20; i++) await new Promise(resolve => setImmediate(resolve));
+      await storageSettled();
       await new Promise(resolve => setTimeout(resolve, 120));
+      await storageSettled();
     },
     get scanCalls() { return scanCalls; },
     get detectCalls() { return detectCalls; },
