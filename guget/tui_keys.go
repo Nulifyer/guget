@@ -34,7 +34,7 @@ type keyHelpSection struct {
 
 const packageActions = "Package actions  (packages panel)"
 
-// rowScope says which projects u, a, and the version picker's u change.
+// rowScope says which projects u and the version picker's u change.
 const rowScope = "the selected project, or from All Projects every project in the row"
 
 var mainKeyBindings = []mainKeyBinding{
@@ -53,17 +53,10 @@ var mainKeyBindings = []mainKeyBinding{
 		detail: []string{rowScope, "the cursor stays on the row"}},
 	{key: "U", label: "U", description: "the same, in all projects", section: packageActions,
 		others: "the same, in every project that declares it", othersDetail: []string{"projects of the package's ecosystem only"}},
-	{key: "a", label: "a", description: "update to latest stable, whatever the frameworks", section: packageActions,
-		detail:       []string{"the same projects as u; the cursor stays on the row"},
-		others:       "update to latest stable, whatever the platform can use",
-		othersDetail: []string{"the same projects as u"}},
-	{key: "A", label: "A", description: "the same, in all projects", section: packageActions,
-		others: "the same, in every project that declares it", othersDetail: []string{"projects of the package's ecosystem only"}},
-	{key: "ctrl+u", label: "ctrl+u", description: "update all outdated packages shown to the update target", section: packageActions},
-	{key: "ctrl+a", label: "ctrl+a", description: "the same, to latest stable", section: packageActions,
+	{key: "ctrl+u", label: "ctrl+u", description: "update all outdated packages shown to the update target", section: packageActions,
 		detail: []string{
-			"both ask once first, and follow the ecosystem filter and the selected project",
-			"both move a pinned range only inside it, and skip pins and read-only rows",
+			"asks once first, and follows the ecosystem filter and the selected project",
+			"moves a pinned range only inside it, and skips pins and read-only rows",
 		}},
 	{key: "v", label: "v", description: "pick a specific version from the list", section: packageActions,
 		others: "pick a version the registry publishes", othersDetail: []string{"a range keeps its style: ^18.2.0 becomes ^19.0.0"}},
@@ -145,11 +138,10 @@ func tagHelp() keyHelpSection {
 	return tags
 }
 
-// updateRulesHelp is what u and a write in a workspace with projects
-// outside NuGet: the rules too long for the keys' own entries. Under the
-// stable update target, u there writes what a does.
+// updateRulesHelp is what u writes in a workspace with projects
+// outside NuGet: the rules too long for the keys' own entries.
 func updateRulesHelp(policy UpdateTarget) keyHelpSection {
-	rules := keyHelpSection{title: "Update rules  (u / a)"}
+	rules := keyHelpSection{title: "Update rules  (u)"}
 	if policy == UpdateTargetStable {
 		rules.rows = []keyHelpRow{
 			{key: "range", text: "keeps its style: ^1.2.3 becomes ^2.0.0"},
@@ -162,12 +154,12 @@ func updateRulesHelp(policy UpdateTarget) keyHelpSection {
 			"by its frameworks, engines.node, rust-version, requires-python, go line, or Java release",
 		}},
 		{key: "range", text: "u goes past it and across majors", detail: []string{
-			"it keeps its style, with u and with a: ^1.2.3 becomes ^2.0.0",
+			"it keeps its style: ^1.2.3 becomes ^2.0.0",
 		}},
 		{key: "pinned range", text: "a range narrowed on purpose", detail: []string{
 			"~1.2.3, 1.2.x, ~=1.4, an upper bound",
 			"u stays inside it, and asks first when only a version past it is newer",
-			"a asks before going past a pin or a pinned range",
+			"v asks before going past a pin or a pinned range",
 		}},
 		{key: "Go", text: "u stays on the module's major"},
 		{key: "LibMan", text: "u identifies a library that has no version", detail: []string{

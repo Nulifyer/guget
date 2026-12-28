@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"fmt"
 	"net/url"
 	"path/filepath"
@@ -118,8 +119,9 @@ func ecoDetailWhere(e *ecoRow, w int) string {
 
 // detailKeys is a row for each version a key moves the package to: the
 // key, the version, how far it moves, how many of the known
-// vulnerabilities it fixes, and what is special about it. u and a share a
-// row when they go to the same version.
+// vulnerabilities it fixes, and what is special about it: u's version, the
+// latest stable one when it is newer, and the lowest that fixes them all,
+// which v picks.
 func (m *App) detailKeys(row packageRow, w int) []string {
 	e := row.eco
 	if row.loading {
@@ -128,7 +130,7 @@ func (m *App) detailKeys(row packageRow, w int) []string {
 	var rows []detailRow
 	seen := map[string]bool{}
 	vulnerable := model.VulnerabilityCount(e.Advisories) > 0
-	add := func(keys, version, shown string, st style.Style, change ecosystem.Change, stable bool, notes ...string) {
+	add := func(keys, version, shown string, st style.Style, change ecosystem.Change, one bool, notes ...string) {
 		seen[version] = true
 		cells := []string{styleAccentBold.Render(keys), st.Render(shown)}
 		size := ""
@@ -137,7 +139,7 @@ func (m *App) detailKeys(row packageRow, w int) []string {
 		}
 		cells = append(cells, styleSubtle.Render(size))
 		if vulnerable {
-			cells = append(cells, fixesCell(e, version, stable))
+			cells = append(cells, fixesCell(e, version, one))
 		}
 		for _, note := range notes {
 			if note != "" {
@@ -152,27 +154,24 @@ func (m *App) detailKeys(row packageRow, w int) []string {
 		u, change = e.PastHold, e.PastHoldChange
 	}
 	stable := e.Stable
-	keyU, keyA := "u", "a"
+	keyU, keyV := "u", "v"
 	if e.readOnly() {
-		keyU, keyA = "–", "–" // newer, but no key writes it
+		keyU, keyV = "–", "–" // newer, but no key writes it
 	}
 	if u != "" {
-		keys, shown := keyU, shortVersion(u)
+		shown := shortVersion(u)
 		if e.RefUpdates != nil {
 			shown = "per project"
 			change = ecosystem.ChangeUnknown
 		}
-		if (stable == "" || stable == u) && e.RefUpdates == nil && !e.readOnly() {
-			keys = "u a"
-		}
-		add(keys, u, shown, styleYellow, change, false, m.pinNote(e, false))
+		add(keyU, u, shown, styleYellow, change, false, m.pinNote(e, ""))
 	}
 	if stable != "" && stable != u {
-		note := m.pinNote(e, true)
+		note := m.pinNote(e, stable)
 		if e.StableUnusable() && !e.StableDropped() {
 			note = styleYellow.Render("! not " + unusableFor(e, stable))
 		}
-		add(keyA, stable, shortVersion(stable), styleYellow, e.Offer.LatestChange, true, note)
+		add(keyV, stable, shortVersion(stable), styleYellow, e.Offer.LatestChange, true, note)
 	}
 	if !e.readOnly() && !e.Diverged && e.Current != "" && e.Assessment != nil && vulnerable {
 		v := e.Versioning()
@@ -201,8 +200,9 @@ func trimCells(cells []string) []string {
 
 // fixesCell says how many of the row's vulnerabilities version fixes:
 // "fixes 2/5", green when it is all of them. In a row whose projects each
-// get their own version, u's counts those that no project keeps.
-func fixesCell(e *ecoRow, version string, stable bool) string {
+// get their own version, u's counts those that no project keeps; one is set
+// for a version that every project gets, as v writes it.
+func fixesCell(e *ecoRow, version string, one bool) string {
 	total, fixed := 0, 0
 	for _, adv := range e.Advisories {
 		if !adv.Vulnerability() {
@@ -215,7 +215,7 @@ func fixesCell(e *ecoRow, version string, stable bool) string {
 				return false
 			}
 			target := version
-			if i := slices.Index(e.Refs, ref); !stable && e.RefUpdates != nil {
+			if i := slices.Index(e.Refs, ref); !one && e.RefUpdates != nil {
 				target = e.RefUpdates[i]
 			}
 			return !remediation.Fixes(e.Versioning(), model.CurrentVersion(ref), target, adv, a.Versions)
@@ -234,13 +234,14 @@ func fixesCell(e *ecoRow, version string, stable bool) string {
 	return st.Render(fmt.Sprintf("fixes %d/%d", fixed, total))
 }
 
-// pinNote is what u, or a with stable, does to a pin: it asks before it
-// moves one. A range with no form to keep is left to an edit by hand.
-func (m *App) pinNote(e *ecoRow, stable bool) string {
+// pinNote is what u, or v with the version picked, does to a pin: it asks
+// before it moves one. A range with no form to keep is left to an edit by
+// hand.
+func (m *App) pinNote(e *ecoRow, picked string) string {
 	if e.readOnly() {
 		return ""
 	}
-	pins := m.ecoKeyPins(e, stable)
+	pins := m.ecoKeyPins(e, picked)
 	switch {
 	case len(pins) > 1:
 		return styleSubtle.Render("moves " + plural(len(pins), "pin"))
@@ -249,10 +250,7 @@ func (m *App) pinNote(e *ecoRow, stable bool) string {
 	case !pins[0].held:
 		return styleSubtle.Render("moves pin")
 	}
-	target := e.Stable
-	if !stable || target == "" {
-		target = e.PastHold
-	}
+	target := cmp.Or(picked, e.PastHold)
 	for _, ref := range e.Refs {
 		if crosses, spec := model.HoldCrossing(ref.Dependency(), e.Versioning(), target); crosses && spec == "" {
 			return styleYellow.Render("edit by hand")
@@ -474,7 +472,7 @@ func (m *App) detailNeeded(e *ecoRow, w int) []string {
 	if e.Update == "" {
 		return nil
 	}
-	up := chooseEcoUpdate(e.refs, model.UpdateOptions{}, ecoKeyPick(false, false))
+	up := chooseEcoUpdate(e.refs, model.UpdateOptions{}, ecoKeyPick(false))
 	up.everyProject = m.updatesEveryProject(scopeSelected)
 	up, stop, waiting := withNeeded(up, m.eco.projects)
 	if stop != nil || waiting != "" || len(up.with) == 0 {
@@ -736,8 +734,7 @@ func severityName(severity string) string {
 }
 
 // detailFiles is a row for each file that declares or locks the package:
-// its version, what u writes there (or a, when u has nothing), and what
-// the lockfile waits for. On All Projects the declarations go by project,
+// its version, what u writes there, and what the lockfile waits for. On All Projects the declarations go by project,
 // and projects that share one entry are listed under its file.
 func (m *App) detailFiles(row packageRow, w int) []string {
 	e := row.eco
@@ -855,18 +852,13 @@ func (m *App) detailFiles(row packageRow, w int) []string {
 }
 
 // detailTargets is the version u writes for each of the row's
-// declarations, or a when u has nothing, and whether only its lockfile
-// moves. A version the projects cannot use is not one of them.
+// declarations, and whether only its lockfile moves.
 func (m *App) detailTargets(e *ecoRow) (targets []string, lockOnly []bool) {
 	targets, lockOnly = make([]string, len(e.refs)), make([]bool, len(e.refs))
-	if e.readOnly() {
+	if e.readOnly() || e.Update == "" && e.PastHold == "" {
 		return targets, lockOnly
 	}
-	stable := e.Update == "" && e.PastHold == ""
-	if stable && (e.Stable == "" || e.StableUnusable()) {
-		return targets, lockOnly
-	}
-	up := chooseEcoUpdate(e.refs, model.UpdateOptions{}, ecoKeyPick(stable, !stable && e.Update == ""))
+	up := chooseEcoUpdate(e.refs, model.UpdateOptions{}, ecoKeyPick(e.Update == ""))
 	for n, ref := range up.edited {
 		i := slices.Index(e.refs, ref)
 		if i < 0 {
@@ -1217,10 +1209,15 @@ func blockerTarget(e *ecoRow, project string) string {
 	return e.Update
 }
 
-// ecoKeyPins are the pins u, or a with stable, moves on e, which it asks
-// about first. It reads no file and asks no registry.
-func (m *App) ecoKeyPins(e *ecoRow, stable bool) []pinnedDecl {
-	up := chooseEcoUpdate(e.refs, model.UpdateOptions{}, ecoKeyPick(stable, !stable && e.Update == "" && e.PastHold != ""))
+// ecoKeyPins are the pins u, or v with the version picked, moves on e,
+// which it asks about first. It reads no file and asks no registry.
+func (m *App) ecoKeyPins(e *ecoRow, picked string) []pinnedDecl {
+	options, pick := model.UpdateOptions{}, ecoKeyPick(e.Update == "")
+	if picked != "" {
+		options.Downgrade = true
+		pick = func(r model.Row) (string, bool) { return versionUnlessAt(r, picked), false }
+	}
+	up := chooseEcoUpdate(e.refs, options, pick)
 	var pins []pinnedDecl
 	for i, ref := range up.edited {
 		dep := ref.project.project.Dependencies[ref.index]

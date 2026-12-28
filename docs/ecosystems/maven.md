@@ -50,8 +50,8 @@ A fixed version is a pin: Maven's `[1.2.3]`, Gradle's `1.2.3!!`, and a
 `strictly` that names one version, in a build script's
 `version { strictly("1.2.3") }` block or a catalog's
 `{ strictly = "1.2.3" }`. A `require` alone is an ordinary version. As in
-every ecosystem, `u` and `a` move a pin only after a question with Cancel
-focused, `Ctrl+U`, `Ctrl+A`, and `guget update --all` leave pins alone
+every ecosystem, `u` and `v` move a pin only after a question with Cancel
+focused, `Ctrl+U` and `guget update --all` leave pins alone,
 and `guget update --file` refuses one with exit 4, unless you pass
 `--include-pinned`, and the edit keeps the form: `[1.2.3]`
 becomes `[1.3.0]`, `1.2.3!!` becomes `1.3.0!!`, and `strictly` keeps its
@@ -448,12 +448,12 @@ declared through a bundle, which declares other libraries too.
 
 ## Update a package
 
-`u`, `a`, and `guget update` rewrite the literal that defines the version
-and change nothing else: a POM's `<version>` or `<properties>` entry, a
-catalog version, a `gradle.properties` value, a build-script variable, or the
-version inside `"g:a:v"`. Maven and Gradle dependencies declare one exact
-version, so `a` moves to the latest stable version, and `u` to the newest
-stable version the project's Java release can use (see below).
+`u`, `v`, and `guget update` rewrite the literal that defines the version and
+change nothing else: a POM's `<version>` or `<properties>` entry, a catalog
+version, a `gradle.properties` value, a build-script variable, or the version
+inside `"g:a:v"`. Maven and Gradle dependencies declare one exact version, and
+`u` moves it to the newest stable version the project's Java release can use
+(see below).
 
 Versions follow Maven's `ComparableVersion` order, as Maven 3.9 compares
 them: `1.0-alpha-1` < `1.0-beta` < `1.0-M1` < `1.0-RC1` < `1.0-SNAPSHOT` <
@@ -466,7 +466,7 @@ newer than it.
 A version with a variant qualifier stays on its variant: Guava's
 `32.1.3-android` updates to the newest `-android` version, not `-jre`, and
 mssql-jdbc's `12.6.1.jre8` to the newest `.jre8` version. This holds for
-`u`, `a`, All Projects, and `guget update --latest-stable`. When a newer version of
+`u`, All Projects, and `guget update`. When a newer version of
 another variant exists, the detail panel names it, and `v` still picks it. A version whose variant no published
 version shares updates like any other.
 
@@ -478,10 +478,10 @@ rule.
 ### The Java release
 
 `u` passes over a library version that needs a newer Java than the project
-builds for, as Gradle does when it resolves the project. `a` still offers
-it, and the detail panel gives the reason: "3.0.0 needs Java 17, but this
-project builds for Java 11." `v` marks such versions. The JSON output
-reports the release as `"platform": "java 11"`.
+builds for, as Gradle does when it resolves the project. The detail panel gives
+the reason: "3.0.0 needs Java 17, but this project builds for Java 11." `v`
+marks such versions and can still pick one. The JSON output reports the release
+as `"platform": "java 11"`.
 
 Guget reads the release from the build files as written, and runs neither
 Maven nor Gradle to learn it:

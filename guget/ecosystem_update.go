@@ -942,7 +942,7 @@ func (up *ecoUpdate) holdRefusal(rel func(string) string) string {
 }
 
 // unusableNote says which platforms of the projects up writes cannot use
-// what it writes, after a or a version picked with v: "net6.0 cannot use
+// what it writes, for a version picked with v: "net6.0 cannot use
 // 11.0.1", or "" when every one can or guget cannot tell. A version that
 // stopped building for one is named too, "11.0.1 has no net8.0 build",
 // unless the project is on such a version already. An adapter that

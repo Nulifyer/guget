@@ -510,11 +510,11 @@ func (m *App) noteReloaded(req reloadRequestedMsg) {
 	case req.automatic:
 		what = "reloaded (workspace files changed)"
 	}
-	if key := m.shownReloadKey(); key != "" && req.reason != initialLoadReason && req.reason != "manual reload" {
+	if m.shownReloading() && req.reason != initialLoadReason && req.reason != "manual reload" {
 		// The reload of a Ctrl+U run, and the watcher's of the files it
 		// wrote just after it: one line, with its count, rather than one
 		// per reason.
-		what = "reloaded (" + key + " changes)"
+		what = "reloaded (" + shownUpdateKey + " changes)"
 	}
 	m.pendingReloadLog = what
 	if !m.eco.loading {
@@ -522,20 +522,14 @@ func (m *App) noteReloaded(req reloadRequestedMsg) {
 	}
 }
 
-// shownReloadAfter is how long after a Ctrl+U or Ctrl+A run its reloads,
+// shownReloadAfter is how long after a Ctrl+U run its reloads,
 // and the watcher's of the files it wrote, still count as the run's.
 const shownReloadAfter = 5 * time.Second
 
-// shownReloadKey is "ctrl+u" or "ctrl+a" while such a run, or the reloads
-// just after it, run; otherwise "".
-func (m *App) shownReloadKey() string {
-	if m.shown != nil {
-		return m.shown.key
-	}
-	if m.lastShownKey != "" && m.timeNow().Before(m.lastShownUntil) {
-		return m.lastShownKey
-	}
-	return ""
+// shownReloading reports whether a Ctrl+U run, or the reloads just after
+// it, run.
+func (m *App) shownReloading() bool {
+	return m.shown != nil || m.timeNow().Before(m.lastShownUntil)
 }
 
 // logReloaded writes the line noteReloaded held back for the projects to

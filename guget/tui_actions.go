@@ -17,17 +17,17 @@ import (
 	ui "github.com/nulifyer/guget/internal/ui"
 )
 
-// updatePackage handles u, U, a, and A: it updates the selected row. Every
+// updatePackage handles u and U: it updates the selected row. Every
 // press is handled alike, so a key the user keeps pressed updates one row per
 // repeat. After an update the cursor keeps its list position; when the list
 // re-sorts, the next package moves under it and the next repeat updates that.
-func (m *App) updatePackage(useStable bool, scope actionScope) ui.Effect {
-	return m.pressUpdate(useStable, scope, false)
+func (m *App) updatePackage(scope actionScope) ui.Effect {
+	return m.pressUpdate(scope, false)
 }
 
 // pressUpdate is updatePackage for a key press; repeat is set for the
 // repeats of a key held down.
-func (m *App) pressUpdate(useStable bool, scope actionScope, repeat bool) ui.Effect {
+func (m *App) pressUpdate(scope actionScope, repeat bool) ui.Effect {
 	switch {
 	case m.workspaceStale:
 		return m.errorStatus(staleStatus)
@@ -47,13 +47,13 @@ func (m *App) pressUpdate(useStable bool, scope actionScope, repeat bool) ui.Eff
 		// One package change is saved at a time, and a project a restore
 		// works on keeps its changes until it ends; this one waits its
 		// turn, behind any that wait for their package to load.
-		return m.queueUpdate(m.packages.rows[m.packages.cursor], useStable, scope)
+		return m.queueUpdate(m.packages.rows[m.packages.cursor], scope)
 	case m.isUpdating(m.packages.rows[m.packages.cursor]):
 		// Its update has ended but its data is still loading: updating it
 		// again would only say so over the update's result.
 		return nil
 	}
-	return m.updateEcoPackage(m.packages.rows[m.packages.cursor], useStable, scope)
+	return m.updateEcoPackage(m.packages.rows[m.packages.cursor], scope)
 }
 
 // blockerConflict is u's refusal of an update that must wait for b's

@@ -18,8 +18,8 @@ import (
 // shownApp is a workspace of npm, Cargo, and Python projects: on All
 // Projects, Ctrl+U finds left-pad and react (npm) and regex (Cargo) behind
 // their update target, a Cargo pin behind it too, and lodash, whose only
-// newer version needs a newer Node.js, which only Ctrl+A moves; so does
-// react's next major. Reloads are off (no sender), so each update's write
+// newer version needs a newer Node.js, which only the stable policy moves
+// to; so does react's next major. Reloads are off (no sender), so each update's write
 // is the whole of it.
 func shownApp(t *testing.T) (*App, string) {
 	t.Helper()
@@ -112,14 +112,15 @@ func TestCtrlUUpdatesEveryOutdatedPackageShown(t *testing.T) {
 	}
 }
 
-// Ctrl+A also moves what only a moves: the versions the projects' Node.js
-// cannot run, lodash's and react's next majors; y confirms from either
+// Under the stable policy Ctrl+U moves to the versions the projects'
+// Node.js cannot run too, lodash's and react's next majors; y confirms from either
 // button.
-func TestCtrlAUpdatesToLatestStable(t *testing.T) {
+func TestCtrlUUnderTheStablePolicy(t *testing.T) {
 	m, root := shownApp(t)
-	m.HandleEvent(ctrl('a'))
+	setRowPolicy(m, UpdateTargetStable)
+	m.HandleEvent(ctrl('u'))
 	if !m.confirmShown.active || len(m.confirmShown.plan.rows) != 4 {
-		t.Fatalf("ctrl+a plan %+v", m.confirmShown.plan)
+		t.Fatalf("ctrl+u plan %+v", m.confirmShown.plan)
 	}
 	// The question says what it knows: react and lodash move to their next
 	// majors.
@@ -135,6 +136,19 @@ func TestCtrlAUpdatesToLatestStable(t *testing.T) {
 	}
 	if !strings.HasPrefix(m.ctx.StatusLine, "✓ Updated 4 packages (npm 3 · Cargo 1)") {
 		t.Fatalf("status %q", m.ctx.StatusLine)
+	}
+}
+
+// a, A, and Ctrl+A, once bound to the latest stable version, do nothing.
+func TestTheFormerLatestStableKeysDoNothing(t *testing.T) {
+	m, _ := shownApp(t)
+	for _, focus := range []focusPanel{focusProjects, focusPackages, focusDetail} {
+		m.focus, m.ctx.StatusLine = focus, ""
+		for _, key := range []ui.KeyEvent{ui.KeyPress(ui.Key{Code: 'a', Text: "a"}), ui.KeyPress(ui.Key{Code: 'A', Text: "A"}), ctrl('a')} {
+			if effect := m.HandleEvent(key); effect != nil || m.confirmShown.active || m.confirmUpdate.active || m.ctx.StatusLine != "" {
+				t.Errorf("focus %v: %s did something: %q", focus, key.String(), m.ctx.StatusLine)
+			}
+		}
 	}
 }
 

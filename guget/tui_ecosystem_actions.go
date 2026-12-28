@@ -68,17 +68,17 @@ func (m *App) readOnlyWayForward(e *ecoRow) string {
 	return "; edit " + m.relativePath(path) + " to change it"
 }
 
-// updateEcoPackage writes the row's update (u) or latest (a) version into
-// the declaring manifests: the selected project's, or with scopeAll or in
-// All Projects every project declaring the package in that ecosystem.
-func (m *App) updateEcoPackage(row packageRow, useStable bool, scope actionScope) ui.Effect {
-	return m.updateEcoPackageAsked(row, useStable, scope, nil)
+// updateEcoPackage writes the row's update target (u) into the declaring
+// manifests: the selected project's, or with scopeAll or in All Projects
+// every project declaring the package in that ecosystem.
+func (m *App) updateEcoPackage(row packageRow, scope actionScope) ui.Effect {
+	return m.updateEcoPackageAsked(row, scope, nil)
 }
 
 // updateEcoPackageAsked is updateEcoPackage for an update whose pin
 // question was asked when the key was pressed (queueUpdate): it asks again
 // only when it would move a pin that question did not name.
-func (m *App) updateEcoPackageAsked(row packageRow, useStable bool, scope actionScope, asked []pinnedDecl) ui.Effect {
+func (m *App) updateEcoPackageAsked(row packageRow, scope actionScope, asked []pinnedDecl) ui.Effect {
 	e := row.eco
 	refs := m.ecoScopeRefs(e, scope)
 	if allReadOnly(refs) {
@@ -111,51 +111,49 @@ func (m *App) updateEcoPackageAsked(row packageRow, useStable bool, scope action
 	version := e.Update
 	// u past a hold: nothing newer is inside it, and u offers what it would
 	// take without the hold, after the pin question.
-	pastHold := !useStable && version == "" && e.PastHold != ""
+	pastHold := version == "" && e.PastHold != ""
 	if pastHold {
 		version = e.PastHold
 	}
-	if useStable || version == "" {
-		if e.Stable != "" {
-			version = e.Stable
-		}
+	if version == "" {
+		version = e.Stable
 	}
 	if version == "" && scope != scopeAll && e.Unlisted != "" {
 		// Not up to date: no source lists the version, so guget cannot
 		// tell. The detail says the same.
-		rest := " " + e.Unlisted + " is not listed by any source; v picks a version" + m.moreUpdatesNote(row.name, useStable)
+		rest := " " + e.Unlisted + " is not listed by any source; v picks a version" + m.moreUpdatesNote(row.name)
 		return m.noticeStatus(m.statusName(row.name, rest) + rest)
 	}
 	if version == "" && scope != scopeAll && len(e.Unanswered) > 0 {
 		return m.errorStatus(unansweredNote(row.name, e.Unanswered))
 	}
 	if version == "" && scope != scopeAll {
-		rest := " is up to date" + m.moreUpdatesNote(row.name, useStable)
+		rest := " is up to date" + m.moreUpdatesNote(row.name)
 		return m.noticeStatus(m.statusName(row.name, rest) + rest)
 	}
-	if !useStable && e.Update == "" && !pastHold && scope != scopeAll && e.StableUnusable() {
-		// a's version would not work here: point to the versions that do,
-		// not to a.
+	if e.Update == "" && !pastHold && scope != scopeAll && e.StableUnusable() {
+		// The latest stable version would not work here: point to the
+		// versions that do.
 		head := "Nothing newer for "
 		if e.StableDropped() && e.StableReason != "" && len(e.Limits) == 0 {
-			rest := "; " + e.Stable + " has " + e.StableReason + m.moreUpdatesNote(row.name, useStable)
+			rest := "; " + e.Stable + " has " + e.StableReason + m.moreUpdatesNote(row.name)
 			return m.noticeStatus(head + m.statusName(row.name, head+rest) + rest)
 		}
-		rest := "; v shows the versions " + e.usersWord() + " can use" + m.moreUpdatesNote(row.name, useStable)
+		rest := "; v shows the versions " + e.usersWord() + " can use" + m.moreUpdatesNote(row.name)
 		return m.noticeStatus(head + m.statusName(row.name, head+rest) + rest)
 	}
-	if !useStable && e.Update == "" && !pastHold && scope != scopeAll {
+	if e.Update == "" && !pastHold && scope != scopeAll {
 		// The reason comes first and the name gives way, so a narrow row
 		// still says why.
-		rest := " to " + version + m.moreUpdatesNote(row.name, useStable)
-		head := fmt.Sprintf("Nothing newer %s; a updates ", e.notOfferedWhy())
+		rest := " to " + version + m.moreUpdatesNote(row.name)
+		head := fmt.Sprintf("Nothing newer %s; v can update ", e.notOfferedWhy())
 		return m.noticeStatus(head + m.statusName(row.name, head+rest) + rest)
 	}
-	up := chooseEcoUpdate(refs, model.UpdateOptions{SkipPins: m.updateSkipsPins(scope)}, ecoKeyPick(useStable, pastHold))
+	up := chooseEcoUpdate(refs, model.UpdateOptions{SkipPins: m.updateSkipsPins(scope)}, ecoKeyPick(pastHold))
 	up.everyProject = m.updatesEveryProject(scope)
-	if !useStable && len(up.edited) > 0 {
+	if len(up.edited) > 0 {
 		// What restore needs moved with it goes along, named in the one
-		// question; u stops when that cannot be. a and v go ahead.
+		// question; u stops when that cannot be. v goes ahead.
 		all, stop, waiting := withNeeded(up, m.eco.projects)
 		switch {
 		case waiting != "":
@@ -168,7 +166,7 @@ func (m *App) updateEcoPackageAsked(row packageRow, useStable bool, scope action
 	if reason := m.manifestConflict(refManifests(append(slices.Clone(refs), up.with...))); reason != "" {
 		// A restore, or a command that may rewrite the manifests, works
 		// on the projects guget would write.
-		return m.errorStatus("Not updated: " + reason + "; press " + map[bool]string{false: "u", true: "a"}[useStable] + " again when it ends")
+		return m.errorStatus("Not updated: " + reason + "; press u again when it ends")
 	}
 	if !m.canMutate() {
 		return nil
@@ -182,25 +180,20 @@ func (m *App) updateEcoPackageAsked(row packageRow, useStable bool, scope action
 	if refusal := up.holdRefusal(m.relativePath); refusal != "" {
 		return m.refusalStatus("Not updated", refusal)
 	}
-	key := map[bool]string{false: "u", true: "a"}[useStable]
-	if scope == scopeAll {
-		key = strings.ToUpper(key)
+	key := updateKey(scope)
+	again, answered, askedVersion := m.updateAction(row, key, scope)
+	*answered, *askedVersion = asked, up.written(version)
+	if effect, ok := m.readForUpdate([]ecoUpdate{up}, again); ok {
+		return effect
 	}
-	if !useStable {
-		again, answered, askedVersion := m.updateAction(row, key, useStable, scope)
-		*answered, *askedVersion = asked, up.written(version, useStable)
-		if effect, ok := m.readForUpdate([]ecoUpdate{up}, again); ok {
-			return effect
-		}
-		up.unread = m.takeUnreadNote()
-		for _, note := range limitStops(row.name, up, false) {
-			logging.Info("%s", note)
-		}
+	up.unread = m.takeUnreadNote()
+	for _, note := range limitStops(row.name, up) {
+		logging.Info("%s", note)
 	}
 	if scope != scopeAll {
 		up.behind = behindNote(row.name, m.ecoScopeRefs(e, scopeAll), refs, up.edited, up.versions)
 	}
-	written := up.written(version, useStable)
+	written := up.written(version)
 	update := func() ui.Effect {
 		return m.confirmPinsAsked(row.name, written, key, up, asked, func() ui.Effect {
 			return m.applyEcoUpdate(up, row.name, written, key, false)
@@ -219,6 +212,14 @@ func (m *App) updateEcoPackageAsked(row packageRow, useStable bool, scope action
 	return update()
 }
 
+// updateKey is the key that updates in scope.
+func updateKey(scope actionScope) string {
+	if scope == scopeAll {
+		return "U"
+	}
+	return "u"
+}
+
 // linkedShare starts what an update wrote when linked projects share a
 // version: "Updated Npgsql: linked projects share 8.0.9".
 const linkedShare = "linked projects share "
@@ -232,15 +233,15 @@ func toWritten(written string) string {
 	return " to " + written
 }
 
-// ecoKeyPick is the version u (or a, with useStable) writes into one
-// declaration's row; with pastHold, u takes the version past the row's hold
-// where nothing newer is inside it.
-func ecoKeyPick(useStable, pastHold bool) model.UpdatePick {
+// ecoKeyPick is the version u writes into one declaration's row; with
+// pastHold, u takes the version past the row's hold where nothing newer is
+// inside it.
+func ecoKeyPick(pastHold bool) model.UpdatePick {
 	return func(r model.Row) (string, bool) {
 		if r.State == model.Loading {
 			return "", true
 		}
-		target := r.UpdateTo(useStable)
+		target := r.UpdateTo()
 		if target == "" && pastHold {
 			target = r.PastHold
 		}
@@ -252,7 +253,7 @@ func ecoKeyPick(useStable, pastHold bool) model.UpdatePick {
 // declarations that each got their own, what they have in common. When
 // projects linked by project references share a version their own targets
 // would not give them, it says so: "linked projects share 8.0.9".
-func (up *ecoUpdate) written(version string, useStable bool) string {
+func (up *ecoUpdate) written(version string) string {
 	if len(up.linked) > 0 {
 		text := linkedShare + strings.Join(up.linked, " and ")
 		if len(up.targets) > len(up.linked) {
@@ -265,8 +266,6 @@ func (up *ecoUpdate) written(version string, useStable bool) string {
 		return up.targets[0]
 	case len(up.targets) == 0:
 		return version
-	case useStable:
-		return "the latest stable version"
 	}
 	return "each project's newest usable version"
 }
@@ -275,27 +274,25 @@ func (up *ecoUpdate) written(version string, useStable bool) string {
 // exact pins or other packages it needs, worked out from the rows alone:
 // the version it writes and what the question lists, or nothing when it moves none or its data is not
 // there yet.
-func (m *App) updatePinsQuestion(row packageRow, useStable bool, scope actionScope) (string, []pinnedDecl) {
+func (m *App) updatePinsQuestion(row packageRow, scope actionScope) (string, []pinnedDecl) {
 	e := row.eco
 	if e == nil || row.loading || row.err != nil || e.State == model.NoCommonVersion {
 		return "", nil
 	}
 	version := e.Update
-	if useStable || version == "" {
-		if e.Stable != "" {
-			version = e.Stable
-		}
+	if version == "" {
+		version = e.Stable
 	}
-	pastHold := !useStable && e.Update == "" && e.PastHold != ""
+	pastHold := e.Update == "" && e.PastHold != ""
 	if pastHold {
 		version = e.PastHold
 	}
-	if version == "" || (!useStable && e.Update == "" && !pastHold && scope != scopeAll) {
+	if version == "" || (e.Update == "" && !pastHold && scope != scopeAll) {
 		return "", nil
 	}
-	up := chooseEcoUpdate(m.ecoScopeRefs(e, scope), model.UpdateOptions{SkipPins: m.updateSkipsPins(scope)}, ecoKeyPick(useStable, pastHold))
+	up := chooseEcoUpdate(m.ecoScopeRefs(e, scope), model.UpdateOptions{SkipPins: m.updateSkipsPins(scope)}, ecoKeyPick(pastHold))
 	up.everyProject = m.updatesEveryProject(scope)
-	if !useStable && len(up.edited) > 0 {
+	if len(up.edited) > 0 {
 		all, stop, waiting := withNeeded(up, m.eco.projects)
 		if stop != nil || waiting != "" {
 			return "", nil
@@ -305,7 +302,7 @@ func (m *App) updatePinsQuestion(row packageRow, useStable bool, scope actionSco
 	if up.holdRefusal(m.relativePath) != "" {
 		return "", nil
 	}
-	return up.written(version, useStable), up.movedPins()
+	return up.written(version), up.movedPins()
 }
 
 // statusName is name as a status message ending in rest shows it: whole
@@ -320,14 +317,14 @@ func (m *App) statusName(name, rest string) string {
 	return truncateName(name, room)
 }
 
-// moreUpdatesNote is what a held u or a, stopped on name's row, leaves:
+// moreUpdatesNote is what a held u, stopped on name's row, leaves:
 // " · 20 more updates below", or above when none are below, or "" when
 // the key has nothing left in the list. A section's end does not hide the
 // sections after it.
-func (m *App) moreUpdatesNote(name string, useStable bool) string {
+func (m *App) moreUpdatesNote(name string) string {
 	below, above := 0, 0
 	for i, row := range m.packages.rows {
-		if row.rule != nil || row.eco == nil || row.name == name || row.eco.readOnly() || row.eco.UpdateTo(useStable) == "" {
+		if row.rule != nil || row.eco == nil || row.name == name || row.eco.readOnly() || row.eco.UpdateTo() == "" {
 			continue
 		}
 		if i > m.packages.cursor {
@@ -346,9 +343,9 @@ func (m *App) moreUpdatesNote(name string, useStable bool) string {
 }
 
 // confirmPins runs update, or first asks when it moves an exact pin: the
-// one rule for u, U, a, A, and v, from a project or from All Projects, in
+// one rule for u, U, and v, from a project or from All Projects, in
 // every ecosystem. The question names every project whose pin moves.
-// Ctrl+U and Ctrl+A leave pins alone and never ask.
+// Ctrl+U leaves pins alone and never asks.
 // key is the key that asks again, should a reload close the question.
 func (m *App) confirmPins(name, version, key string, up ecoUpdate, update func() ui.Effect) ui.Effect {
 	return m.confirmPinsAsked(name, version, key, up, nil, update)
@@ -452,9 +449,9 @@ func (m *App) updatesEveryProject(scope actionScope) bool {
 }
 
 // updateSkipsPins reports whether an update in scope leaves exact pins
-// where they are. No key does: u, U, a, A, and v ask before they move a
-// pin (confirmPins), from a project and from All Projects alike, and the
-// edit keeps it a pin. Only Ctrl+U and Ctrl+A skip pins.
+// where they are. No key does: u, U, and v ask before they move a pin
+// (confirmPins), from a project and from All Projects alike, and the edit
+// keeps it a pin. Only Ctrl+U skips pins.
 func (m *App) updateSkipsPins(actionScope) bool {
 	return false
 }

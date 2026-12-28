@@ -72,14 +72,14 @@ func TestTUIIncompatibleOnlyUpdateIsNotOffered(t *testing.T) {
 		t.Fatalf("update %q icon %s stable %q", row.eco.Update, row.statusIcon(), row.eco.Stable)
 	}
 	before := readFile(t, path)
-	if cmd := m.updatePackage(false, scopeSelected); cmd != nil || readFile(t, path) != before || !strings.Contains(m.ctx.StatusLine, "Nothing newer") {
+	if cmd := m.updatePackage(scopeSelected); cmd != nil || readFile(t, path) != before || !strings.Contains(m.ctx.StatusLine, "Nothing newer") {
 		t.Fatalf("status %q", m.ctx.StatusLine)
 	}
-	// a takes the latest stable version, whatever the frameworks.
-	executeActionCmd(t, m, m.updatePackage(true, scopeSelected))
+	// v can pick the latest stable version, whatever the frameworks.
+	executeActionCmd(t, m, m.applyEcoVersion(selectedRow(m), "3.0.0", scopeSelected))
 	finishActionReload(t, m, messages)
 	if !strings.Contains(readFile(t, path), `Include="A" Version="3.0.0"`) {
-		t.Fatalf("a did not take the stable version: %s", readFile(t, path))
+		t.Fatalf("v did not take the stable version: %s", readFile(t, path))
 	}
 }
 
@@ -87,11 +87,9 @@ func TestTUIQuickUpdateNeverLowersAPrerelease(t *testing.T) {
 	m, messages, path := newActionTestAppFeed(t, netProject("A", "3.0.0-beta"), []goldenFeedPackage{testFeedPackage("A", "1.0.0", "2.0.0", "3.0.0-beta")})
 	m.selectPackageByName("A")
 	before := readFile(t, path)
-	for _, stable := range []bool{false, true} {
-		if cmd := m.updatePackage(stable, scopeSelected); cmd != nil {
-			executeActionCmd(t, m, cmd)
-			finishActionReload(t, m, messages)
-		}
+	if cmd := m.updatePackage(scopeSelected); cmd != nil {
+		executeActionCmd(t, m, cmd)
+		finishActionReload(t, m, messages)
 	}
 	if after := readFile(t, path); before != after {
 		t.Fatalf("quick update lowered a prerelease: %s", after)
@@ -144,7 +142,7 @@ func TestTUIPreviewReferenceMovesToTheNewerStable(t *testing.T) {
 	if row := selectedRow(m); row.eco.Update != "11.0.0" || row.statusIcon() != "↑" {
 		t.Fatalf("update %s icon %s", row.eco.Update, row.statusIcon())
 	}
-	executeActionCmd(t, m, m.updatePackage(false, scopeSelected))
+	executeActionCmd(t, m, m.updatePackage(scopeSelected))
 	finishActionReload(t, m, messages)
 	if !strings.Contains(readFile(t, path), `Include="A" Version="11.0.0"`) {
 		t.Fatalf("u did not take the newer stable: %s", readFile(t, path))

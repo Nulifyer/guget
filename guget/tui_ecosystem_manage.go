@@ -405,7 +405,7 @@ func (m *App) applyEcoUpdate(up ecoUpdate, name, written, key string, follow boo
 	}
 	projects := m.eco.projects
 	skipped, loading, pinned, readOnly, capped := up.skipped, up.loading, up.pinned, up.readOnly, up.capped
-	// What a (or v) wrote that a project's platforms cannot use: the
+	// What v wrote that a project's platforms cannot use: the
 	// status says so, as the detail did before.
 	unusable := up.unusableNote()
 	for _, note := range []string{up.behind, up.unread} {

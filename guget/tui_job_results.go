@@ -84,7 +84,7 @@ func (m *App) beginJobBatch() {
 // the batch's summary.
 func (m *App) finishJob(o jobOutcome) ui.Effect {
 	if m.shown != nil && o.action == m.shown.action {
-		// A lockfile move of Ctrl+U or Ctrl+A: its result is the run's.
+		// A lockfile move of Ctrl+U: its result is the run's.
 		m.shown.capturing = true
 		defer func() {
 			if m.shown != nil {

@@ -328,8 +328,8 @@ type ecoListed struct {
 
 // stays reports whether update without a package leaves the row where it
 // is for a pin or a hold, unless --include-pinned: an exact pin, or a hold
-// with nothing newer inside it for the update (u, or a with stable).
-func (l ecoListed) stays(stable bool) bool {
+// with nothing newer inside it.
+func (l ecoListed) stays() bool {
 	if l.pinned {
 		return true
 	}
@@ -337,16 +337,12 @@ func (l ecoListed) stays(stable bool) bool {
 		return false
 	}
 	dep, v := l.model.Refs[0].Dependency(), l.model.Versioning()
-	target := l.model.UpdateTo(stable)
+	target := l.model.UpdateTo()
 	if target == "" {
 		return dep.Held && l.model.PastHold != ""
 	}
-	if crosses, _ := model.HoldCrossing(dep, v, target); !crosses {
-		return false
-	}
-	inside := l.model.UpdateTo(false)
-	crosses, _ := model.HoldCrossing(dep, v, inside)
-	return inside == "" || crosses
+	crosses, _ := model.HoldCrossing(dep, v, target)
+	return crosses
 }
 
 // matches reports whether filter keeps the row. A row with no assessment
@@ -388,7 +384,7 @@ func listedRows(listed []ecoListed) []cliPackageRow {
 
 // ecoListRowOf is one reference of a model row as a list row: the TUI's
 // project name, the declaration as written, and, once assessed, the
-// versions u and a write and the row's advisories and deprecation.
+// version u writes, the latest stable one, and the row's advisories and deprecation.
 func ecoListRowOf(r *model.Row, ref model.Ref, project string, assessed bool) ecoListed {
 	dep := ref.Dependency()
 	row := cliPackageRow{

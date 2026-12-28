@@ -103,7 +103,7 @@ func TestUpdateMovesAGradlePrefixWithIncludePinned(t *testing.T) {
 		{[]string{"com.example:lib", "--file", "build.gradle"}, ExitRefused, "3.12.+", "--include-pinned"},
 		{[]string{"--all"}, ExitSuccess, "3.12.+", "1 outdated pinned range(s)"},
 		{[]string{"com.example:lib", "--file", "build.gradle", "--include-pinned"}, ExitSuccess, "4.1.+", ""},
-		{[]string{"com.example:lib", "--file", "build.gradle", "--include-pinned", "--latest-stable"}, ExitSuccess, "4.1.+", ""},
+		{[]string{"com.example:lib", "--file", "build.gradle", "--include-pinned", "--version", "4.1.0"}, ExitSuccess, "4.1.+", ""},
 		{[]string{"--all", "--include-pinned"}, ExitSuccess, "4.1.+", ""},
 	} {
 		t.Run(strings.Join(tc.args, " "), func(t *testing.T) {

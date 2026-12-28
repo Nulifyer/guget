@@ -237,7 +237,7 @@ func noAddVersion(name string, policy updates.Policy, targets []*ecoProject, inf
 	if len(limits) > 0 {
 		what += " (" + strings.Join(limits, "; ") + ")"
 	}
-	return fmt.Sprintf("found no version of %s that %s can use; --latest-stable adds %s anyway, or pass --version", name, what, offer.Latest)
+	return fmt.Sprintf("found no version of %s that %s can use; --version %s adds it anyway", name, what, offer.Latest)
 }
 
 // adoptable is the dependency of p named name that its adapter can adopt

@@ -95,7 +95,7 @@ func TestDetailShowsAdapterNotes(t *testing.T) {
 }
 
 // NuGet rows come from the adapter like every other ecosystem's: a version
-// the frameworks cannot use is Offer.Skipped and what a writes, with the
+// the frameworks cannot use is Offer.Skipped and the latest stable, with the
 // change it makes.
 func TestNuGetModelRowCarriesTheSkippedVersion(t *testing.T) {
 	m, _, _ := newActionTestApp(t, `<Project Sdk="Microsoft.NET.Sdk"><PropertyGroup><TargetFramework>net8.0</TargetFramework></PropertyGroup><ItemGroup><PackageReference Include="A" Version="1.0.0" PrivateAssets="all"/></ItemGroup></Project>`)
@@ -117,7 +117,7 @@ func TestNuGetModelRowCarriesTheSkippedVersion(t *testing.T) {
 		t.Errorf("update %q (%v) from %q; want 2.0.0, major, from 1.0.0", o.Update, o.UpdateChange, mr.Current)
 	}
 	detail := strings.Join(strings.Fields(text.Strip(m.renderDetail(row))), " ")
-	if !strings.Contains(detail, "a 3.0.0 major ! not net8.0") {
+	if !strings.Contains(detail, "v 3.0.0 major ! not net8.0") {
 		t.Errorf("detail does not explain the skipped version: %s", detail)
 	}
 }

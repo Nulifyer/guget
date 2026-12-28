@@ -17,8 +17,7 @@ func planSummary(document planDocument) string {
 }
 
 // update without PACKAGE moves every outdated direct package of the scope to
-// its update target (also with --latest), or with --latest-stable to the
-// latest stable version. Exact pins are left alone unless --include-pinned
+// its update target (also with --latest). Exact pins are left alone unless --include-pinned
 // is given.
 func TestUpdateWithoutPackageUpdatesEveryOutdatedPackage(t *testing.T) {
 	t.Run("all projects, update target", func(t *testing.T) {
@@ -46,9 +45,9 @@ func TestUpdateWithoutPackageUpdatesEveryOutdatedPackage(t *testing.T) {
 			t.Fatalf("code=%d stdout=%s stderr=%s", code, stdout, stderr)
 		}
 	})
-	t.Run("--latest-stable writes the latest stable version", func(t *testing.T) {
+	t.Run("--update-target stable writes the latest stable version", func(t *testing.T) {
 		root, projects := latestWorkspace(t)
-		code, stdout, stderr := runHermetic(t, "update", "--latest-stable", "--all", "--project", root, "--format", "json")
+		code, stdout, stderr := runHermetic(t, "update", "--update-target", "stable", "--all", "--project", root, "--format", "json")
 		document := decodePlan(t, stdout)
 		if code != ExitSuccess || document.Status != "changed" || *document.UpdateTarget != "stable" {
 			t.Fatalf("code=%d stdout=%s stderr=%s", code, stdout, stderr)
@@ -140,8 +139,8 @@ func TestUpdateWithoutPackageRestoreRegeneratesInvalidatedLockFiles(t *testing.T
 
 // update --all, with or without PACKAGE, gives each NuGet project its own
 // newest usable version when the projects target different frameworks, as
-// u does on All Projects, with or without --latest; --latest-stable writes
-// the latest stable into both.
+// u does on All Projects, with or without --latest; --update-target stable
+// writes the latest stable into both.
 func TestUpdateAllGivesEachFrameworkItsOwnTarget(t *testing.T) {
 	workspace := func(t *testing.T) (string, string, string) {
 		feeds := newTestFeeds(t)
@@ -163,9 +162,9 @@ func TestUpdateAllGivesEachFrameworkItsOwnTarget(t *testing.T) {
 			}
 		})
 	}
-	t.Run("--latest-stable", func(t *testing.T) {
+	t.Run("--update-target stable", func(t *testing.T) {
 		root, api, tests := workspace(t)
-		code, stdout, stderr := runHermetic(t, "update", "--all", "--latest-stable", "--project", root, "--format", "json")
+		code, stdout, stderr := runHermetic(t, "update", "--all", "--update-target", "stable", "--project", root, "--format", "json")
 		if code != ExitSuccess || projectVersion(t, api) != "4.0.0" || projectVersion(t, tests) != "4.0.0" {
 			t.Fatalf("code=%d Api %s Tests %s\nstdout=%s\nstderr=%s", code, projectVersion(t, api), projectVersion(t, tests), stdout, stderr)
 		}

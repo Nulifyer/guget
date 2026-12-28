@@ -131,16 +131,16 @@ func TestUpperLimitStopsTheMoveBelowIt(t *testing.T) {
 				t.Fatalf("available %q, want %q", got, available)
 			}
 			detail := text.Strip(m.renderEcoDetail(row))
-			keys := "a 2.0.0 major"
+			keys := "v 2.0.0 major"
 			if tc.u != "" {
-				keys = "u 1.5.0 minor a 2.0.0 major"
+				keys = "u 1.5.0 minor v 2.0.0 major"
 			}
 			if !strings.Contains(detail, "! Auto 1.0.0 allows Sub < 2.0.0") || !strings.Contains(strings.Join(strings.Fields(detail), " "), keys) {
 				t.Fatalf("detail lacks %q or the limit: %s", keys, detail)
 			}
 			cmd := m.HandleEvent(ui.KeyPress(ui.Key{Code: 'u', Text: "u"}))
 			if tc.u == "" {
-				if cmd != nil || m.ctx.Saving || !strings.Contains(m.ctx.StatusLine, "Nothing newer that Auto allows; a updates Sub to 2.0.0") {
+				if cmd != nil || m.ctx.Saving || !strings.Contains(m.ctx.StatusLine, "Nothing newer that Auto allows; v can update Sub to 2.0.0") {
 					t.Fatalf("u: status %q", m.ctx.StatusLine)
 				}
 				return
@@ -246,13 +246,13 @@ func TestUpperLimitThroughAProjectReference(t *testing.T) {
 	}
 }
 
-// Ctrl+A stops below a limit no version lifts, as Ctrl+U does: Auto 1.0.0
-// in T allows Sub < 2.0.0 only, so Ctrl+A takes Sub to 1.5.0 in T, the
-// newest version Auto allows, and to 2.0.0 in U, and the log says where it
-// stopped. When nothing below the limit is newer, the move waits, worded
-// as a limit, not as a package to update first: Sub stays in T, moves in
-// U, and the status says "Auto allows Sub < 2.0.0 only"; with Sub in T
-// alone, the question's count says the row is capped.
+// Ctrl+U stops below a limit no version lifts: Auto 1.0.0 in T allows
+// Sub < 2.0.0 only, so Sub goes to 1.5.0 in T, the newest version Auto
+// allows, and to 2.0.0 in U, and the log says where it stopped. Under the
+// stable policy, whose target ignores the limit, the move waits, worded as
+// a limit, not as a package to update first: Sub stays in T, moves in U,
+// and the status says "Auto allows Sub < 2.0.0 only"; with Sub in T alone,
+// the question's count says the row is capped.
 func TestBulkWordsALimitAsALimit(t *testing.T) {
 	files := limitFiles()
 	files["U/U.csproj"] = `<Project Sdk="Microsoft.NET.Sdk">
@@ -262,10 +262,13 @@ func TestBulkWordsALimitAsALimit(t *testing.T) {
 `
 	for _, between := range []bool{true, false} {
 		m, messages, root := newActionTestAppFiles(t, files, limitFeed(false, between))
+		if !between {
+			setRowPolicy(m, UpdateTargetStable)
+		}
 		m.selectProjectByKey("")
 		m.rebuildPackageRows()
 		m.focus = focusPackages
-		m.HandleEvent(ctrl('a'))
+		m.HandleEvent(ctrl('u'))
 		executeActionCmd(t, m, m.HandleEvent(ui.KeyPress(ui.Key{Code: 'y'})))
 		finishActionReload(t, m, messages)
 		want := map[bool]string{true: "Auto 1.0.0, Sub 1.5.0", false: "Auto 1.0.0, Sub 1.0.0"}[between]
@@ -289,10 +292,11 @@ func TestBulkWordsALimitAsALimit(t *testing.T) {
 	}
 
 	m, _, _ := newActionTestAppFiles(t, limitFiles(), limitFeed(false, false))
+	setRowPolicy(m, UpdateTargetStable)
 	m.selectProjectByKey("")
 	m.rebuildPackageRows()
 	m.focus = focusPackages
-	m.HandleEvent(ctrl('a'))
+	m.HandleEvent(ctrl('u'))
 	if m.confirmShown.active {
 		t.Fatalf("asks %q", m.confirmShown.plan.question())
 	}
@@ -403,8 +407,8 @@ func TestUpdatePackageNotesTheLimit(t *testing.T) {
 
 // add stops below a limit as update does: Auto 1.0.0 in T allows Sub <
 // 2.0.0 only, so add Sub writes 1.5.0, the newest version Auto allows,
-// and says why; --latest-stable writes 2.0.0. When nothing below the
-// limit is listed, add is refused with the reason.
+// and says why; --version writes 2.0.0. When nothing below the limit is
+// listed, add is refused with the reason and the version that gets past it.
 func TestAddStopsBelowALimit(t *testing.T) {
 	files := map[string]string{"T/T.csproj": `<Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup><TargetFramework>net8.0</TargetFramework></PropertyGroup>
@@ -416,9 +420,9 @@ func TestAddStopsBelowALimit(t *testing.T) {
 	reason := "Auto 1.0.0 allows Sub < 2.0.0 only (T.csproj)"
 	root := linkedCLIRoot(t, files, limitFeed(false, true))
 	add := []string{"add", "Sub", "--project", root, "--file", filepath.Join(root, "T", "T.csproj")}
-	code, stdout, stderr := runHermetic(t, append(add, "--dry-run", "--latest-stable")...)
+	code, stdout, stderr := runHermetic(t, append(add, "--dry-run", "--version", "2.0.0")...)
 	if code != ExitSuccess || !strings.Contains(stdout, "2.0.0") || strings.Contains(stderr, "stops at") {
-		t.Fatalf("--latest-stable: code=%d\nstdout=%s\nstderr=%s", code, stdout, stderr)
+		t.Fatalf("--version: code=%d\nstdout=%s\nstderr=%s", code, stdout, stderr)
 	}
 	code, stdout, stderr = runHermetic(t, append(add, "--format", "json")...)
 	if code != ExitSuccess {
@@ -436,7 +440,7 @@ func TestAddStopsBelowALimit(t *testing.T) {
 	only2[1].versions = only2[1].versions[1:] // Sub 2.0.0 alone
 	root = linkedCLIRoot(t, files, only2)
 	code, stdout, stderr = runHermetic(t, "add", "Sub", "--project", root, "--file", filepath.Join(root, "T", "T.csproj"))
-	if code != ExitRefused || !strings.Contains(stderr, reason) {
+	if code != ExitRefused || !strings.Contains(stderr, reason+"; --version 2.0.0 adds it anyway") {
 		t.Fatalf("nothing allowed: code=%d\nstdout=%s\nstderr=%s", code, stdout, stderr)
 	}
 }

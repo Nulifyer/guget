@@ -76,7 +76,7 @@ type Input struct {
 	// its newer versions dropped the project's platform
 	// (ecosystem.CompanionLimiter). Under the compatible policies such a
 	// version does not qualify, as with Capped. The stable choice ignores
-	// it: a moves the other reference too.
+	// it.
 	Companion func(version string) bool
 	// Recommended is the registry's own latest pointer
 	// (ecosystem.Assessment.Recommended). The stable choice never goes
@@ -110,7 +110,7 @@ type Offer struct {
 	// would move below its version and at least one would move up. Empty
 	// when the references are up to date under the policy.
 	Update string
-	// Latest is the stable policy's choice, what a writes, whether or not
+	// Latest is the stable policy's choice, whether or not
 	// it is newer: the same walk ignoring spec and compatibility, and never
 	// past Recommended. Under stable it equals Candidate.
 	Latest string
@@ -142,12 +142,11 @@ type Offer struct {
 	Capped string
 	// LatestCapped is the newest version Latest's walk takes when the
 	// versions Input.Capped reports are left out, when the cap keeps
-	// LatestUpdate out and it is an update: what a bulk update to the
-	// latest stable version (Ctrl+A) takes, as u stops below the cap.
+	// LatestUpdate out and it is an update.
 	// Empty otherwise, under every policy.
 	LatestCapped string
-	// Limit says why the compatible policy's choice stops below what a
-	// writes: why Update is older than LatestUpdate, or why there is no
+	// Limit says why the compatible policy's choice stops below the
+	// latest stable version: why Update is older than LatestUpdate, or why there is no
 	// Update while there is a LatestUpdate, or why u asks first (Unheld).
 	// Empty when nothing holds u back, and under stable.
 	Limit Limit

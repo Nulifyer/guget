@@ -63,9 +63,13 @@ func chooseAddVersion(inv *cliInvocation, snapshot *workspaceSnapshot, metadata 
 	}
 	if target == nil {
 		if reason != "" {
-			return "", "", inv.fail(ExitRefused, "edit refused: no version of %s is allowed by the packages installed with it: %s; pass --version, or --latest-stable for the latest stable version", packageID, reason)
+			return "", "", inv.fail(ExitRefused, "edit refused: no version of %s is allowed by the packages installed with it: %s; --version %s adds it anyway", packageID, reason, passed)
 		}
-		return "", "", inv.fail(ExitRefused, "edit refused: no version of %s qualifies under the %s update target for %s; pass --version, or --latest-stable for the latest stable version", packageID, policy, projectNames(projects))
+		way := "pass --version"
+		if assessment.Latest != nil {
+			way = "--version " + assessment.Latest.SemVer.String() + " adds the latest stable version anyway"
+		}
+		return "", "", inv.fail(ExitRefused, "edit refused: no version of %s qualifies under the %s update target for %s; %s", packageID, policy, projectNames(projects), way)
 	}
 	if reason != "" {
 		note = fmt.Sprintf("%s stops at %s, not %s: %s", packageID, target.SemVer.String(), passed, reason)
@@ -237,7 +241,6 @@ func (r *cliRuntime) runUpdateOutdated(ctx context.Context, inv *cliInvocation, 
 		r.deferLocks = deferred
 		defer func() { r.deferLocks = nil }()
 	}
-	stable := args.bools["latest-stable"]
 	policy := cliUpdateTarget(args)
 	doc.UpdateTarget = stringPtr(string(policy))
 	scope := newCLIEcosystemScope(args)
@@ -501,7 +504,7 @@ func (r *cliRuntime) runUpdateOutdated(ctx context.Context, inv *cliInvocation, 
 			skipUnanswered(row.Package)
 			return false
 		}
-		if !args.bools["include-pinned"] && l.stays(stable) {
+		if !args.bools["include-pinned"] && l.stays() {
 			if l.pinned {
 				pinned++
 			} else {
@@ -515,12 +518,12 @@ func (r *cliRuntime) runUpdateOutdated(ctx context.Context, inv *cliInvocation, 
 	listedPins := ecoListRows(pins, "", true)
 	var pinMoves []ecoListed
 	for _, l := range listedPins {
-		if move, ok := pinMove(snapshot, l, stable, args.bools["include-pinned"]); ok && rowMoves(l) {
+		if move, ok := pinMove(snapshot, l, args.bools["include-pinned"]); ok && rowMoves(l) {
 			nugetMoves, pinMoves = append(nugetMoves, move), append(pinMoves, l)
 		}
 	}
 	// Packages one property sets the version of go to one version.
-	warnings = append(warnings, settleSharedProperties(snapshot, metadata, !stable && policy.ChecksCompatibility(), nugetMoves, stays)...)
+	warnings = append(warnings, settleSharedProperties(snapshot, metadata, policy.ChecksCompatibility(), nugetMoves, stays)...)
 	// What the versions about to be written need in turn.
 	known := len(metadata.warnings)
 	if metadata, code = r.readIndirect(ctx, inv, snapshot, metadata, nugetMoves, all); code != ExitSuccess {
@@ -528,25 +531,9 @@ func (r *cliRuntime) runUpdateOutdated(ctx context.Context, inv *cliInvocation, 
 	}
 	warnings = append(warnings, metadata.warnings[known:]...)
 	partial = partial || metadata.incomplete
-	if stable {
-		// The latest stable versions are written as asked, also where
-		// they do not work together.
-		// Packages sharing a property are the exception: no file can
-		// give each its own.
-		var going []nugetBulkMove
-		for _, move := range nugetMoves {
-			if move.held == nil {
-				going = append(going, move)
-				continue
-			}
-			warnings = append(warnings, fmt.Sprintf("%s left unchanged in %s: %s", move.name, move.project.FileName, blockerConflict(*move.held)))
-		}
-		warnings = append(warnings, unmetWarnings(nugetBulkMoves(snapshot.ParsedProjects, metadata, going, all), nil)...)
-	} else {
-		// As Ctrl+U: a move that needs another package of its project
-		// first goes ahead only when the run moves that one far enough.
-		warnings = append(warnings, settleNuGetBulk(snapshot.ParsedProjects, metadata, nugetMoves, all)...)
-	}
+	// As Ctrl+U: a move that needs another package of its project first
+	// goes ahead only when the run moves that one far enough.
+	warnings = append(warnings, settleNuGetBulk(snapshot.ParsedProjects, metadata, nugetMoves, all)...)
 	if !policy.ChecksCompatibility() {
 		warnings = append(warnings, nugetUnusableWarnings(snapshot.ParsedProjects, metadata, nugetMoves)...)
 	}
@@ -556,7 +543,7 @@ func (r *cliRuntime) runUpdateOutdated(ctx context.Context, inv *cliInvocation, 
 	if !all {
 		warnings = append(warnings, behindLinkedBulkWarnings(snapshot, metadata, targets, nugetMoves)...)
 	}
-	if !stable && len(listedPins) > 0 {
+	if len(listedPins) > 0 {
 		pinHeld := make([]*model.Blocker, 0, len(pinMoves))
 		for _, move := range nugetMoves[len(nugetMoves)-len(pinMoves):] {
 			pinHeld = append(pinHeld, move.held)
@@ -600,36 +587,21 @@ func (r *cliRuntime) runUpdateOutdated(ctx context.Context, inv *cliInvocation, 
 			ecoMoves = append(ecoMoves, l)
 		}
 	}
-	if !stable {
-		var notes []string
-		ecoMoves, notes = settleEntries(listed, ecoMoves, policy, args.bools["include-pinned"])
-		warnings = append(warnings, notes...)
-	}
-	{
-		var notes []string
-		ecoMoves, notes = lowerSharedVersions(projects, listed, ecoMoves, policy, stable, args.bools["include-pinned"])
-		warnings = append(warnings, notes...)
-	}
-	ecoHeld := make([]*model.Blocker, len(ecoMoves))
-	if stable {
-		warnings = append(warnings, unmetEcoWarnings(projects, listed, ecoMoves, all)...)
-	} else {
-		// As Ctrl+U: a move that needs another package of its project
-		// first, such as an npm peer, goes ahead only when the run moves
-		// that one far enough.
-		var notes []string
-		ecoHeld, notes = settleEcoBulk(listed, ecoMoves, all, args.bools["include-pinned"])
-		warnings = append(warnings, notes...)
-		warnings = append(warnings, ecoLimitNotes(listed, ecoMoves, ecoHeld)...)
-	}
+	ecoMoves, settled := settleEntries(listed, ecoMoves, policy, args.bools["include-pinned"])
+	warnings = append(warnings, settled...)
+	ecoMoves, settled = lowerSharedVersions(projects, listed, ecoMoves, policy, args.bools["include-pinned"])
+	warnings = append(warnings, settled...)
+	// As Ctrl+U: a move that needs another package of its project first,
+	// such as an npm peer, goes ahead only when the run moves that one far
+	// enough.
+	ecoHeld, settled := settleEcoBulk(listed, ecoMoves, all, args.bools["include-pinned"])
+	warnings = append(warnings, settled...)
+	warnings = append(warnings, ecoLimitNotes(listed, ecoMoves, ecoHeld)...)
 	if !policy.ChecksCompatibility() {
 		var refs []model.Ref
 		var to []string
 		for i, l := range ecoMoves {
 			version := settledVersion(l, args.bools["include-pinned"])
-			if stable && l.model != nil {
-				version = cmp.Or(l.entry, l.model.UpdateTo(true))
-			}
 			if ecoHeld[i] == nil && l.ref.Project != nil && version != "" {
 				refs, to = append(refs, l.ref), append(to, version)
 			}
@@ -651,7 +623,7 @@ func (r *cliRuntime) runUpdateOutdated(ctx context.Context, inv *cliInvocation, 
 		if ecoNarrowed[key] {
 			byKey[key].narrowed = true
 		}
-		if version := settledVersion(l, args.bools["include-pinned"]); version != "" && (!stable || l.entry != "") {
+		if version := settledVersion(l, args.bools["include-pinned"]); version != "" {
 			p := byKey[key]
 			if p.settled == nil {
 				p.settled = map[string]string{}
@@ -698,7 +670,7 @@ func (r *cliRuntime) runUpdateOutdated(ctx context.Context, inv *cliInvocation, 
 		defer func() { r.limitMetadata = nil }()
 	}
 	common := passFlags(args, "project", includeIgnoredFlag, "interactive", "timeout")
-	selector := passFlags(args, "latest", "latest-stable", "latest-compatible", "update-target", "include-pinned", "dry-run")
+	selector := passFlags(args, "latest", "latest-compatible", "update-target", "include-pinned", "dry-run")
 	updated, failed := 0, 0
 	firstFailure, firstCode := "", ExitSuccess
 	edited := map[string]bool{}
@@ -1104,12 +1076,12 @@ type nugetBulkMove struct {
 
 // pinMove is the bulk move of a pin's row (loadCLINuGetPins), to the
 // version its update takes. ok is false when it moves nowhere.
-func pinMove(snapshot *workspaceSnapshot, l ecoListed, stable, pastHolds bool) (_ nugetBulkMove, ok bool) {
+func pinMove(snapshot *workspaceSnapshot, l ecoListed, pastHolds bool) (_ nugetBulkMove, ok bool) {
 	if l.model == nil || l.ref.Project == nil {
 		return nugetBulkMove{}, false
 	}
-	to := l.model.UpdateTo(stable)
-	if pastHolds && !stable {
+	to := l.model.UpdateTo()
+	if pastHolds {
 		to = l.model.UpdatePastHolds()
 	}
 	if to == "" {
@@ -1129,8 +1101,8 @@ func pinMove(snapshot *workspaceSnapshot, l ecoListed, stable, pastHolds bool) (
 }
 
 // settleNuGetBulk sets held on the moves that need another package of their
-// project at a version the run does not write, as Ctrl+U and Ctrl+A settle
-// theirs (model.SettleBulk): each move sets its project and every project
+// project at a version the run does not write, as Ctrl+U settles its
+// own (model.SettleBulk): each move sets its project and every project
 // sharing its version entry, and needs what the version's dependency groups
 // ask of each of them (nuget.Needs), itself or through packages no project
 // declares, as far as withIndirect read those. A move held back also holds back the

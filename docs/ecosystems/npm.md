@@ -72,7 +72,7 @@ the workspace above it. It then shows and updates that member alone, with the
 workspace's lockfile and catalogs. A catalog entry it moves is also that of
 the other members, so it stays at a version that their `engines.node` and the
 peers of their packages allow. `update --file` naming the member at the root
-does the same. `--latest-stable` moves the entry past that, with a warning.
+does the same. `--version` moves the entry past that.
 When the registry does not supply one of those packages, `update` without a
 package leaves the entry alone, says which package, and exits 7. With `sharedWorkspaceLockfile: false`, each member's versions come
 from its own `pnpm-lock.yaml`, which an update leaves to restore.
@@ -392,11 +392,11 @@ in `peerDependencies`; Guget removes it.
 
 ## Update a package
 
-`u`, `a`, and `guget update` change the version and keep its operator:
+`u`, `v`, and `guget update` change the version and keep its operator:
 `"^4.18.0"` becomes `"^5.3.0"`, and `"18.2.0"` becomes `"19.3.1"`, still
 exact. An exact version is not a pin: npm has no pin syntax, and writes exact
-versions for every package under `save-exact`. So `u`, `a`, `Ctrl+U`,
-`Ctrl+A`, and `guget update --all` move it without asking, as they move any
+versions for every package under `save-exact`. So `u`, `Ctrl+U`,
+and `guget update --all` move it without asking, as they move any
 other range. A `catalog:` spec updates the catalog entry.
 
 A range narrowed on purpose is pinned by its range: `"~4.1.0"`, `"~1.2"`,
@@ -442,7 +442,7 @@ refuses that tree too. A package the project lists only in
 `peerDependencies`, which its consumer provides, does not count. Neither does a
 declaration whose installed version, or a version its range allows, satisfies the peer.
 Guget reads peers from the package documents it already fetched and runs
-no package manager. `v` and `a` can still choose the version.
+no package manager. `v` can still choose the version.
 
 Under the compatible policies, a package stops where its partner has to. When
 `vitest` 5 needs a newer Node.js than your `engines.node`, `u` offers the
@@ -502,11 +502,10 @@ that npm ships:
   its range. A range written at a prerelease, such as
   `^2.0.0-beta.1`, takes newer prereleases until a newer stable version is
   published.
-- `a` offers the `latest` tag, or, when that version is deprecated, the
-  highest stable version that is not. This is `npm outdated`'s `Latest`.
-  `a` never goes past it. When a release-age gate holds it back, `a` offers
-  the newest older stable version the gate allows. When `u` offers a newer
-  version than this, `a` writes that one.
+- The latest stable version is the `latest` tag, or, when that version is
+  deprecated, the highest stable version that is not. This is
+  `npm outdated`'s `Latest`. When a release-age gate holds it back, it is the
+  newest older stable version the gate allows.
 - `u` is not `npm outdated`'s `Wanted`, which stays inside the range: for
   `^4.18.0`, `Wanted` is the newest 4.x and `u` the newest version the
   project can run. Inside the range both choose the same way. A publisher
@@ -517,13 +516,14 @@ that npm ships:
   `engines.node` does not allow the oldest Node.js that range allows is not
   compatible: for `"engines": { "node": ">=18" }`, a version that needs
   `>=20` or `^18.18.0`. npm passes over such versions for the Node.js in
-  use when another one fits. `u` passes over them, and `a` still offers
-  them, labelled, with the reason in the detail panel. `v` marks them. An
+  use when another one fits. `u` passes over them, and the detail panel
+  gives the reason. `v` marks them, and you can still pick one. An
   installed one keeps its status, because npm only warns about it
   (`EBADENGINE`); the detail panel says `installs with a warning`. A version with no `engines.node`
   counts as compatible. Guget reads `engines` from the package document it
   already fetches, and never runs Node.js.
-- With `update-target` set to `stable`, `u` writes what `a` does. See
+- With `update-target` set to `stable`, `u` writes the latest stable
+  version. See
   [update target](../settings.md#update-target).
 - An installed version that is deprecated is marked deprecated, with the
   registry's message.

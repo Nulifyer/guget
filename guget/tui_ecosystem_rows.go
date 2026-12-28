@@ -151,7 +151,7 @@ func ecoPackageRow(r model.Row, owners map[*model.Project]*ecoProject) packageRo
 }
 
 // notOfferedWhy completes "Nothing newer ..." for a row whose only newer
-// version is a's: one the project's platforms cannot use or Guget could
+// version is one u does not write: one the project's platforms cannot use or Guget could
 // not check, or, for Go, one outside the module's major.
 func (r *ecoRow) notOfferedWhy() string {
 	if len(r.Limits) > 0 {

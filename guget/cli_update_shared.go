@@ -22,11 +22,8 @@ import (
 // that differs from its own version, and leaves out the moves with none.
 // projects are the workspace's, which use the definitions too. It returns
 // the moves left, and a warning for each that goes less far or stays.
-func lowerSharedVersions(projects []*ecoProject, listed, moves []ecoListed, policy UpdateTarget, stable, pastHolds bool) (left []ecoListed, notes []string) {
+func lowerSharedVersions(projects []*ecoProject, listed, moves []ecoListed, policy UpdateTarget, pastHolds bool) (left []ecoListed, notes []string) {
 	pick := func(row model.Row) (string, bool) {
-		if stable {
-			return row.UpdateTo(true), row.State == model.Loading
-		}
 		return rowSettles(&row, pastHolds), row.State == model.Loading
 	}
 	ws := &model.Workspace{}
@@ -59,7 +56,7 @@ func lowerSharedVersions(projects []*ecoProject, listed, moves []ecoListed, poli
 			refs, to = append(refs, l.ref), append(to, version)
 		}
 	}
-	shared := model.SettleShared(ws, refs, to, policy, stable, pick)
+	shared := model.SettleShared(ws, refs, to, policy, pick)
 	for i, l := range moves {
 		if at[i] < 0 {
 			left = append(left, l)

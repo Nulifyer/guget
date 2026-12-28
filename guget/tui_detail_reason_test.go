@@ -23,8 +23,8 @@ func detailOf(t *testing.T, p *ecoProject, width int) string {
 	return strings.Join(strings.Fields(text.Strip(m.renderDetail(row))), " ")
 }
 
-// A newer version the adapter keeps from u and a, such as another build
-// flavour, has the adapter's reason; so has a's version when the platforms
+// A newer version the adapter keeps from u, such as another build
+// flavour, has the adapter's reason; so has the latest stable version when the platforms
 // cannot use it.
 func TestDetailGivesTheAdapterReason(t *testing.T) {
 	project := func(spec string, versions ...ecosystem.PublishedVersion) *ecoProject {
@@ -47,7 +47,7 @@ func TestDetailGivesTheAdapterReason(t *testing.T) {
 		ecosystem.PublishedVersion{Version: "3.0.0", Compat: ecosystem.Incompatible, Reason: "3.0.0 needs Java 17, but this project builds for Java 11."},
 		ecosystem.PublishedVersion{Version: "2.1.0", Compat: ecosystem.Compatible},
 		ecosystem.PublishedVersion{Version: "2.0.0"}), 60)
-	for _, want := range []string{"u 2.1.0 minor", "a 3.0.0 major ! not java 11", "! 3.0.0 needs Java 17, but this project builds for Java 11", "pom.xml 2.0.0 → 2.1.0"} {
+	for _, want := range []string{"u 2.1.0 minor", "v 3.0.0 major ! not java 11", "! 3.0.0 needs Java 17, but this project builds for Java 11", "pom.xml 2.0.0 → 2.1.0"} {
 		if !strings.Contains(got, want) {
 			t.Errorf("detail lacks %q:\n%s", want, got)
 		}
@@ -65,8 +65,8 @@ func TestDetailNamesThePlatform(t *testing.T) {
 		old, new  string
 		want      string
 	}{
-		{ecosystem.PyPI, pypi.New(pypi.Options{}), []string{">=3.8"}, "1.24.0", "2.5.5", "a 2.5.5 major ! not python >=3.8"},
-		{ecosystem.Go, gomod.New(gomod.Options{}), []string{"go 1.20"}, "v1.24.0", "v1.25.5", "a v1.25.5 minor ! not go 1.20"},
+		{ecosystem.PyPI, pypi.New(pypi.Options{}), []string{">=3.8"}, "1.24.0", "2.5.5", "v 2.5.5 major ! not python >=3.8"},
+		{ecosystem.Go, gomod.New(gomod.Options{}), []string{"go 1.20"}, "v1.24.0", "v1.25.5", "v v1.25.5 minor ! not go 1.20"},
 	} {
 		got := detailOf(t, &ecoProject{
 			project: ecosystem.Project{Ecosystem: tc.eco, Name: "app", Manifest: "/w/app/manifest", Platforms: tc.platforms,
@@ -104,7 +104,7 @@ func TestDetailCountsTheVulnerabilitiesEachKeyFixes(t *testing.T) {
 	), 60)
 	for _, want := range []string{
 		"web pinned",
-		"u 1.0.5 patch fixes 1/2 a 2.0.0 major fixes 2/2 past pin v 1.3.0 minor fixes 2/2 lowest",
+		"u 1.0.5 patch fixes 1/2 v 2.0.0 major fixes 2/2 past pin v 1.3.0 minor fixes 2/2 lowest",
 		"package.json ~1.0.0 → ~1.0.5 package-lock.json 1.0.0 then",
 		"▲ 1 high 1 low fixed in high GHSA-high",
 		"Reads any file 1.3.0 low GHSA-low",
@@ -116,7 +116,7 @@ func TestDetailCountsTheVulnerabilitiesEachKeyFixes(t *testing.T) {
 
 	// Without a known fix no version counts, and v has nothing to offer.
 	got = detailOf(t, vulnerableProject(ecosystem.Advisory{ID: "GHSA-open", Severity: "high"}), 60)
-	if !strings.Contains(got, "a 2.0.0 major fixes 0/1") || strings.Contains(got, "lowest") {
+	if !strings.Contains(got, "v 2.0.0 major fixes 0/1") || strings.Contains(got, "lowest") {
 		t.Errorf("an advisory without a fix:\n%s", got)
 	}
 }

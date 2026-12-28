@@ -61,8 +61,8 @@ func mixedFrameworkAppAt(t *testing.T, api, tests string) (*App, string) {
 func TestAllProjectsUGivesEachProjectItsOwnTarget(t *testing.T) {
 	m, root := mixedFrameworkApp(t)
 	row := selectedRow(m)
-	if s := row.eco.Status(); s == model.StatusCurrent || row.eco.UpdateTo(false) != "4.0.0" {
-		t.Fatalf("row status %s, u %q; want an update to 4.0.0", s, row.eco.UpdateTo(false))
+	if s := row.eco.Status(); s == model.StatusCurrent || row.eco.UpdateTo() != "4.0.0" {
+		t.Fatalf("row status %s, u %q; want an update to 4.0.0", s, row.eco.UpdateTo())
 	}
 	detail := text.Strip(m.renderEcoDetail(row))
 	for _, want := range []string{"→ 4.0.0", "→ 2.0.0", "per project"} {
@@ -93,9 +93,9 @@ func TestMergedRowAvailableShowsTheNewestTargetWhenCurrent(t *testing.T) {
 	if got := availableText(&row.eco.Row); got != "4.0.0" {
 		t.Errorf("Available %q, want 4.0.0", got)
 	}
-	// a still moves the project behind to the latest.
+	// The latest stable is still newer than the project behind.
 	if got := row.eco.Stable; got != "4.0.0" {
-		t.Errorf("a's version %q, want 4.0.0", got)
+		t.Errorf("Stable %q, want 4.0.0", got)
 	}
 }
 

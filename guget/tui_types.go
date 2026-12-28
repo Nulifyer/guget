@@ -542,7 +542,7 @@ type confirmUpdate struct {
 	// stays open across the reload that work ends with: the queued change
 	// plans again against the reloaded workspace when it runs.
 	queues bool
-	// key is the key that asks the question again (u, a, U, A, v). A
+	// key is the key that asks the question again (u, U, v). A
 	// reload closes a question that does not queue, since its update was
 	// planned against the projects the reload replaces, and the status
 	// says to press key again.

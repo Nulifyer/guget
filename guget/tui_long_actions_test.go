@@ -656,7 +656,7 @@ func TestEscStopSaysWhichQueuedChangesItDropped(t *testing.T) {
 		job, _, _ := m.startToolJob("restore", 1, "dotnet restore", "App.csproj")
 		m.restoreJob, m.ctx.Restoring = job, true
 		m.selectPackageByName("A")
-		m.queueUpdate(selectedRow(m), false, scopeSelected)
+		m.queueUpdate(selectedRow(m), scopeSelected)
 		if got := m.queuedNames(); len(got) != 1 {
 			t.Fatalf("queue %v, want A", got)
 		}

@@ -96,13 +96,13 @@ func writtenVersions(t *testing.T, root string, files map[string]string) string 
 	return strings.Join(out, " | ")
 }
 
-// pressShown presses key, Ctrl+U or Ctrl+A, and confirms it.
-func pressShown(t *testing.T, m *App, messages chan ui.Event, key rune) {
+// pressShown presses Ctrl+U and confirms it.
+func pressShown(t *testing.T, m *App, messages chan ui.Event) {
 	t.Helper()
 	m.selectProjectByKey("")
 	m.rebuildPackageRows()
 	m.focus = focusPackages
-	executeActionCmd(t, m, m.HandleEvent(ctrl(key)))
+	executeActionCmd(t, m, m.HandleEvent(ctrl('u')))
 	executeActionCmd(t, m, m.HandleEvent(ui.KeyPress(ui.Key{Code: 'y'})))
 	finishActionReload(t, m, messages)
 }
@@ -174,7 +174,7 @@ func TestUpdatePassesOverDroppedVersions(t *testing.T) {
 				t.Errorf("update --all: exit %d, wrote %s, want %s\n%s%s", code, got, tc.want, stdout, stderr)
 			}
 			m, messages, root := newActionTestAppFiles(t, tc.files, tc.feed)
-			pressShown(t, m, messages, 'u')
+			pressShown(t, m, messages)
 			if got := writtenVersions(t, root, tc.files); got != tc.want {
 				t.Errorf("ctrl+u: wrote %s, want %s", got, tc.want)
 			}
@@ -182,38 +182,28 @@ func TestUpdatePassesOverDroppedVersions(t *testing.T) {
 	}
 }
 
-// The latest stable version ignores all of it: --latest-stable, a, and
-// Ctrl+A write the newest, dropped or not, and say so.
-func TestLatestStableTakesDroppedVersions(t *testing.T) {
+// The stable policy ignores all of it and writes the newest, dropped or
+// not. So does a version picked with v, and the status says so.
+func TestStablePolicyAndPickTakeDroppedVersions(t *testing.T) {
 	files := map[string]string{"app/app.csproj": droppedProject("net8.0", []string{"B", "C"})}
 	feed := []goldenFeedPackage{needsC, droppedC}
 	root := linkedCLIRoot(t, files, feed)
-	runHermetic(t, "update", "--all", "--latest-stable", "--project", root)
+	runHermetic(t, "update", "--all", "--update-target", "stable", "--project", root)
 	if got := writtenVersions(t, root, files); got != "app: B 11.0.0, C 11.0.0" {
-		t.Errorf("--latest-stable wrote %s", got)
-	}
-	m, messages, root := newActionTestAppFiles(t, files, feed)
-	m.selectProjectByKey("")
-	m.rebuildPackageRows()
-	if risk := m.planShownUpdate(true).riskText(); !strings.Contains(risk, "1 has no net8.0 build") || strings.Contains(risk, "support") {
-		t.Errorf("ctrl+a asks with %q", risk)
-	}
-	pressShown(t, m, messages, 'a')
-	if got := writtenVersions(t, root, files); got != "app: B 11.0.0, C 11.0.0" {
-		t.Errorf("ctrl+a wrote %s", got)
+		t.Errorf("--update-target stable wrote %s", got)
 	}
 
-	m, messages, root = newActionTestAppFiles(t, files, feed)
+	m, messages, root := newActionTestAppFiles(t, files, feed)
 	m.selectPackageByName("B")
-	executeActionCmd(t, m, m.HandleEvent(ui.KeyPress(ui.Key{Code: 'a', Text: "a"})))
+	executeActionCmd(t, m, m.applyEcoVersion(selectedRow(m), "11.0.0", scopeSelected))
 	finishActionReload(t, m, messages)
 	if got := writtenVersions(t, root, files); got != "app: B 11.0.0, C 9.0.0" {
-		t.Errorf("a wrote %s", got)
+		t.Errorf("v wrote %s", got)
 	}
 	m.selectPackageByName("C")
-	executeActionCmd(t, m, m.HandleEvent(ui.KeyPress(ui.Key{Code: 'a', Text: "a"})))
+	executeActionCmd(t, m, m.applyEcoVersion(selectedRow(m), "11.0.0", scopeSelected))
 	if !strings.Contains(m.ctx.StatusLine+m.lastWriteNotice, "11.0.0 has no net8.0 build") {
-		t.Errorf("a says %q", m.ctx.StatusLine)
+		t.Errorf("v says %q", m.ctx.StatusLine)
 	}
 }
 
@@ -349,7 +339,7 @@ func TestDroppedVersionWording(t *testing.T) {
 	}
 	m, _ = detail(t, "net8.0", "B 10.0.0,C 10.0.0", "B")
 	m.HandleEvent(ui.KeyPress(ui.Key{Code: 'u', Text: "u"}))
-	if want := "Nothing newer that fits C 10.0.0; a updates B to 11.0.0"; !strings.Contains(m.ctx.StatusLine, want) {
+	if want := "Nothing newer that fits C 10.0.0; v can update B to 11.0.0"; !strings.Contains(m.ctx.StatusLine, want) {
 		t.Errorf("u says %q, want %q", m.ctx.StatusLine, want)
 	}
 

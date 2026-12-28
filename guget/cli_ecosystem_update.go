@@ -17,8 +17,8 @@ import (
 )
 
 // planEcoUpdateCommand plans update for one ecosystem other than NuGet:
-// the TUI's u (no selector or --latest), a (--latest-stable), or an explicit --version, for
-// each declaration in route.refs, with the TUI's planner (model.ChooseUpdate
+// the TUI's u (no selector or --latest), or an explicit --version, for each
+// declaration in route.refs, with the TUI's planner (model.ChooseUpdate
 // and the adapter's UpdateVersion). Without --include-pinned, exact pins
 // are left where they are and listed with --all, and refused when named
 // with --file, as NuGet's are; --include-pinned moves them, keeping their
@@ -29,7 +29,6 @@ func (r *cliRuntime) planEcoUpdateCommand(ctx context.Context, inv *cliInvocatio
 	packageID := args.positionals[0]
 	version := args.value("version", "")
 	latest := version == ""
-	useStable := args.bools["latest-stable"]
 	name := refs[0].project.adapter.Info().DisplayName
 
 	editable := 0
@@ -122,15 +121,15 @@ func (r *cliRuntime) planEcoUpdateCommand(ctx context.Context, inv *cliInvocatio
 				return versionUnlessAt(row, version), false
 			case r.settledFor(row.Refs[0]) != "":
 				return versionUnlessAt(row, r.settledFor(row.Refs[0])), false
-			case !useStable && args.bools["include-pinned"]:
+			case args.bools["include-pinned"]:
 				// Past holds too, rewriting each in its form.
 				return row.UpdatePastHolds(), false
-			case !useStable && !skipPins && row.UpdateTo(false) == "" && row.PastHold != "":
+			case !skipPins && row.UpdateTo() == "" && row.PastHold != "":
 				// Nothing newer is inside the hold: u's version is past it,
 				// which --file refuses below without --include-pinned.
 				return row.PastHold, false
 			}
-			return row.UpdateTo(useStable), false
+			return row.UpdateTo(), false
 		})
 	}
 	up := choose()
@@ -180,13 +179,7 @@ func (r *cliRuntime) planEcoUpdateCommand(ctx context.Context, inv *cliInvocatio
 	if refusal := up.holdRefusal(rel); refusal != "" {
 		return mutationPlan{}, inv.fail(ExitRefused, "edit refused: %s", refusal)
 	}
-	if useStable && len(needScope) > 0 {
-		// Written alone, as asked: what does not work with it is named.
-		warnings = append(warnings, unmetUpdateWarnings(up, projects, needScope, !route.explicitFiles)...)
-		if unchecked := uncheckedWarning(needScope, packageID); unchecked != "" && len(up.edited) > 0 {
-			warnings = append(warnings, unchecked)
-		}
-	} else if len(needScope) > 0 && len(up.edited) > 0 {
+	if len(needScope) > 0 && len(up.edited) > 0 {
 		// As u: every other package that must move is asked about once. A
 		// run of several updates has settled this (settleEcoBulk).
 		what := updateNamed(packageID, up.versions)
@@ -243,8 +236,8 @@ func (r *cliRuntime) planEcoUpdateCommand(ctx context.Context, inv *cliInvocatio
 	if up.again > 0 {
 		warnings = append(warnings, fmt.Sprintf("%d more declaration(s) of %s share a file this update writes; run the command again to update them", up.again, packageID))
 	}
-	if latest && len(up.edited)+len(up.pins) == 0 && up.skipped > 0 && !useStable && r.collectMoves == nil {
-		// Say what a would do, as the TUI's status line does.
+	if latest && len(up.edited)+len(up.pins) == 0 && up.skipped > 0 && r.collectMoves == nil {
+		// Name the version v would pick, as the TUI's status line does.
 		for _, ref := range refs {
 			row := newEcoPackageRow(ref.project, ref.index)
 			if row.eco.Update == "" && row.eco.Stable != "" {
@@ -252,11 +245,11 @@ func (r *cliRuntime) planEcoUpdateCommand(ctx context.Context, inv *cliInvocatio
 				if !route.explicitFiles {
 					where = ecoProjectName(ref.project) + ": "
 				}
-				flags := "--latest-stable"
+				flags := "--version " + row.eco.Stable
 				if dep := ref.project.project.Dependencies[ref.index]; dep.Held || dep.Pinned {
 					flags = "--include-pinned " + flags
 				}
-				warnings = append(warnings, fmt.Sprintf("%snothing newer %s; %s updates %s to %s", where, row.eco.notOfferedWhy(), flags, packageID, row.eco.Stable))
+				warnings = append(warnings, fmt.Sprintf("%snothing newer %s; %s updates %s anyway", where, row.eco.notOfferedWhy(), flags, packageID))
 				break
 			}
 		}

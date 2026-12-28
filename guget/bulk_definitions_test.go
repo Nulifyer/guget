@@ -174,7 +174,7 @@ func TestConditionalReferenceIsJudgedByItsOwnFrameworks(t *testing.T) {
 				row = r
 			}
 		}
-		if row.eco == nil || row.eco.UpdateTo(false) != "9.0.0" || len(row.eco.Unusable) != 0 {
+		if row.eco == nil || row.eco.UpdateTo() != "9.0.0" || len(row.eco.Unusable) != 0 {
 			t.Fatalf("row %+v", row.eco)
 		}
 		dep := row.eco.refs[0].project.project.Dependencies[row.eco.refs[0].index]

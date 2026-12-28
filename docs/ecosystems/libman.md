@@ -250,7 +250,7 @@ Guget refuses, and changes nothing, when:
   "couldn't ask every provider"; try again when it answers.
 
 Adopting contacts the CDNs with the folder's name, so Guget does it only for
-the row you choose: Ctrl+U, Ctrl+A, `U`, and `guget update` never adopt.
+the row you choose: `Ctrl+U`, `U`, and `guget update` never adopt.
 
 ## A library with no version
 
@@ -292,10 +292,9 @@ delete its folder, `wwwroot/lib/<name>`.
 
 ## Update a library
 
-`u`, `a`, and `guget update` rewrite `"jquery@3.6.0"` to `"jquery@3.7.1"`
-and change nothing else, as `libman update jquery --to 3.7.1` does. Because
-every library is pinned, `u` and `a` both move it to the latest stable
-version:
+`u` and `guget update` rewrite `"jquery@3.6.0"` to `"jquery@3.7.1"` and
+change nothing else, as `libman update jquery --to 3.7.1` does. They move the
+library to its latest stable version:
 
 - cdnjs: the version cdnjs marks as current, which `libman update` also
   installs.
@@ -307,13 +306,13 @@ update with `LIB018`, and Guget refuses it too, naming the missing files and
 some of the files the version does have, starting with any that have the
 same file name. A glob that matches nothing is not an error, as in LibMan.
 Guget gets the version's file list from the provider. It fetches the list
-for the latest version while it checks for updates, so `u` and `a` do not
+for the latest version while it checks for updates, so `u` does not
 wait for it. If the provider cannot answer, Guget does not update the
 library.
 
 A jsDelivr GitHub library (`gh/owner/repo@tag`) updates the same way. Its
 versions are the repository's tags, as jsDelivr's data API lists them, and
-`u` and `a` move it to the newest tag that is not a prerelease.
+`u` moves it to the newest tag that is not a prerelease.
 
 To choose another version, press `v` in the TUI or run
 `guget show jquery --versions --ecosystem libman`. Versions are listed

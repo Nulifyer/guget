@@ -105,14 +105,11 @@ func TestUpdateAsksForPackagesNeededIndirectly(t *testing.T) {
 			}
 		})
 	}
-	t.Run("latest stable warns", func(t *testing.T) {
+	t.Run("a version named moves alone", func(t *testing.T) {
 		root := linkedCLIRoot(t, files, indirectFeed())
-		code, _, stderr := runHermetic(t, "update", "Top", "--all", "--latest-stable", "--project", root)
+		code, _, stderr := runHermetic(t, "update", "Top", "--all", "--version", "2.0.0", "--project", root)
 		if got := versionsIn(t, filepath.Join(root, "App", "App.csproj")); code != ExitSuccess || got != "Top 2.0.0, Base 1.0.0, Extra 1.0.0" {
-			t.Errorf("code %d, versions %s", code, got)
-		}
-		if !strings.Contains(stderr, "Top 2.0.0 needs Base >=2.0.0") {
-			t.Errorf("stderr:\n%s", stderr)
+			t.Errorf("code %d, versions %s\n%s", code, got, stderr)
 		}
 	})
 }

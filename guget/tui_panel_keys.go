@@ -34,10 +34,10 @@ func (p *projectPanel) HandleKey(k ui.KeyEvent) ui.Effect {
 		p.app.moveProjectCursor(len(p.app.projects.items))
 	case "enter":
 		p.app.focus = focusPackages
-	case "u", "U", "a", "A":
+	case "u", "U":
 		return p.app.noticeStatus("Press Enter to focus packages, then select a package to update")
-	case "ctrl+u", "ctrl+a":
-		return p.app.pressUpdateShown(k.String() == "ctrl+a")
+	case "ctrl+u":
+		return p.app.pressUpdateShown()
 	}
 	return nil
 }
@@ -61,18 +61,17 @@ func (p *packagePanel) HandleKey(k ui.KeyEvent) ui.Effect {
 		m.movePackageCursor(-len(m.packages.rows))
 	case "end":
 		m.movePackageCursor(len(m.packages.rows))
-	case "u", "U", "a", "A":
-		key := mainKey(k.String())
+	case "u", "U":
 		scope := scopeSelected
-		if key == "U" || key == "A" {
+		if mainKey(k.String()) == "U" {
 			scope = scopeAll
 		}
-		return m.pressUpdate(key == "a" || key == "A", scope, k.Key().IsRepeat)
-	case "ctrl+u", "ctrl+a":
+		return m.pressUpdate(scope, k.Key().IsRepeat)
+	case "ctrl+u":
 		if k.Key().IsRepeat {
 			return nil
 		}
-		return m.pressUpdateShown(k.String() == "ctrl+a")
+		return m.pressUpdateShown()
 	case "v":
 		if problem := m.selectedRowRefusal("Choosing a version"); problem != "" {
 			return m.refusalStatus("No version picker", problem)
@@ -110,7 +109,7 @@ func (p *packagePanel) HandleKey(k ui.KeyEvent) ui.Effect {
 }
 func (p *detailPanel) HandleKey(k ui.KeyEvent) ui.Effect {
 	switch mainKey(k.String()) {
-	case "u", "U", "a", "A", "ctrl+u", "ctrl+a", "d", "t":
+	case "u", "U", "ctrl+u", "d", "t":
 		// The detail shows the selected package: its change keys act on
 		// it as they do in the list, never silently. Ctrl+U is Update
 		// shown here too, not a page up.

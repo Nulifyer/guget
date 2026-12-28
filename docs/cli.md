@@ -555,34 +555,32 @@ Without `--version`, `update` chooses each project's version:
 
 ```bash
 guget update Newtonsoft.Json --project ./src --dry-run --format json
-guget update Newtonsoft.Json --latest-stable --project ./src
+guget update Newtonsoft.Json --version 13.0.3 --project ./src
 ```
 
 | Flag | Writes | TUI key |
 | --- | --- | --- |
 | none | The update target: the version `list --outdated` shows as `updateTarget`, under the [update target](settings.md#update-target) setting or `--update-target`. | `u` |
 | `--latest` | The same as no flag: the update target, the newest version every framework of the project can use under the default setting. `--update-target` works with it. | `u` |
-| `--latest-stable` | The latest stable version, even when the project's frameworks cannot use it, with a warning. This is what `dotnet package update` chooses. | `a` |
 | `--latest-compatible` | The update target under `compatible-stable`, the same as `--update-target compatible-stable`. | `u` |
-| `--version VERSION` | That version. | |
+| `--version VERSION` | That version, even when the project cannot use it. | `v` |
 
 The update target compares with the requested lower bound, as
 `dotnet package update` does, and never lowers a version. A project with
 nothing newer keeps its version; the plan lists it with the operation
 `unchanged`, and the command still exits 0. `--update-target stable` chooses
-what `--latest-stable` chooses, except that a reference on a prerelease moves to a
-newer stable version once one is listed.
+what `dotnet package update` chooses, except that a reference on a prerelease
+moves to a newer stable version once one is listed.
 
-Give at most one of `--version`, `--latest`, `--latest-stable`, and
-`--latest-compatible`. `--update-target` works with `--latest` or alone.
-Other combinations exit 1. Exact pins follow the same rules as an explicit version.
-The document's `updateTarget` key names the policy used, or is `null` for
-`--version`.
+Give at most one of `--version`, `--latest`, and `--latest-compatible`.
+`--update-target` works with `--latest` or alone. Other combinations exit 1.
+Exact pins follow the same rules as an explicit version. The document's
+`updateTarget` key names the policy used, or is `null` for `--version`.
 
 > [!NOTE]
 > `--latest` means the update target, as in v1.12.0 and earlier. The 2.0
-> release candidates used it for the latest stable version; use
-> `--latest-stable` for that.
+> release candidates used it for the latest stable version. Use
+> `--update-target stable` for that, or name the version with `--version`.
 
 With `--all`, each project gets its own target, as with `dotnet package
 update`, so projects can end on different versions. Projects linked by
@@ -615,15 +613,11 @@ too`.
 
 When the new version needs another package of the project newer, `update`
 asks to move that one too; see
-[packages that must move too](#packages-that-must-move-too). With
-`--latest-stable` the update goes ahead alone, with a warning: `Design 2.0.0
-needs Relational >=2.0.0, and Directory.Packages.props has 1.0.0; restore
-fails until it moves too`, or for the other ecosystems `vitest 4.0.18 needs
-@vitest/ui >=4.0.18, not ^3.2.4 (package.json); restore may fail`. With `--version`, Guget reads no metadata and
-cannot tell.
+[packages that must move too](#packages-that-must-move-too). With `--version`,
+Guget reads no metadata and cannot tell.
 
-`--latest-stable` and `--update-target stable` also warn about a version that a
-project's platform cannot use, for `update` and `add` in every ecosystem:
+`--update-target stable` warns about a version that a project's platform
+cannot use, for `update` and `add` in every ecosystem:
 `Microsoft.EntityFrameworkCore 11.0.1 does not support net10.0 (App.csproj);
 restore may fail`. A version that stopped building for a target framework, so
 that restore falls back to its .NET Standard build, gives `C 11.0.0 has no
@@ -635,8 +629,8 @@ project the move reaches through `ProjectReference`, so the update stops at
 the newest version the range allows, and a warning says what it passed over:
 `Sub stops at 1.5.0 in T.csproj, not 2.0.0: Auto 1.0.0 allows Sub < 2.0.0
 only (T.csproj)`. This holds for `update PACKAGE`, with `--all` or `--file`,
-and for `update` without a package. `--latest-stable` and `--version` go past
-the limit; `--latest-stable` warns when it does.
+and for `update` without a package. `--version` goes past the limit, and so
+does `update PACKAGE --update-target stable`, without a warning.
 
 The same holds when the new version needs a package that the update target
 keeps at a [version with a build for the project's
@@ -731,7 +725,7 @@ the file it is declared in. The dry run plans them in `changes` too, with
 edit takes. A pinned package (`pinned: true`) also takes `--include-pinned`;
 on a terminal, the question marks it and `y` covers it.
 
-`--version` and `--latest-stable` write the package you name alone.
+`--version` writes the package you name alone.
 `update` without a package moves packages together where every one of them is
 outdated, and asks nothing.
 
@@ -769,12 +763,11 @@ Leave out the package to update everything that is outdated:
 ```bash
 guget update --project ./src --dry-run
 guget update --project ./src --file App/App.csproj
-guget update --latest-stable --project ./src --restore
+guget update --project ./src --restore
 ```
 
 `update` without a package moves every outdated direct package of the
-workspace, or of the `--file` targets, to its update
-target, or to the latest stable version with `--latest-stable`. A package is
+workspace, or of the `--file` targets, to its update target. A package is
 outdated when `list --outdated --direct` would list it. `--ecosystem` limits
 the run to some ecosystems. Exact pins are skipped with a warning unless you
 pass `--include-pinned`, a [pinned range](#pinned-ranges) moves only inside
@@ -794,14 +787,11 @@ new version. A [transitive pin](#nuget-transitive-pins) counts too, and moves
 in the same run. A package left unchanged in a project also stays in the
 projects it references, where moving it would leave that project below the
 version it gets through the reference (NU1605): `Db left unchanged in
-M.csproj: S6.csproj references it and stays at Db 1.0.0`. With
-`--latest-stable` nothing else is held back, and a warning names each version that
-does not fit the others: `typescript 7.0.2: typescript-eslint 8.7.0 allows
-typescript >=4.8.4 <6.1.0 only (package.json); restore may fail`.
+M.csproj: S6.csproj references it and stays at Db 1.0.0`.
 
 Packages that take their version from one definition, such as an MSBuild or
 Maven property or a Gradle catalog version, get the newest version every one of
-them has released and can use, also with `--latest-stable`: `b (maven) stops at
+them has released and can use: `b (maven) stops at
 1.1.0 in pom.xml, not 1.3.0: it shares its version with a`. With no newer
 version in common they are left unchanged, with a warning. `update PACKAGE`
 looks at the package you name only.
@@ -859,8 +849,8 @@ itself, to the newest version there the project can use, and keeps its form:
 to do when the project has no lockfile. A NuGet range takes its lowest version at restore, so its lower
 bound moves instead: `[1.0.0,2.0.0)` becomes `[1.5.0,2.0.0)`.
 
-A version past the range, from `--latest-stable`, `--version`, or because nothing
-newer is inside it, is a choice made on purpose. `--all` and `update` without
+A version past the range, from `--version` or because nothing newer is
+inside it, is a choice made on purpose. `--all` and `update` without
 a package skip it with the operation `skip (pinned)` and count it, and a
 manifest named with `--file` is refused with exit 4. `--version` inside the
 range is allowed. With `--include-pinned` the range is rewritten in its own
@@ -950,8 +940,8 @@ projects, and `--file` or `--ecosystem` chooses.
 Without `--version`, `add` writes the update target of a new reference: under
 the default `compatible-stable` policy, the newest stable version that every
 target's frameworks can use, from the versions every target's sources list.
-`--latest` writes the same, `--latest-stable` writes the latest stable
-version, and `--update-target` and `--latest-compatible` work as for
+`--latest` writes the same, `--version` writes the version you name, and
+`--update-target` and `--latest-compatible` work as for
 [update](#let-guget-choose-the-version).
 The document's `updateTarget` names the policy. When no source supplies the
 package, `add` exits 3; when no version qualifies, it exits 4.
@@ -960,7 +950,7 @@ In other ecosystems `add` picks the version `update` would: the newest one the
 project's platform can use, judged by `engines.node`, `rust-version`,
 `requires-python`, the `go` line, or the Java release. Several `--file`
 targets get one version that suits them all. When nothing fits, `add` exits 4
-and names each target's limit and the version `--latest-stable` would write.
+and names each target's limit and the version `--version` would add anyway.
 A Go module without a release gets its newest prerelease, or, with no tags, the
 pseudo-version of its newest commit.
 
@@ -970,7 +960,8 @@ already installed, in the target or in a project its restore reaches, allows
 only older versions, `add` writes the newest version it allows and warns:
 `Sub stops at 1.5.0, not 2.0.0: Auto 1.0.0 allows Sub < 2.0.0 only
 (T.csproj)`. When it allows no listed version, `add` exits 4 with the same
-reason. `--latest-stable` and `--version` go past the limit.
+reason. `--version` goes past the limit, and so does `--update-target stable`,
+without a warning.
 
 In a CPM workspace, `add` writes a reference without a version, and a new
 `PackageVersion` goes to the central file the project imports. When the package
@@ -1244,7 +1235,7 @@ reads manifests and lockfiles itself and asks registries over HTTP. It runs a
 package manager only to restore a project, which also updates its lockfile.
 Dependency graphs, for `--include-transitive` and `why`, come from lockfiles or
 from Guget's own resolution. The commands offer the same versions as the TUI's
-`u` and `a`, and restore as `r` and `R` do.
+`u`, and restore as `r` and `R` do.
 
 `--ecosystem` keeps one ecosystem, by its ID: `nuget`, `npm`, `libman`, `go`,
 `cargo`, `pypi`, or `maven`. Repeat it, or give a comma list:
@@ -1417,7 +1408,7 @@ ecosystem:
 
 ```bash
 guget update react --project ./src --dry-run --format json
-guget update serde --latest-stable --project ./src --file tool/Cargo.toml
+guget update serde --project ./src --file tool/Cargo.toml
 guget update left-pad --version 1.3.0 --project ./src --file web/package.json --restore
 ```
 
@@ -1425,8 +1416,7 @@ guget update left-pad --version 1.3.0 --project ./src --file web/package.json --
 | --- | --- | --- |
 | none, `--latest` | The newest version the project's platform can use, past the declared range if need be, or the latest under the `stable` [update target](settings.md#other-ecosystems) or `--update-target stable`. | `u` |
 | `--latest-compatible` | The newest version the project's platform can use, under the `compatible-stable` update target. | `u` |
-| `--latest-stable` | The latest version, even when the project's platform cannot use it, with a warning. | `a` |
-| `--version VERSION` | That version, checked against the ecosystem's version syntax. | |
+| `--version VERSION` | That version, checked against the ecosystem's version syntax. | `v` |
 
 The range keeps its style: `^1.2.3` becomes `^2.0.0`, and an exact npm
 version stays exact. A version from a shared
@@ -1467,7 +1457,7 @@ part of the project's restore, and without it changes nothing and the
 command exits 0. See [lockfiles follow a restore](#lockfiles-follow-a-restore).
 
 Every other `update` edits the manifest and the lockfile and runs no package
-manager, as the TUI's `u` and `a` do; see
+manager, as the TUI's `u` does; see
 [lockfiles follow a restore](#lockfiles-follow-a-restore). A warning names a
 lockfile left behind and suggests `--restore`, which restores the project
 after the edit, as `r` does: `npm install`, for example. A failed restore

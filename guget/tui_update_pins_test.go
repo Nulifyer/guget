@@ -109,7 +109,7 @@ func pressUpdate(t *testing.T, m *App, projectKey, name string, key rune) bool {
 	return true
 }
 
-// From All Projects, as inside the pin's own project, u, U, a, and A ask
+// From All Projects, as inside the pin's own project, u and U ask
 // before they move an exact pin, naming its project and the pin as its
 // ecosystem writes it; Cancel writes nothing, and the moved pin stays a
 // pin. A declaration Guget cannot edit, such as a Maven range, is skipped
@@ -172,7 +172,7 @@ func TestUpdatesFromAllProjectsAskBeforeMovingExactPins(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			for _, key := range []rune{'u', 'U', 'a', 'A'} {
+			for _, key := range []rune{'u', 'U'} {
 				t.Run(string(key), func(t *testing.T) {
 					m, root := newEcoFilesApp(t, tc.files, map[string][]string{tc.pkg: tc.versions})
 					pinnedPath, freePath := filepath.Join(root, tc.pinned), filepath.Join(root, tc.free)
@@ -260,7 +260,7 @@ func pomWith(artifact, version string) string {
 // every update key: the key asks, naming the project and its [1.0.0], and
 // once confirmed the pin moves and keeps its brackets.
 func TestNuGetUpdatesFromAllProjectsAskBeforeMovingExactPins(t *testing.T) {
-	for _, key := range []rune{'u', 'U', 'a', 'A'} {
+	for _, key := range []rune{'u', 'U'} {
 		t.Run(string(key), func(t *testing.T) {
 			m, messages, path := newActionTestApp(t, "")
 			locked := filepath.Join(filepath.Dir(path), "Locked.csproj")
@@ -287,7 +287,7 @@ func TestNuGetUpdatesFromAllProjectsAskBeforeMovingExactPins(t *testing.T) {
 	}
 }
 
-// An npm exact version is not a pin: a from All Projects moves it without
+// An npm exact version is not a pin: u from All Projects moves it without
 // asking and keeps it exact, as the docs say.
 func TestNpmExactVersionIsNotAPin(t *testing.T) {
 	m, root := newEcoFilesApp(t, map[string]string{"web/package.json": `{"name":"web","dependencies":{"lodash":"4.17.20"}}`}, map[string][]string{"lodash": {"4.18.1", "4.17.21", "4.17.20"}})
@@ -297,13 +297,13 @@ func TestNpmExactVersionIsNotAPin(t *testing.T) {
 	m.selectProjectByKey("")
 	m.rebuildPackageRows()
 	m.packages.cursor = rowNamed(t, m, "lodash")
-	effect := m.HandleEvent(ui.KeyPress(ui.Key{Code: 'a'}))
+	effect := m.HandleEvent(ui.KeyPress(ui.Key{Code: 'u'}))
 	if m.confirmUpdate.active || effect == nil {
-		t.Fatalf("a asked or did nothing: %q", m.ctx.StatusLine)
+		t.Fatalf("u asked or did nothing: %q", m.ctx.StatusLine)
 	}
 	m.HandleEvent(effect())
 	if got := readFile(t, filepath.Join(root, "web/package.json")); !strings.Contains(got, `"lodash":"4.18.1"`) && !strings.Contains(got, `"lodash": "4.18.1"`) {
-		t.Fatalf("a wrote:\n%s", got)
+		t.Fatalf("u wrote:\n%s", got)
 	}
 }
 
@@ -318,9 +318,9 @@ func TestPinQuestionUsesTheEcosystemsPinSyntax(t *testing.T) {
 	m.selectProjectByKey(ecoProjectKey(p))
 	m.rebuildPackageRows()
 	m.packages.cursor = rowNamed(t, m, "jinja2")
-	m.HandleEvent(ui.KeyPress(ui.Key{Code: 'a'}))
+	m.HandleEvent(ui.KeyPress(ui.Key{Code: 'u'}))
 	if !m.confirmUpdate.active {
-		t.Fatalf("a did not ask: %q", m.ctx.StatusLine)
+		t.Fatalf("u did not ask: %q", m.ctx.StatusLine)
 	}
 	frame := text.Strip(m.confirmUpdate.Render())
 	if !strings.Contains(frame, "jinja2  ===3.1.2") || strings.Contains(frame, "[3.1.2]") {

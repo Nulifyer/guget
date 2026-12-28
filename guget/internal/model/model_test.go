@@ -119,13 +119,13 @@ func TestBuildNPMProjectRows(t *testing.T) {
 	if react.Source != "npmjs" || react.State != model.Assessed || react.Ecosystem != ecosystem.NPM {
 		t.Errorf("react: source %q state %d ecosystem %q", react.Source, react.State, react.Ecosystem)
 	}
-	// An exact version: only a has a newer version, outside the spec.
+	// An exact version: only the latest stable is newer, outside the spec.
 	lodash := rowNamed(t, rows, "lodash")
 	if lodash.Target != "4.17.20" || lodash.Update != "" || lodash.Stable != "4.17.21" || lodash.Status() != model.StatusLatest {
 		t.Errorf("lodash: target %q update %q stable %q status %s", lodash.Target, lodash.Update, lodash.Stable, lodash.Status())
 	}
-	if !lodash.OffersUpdate() || lodash.UpdateTo(false) != "" || lodash.UpdateTo(true) != "4.17.21" {
-		t.Errorf("lodash: offers %v, u %q, a %q", lodash.OffersUpdate(), lodash.UpdateTo(false), lodash.UpdateTo(true))
+	if !lodash.OffersUpdate() || lodash.UpdateTo() != "" {
+		t.Errorf("lodash: offers %v, u %q", lodash.OffersUpdate(), lodash.UpdateTo())
 	}
 	core := rowNamed(t, rows, "@golden/core")
 	if core.State != model.Local || core.Source != "-" || core.Status() != model.StatusNothingToCompare {
@@ -193,7 +193,7 @@ func TestBuildCargoPinAndPolicy(t *testing.T) {
 
 // TestBuildPinUnderConstraints checks that u moves a pin only within the
 // constraints a pip constraints file puts on it, as the edit refuses
-// anything else; a still leaves them.
+// anything else; the latest stable version is still shown.
 func TestBuildPinUnderConstraints(t *testing.T) {
 	pin := dep("flask", "==2.0.0", "2.0.0", "https://pypi.org/simple/")
 	pin.Pinned, pin.EffectiveSpec, pin.Constraints = true, "==2.0.0,<2.3", "<2.3"
@@ -322,7 +322,7 @@ func TestAllProjectsMergesByName(t *testing.T) {
 		t.Fatalf("merged: name %q refs %d diverged %v current %q newest %q", merged.Name, len(merged.Refs), merged.Diverged, merged.Current, merged.Newest)
 	}
 	// u would move web's exact 4.17.20 past its spec and nothing is newer
-	// than core's 4.17.21: no update, and a moves web up.
+	// than core's 4.17.21: no update, only a newer latest stable for web.
 	if merged.Update != "" || merged.Offer.LatestUpdate != "4.17.21" {
 		t.Errorf("merged: update %q latest update %q", merged.Update, merged.Offer.LatestUpdate)
 	}
@@ -388,8 +388,8 @@ func TestMergedRowGivesEachProjectItsOwnTarget(t *testing.T) {
 	if !slices.Equal(r.RefUpdates, []string{"9.0.23", "7.0.20"}) {
 		t.Errorf("per project = %q, want [9.0.23 7.0.20]", r.RefUpdates)
 	}
-	if r.Update != "9.0.23" || r.Target != "9.0.23" || r.UpdateTo(false) != "9.0.23" {
-		t.Errorf("update %q target %q u %q, want 9.0.23", r.Update, r.Target, r.UpdateTo(false))
+	if r.Update != "9.0.23" || r.Target != "9.0.23" || r.UpdateTo() != "9.0.23" {
+		t.Errorf("update %q target %q u %q, want 9.0.23", r.Update, r.Target, r.UpdateTo())
 	}
 	if r.UpdateChange != ecosystem.ChangeMajor {
 		t.Errorf("change = %s, want major", r.UpdateChange)
@@ -554,9 +554,9 @@ func TestFilterMatch(t *testing.T) {
 	}
 }
 
-// An adapter's reason for a version u and a pass over reaches the row:
-// for a newer version kept from both (another build flavour), for a's
-// version the platforms cannot use, and for an unusable install.
+// An adapter's reason for a version u passes over reaches the row:
+// for a newer version kept from both (another build flavour), for a
+// latest stable one the platforms cannot use, and for an unusable install.
 func TestBuildCarriesAdapterReasons(t *testing.T) {
 	v := pypi.Versioning{}
 	withReason := func(list []ecosystem.PublishedVersion, version, reason string) []ecosystem.PublishedVersion {

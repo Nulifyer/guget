@@ -158,7 +158,4 @@ func TestTUIFooterLabelsComeFromTheRegistry(t *testing.T) {
 	if got := tuiActionKey("u/U"); got.v != "update/all" {
 		t.Fatalf("u/U label = %q", got.v)
 	}
-	if got := tuiActionKey("a/A"); got.v != "stable/all" {
-		t.Fatalf("a/A label = %q", got.v)
-	}
 }

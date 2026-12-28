@@ -180,14 +180,14 @@ type Row struct {
 	// Empty while Update is set.
 	PastHold       string
 	PastHoldChange ecosystem.Change
-	// Stable is what a writes when it is newer than both Current and
+	// Stable is the latest stable version when it is newer than both Current and
 	// Target: outside the spec, or past what the platforms can use.
 	Stable string
 	// StableReason is the adapter's reason the project's platforms
 	// cannot use Stable (PublishedVersion.Reason), when it gives one.
 	StableReason string
-	// Withheld is the newest version, newer than everything u and a
-	// write, that the adapter keeps from both with a reason
+	// Withheld is the newest version, newer than Stable and what u
+	// writes, that the adapter keeps from both with a reason
 	// (PublishedVersion.Reason on an Unlisted version), such as another
 	// build flavour of a Maven artifact; WithheldReason is that reason.
 	// Empty when there is none.
@@ -237,11 +237,6 @@ type Row struct {
 	// another package below what the version needs (Blocker.Ceiling), from
 	// an ecosystem.CompanionLimiter. u takes the newest version they allow.
 	Limits []Blocker
-	// StableLimits are the limits on the latest stable version, when they
-	// keep it out (Offer.LatestCapped): a bulk update to the latest stable
-	// version (Ctrl+A) stops at the newest version they allow, which
-	// UpdateUnderLimits gives.
-	StableLimits []Blocker
 	// CurrentPublished and TargetPublished are when Current and the
 	// newest offered version were published; zero when unknown. The
 	// Current and Available sorts use them.
@@ -261,68 +256,44 @@ func (r *Row) ReadOnly() bool { return !r.Dep.Edit.Supported }
 // rather than informational, such as an unmaintained crate.
 func (r *Row) Vulnerable() bool { return VulnerabilityCount(r.Advisories) > 0 }
 
-// OffersUpdate reports whether u or a has a version to write that the row
-// counts as an update: a latest version that only passes the spec does,
+// OffersUpdate reports whether the row has a newer version that counts as
+// an update: u's does, and so does a latest stable one that only passes the
+// spec;
 // one the project's platforms cannot use does not unless u also has one.
 func (r *Row) OffersUpdate() bool {
 	return r.Update != "" || (r.Stable != "" && !r.Offer.LatestCompat.NotOffered())
 }
 
-// StableUnusable reports whether a's version is one the project's
-// platforms cannot use: the TUI then points to v, which shows the versions
-// they can, instead of naming a.
+// StableUnusable reports whether Stable is one the project's platforms cannot
+// use: the TUI then says that v shows the versions they can, instead of
+// naming it.
 func (r *Row) StableUnusable() bool {
 	return r.Stable != "" && r.Offer.LatestCompat.NotOffered()
 }
 
-// StableDropped reports whether a's version stopped building for the
-// project's platform (ecosystem.Dropped); StableReason says so.
+// StableDropped reports whether Stable stopped building for the project's
+// platform (ecosystem.Dropped); StableReason says so.
 func (r *Row) StableDropped() bool {
 	return r.Stable != "" && r.Offer.LatestCompat == ecosystem.Dropped
 }
 
-// UpdateTo is what u writes, or with stable what a writes: empty when that
-// version is not newer than Current.
-func (r *Row) UpdateTo(stable bool) string {
-	target := r.Update
-	if stable && r.Stable != "" {
-		target = r.Stable
-	}
-	if target == "" || (r.Current != "" && !ecosystem.Newer(r.Versioning(), target, r.Current)) {
+// UpdateTo is what u writes: empty when that version is not newer than
+// Current.
+func (r *Row) UpdateTo() string {
+	if r.Update == "" || (r.Current != "" && !ecosystem.Newer(r.Versioning(), r.Update, r.Current)) {
 		return ""
 	}
-	return target
-}
-
-// UpdateUnderLimits is UpdateTo for a bulk update, which stops below an
-// update limit instead of waiting on it. u's version already does (Limits)
-// under the compatible policies. The latest stable version, a's and the
-// stable policy's, is replaced by the newest stable version the limits
-// allow when they keep it out (StableLimits, Offer.LatestCapped), or by
-// u's version when that is newer.
-func (r *Row) UpdateUnderLimits(stable bool) string {
-	target := r.UpdateTo(stable)
-	under := r.Offer.LatestCapped
-	if under == "" || target == "" || target != r.Offer.LatestUpdate {
-		return target
-	}
-	if u := r.UpdateTo(false); u != "" && ecosystem.Newer(r.Versioning(), u, under) {
-		under = u
-	}
-	if r.Current != "" && !ecosystem.Newer(r.Versioning(), under, r.Current) {
-		return ""
-	}
-	return under
+	return r.Update
 }
 
 // UpdatePastHolds is what u writes when holds do not limit it (the CLI's
 // --include-pinned): the version u would take without them
-// (Offer.Unheld), else UpdateTo(false).
+// (Offer.Unheld), else UpdateTo().
 func (r *Row) UpdatePastHolds() string {
 	if u := r.Offer.Unheld; u != "" && r.Current != "" && ecosystem.Newer(r.Versioning(), u, r.Current) {
 		return u
 	}
-	return r.UpdateTo(false)
+	return r.UpdateTo()
 }
 
 // VulnerabilityCount counts the advisories that are vulnerabilities,
@@ -780,9 +751,6 @@ func newRow(refs []Ref, policy updates.Policy, split bool) Row {
 	if r.Offer.Capped != "" {
 		r.Limits = append(limitsOf(refs, r.Offer.Capped), companionsOf(refs, r.Offer.Capped, policy)...)
 	}
-	if r.Offer.LatestCapped != "" {
-		r.StableLimits = limitsOf(refs, r.Offer.LatestUpdate)
-	}
 	if r.Offer.NoCommonVersion && r.State == Assessed {
 		r.State = NoCommonVersion
 		if !slices.ContainsFunc(refs, func(ref Ref) bool { return FromRegistry(ref.Dependency()) }) {
@@ -820,7 +788,7 @@ func newRow(refs []Ref, policy updates.Policy, split bool) Row {
 	if r.Target != "" && (best == "" || ecosystem.Newer(v, r.Target, best)) {
 		best = r.Target
 	}
-	// a writes the latest when it is newer still: outside the spec's
+	// The latest stable version is shown when it is newer still: outside the spec's
 	// range, or past what the project's platforms can use. Under the
 	// stable policy u already writes it.
 	if l := r.Offer.LatestUpdate; l != "" && best != "" && ecosystem.Newer(v, l, best) {
@@ -829,7 +797,7 @@ func newRow(refs []Ref, policy updates.Policy, split bool) Row {
 			r.StableReason = pv.Reason
 		}
 	}
-	// What is newer than every version u and a write, and kept from both
+	// What is newer than u's version and Stable, and kept from both
 	// for a reason the adapter gives.
 	if l := r.Offer.Latest; l != "" && (best == "" || ecosystem.Newer(v, l, best)) {
 		best = l
@@ -837,7 +805,7 @@ func newRow(refs []Ref, policy updates.Policy, split bool) Row {
 	r.Withheld, r.WithheldReason = withheld(v, versions, best, r.Offer.Prerelease)
 	r.Unserved = unserved(&r, best)
 	if shownTarget != "" {
-		// After a's version, which still moves the projects behind it.
+		// After Stable, which is judged against the row's own target.
 		r.Target = shownTarget
 	}
 	switch {
@@ -867,7 +835,7 @@ func (r *Row) splitUpdate(policy updates.Policy) (shown string) {
 	newest, newestTarget := "", ""
 	// u's targets: each reference's own, or its linked projects' shared
 	// one.
-	pick := func(row Row) (string, bool) { return row.UpdateTo(false), false }
+	pick := func(row Row) (string, bool) { return row.UpdateTo(), false }
 	plan := refTargets(r.Refs, policy, pick, true)
 	if slices.ContainsFunc(r.Refs, func(ref Ref) bool { return ref.Dependency().Pinned }) {
 		// A pin moves only when u's question is answered, and then takes
@@ -984,7 +952,7 @@ func (r *Row) RefUpdate(i int) string {
 }
 
 // withheld is the newest version newer than best that the adapter keeps
-// from u and a with a reason, and that reason: an Unlisted version with a
+// from u with a reason, and that reason: an Unlisted version with a
 // Reason. A prerelease counts only when prereleases were candidates.
 func withheld(v ecosystem.Versioning, versions []ecosystem.PublishedVersion, best string, prerelease bool) (string, string) {
 	if best == "" {

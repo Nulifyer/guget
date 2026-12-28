@@ -144,11 +144,8 @@ func TestStableUpdateTargetMovesUPastTheRange(t *testing.T) {
 		if e.Update != tc.update || e.Stable != tc.stable {
 			t.Errorf("%s: update %q stable %q; want %q %q", tc.policy, e.Update, e.Stable, tc.update, tc.stable)
 		}
-		if got := e.UpdateTo(false); got != tc.update {
+		if got := e.UpdateTo(); got != tc.update {
 			t.Errorf("%s: u writes %q", tc.policy, got)
-		}
-		if got := e.UpdateTo(true); got != "19.0.0" {
-			t.Errorf("%s: a writes %q", tc.policy, got)
 		}
 	}
 }

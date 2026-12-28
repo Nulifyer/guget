@@ -176,27 +176,23 @@ func TestUpdatePressAfterAFailedSaveRetriesTheSameRow(t *testing.T) {
 // u on a pinned reference asks first. The repeats of the same key land on
 // the dialog and must neither confirm it nor reach the list behind it.
 func TestRepeatedUpdatePressesNeverConfirmAPin(t *testing.T) {
-	for _, key := range []rune{'u', 'a'} {
-		t.Run(string(key), func(t *testing.T) {
-			m, _, path := newActionTestApp(t, `<Project><PropertyGroup><TargetFramework>net8.0</TargetFramework></PropertyGroup><ItemGroup><PackageReference Include="A" Version="[1.0.0]"/><PackageReference Include="B" Version="1.0.0"/></ItemGroup></Project>`)
-			before, err := os.ReadFile(path)
-			if err != nil {
-				t.Fatal(err)
-			}
-			m.selectPackageByName("A")
-			for range 10 {
-				if m.HandleEvent(ui.KeyPress(ui.Key{Code: key, IsRepeat: true})) != nil {
-					t.Fatal("a press on the pinned row or its dialog scheduled work")
-				}
-				if !m.confirmUpdate.active || m.confirmUpdate.pkgName != "A" || m.ctx.Saving || selectedActionPackage(m) != "A" {
-					t.Fatalf("confirm=%v saving=%v selected=%s", m.confirmUpdate.active, m.ctx.Saving, selectedActionPackage(m))
-				}
-			}
-			after, err := os.ReadFile(path)
-			if err != nil || string(after) != string(before) {
-				t.Fatalf("project changed without a confirmation: %s", after)
-			}
-		})
+	m, _, path := newActionTestApp(t, `<Project><PropertyGroup><TargetFramework>net8.0</TargetFramework></PropertyGroup><ItemGroup><PackageReference Include="A" Version="[1.0.0]"/><PackageReference Include="B" Version="1.0.0"/></ItemGroup></Project>`)
+	before, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	m.selectPackageByName("A")
+	for range 10 {
+		if m.HandleEvent(ui.KeyPress(ui.Key{Code: 'u', IsRepeat: true})) != nil {
+			t.Fatal("a press on the pinned row or its dialog scheduled work")
+		}
+		if !m.confirmUpdate.active || m.confirmUpdate.pkgName != "A" || m.ctx.Saving || selectedActionPackage(m) != "A" {
+			t.Fatalf("confirm=%v saving=%v selected=%s", m.confirmUpdate.active, m.ctx.Saving, selectedActionPackage(m))
+		}
+	}
+	after, err := os.ReadFile(path)
+	if err != nil || string(after) != string(before) {
+		t.Fatalf("project changed without a confirmation: %s", after)
 	}
 }
 

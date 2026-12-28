@@ -30,7 +30,7 @@ func linkedChoice(t *testing.T, projects map[string][]string, refs map[string][]
 		p.Assessments = []ecosystem.Assessment{{Versions: versions(v, list...)}}
 		mrefs = append(mrefs, model.Ref{Project: p, Dep: 0})
 	}
-	c := model.ChooseUpdate(mrefs, model.UpdateOptions{SkipPins: true, Policy: updates.CompatibleStable}, func(r model.Row) (string, bool) { return r.UpdateTo(false), false })
+	c := model.ChooseUpdate(mrefs, model.UpdateOptions{SkipPins: true, Policy: updates.CompatibleStable}, func(r model.Row) (string, bool) { return r.UpdateTo(), false })
 	got := map[string]string{}
 	for i, ref := range c.Edited {
 		got[ref.Project.Name] = c.Versions[i]
@@ -122,7 +122,7 @@ func TestAHoldMovedOnPurposeJoinsItsLinkedProjects(t *testing.T) {
 		refs = append(refs, model.Ref{Project: p, Dep: 0})
 	}
 	pastHold := func(r model.Row) (string, bool) {
-		if target := r.UpdateTo(false); target != "" {
+		if target := r.UpdateTo(); target != "" {
 			return target, false
 		}
 		return r.PastHold, false
@@ -158,7 +158,7 @@ func TestChooseUpdateGivesASharedEntryOneVersion(t *testing.T) {
 	old := member("Old", "/w/shared", "1.0.0", "2.0.0", "3.0.0~x")
 	recent := member("New", "/w/shared", "1.0.0", "2.0.0", "3.0.0")
 	alone := member("Alone", "/w/Alone/manifest", "1.0.0", "2.0.0", "3.0.0")
-	pick := func(r model.Row) (string, bool) { return r.UpdateTo(false), false }
+	pick := func(r model.Row) (string, bool) { return r.UpdateTo(), false }
 	for _, refs := range [][]model.Ref{{old, recent, alone}, {recent, alone, old}} {
 		c := model.ChooseUpdate(refs, model.UpdateOptions{SkipPins: true, Policy: updates.CompatibleStable}, pick)
 		got := map[string]string{}

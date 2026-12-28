@@ -31,14 +31,11 @@ import (
 var defaultMetadataTimeout = 30 * time.Second
 
 // cliUpdateTarget returns the update-target policy for an invocation: a
-// selector flag of add or update (--latest and --latest-stable mean stable),
+// selector flag of add or update (--latest-compatible means compatible-stable),
 // then --update-target, then the user setting.
 func cliUpdateTarget(args cliArgs) UpdateTarget {
-	switch {
-	case args.bools["latest-compatible"]:
+	if args.bools["latest-compatible"] {
 		return UpdateTargetCompatibleStable
-	case args.bools["latest-stable"]:
-		return UpdateTargetStable
 	}
 	if raw := args.value("update-target", ""); raw != "" {
 		return updateTargetOrDefault(raw)

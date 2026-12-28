@@ -297,11 +297,10 @@ func TestChooseHoldWithoutPastSpec(t *testing.T) {
 
 // A version another installed package caps (Input.Capped) is passed over
 // as one the platforms cannot use: u takes the newest version below the
-// cap and says why (LimitDependency), a still offers the latest, and a
+// cap and says why (LimitDependency), Latest still names the latest, and a
 // reference already at the newest allowed version has no update. A
 // reference already past the cap is not held by it. Under every policy,
-// LatestCapped is the newest stable version below the cap, which Ctrl+A
-// takes.
+// LatestCapped is the newest stable version below the cap.
 func TestChooseStopsBelowACap(t *testing.T) {
 	v := nugetversion.Versioning{}
 	list := versions(v, "5.1.0", "5.3.0", "6.0.0", "6.2.0")

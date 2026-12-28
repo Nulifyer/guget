@@ -165,8 +165,8 @@ then appear only for the enabled ecosystems. Leave them unset to use the
 | Key | Action |
 | --- | --- |
 | `Tab` / `Shift+Tab` | Move between panels. |
-| `u` / `a` | Update the package to its update target or its latest stable version. |
-| `U` / `A` | The same in every project that uses the package. |
+| `u` | Update the package to its update target. |
+| `U` | The same in every project that uses the package. |
 | `Ctrl+U` | Update every outdated package shown. |
 | `v` | Choose a specific package version. |
 | `/` | Search for a package to add. |

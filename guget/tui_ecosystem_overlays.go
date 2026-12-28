@@ -36,7 +36,8 @@ func newEcoVersionPicker(m *App, info ecosystem.PackageInfo, source *ecoProject)
 	return s
 }
 
-// defaultCursor is the version u or a would write for the row, or for an
+// defaultCursor is the version u would write for the row, or its latest
+// stable version when u has none, or for an
 // add the newest version that is neither a prerelease nor deprecated.
 func (s *ecoVersionPicker) defaultCursor() int {
 	var want []string

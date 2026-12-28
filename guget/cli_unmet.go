@@ -13,21 +13,6 @@ import (
 	"github.com/nulifyer/guget/internal/model"
 )
 
-// unmetWarnings say which of moves, all of them written, do not work with
-// the versions the run leaves the other packages at (model.UnmetNeeds):
-// "vitest 5.1.2 needs vite ^7.0.0, not 6.0.0 (package.json); restore may
-// fail". The projects with the same need share one line. manifests are the
-// workspace's.
-func unmetWarnings(moves []model.BulkMove, manifests []string) []string {
-	var notes projectNotes
-	for i, needs := range model.UnmetNeeds(moves) {
-		for _, need := range needs {
-			notes.add(unmetText(moves[i].Package+" "+moves[i].To, need), "; restore may fail", need.Project)
-		}
-	}
-	return notes.lines(manifests)
-}
-
 // projectNotes are warnings that each name the projects they are about.
 type projectNotes []*projectNote
 
@@ -87,47 +72,6 @@ func ecoManifests(projects []*ecoProject) []string {
 		out[i] = p.project.Manifest
 	}
 	return out
-}
-
-func unmetText(moved string, need model.Blocker) string {
-	switch {
-	case need.OwnPin():
-		return fmt.Sprintf("%s: %s is pinned to %s", moved, need.Name, need.Requested)
-	case need.Minimum == "" && need.Limit != "":
-		return fmt.Sprintf("%s: %s %s allows %s only", moved, need.Name, need.Requested, need.Limit)
-	}
-	return fmt.Sprintf("%s needs %s %s, not %s", moved, need.Name, need.Minimum, need.Requested)
-}
-
-// limitWarnings are the unmetWarnings of the packages that cap a move.
-func limitWarnings(moves []model.BulkMove) []string {
-	for i := range moves {
-		moves[i].Needs = slices.DeleteFunc(moves[i].Needs, func(need model.Blocker) bool { return need.Limit == "" })
-	}
-	return unmetWarnings(moves, nil)
-}
-
-// unmetEcoWarnings are the unmetWarnings of an update --latest-stable
-// without PACKAGE that makes every one of moves. listed are the rows of
-// every project of the run, and projects the workspace's.
-func unmetEcoWarnings(projects []*ecoProject, listed, moves []ecoListed, everyProject bool) []string {
-	ws := &model.Workspace{}
-	for _, l := range listed {
-		if l.ref.Project != nil && !slices.Contains(ws.Projects, l.ref.Project) {
-			ws.Projects = append(ws.Projects, l.ref.Project)
-		}
-	}
-	var refs []model.Ref
-	var to []string
-	for _, l := range moves {
-		if l.model == nil || l.ref.Project == nil {
-			continue
-		}
-		if version := cmp.Or(l.entry, l.model.UpdateTo(true)); version != "" {
-			refs, to = append(refs, l.ref), append(to, version)
-		}
-	}
-	return unmetWarnings(model.BulkMovesOf(ws, refs, to, everyProject), ecoManifests(projects))
 }
 
 // unusableWarnings say why the compatible update target passes over a
@@ -227,23 +171,4 @@ func nugetUnusableWarnings(projects []*msbuild.ParsedProject, metadata cliMetada
 		}
 	}
 	return notes.lines(nil)
-}
-
-// unmetUpdateWarnings are the unmetWarnings of up, which moves its package
-// alone. read are those of projects whose other packages were read.
-func unmetUpdateWarnings(up ecoUpdate, projects, read []*ecoProject, everyProject bool) []string {
-	ws := &model.Workspace{}
-	byProject := make(map[*ecoProject]*model.Project, len(read))
-	for _, p := range read {
-		byProject[p] = p.modelProject()
-		ws.Projects = append(ws.Projects, byProject[p])
-	}
-	var refs []model.Ref
-	var to []string
-	for i, ref := range up.edited {
-		if mp := byProject[ref.project]; mp != nil {
-			refs, to = append(refs, model.Ref{Project: mp, Dep: ref.index}), append(to, up.versions[i])
-		}
-	}
-	return unmetWarnings(model.BulkMovesOf(ws, refs, to, everyProject), ecoManifests(projects))
 }

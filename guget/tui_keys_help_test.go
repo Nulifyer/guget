@@ -24,7 +24,7 @@ func TestHelpHasOneEntryPerKey(t *testing.T) {
 				}
 			}
 		}
-		for _, key := range []string{"r", "R", "u", "U", "a", "A", "esc", "q", "pgup"} {
+		for _, key := range []string{"r", "R", "u", "U", "ctrl+u", "esc", "q", "pgup"} {
 			if _, ok := seen[key]; !ok {
 				t.Errorf("others=%v: help lacks %q", others, key)
 			}

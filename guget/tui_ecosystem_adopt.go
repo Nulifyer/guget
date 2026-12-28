@@ -15,7 +15,7 @@ import (
 // into wwwroot/lib, or a libman.json entry with no version. u checks the
 // files against the registries, which sends them the package's name, and
 // then asks, Cancel focused, before it writes. It works one row at a time:
-// U, Ctrl+U, and Ctrl+A never adopt. v adopts at the version it picks.
+// U and Ctrl+U never adopt. v adopts at the version it picks.
 
 // adoptPlannedMsg carries a planned adoption, or why it was refused.
 type adoptPlannedMsg struct {

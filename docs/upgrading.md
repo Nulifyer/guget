@@ -6,7 +6,8 @@ besides NuGet. It keeps your settings file, and `guget self-update` moves
 scripts.
 
 `list`, `show`, `search`, `sources`, `remove`, and `restore` take the flags
-they took in v1.12.0, as do `add --version` and `update --version`. Exact pins
+they took in v1.12.0, as do `add --version` and `update --version`. The
+`--latest-stable` flag [is gone](#the---latest-stable-flag-is-gone). Exact pins
 still stay unless you pass `--include-pinned`, and
 [exit codes](cli.md#read-exit-codes) mean the same.
 
@@ -28,6 +29,26 @@ project and no other. In a
 script for a repository with other projects too, pass `--ecosystem nuget`: when
 several ecosystems could be meant, `search` asks, or exits 1 with no terminal.
 
+## The `--latest-stable` flag is gone
+
+`update PACKAGE --latest-stable` wrote the latest stable version even when the
+project could not use it. `update` now exits 1 with
+`unknown flag --latest-stable`. Use one of these instead:
+
+| To write | Use |
+| --- | --- |
+| The newest stable version the project can use | No version flag |
+| One version, whatever the project can use | `--version VERSION` |
+| The latest stable version, as `dotnet package update` chooses it | `--update-target stable` |
+
+In v1.12.0 `--latest-stable` was short for `--latest --update-target stable`,
+so that is the direct replacement in a script. It can still
+[hold back](#updates-that-hold-back) when other packages must move too.
+`--version` writes only the package you name.
+
+The `a` and `A` keys, which wrote the same version, are gone too. In the TUI,
+press `v` and pick a version.
+
 ## Commands that failed and now work
 
 | Command | In v1.12.0 | Now |
@@ -38,7 +59,6 @@ several ecosystems could be meant, `search` asks, or exits 1 with no terminal.
 | `remove PACKAGE` with no `--file` or `--all` | Exit 1 | Removes it from the project that has it; asks first when several do |
 | `update` with no package | Exit 1 | Updates [every outdated package](cli.md#update-every-outdated-package) |
 | `add PACKAGE` with no version flag, or with `--latest` | Exit 1 | Adds the update target |
-| `add PACKAGE --latest-stable` | Exit 4 | Adds the latest stable version |
 | `update` of a version that a property sets, such as one in `Directory.Build.props` | Exit 4 | Edits the property |
 | `update` of a package with one version per target framework | Exit 4 | Edits each to its own target |
 | `update` of a package that no project references directly | Exit 4 | [Fixes a vulnerable one](cli.md#fix-a-vulnerable-transitive-package), or updates the [central version that pins it](cli.md#nuget-transitive-pins) |
@@ -106,5 +126,6 @@ matching that text.
 
 - `Esc` no longer quits. It closes a view, stops a running command, or clears
   the status row. `q` and `Ctrl+C` quit.
-- `Ctrl+U` and `Ctrl+A` update every outdated package the list shows.
+- `Ctrl+U` updates every outdated package the list shows.
+- `a` and `A` do nothing. Press `v` to pick a version past the update target.
 - `T` draws the [package graph](tui.md#browse-dependencies-and-release-notes).

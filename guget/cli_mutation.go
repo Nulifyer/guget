@@ -348,7 +348,7 @@ func (r *cliRuntime) planNuGetMutation(ctx context.Context, verb string, inv *cl
 	args := inv.args
 	packageID := args.positionals[0]
 	// latest: update chooses each declaration's version from the package
-	// metadata (the update target, or the latest stable version).
+	// metadata (the update target).
 	latest := verb == "update" && args.value("version", "") == ""
 	if version := args.value("version", ""); version != "" {
 		if err := projectedit.ValidateVersion(version); err != nil {
@@ -645,7 +645,7 @@ func (r *cliRuntime) planNuGetMutation(ctx context.Context, verb string, inv *cl
 		}
 		partialMetadata = partialMetadata || metadata.incomplete
 	}
-	if latest && !args.bools["latest-stable"] && r.collectMoves == nil && r.definitionVersions == nil {
+	if latest && r.collectMoves == nil && r.definitionVersions == nil {
 		needed, known, code := r.planNuGetNeeded(ctx, inv, snapshot, metadata, packageID, writtenMoves(written, rows))
 		if code != ExitSuccess {
 			return mutationPlan{}, code
@@ -693,18 +693,6 @@ func (r *cliRuntime) planNuGetMutation(ctx context.Context, verb string, inv *cl
 		if needs := needsWarnings(snapshot, metadata, packageID, rows); len(needs) > 0 {
 			doc.Warnings = append(doc.Warnings, redactAll(needs)...)
 			r.emitWarnings(needs)
-		}
-	}
-	if verb == "update" && args.bools["latest-stable"] && r.collectMoves == nil {
-		// The latest stable version is written past a limit too. The
-		// packages that may set one were read apart.
-		read := metadata
-		if metadata.limits != nil {
-			read = *metadata.limits
-		}
-		if limits := limitWarnings(nugetBulkMoves(snapshot.ParsedProjects, read, writtenMoves(written, rows), args.bools["all"])); len(limits) > 0 {
-			doc.Warnings = append(doc.Warnings, redactAll(limits)...)
-			r.emitWarnings(limits)
 		}
 	}
 	if latest && r.collectMoves == nil && !cliUpdateTarget(args).ChecksCompatibility() {

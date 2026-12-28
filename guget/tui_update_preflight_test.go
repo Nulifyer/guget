@@ -70,29 +70,17 @@ func TestCompatibleQuickUpdatePreflightsDirectDependency(t *testing.T) {
 	}
 }
 
-// a and v choose the version themselves; the dependency check does not
-// stop them.
+// v chooses the version itself; the dependency check does not stop it.
 func TestExplicitUpdatesBypassCompatiblePreflight(t *testing.T) {
-	for _, key := range []string{"a", "v"} {
-		t.Run(key, func(t *testing.T) {
-			m, messages, path := preflightTestApp(t)
-			var cmd ui.Effect
-			want := "3.0.0"
-			if key == "v" {
-				want = "2.0.0"
-				cmd = m.applyEcoVersion(selectedRow(m), want, scopeSelected)
-			} else {
-				cmd = m.HandleEvent(ui.KeyPress(ui.Key{Code: 'a', Text: "a"}))
-			}
-			if cmd == nil || !m.ctx.Saving {
-				t.Fatalf("explicit update was refused: %q", m.ctx.StatusLine)
-			}
-			executeActionCmd(t, m, cmd)
-			finishActionReload(t, m, messages)
-			if !strings.Contains(readFile(t, path), `Include="A" Version="`+want+`"`) {
-				t.Fatalf("explicit version not written: %s", readFile(t, path))
-			}
-		})
+	m, messages, path := preflightTestApp(t)
+	cmd := m.applyEcoVersion(selectedRow(m), "2.0.0", scopeSelected)
+	if cmd == nil || !m.ctx.Saving {
+		t.Fatalf("explicit update was refused: %q", m.ctx.StatusLine)
+	}
+	executeActionCmd(t, m, cmd)
+	finishActionReload(t, m, messages)
+	if !strings.Contains(readFile(t, path), `Include="A" Version="2.0.0"`) {
+		t.Fatalf("explicit version not written: %s", readFile(t, path))
 	}
 }
 

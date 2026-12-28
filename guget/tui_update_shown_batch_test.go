@@ -16,10 +16,10 @@ import (
 // batchWorkspace is two npm projects, web and api, each with a
 // package-lock.json. web declares alpha and beta at ^1.0.0 and carrot at
 // exactly 1.0.0; api declares delta and gamma at ^1.0.0 and echo at 1.0.0.
-// Each is locked at 1.0.0 and the registry's latest is 1.3.0, so Ctrl+A
+// Each is locked at 1.0.0 and the registry's latest is 1.3.0, so Ctrl+U
 // edits the exact versions in package.json and leaves the ranges' moves
-// (npm update) for r. Ctrl+A is the key that moves an npm exact version. A recording npm is on PATH; it returns the
-// app, on All Projects, and the recording.
+// (npm update) for r. A recording npm is on PATH; it returns the app, on
+// All Projects, and the recording.
 func batchWorkspace(t *testing.T) (*goldenApp, string) {
 	t.Helper()
 	isolateEcosystemHome(t)
@@ -65,12 +65,12 @@ func batchWorkspace(t *testing.T) (*goldenApp, string) {
 	return g, calls
 }
 
-// pressShown presses Ctrl+A and confirms it.
+// pressShown presses Ctrl+U and confirms it.
 func (g *goldenApp) pressShown() {
 	g.t.Helper()
-	g.handle(ctrl('a'))
+	g.handle(ctrl('u'))
 	if !g.m.confirmShown.active || len(g.m.confirmShown.plan.rows) != 6 {
-		g.t.Fatalf("ctrl+a plan %d rows: %q", len(g.m.confirmShown.plan.rows), g.m.ctx.StatusLine)
+		g.t.Fatalf("ctrl+u plan %d rows: %q", len(g.m.confirmShown.plan.rows), g.m.ctx.StatusLine)
 	}
 	g.handle(ui.KeyPress(ui.Key{Code: 'y'}))
 }
@@ -86,12 +86,12 @@ func runsIn(t *testing.T, calls string) []string {
 	return out
 }
 
-// Ctrl+A over two npm projects writes each project's exact versions in
+// Ctrl+U over two npm projects writes each project's exact versions in
 // one transaction and runs no tool: the moves inside the ranges wait, and
 // the summary counts them and the lockfiles behind. R then runs npm once
 // per project, one npm update naming every package that moves there,
 // which also installs. Each reloads once.
-func TestCtrlARunsNoToolAndRMovesEachProjectInOneRun(t *testing.T) {
+func TestCtrlURunsNoToolAndRMovesEachProjectInOneRun(t *testing.T) {
 	g, calls := batchWorkspace(t)
 	reloads := g.m.workspaceGeneration
 	g.pressShown()
@@ -99,7 +99,7 @@ func TestCtrlARunsNoToolAndRMovesEachProjectInOneRun(t *testing.T) {
 	g.settle()
 
 	if runs := runsIn(t, calls); len(runs) > 0 {
-		t.Fatalf("ctrl+a ran:\n%s", strings.Join(runs, "\n"))
+		t.Fatalf("ctrl+u ran:\n%s", strings.Join(runs, "\n"))
 	}
 	if got := g.m.workspaceGeneration - reloads; got != 1 {
 		t.Errorf("%d reloads, want 1", got)
@@ -117,7 +117,7 @@ func TestCtrlARunsNoToolAndRMovesEachProjectInOneRun(t *testing.T) {
 		t.Errorf("moves = %+v", g.m.eco.moves)
 	}
 	logged := g.logged()
-	for _, want := range []string{"ctrl+a", "update 6 packages", "Saved web/package.json: carrot", "Saved api/package.json: echo", "Nothing ran yet"} {
+	for _, want := range []string{"ctrl+u", "update 6 packages", "Saved web/package.json: carrot", "Saved api/package.json: echo", "Nothing ran yet"} {
 		if !strings.Contains(logged, want) {
 			t.Errorf("the log lacks %q:\n%s", want, logged)
 		}

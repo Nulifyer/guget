@@ -31,8 +31,8 @@ func (m *App) actionFor(title string) *history.Action {
 	if m.keyAction != nil {
 		return m.keyAction
 	}
-	if m.shown != nil && m.actionKey == m.shown.key {
-		// A command of Ctrl+U or Ctrl+A is a step of its one entry.
+	if m.shown != nil && m.actionKey == shownUpdateKey {
+		// A command of Ctrl+U is a step of its one entry.
 		m.keyAction = m.shown.action
 		return m.keyAction
 	}

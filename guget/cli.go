@@ -224,7 +224,7 @@ func mutationVerbSpec(verb string, order int) cliVerbSpec {
 		selectors = append(selectors, versionSelectorFlags("add")...)
 		extra = append(extra, flagEcosystem, cliFlagSpec{Name: "source", Value: "NAME", Group: groupTarget, Description: "take PACKAGE from this source of another ecosystem's manifest: a LibMan provider (cdnjs, jsdelivr, unpkg) or a Cargo registry; default: the manifest's default source. .NET projects and ecosystems that pick the source from configuration take none"}, cliFlagSpec{Name: "kind", Value: "KIND", Description: "the section of another ecosystem's manifest to add to, in its own words (devDependencies, dev-dependencies, testImplementation, ...); default: the first section the manifest offers, its regular dependencies"})
 		spec.Topics = append(spec.Topics,
-			helpTopic{"The version written", "Without --version, add writes the update target: the newest version the update-target policy allows for the targets (under compatible-stable, the newest stable version every target's frameworks or platforms can use). --latest writes the same; --latest-stable writes the latest stable version instead.\n" +
+			helpTopic{"The version written", "Without --version, add writes the update target: the newest version the update-target policy allows for the targets (under compatible-stable, the newest stable version every target's frameworks or platforms can use). --latest writes the same.\n" +
 				"In a central package management workspace the version must be available from the NuGet sources of every project that takes its version from Directory.Packages.props. For other ecosystems the version is checked against the registries the manifest uses."},
 			helpTopic{"Sources", "--source chooses where another ecosystem's manifest takes PACKAGE from, for ecosystems whose manifest names it: LibMan's providers and Cargo's registries (crates-io for crates.io). The version is checked in that source.\n" +
 				"A name the manifest cannot use exits 1 and lists the ones it can. Other ecosystems pick the source from their configuration and exit 1 for any --source."})
@@ -239,13 +239,13 @@ func mutationVerbSpec(verb string, order int) cliVerbSpec {
 		spec.Description = "Update the version of PACKAGE where it is owned, in whichever ecosystem declares it: NuGet, or npm, LibMan, Go, Cargo, Python, and Maven/Gradle. Without PACKAGE, update every outdated direct package. Every project of the workspace is covered unless --file names some.\nWithout a version selector each declaration moves to its update target under the update-target policy, as u does in the TUI. One with nothing newer is left unchanged."
 		selectors = append(selectors, versionSelectorFlags("update")...)
 		spec.Topics = append(spec.Topics,
-			helpTopic{"The version written", "--latest does the same as no selector, as in earlier releases. --latest-stable moves each declaration to the latest stable version, as a does in the TUI, even when the project's frameworks or platform cannot use it; a warning says so.\n" +
+			helpTopic{"The version written", "--latest does the same as no selector, as in earlier releases. --version writes the version you name, even when the project's frameworks or platform cannot use it, as v does in the TUI.\n" +
 				"Other ecosystems keep the declaration's style: ^1.2.3 updated to 2.0.0 becomes ^2.0.0."},
 			helpTopic{"Packages that must move too", "When the new version needs another declared package newer, as @vitest packages need vitest, update asks once, listing every one, and writes them all in one edit or none.\n" +
 				"It asks only on a terminal and never with --format json or jsonl: there it exits 4 and lists them in alsoUpdates. --include-needed says yes in advance, with --include-pinned when one is pinned. --dry-run lists them without asking.\n" +
-				"--version and --latest-stable write PACKAGE alone."},
+				"--version writes PACKAGE alone."},
 			helpTopic{"Scope", "Without --file, update covers every project that references PACKAGE, as U does in the TUI. The workspace is the current directory or --project, so running it in one project's directory covers that project. --all says the same. When more than one ecosystem declares PACKAGE, choose one with --ecosystem."},
-			helpTopic{"Without PACKAGE", "update moves every outdated direct package of the workspace, or of the --file targets, to its update target, or with --latest-stable to the latest stable version: the packages guget list --outdated --direct reports.\n" +
+			helpTopic{"Without PACKAGE", "update moves every outdated direct package of the workspace, or of the --file targets, to its update target: the packages guget list --outdated --direct reports.\n" +
 				"Exact pins are skipped, and a pinned range moves only inside itself and is skipped when nothing newer is inside it, unless --include-pinned is given.\n" +
 				"Each package is planned and written on its own; with --restore, one restore runs at the end: of every project of the edited ecosystems, or of the --file targets and the projects their edits affect."},
 			helpTopic{"Exact pins", "Exact pins are skipped, and one in a manifest named with --file is refused (exit 4), unless --include-pinned is given, which moves it keeping its form.\n" +
@@ -260,7 +260,7 @@ func mutationVerbSpec(verb string, order int) cliVerbSpec {
 				"  Python\t~=1.4, ==1.4.*, or an upper bound\n" +
 				"  NuGet\t1.2.* or a range with an upper bound\n" +
 				"  Gradle\t1.2.+\n" +
-				"Each moves only inside its range, keeping its form. A version past it, from --latest-stable, --version, or nothing newer inside, is skipped, or exits 4 with --file, unless --include-pinned is given, which rewrites the range in its own form (~5.4.2 to ~7.0.2).\n" +
+				"Each moves only inside its range, keeping its form. A version past it, from --version or nothing newer inside, is skipped, or exits 4 with --file, unless --include-pinned is given, which rewrites the range in its own form (~5.4.2 to ~7.0.2).\n" +
 				"A range with an explicit upper bound cannot be rewritten past it: edit it by hand."},
 			helpTopic{"Packages no project declares", "A PACKAGE that no project in scope declares but one resolves gets a fix plan instead, in every ecosystem but LibMan: every way to move it past its known vulnerabilities, or to --version, best first.\n" +
 				"  1.\ta lockfile move\n" +
@@ -316,7 +316,6 @@ func versionSelectorFlags(verb string) []cliFlagSpec {
 	}
 	return []cliFlagSpec{
 		{Name: "latest", Description: "give " + what + " its update target under the update-target policy: by default the newest stable version the project's frameworks or other platform can use (u in the TUI); the same as no selector"},
-		{Name: "latest-stable", Description: "give " + what + " the latest stable version, even when the project's frameworks or other platform cannot use it (a in the TUI); the version dotnet package update chooses"},
 		{Name: "latest-compatible", Description: "give " + what + " the update target under the compatible-stable policy, the same as --update-target compatible-stable"},
 		{Name: "update-target", Value: "TARGET", Kind: valueChoice, Choices: updateTargets,
 			Description: "the update-target policy for the version written when no other selector is given: compatible-stable, compatible, or stable", Default: "the update-target setting"},
@@ -339,26 +338,26 @@ func validateMutation(verb string, inv *cliInvocation) error {
 		return nil
 	}
 	selectors := 0
-	for _, set := range []bool{args.value("version", "") != "", args.bools["latest"], args.bools["latest-compatible"], args.bools["latest-stable"]} {
+	for _, set := range []bool{args.value("version", "") != "", args.bools["latest"], args.bools["latest-compatible"]} {
 		if set {
 			selectors++
 		}
 	}
 	if selectors > 1 {
-		return errors.New("choose at most one version selector: --version, --latest, --latest-stable, or --latest-compatible; without one, the update target is written, as with --latest")
+		return errors.New("choose at most one version selector: --version, --latest, or --latest-compatible; without one, the update target is written, as with --latest")
 	}
 	if args.value("update-target", "") != "" && selectors > 0 && !args.bools["latest"] {
-		return errors.New("--update-target chooses the update target, which is written with --latest or no version selector; --version, --latest-stable, and --latest-compatible name their own version")
+		return errors.New("--update-target chooses the update target, which is written with --latest or no version selector; --version and --latest-compatible name their own version")
 	}
 	if len(args.positionals) == 0 && args.value("version", "") != "" {
-		return errors.New("--version needs a PACKAGE; without one, update moves every outdated package to its update target or, with --latest-stable, to the latest stable version")
+		return errors.New("--version needs a PACKAGE; without one, update moves every outdated package to its update target")
 	}
 	if args.bools[includeNeededFlag] {
 		if len(args.positionals) == 0 {
 			return errors.New("--include-needed needs a PACKAGE; without one, update moves every outdated package that can move")
 		}
-		if args.value("version", "") != "" || args.bools["latest-stable"] {
-			return errors.New("--include-needed goes with the update target; --version and --latest-stable write PACKAGE alone")
+		if args.value("version", "") != "" {
+			return errors.New("--include-needed goes with the update target; --version writes PACKAGE alone")
 		}
 	}
 	// Other ecosystems write their own version syntax (^1.2.3 is not a

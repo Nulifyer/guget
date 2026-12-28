@@ -53,13 +53,11 @@ func TestNuGetVersionNoSourceListsIsUnchecked(t *testing.T) {
 	if !strings.Contains(detail, "? 99.0.0 not listed") {
 		t.Fatalf("detail:\n%s", detail)
 	}
-	// u and a say the same, never "up to date".
-	for _, useStable := range []bool{false, true} {
-		m.ctx.StatusLine = ""
-		m.updatePackage(useStable, scopeSelected)
-		if !strings.Contains(m.ctx.StatusLine, "A 99.0.0 is not listed by any source; v picks a version") {
-			t.Errorf("useStable %v: status %q", useStable, m.ctx.StatusLine)
-		}
+	// u says the same, never "up to date".
+	m.ctx.StatusLine = ""
+	m.updatePackage(scopeSelected)
+	if !strings.Contains(m.ctx.StatusLine, "A 99.0.0 is not listed by any source; v picks a version") {
+		t.Errorf("status %q", m.ctx.StatusLine)
 	}
 }
 

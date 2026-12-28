@@ -60,7 +60,7 @@ type PackageAssessment struct {
 	// below its current version and at least one would move up. Nil when the
 	// scope is up to date under the policy.
 	Target *feed.PackageVersion
-	// Latest is the stable policy's choice, what the a key writes, whether
+	// Latest is the stable policy's choice, whether
 	// or not it is newer; LatestTarget is Latest when it is an update.
 	Latest, LatestTarget *feed.PackageVersion
 	// LatestStable is the newest listed stable version, ignoring frameworks.

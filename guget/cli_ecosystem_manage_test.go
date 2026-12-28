@@ -333,9 +333,9 @@ func TestAddWithoutVersionSuitsEveryTarget(t *testing.T) {
 		{[]string{"web"}, "", "1.5.0"},
 		{[]string{"api"}, "", "2.0.0"},
 		{[]string{"web", "api"}, "", "1.0.0"},
-		{[]string{"old"}, "", "old|node >=10|--latest-stable|2.0.0"},
-		{[]string{"web", "old"}, "", "every target|node >=18|node >=10|--latest-stable"},
-		{[]string{"old"}, "--latest-stable", "2.0.0"},
+		{[]string{"old"}, "", "old|node >=10|--version 2.0.0 adds it anyway"},
+		{[]string{"web", "old"}, "", "every target|node >=18|node >=10|--version 2.0.0 adds it anyway"},
+		{[]string{"old"}, "--update-target=stable", "2.0.0"},
 	} {
 		args := []string{"add", "limited", "--project", root, "--dry-run", "--format", "json"}
 		for _, target := range tt.targets {
@@ -351,7 +351,7 @@ func TestAddWithoutVersionSuitsEveryTarget(t *testing.T) {
 			} else if plan := decodePlan(t, stdout); len(plan.Changes) != len(tt.targets) || plan.Changes[0].Version != tt.want {
 				t.Errorf("%v %s: changes %+v, want %s", tt.targets, tt.flag, plan.Changes, tt.want)
 			}
-			// Only --latest-stable writes one the platform cannot use.
+			// Only the stable policy writes one the platform cannot use.
 			if warns := strings.Contains(filepath.ToSlash(stderr), "limited 2.0.0 does not support node >=10 (old/package.json)"); warns != (tt.flag != "") {
 				t.Errorf("%v %s: warns %v: %s", tt.targets, tt.flag, warns, stderr)
 			}

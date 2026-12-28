@@ -327,7 +327,7 @@ alone.
 
 ## Update a crate
 
-`u`, `a`, and `guget update` change the version and keep its operator:
+`u`, `v`, and `guget update` change the version and keep its operator:
 `"1.2"` becomes `"1.3.0"`, and `"^1.2"` becomes `"^1.3.0"`. Guget can
 rewrite a requirement with one comparator: a bare version, `^`, `~`, `=`,
 `>=`, or a wildcard such as `1.2.*`. It cannot rewrite `*` or move a range
@@ -338,7 +338,7 @@ A requirement narrowed on purpose is pinned by its range: `"~1.2.3"`,
 `u` stays inside it, moving only `Cargo.lock` when the requirement already
 allows the new version. Going past it asks first, as for an exact pin, and keeps
 its form: `"~1.2"` becomes `"~1.3.0"` and `"1.2.*"` becomes `"2.1.*"`. An
-upper bound cannot move past itself; edit it by hand. `Ctrl+U`, `Ctrl+A`,
+upper bound cannot move past itself; edit it by hand. `Ctrl+U`
 and `guget update --all` move a pinned requirement only inside it. See
 [pinned ranges](../cli.md#pinned-ranges).
 
@@ -354,9 +354,8 @@ Guget follows Cargo's version rules:
   same `major.minor.patch`, as Cargo requires. `^1.3.0-beta.1` allows
   `1.3.0-beta.2` but not `1.4.0-beta.1`.
 - An exact pin such as `"=1.2.3"` moves like any other requirement, still
-  following `rust-version`, but `u`, `U`, `a`, and `A` ask before they move
-  a pin, from All Projects too,
-  and the moved pin keeps its `=`. `Ctrl+U`, `Ctrl+A`, and
+  following `rust-version`, but `u`, `U`, and `v` ask before they move a
+  pin, from All Projects too, and the moved pin keeps its `=`. `Ctrl+U` and
   `guget update --all` leave pins where they are, and
   `guget update serde --file Cargo.toml` refuses one with exit 4, unless
   you pass `--include-pinned`.
@@ -391,12 +390,13 @@ Guget follows Cargo's version rules:
   newest allowed version, and `u` offers that version too.
 - In All Projects, a crate that packages in different workspaces use is
   offered a version that fits the `rust-version` of every one of them.
-- `a` offers the newest stable version that is not yanked, and ignores
-  `rust-version`. In a package without `rust-version`, that is the version
+- The latest stable version is the newest one that is not yanked, whatever
+  its `rust-version`. In a package without `rust-version`, that is the version
   `cargo add` picks. A requirement written at a prerelease, such as
   `"1.0.0-rc.1"`, follows newer prereleases until a stable version newer
   than it is published.
-- With `update-target` set to `stable`, `u` writes what `a` does. See
+- With `update-target` set to `stable`, `u` writes the latest stable
+  version. See
   [update target](../settings.md#update-target).
 - An installed version that was yanked is marked deprecated. For a
   crates.io crate, the mark includes the reason given when the version was

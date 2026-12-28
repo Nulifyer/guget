@@ -62,8 +62,7 @@ func (m *App) panelKeys(focus focusPanel) []kv {
 		return []kv{
 			{"tab/↑↓", "nav"},
 			tuiActionKey("u/U"),
-			tuiActionKey("a/A"),
-			tuiActionKey("^u/^a"),
+			tuiActionKey("^u"),
 			{"v", "version"},
 			tuiActionKey("d"),
 			{"o/O", "sort/dir"},
@@ -80,7 +79,6 @@ func (m *App) panelKeys(focus focusPanel) []kv {
 			{"esc", "back"},
 			{"↑↓", "scroll"},
 			tuiActionKey("u/U"),
-			tuiActionKey("a/A"),
 			{"v", "version"},
 			{"n", "notes"},
 			{"^r", "reload"},
@@ -135,7 +133,7 @@ func packHints(keys []kv, width int) [][]kv {
 // hintDropOrder is the order hints give way in when they do not fit the
 // footer's one row: first the keys the help overlay explains, last the
 // update and change keys.
-var hintDropOrder = []string{"o/O", "n", "t/T", "T", "^r", "tab/↑↓", "tab", "↑↓", "enter", "[ ]", "l", "/", "d", "v", "^u/^a", "a/A"}
+var hintDropOrder = []string{"o/O", "n", "t/T", "T", "^r", "tab/↑↓", "tab", "↑↓", "enter", "[ ]", "l", "/", "d", "v", "^u"}
 
 // keptHints never give way: help, which lists every key, and the keys
 // that go back, stop, and quit.

@@ -38,10 +38,8 @@ type SharedMove struct {
 // definition, such as a Maven property, one version: the newest that every
 // package taking its version from it in ws has released and its project can
 // use, by pick, and none past what a move was going to. With none, or when
-// one of the packages could not be checked, those moves stay. stable is an
-// update to the latest stable version, which goes to a version a project's
-// platforms cannot use too.
-func SettleShared(ws *Workspace, refs []Ref, to []string, policy updates.Policy, stable bool, pick UpdatePick) []SharedMove {
+// one of the packages could not be checked, those moves stay.
+func SettleShared(ws *Workspace, refs []Ref, to []string, policy updates.Policy, pick UpdatePick) []SharedMove {
 	moves := make([]SharedMove, len(refs))
 	groups := map[string][]int{}
 	var order []string
@@ -69,14 +67,14 @@ func SettleShared(ws *Workspace, refs []Ref, to []string, policy updates.Policy,
 		}
 	}
 	for _, key := range order {
-		settleDefinition(refs, groups[key], users[key], to, policy, stable, pick, moves)
+		settleDefinition(refs, groups[key], users[key], to, policy, pick, moves)
 	}
 	return moves
 }
 
 // settleDefinition settles members, the moves writing one definition, with
 // users, every declaration taking its version from it.
-func settleDefinition(refs []Ref, members []int, users []Ref, to []string, policy updates.Policy, stable bool, pick UpdatePick, moves []SharedMove) {
+func settleDefinition(refs []Ref, members []int, users []Ref, to []string, policy updates.Policy, pick UpdatePick, moves []SharedMove) {
 	first := refs[members[0]]
 	id, v := first.Project.Ecosystem, first.Project.Adapter.Versioning()
 	name := func(ref Ref) string { return ref.Dependency().Name }
@@ -91,13 +89,7 @@ func settleDefinition(refs []Ref, members []int, users []Ref, to []string, polic
 		}
 	}
 	usable := func(u Ref, version string) bool {
-		if !spells(u, version) {
-			return false
-		}
-		if stable {
-			return canTake(u, updates.Stable, version)
-		}
-		return canTake(u, cmp.Or(u.Project.Policy, policy), version)
+		return spells(u, version) && canTake(u, cmp.Or(u.Project.Policy, policy), version)
 	}
 	takes := func(version string) bool {
 		return !slices.ContainsFunc(users, func(u Ref) bool { return !usable(u, version) })

@@ -230,7 +230,6 @@ func TestCLIIncludeNeededIsForAPackagesUpdateTarget(t *testing.T) {
 	for _, args := range [][]string{
 		{"update", "--all", "--include-needed"},
 		{"update", "vitest", "--all", "--include-needed", "--version", "4.0.18"},
-		{"update", "vitest", "--all", "--include-needed", "--latest-stable"},
 	} {
 		if code, _, stderr := runHermetic(t, args...); code != ExitUsage || !strings.Contains(stderr, "--include-needed") {
 			t.Errorf("%v: code %d, %s", args, code, stderr)
@@ -251,7 +250,7 @@ func TestCLIUpdateNeededNuGet(t *testing.T) {
 		{"refused", nil, ExitRefused, before},
 		{"flag", []string{"--include-needed"}, ExitSuccess, after},
 		{"dry run", []string{"--dry-run"}, ExitSuccess, before},
-		{"latest stable is written alone", []string{"--latest-stable"}, ExitSuccess, "Design 2.0.0, Relational 1.0.0"},
+		{"a version named is written alone", []string{"--version", "2.0.0"}, ExitSuccess, "Design 2.0.0, Relational 1.0.0"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			root := linkedCLIRoot(t, centralPinFiles("true", false), centralPinFeed())
@@ -267,7 +266,7 @@ func TestCLIUpdateNeededNuGet(t *testing.T) {
 				t.Fatal(err)
 			}
 			want := "Relational 1.0.0 > 2.0.0"
-			if tc.name == "latest stable is written alone" {
+			if tc.name == "a version named is written alone" {
 				want = ""
 			}
 			if got := neededText(doc.AlsoUpdates); got != want {

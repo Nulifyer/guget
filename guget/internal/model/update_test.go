@@ -1,6 +1,7 @@
 package model_test
 
 import (
+	"cmp"
 	"slices"
 	"testing"
 
@@ -37,7 +38,7 @@ func TestChooseUpdate(t *testing.T) {
 		if r.State == model.Loading {
 			return "", true
 		}
-		return r.UpdateTo(true), false
+		return cmp.Or(r.Stable, r.UpdateTo()), false
 	}
 
 	c := model.ChooseUpdate(refs, model.UpdateOptions{SkipPins: true}, pick)

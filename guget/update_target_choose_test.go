@@ -85,7 +85,7 @@ func sameVersion(want *feed.PackageVersion, got string) bool {
 
 // TestChooseMatchesAssessPackage is the proof the NuGet wiring relies on:
 // updates.Choose over NuGet's data gives what assessPackage gives, for
-// every policy, including the a key's stable choice.
+// every policy, including the latest stable choice.
 func TestChooseMatchesAssessPackage(t *testing.T) {
 	policies := []UpdateTarget{UpdateTargetCompatibleStable, UpdateTargetCompatible, UpdateTargetStable, "bogus"}
 	inputs := equivalenceInputs()
@@ -127,14 +127,14 @@ func TestChooseMatchesAssessPackage(t *testing.T) {
 			}
 			checked++
 			for name, hit := range map[string]bool{
-				"update":           o.Update != "",
-				"no update":        o.Candidate != "" && o.Update == "",
-				"no candidate":     o.Candidate == "",
-				"prerelease":       o.Prerelease,
-				"incompatible":     o.Compat == ecosystem.Incompatible,
-				"fallback":         o.Compat == ecosystem.Fallback,
-				"a differs from u": o.LatestUpdate != o.Update,
-				"skipped":          o.Skipped != "",
+				"update":                     o.Update != "",
+				"no update":                  o.Candidate != "" && o.Update == "",
+				"no candidate":               o.Candidate == "",
+				"prerelease":                 o.Prerelease,
+				"incompatible":               o.Compat == ecosystem.Incompatible,
+				"fallback":                   o.Compat == ecosystem.Fallback,
+				"latest differs from update": o.LatestUpdate != o.Update,
+				"skipped":                    o.Skipped != "",
 			} {
 				if hit {
 					seen[name]++
@@ -145,7 +145,7 @@ func TestChooseMatchesAssessPackage(t *testing.T) {
 	if checked < 1000 {
 		t.Fatalf("only %d comparisons", checked)
 	}
-	for _, name := range []string{"update", "no update", "no candidate", "prerelease", "incompatible", "fallback", "a differs from u", "skipped"} {
+	for _, name := range []string{"update", "no update", "no candidate", "prerelease", "incompatible", "fallback", "latest differs from update", "skipped"} {
 		if seen[name] == 0 {
 			t.Errorf("no input gives %s", name)
 		}

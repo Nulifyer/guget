@@ -98,7 +98,7 @@ func (r *Row) Status() Status {
 	return StatusCurrent
 }
 
-// stableBeyondUpdate reports whether a writes a newer version than u. Build
+// stableBeyondUpdate reports whether Stable is newer than what u writes. Build
 // only sets Stable newer than Target, which is u's version; NuGet's list,
 // until it builds its rows here, also shows a stable choice older than a
 // prerelease target (under the compatible policy), which is no ⇑.

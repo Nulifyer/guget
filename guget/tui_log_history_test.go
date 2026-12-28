@@ -474,7 +474,7 @@ func TestCtrlUReloadsAreOneLogLine(t *testing.T) {
 	logging.SetLevel(logging.LevelInfo)
 	clock := &fakeClock{}
 	m.clock = clock.now
-	m.shown = &shownUpdate{key: "ctrl+u"}
+	m.shown = &shownUpdate{}
 	for _, req := range []reloadRequestedMsg{
 		{reason: "package files changed"},
 		{reason: "lockfiles updated"},
@@ -482,7 +482,7 @@ func TestCtrlUReloadsAreOneLogLine(t *testing.T) {
 	} {
 		m.noteReloaded(req)
 	}
-	m.lastShownKey, m.lastShownUntil, m.shown = "ctrl+u", clock.now().Add(shownReloadAfter), nil
+	m.lastShownUntil, m.shown = clock.now().Add(shownReloadAfter), nil
 	clock.advance(2 * time.Second)
 	m.noteReloaded(reloadRequestedMsg{reason: "disk changes detected", automatic: true, paths: []string{"Cargo.lock"}})
 	var lines []string

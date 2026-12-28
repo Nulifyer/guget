@@ -437,7 +437,7 @@ func TestPackageSavesReuseFeedDiscovery(t *testing.T) {
 		t.Fatal("the load did not discover the feed")
 	}
 	m.selectPackageByName("A")
-	executeActionCmd(t, m, m.updatePackage(false, scopeSelected))
+	executeActionCmd(t, m, m.updatePackage(scopeSelected))
 	finishActionReload(t, m, messages)
 	if hits.Load() != initial {
 		t.Fatalf("package save repeated feed discovery: %d requests, want %d", hits.Load(), initial)

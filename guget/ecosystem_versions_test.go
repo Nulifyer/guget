@@ -29,7 +29,7 @@ func npmVersions(versions ...string) []ecosystem.PublishedVersion {
 }
 
 // TestEcoRowsChooseVersions checks that rows of every ecosystem other than
-// NuGet take u's and a's versions from updates.Choose over the assessment's
+// NuGet take the update target and the latest stable version from updates.Choose over the assessment's
 // Versions, with the adapter's own version rules and Info. Each case is one
 // where the shared rules choose differently from the adapter's old Wanted
 // and Latest, which the comments give.
@@ -59,11 +59,12 @@ func TestEcoRowsChooseVersions(t *testing.T) {
 		dep     ecosystem.Dependency
 		a       ecosystem.Assessment
 		policy  UpdateTarget
-		// update and stable are what u and a write; icon the status.
+		// update is what u writes, stable the latest stable version when
+		// it differs; icon the status.
 		update, stable, icon string
 		change               ecosystem.Change // of u's version, when there is one
 	}{
-		// npm: the latest dist-tag caps u and a, as npm-pick-manifest
+		// npm: the latest dist-tag caps both, as npm-pick-manifest
 		// picks it inside the range.
 		{name: "npm u stops at the latest tag", adapter: npmAdapter, dep: dep("^1.0.0", "1.0.0"),
 			a:      ecosystem.Assessment{Versions: published(npm.Versioning{}, "2.0.0", "1.5.0", "1.4.0", "1.0.0"), Recommended: "1.4.0"},
@@ -79,7 +80,7 @@ func TestEcoRowsChooseVersions(t *testing.T) {
 		{name: "npm u moves an exact version", adapter: npmAdapter, dep: dep("18.2.0", "18.2.0"),
 			a:      ecosystem.Assessment{Versions: published(npm.Versioning{}, "19.3.1", "18.3.1", "18.2.0")},
 			update: "19.3.1", icon: "↑", change: ecosystem.ChangeMajor},
-		// npm: past the range, u stops at the latest tag as a does.
+		// npm: past the range, u stops at the latest tag.
 		{name: "npm u past the range stops at the tag", adapter: npmAdapter, dep: dep("^1.0.0", "1.5.0"),
 			a:      ecosystem.Assessment{Versions: published(npm.Versioning{}, "3.0.0", "2.0.0", "1.5.0", "1.0.0"), Recommended: "2.0.0"},
 			update: "2.0.0", icon: "↑", change: ecosystem.ChangeMajor},

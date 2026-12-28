@@ -104,7 +104,7 @@ func TestWorkspacePublishesAndUpdatesReadyPackageWhileOtherFeedIsBlocked(t *test
 		t.Fatal("slow mapped source was not exercised")
 	}
 	m.selectPackageByName("Fast.Package")
-	effect := m.updatePackage(false, scopeSelected)
+	effect := m.updatePackage(scopeSelected)
 	if effect == nil {
 		t.Fatal("ready package update was unavailable")
 	}

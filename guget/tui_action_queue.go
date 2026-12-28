@@ -13,7 +13,7 @@ import (
 // One package change is saved at a time: guget writes it and reloads the
 // workspace, which takes milliseconds; the lockfile commands it needs run
 // after it in the background (tui_lockfile_lane.go). A package action
-// pressed during a save or reload (u, a, U, A, d, or an add) is queued
+// pressed during a save or reload (u, U, d, or an add) is queued
 // instead of dropped, shown on the running line as "queued: vite,
 // react-dom", and run in order once it ends. An action on a project that a
 // restore, or a lockfile command that may rewrite its manifest, is
@@ -288,12 +288,9 @@ func (m *App) queuedGone(a queuedAction) ui.Effect {
 	return m.noticeStatus(fmt.Sprintf("Queued %s %s skipped: it is no longer listed", a.key, a.name))
 }
 
-// queueUpdate queues u, a, U, or A on row.
-func (m *App) queueUpdate(row packageRow, useStable bool, scope actionScope) ui.Effect {
-	key := map[bool]string{false: "u", true: "a"}[useStable]
-	if scope == scopeAll {
-		key = map[bool]string{false: "U", true: "A"}[useStable]
-	}
+// queueUpdate queues u or U on row.
+func (m *App) queueUpdate(row packageRow, scope actionScope) ui.Effect {
+	key := updateKey(scope)
 	if m.isUpdating(row) {
 		// Its update is running; once it ends this would update it again
 		// or say it is still loading. A press on a queued package is
@@ -303,8 +300,8 @@ func (m *App) queueUpdate(row packageRow, useStable bool, scope actionScope) ui.
 		m.heldUpdate = true
 		return nil
 	}
-	a, asked, askedVersion := m.updateAction(row, key, useStable, scope)
-	if version, pins := m.updatePinsQuestion(row, useStable, scope); len(pins) > 0 && !m.anyOverlayActive() {
+	a, asked, askedVersion := m.updateAction(row, key, scope)
+	if version, pins := m.updatePinsQuestion(row, scope); len(pins) > 0 && !m.anyOverlayActive() {
 		// A pin moves only after a question. Ask it now, while the press
 		// is fresh, not later over the result of what runs; the confirmed
 		// update then waits its turn.
@@ -318,10 +315,10 @@ func (m *App) queueUpdate(row packageRow, useStable bool, scope actionScope) ui.
 	return m.queueAction(a)
 }
 
-// updateAction is u, a, U, or A on row as a queued action. asked and
+// updateAction is u or U on row as a queued action. asked and
 // askedVersion are the pins a question asked when the key was pressed
 // covered, and the version it named.
-func (m *App) updateAction(row packageRow, key string, useStable bool, scope actionScope) (a queuedAction, asked *[]pinnedDecl, askedVersion *string) {
+func (m *App) updateAction(row packageRow, key string, scope actionScope) (a queuedAction, asked *[]pinnedDecl, askedVersion *string) {
 	a = queuedAction{key: key, name: row.name, item: m.selectedItemKey(), ecosystem: row.eco.project().project.Ecosystem, manifests: m.rowManifests(row, scope)}
 	asked, askedVersion = new([]pinnedDecl), new(string)
 	pressed := a
@@ -331,12 +328,12 @@ func (m *App) updateAction(row packageRow, key string, useStable bool, scope act
 			return m.queuedGone(pressed)
 		}
 		answered := *asked
-		if v, _ := m.updatePinsQuestion(found, useStable, scope); *askedVersion != "" && v != "" && v != *askedVersion {
+		if v, _ := m.updatePinsQuestion(found, scope); *askedVersion != "" && v != "" && v != *askedVersion {
 			// The workspace changed under the question: it named another
 			// version, so the update asks again.
 			answered = nil
 		}
-		return m.updateEcoPackageAsked(found, useStable, scope, answered)
+		return m.updateEcoPackageAsked(found, scope, answered)
 	}
 	a.waits = func(m *App) bool {
 		// The reload before it is reading the package's versions again.

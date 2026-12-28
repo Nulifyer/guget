@@ -351,7 +351,7 @@ under different markers keeps its other declaration.
 
 ## Update a package
 
-`u`, `a`, and `guget update` change the version and keep the requirement's
+`u`, `v`, and `guget update` change the version and keep the requirement's
 style: `>=2.31` becomes `>=2.32.3`, `==2.31.0` becomes `==2.32.3`, `~=2.31`
 becomes `~=2.32.3`, and Poetry's `^2.31` becomes `^2.32.3`. Guget can rewrite
 a requirement with one lower bound or pin (`==`, `>=`, `~=`, `^`, `~`, or a
@@ -376,7 +376,7 @@ and Poetry choose versions:
   take prereleases only when no final release fits that Guget could offer.
   A package that has published only prereleases offers its newest
   prerelease, as pip installs it, even when the requirement names no
-  version. `u` and `a` never offer a yanked version.
+  version. `u` never offers a yanked version.
 - When the only final release that fits is yanked, `u` offers the
   prerelease, as uv and Poetry pick. pip finds nothing there, because it
   rules out prereleases before it drops yanked versions. Guget does not
@@ -392,13 +392,13 @@ and Poetry choose versions:
   `~=1.4.2` becomes `~=1.4.9`, and `>=1.2,<2` becomes `>=1.9.0,<2`. Going
   past it asks first, as for `===`, and keeps its form: `~=1.4.2` becomes
   `~=2.1.0`, `~=1.4` becomes `~=2.1`, and `==1.4.*` becomes `==2.1.*`. An
-  upper bound cannot move past itself; edit it by hand. `Ctrl+U`,
-  `Ctrl+A`, and `guget update --all` move it only inside it. See
+  upper bound cannot move past itself; edit it by hand. `Ctrl+U`
+  and `guget update --all` move it only inside it. See
   [pinned ranges](../cli.md#pinned-ranges).
 - `===2.31.0`, PEP 440's arbitrary equality, is a pin written on purpose.
-  It does not hold `u` back either, but `u`, `U`, `a`, and `A` ask before
+  It does not hold `u` back either, but `u`, `U`, and `v` ask before
   they move it, from All Projects too, and the moved pin keeps its `===`.
-  `Ctrl+U`, `Ctrl+A`, and `guget update --all` leave it where it is, and
+  `Ctrl+U` and `guget update --all` leave it where it is, and
   `guget update --file` refuses it with exit 4, unless you pass
   `--include-pinned`.
 - `u` also leaves out versions that cannot install on the project's oldest
@@ -412,12 +412,12 @@ and Poetry choose versions:
 - In a project with a uv, Poetry, or PDM lockfile, `u` also leaves out
   versions the rest of the project rules out. See
   [What the rest of the project allows](#what-the-rest-of-the-project-allows).
-- `a` offers the newest final release that is not yanked, and ignores the
-  requirement, the project's Python, and the rest of the project. A requirement written at a
-  prerelease follows prereleases as for `u`. When `u` offers a newer
-  version than that, `a` writes the same version as `u`.
-- With `update-target` set to `stable`, `u` writes what `a` does. See
-  [update target](../settings.md#update-target).
+- The latest stable version is the newest final release that is not yanked,
+  whatever the requirement, the project's Python, and the rest of the
+  project. A requirement written at a prerelease follows prereleases as for
+  `u`.
+- With `update-target` set to `stable`, `u` writes the latest stable
+  version. See [update target](../settings.md#update-target).
 - An installed version that was yanked is marked deprecated, with the
   reason.
 
@@ -444,7 +444,7 @@ flask (pypi) left unchanged in app: click >=8.0,<8.1 allows flask <2.3.3 only (p
 
 `guget update flask` asks to update that package too, as `u` does; see
 [packages that must move too](../cli.md#packages-that-must-move-too).
-`a`, `--latest-stable`, and `--version` write the version anyway.
+`v` and `--version` write the version anyway.
 
 Guget leaves out only what is certain. A requirement for some platforms or
 extras, a package that `override-dependencies`, `dependency-metadata`, or
@@ -456,8 +456,8 @@ requirements files are not checked, because pip resolves them only when it
 installs.
 
 A project can refuse releases newer than a date, and Guget leaves those
-versions out of what `u` and `a` offer and out of the version list, as the
-tool does:
+versions out of what `u` offers and out of the version list, as the tool
+does:
 
 - **uv:** `exclude-newer` in `[tool.uv]` or `uv.toml`, or
   `UV_EXCLUDE_NEWER`. It takes a timestamp such as `2026-01-01T00:00:00Z`,

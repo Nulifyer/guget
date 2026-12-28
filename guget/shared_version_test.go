@@ -140,44 +140,40 @@ func eachSharedVersion(t *testing.T, run func(t *testing.T, tc sharedVersionCase
 }
 
 // Packages that share one version definition move to the newest version
-// all of them have, in one Ctrl+U or Ctrl+A; with none, they stay and the
+// all of them have, in one Ctrl+U; with none, they stay and the
 // question or the run says why.
 func TestCtrlUGivesPackagesSharingAVersionOneTheyAllHave(t *testing.T) {
-	for _, key := range []rune{'u', 'a'} {
-		t.Run("ctrl+"+string(key), func(t *testing.T) {
-			eachSharedVersion(t, func(t *testing.T, tc sharedVersionCase, root, want string) {
-				g := newGoldenApp(t, root, 140, 40)
-				captureAppLog(t, g)
-				g.selectProject("All Projects")
-				g.m.focus = focusPackages
-				g.handle(ctrl(key))
-				if want == "1.0.0" {
-					if g.m.confirmShown.active || !strings.Contains(g.m.ctx.StatusLine, "sharing a version with no newer one in common") {
-						t.Errorf("asked %v, status %q", g.m.confirmShown.active, g.m.ctx.StatusLine)
-					}
-					return
-				}
-				if !g.m.confirmShown.active {
-					t.Fatalf("no question; status %q", g.m.ctx.StatusLine)
-				}
-				g.handle(ui.KeyPress(ui.Key{Code: 'y'}))
-				g.pumpUntil("the run", hangLimit, func() bool { return g.m.shown == nil })
-				g.settle()
-				if !strings.Contains(g.m.ctx.StatusLine, "Updated 2 packages") {
-					t.Errorf("status %q", g.m.ctx.StatusLine)
-				}
-				if log := g.logged(); !strings.Contains(log, "not 1.2.0: it shares its version with") || !strings.Contains(log, "not 1.3.0: it shares its version with") {
-					t.Errorf("the log does not say why they stop:\n%s", log)
-				}
-			})
-		})
-	}
+	eachSharedVersion(t, func(t *testing.T, tc sharedVersionCase, root, want string) {
+		g := newGoldenApp(t, root, 140, 40)
+		captureAppLog(t, g)
+		g.selectProject("All Projects")
+		g.m.focus = focusPackages
+		g.handle(ctrl('u'))
+		if want == "1.0.0" {
+			if g.m.confirmShown.active || !strings.Contains(g.m.ctx.StatusLine, "sharing a version with no newer one in common") {
+				t.Errorf("asked %v, status %q", g.m.confirmShown.active, g.m.ctx.StatusLine)
+			}
+			return
+		}
+		if !g.m.confirmShown.active {
+			t.Fatalf("no question; status %q", g.m.ctx.StatusLine)
+		}
+		g.handle(ui.KeyPress(ui.Key{Code: 'y'}))
+		g.pumpUntil("the run", hangLimit, func() bool { return g.m.shown == nil })
+		g.settle()
+		if !strings.Contains(g.m.ctx.StatusLine, "Updated 2 packages") {
+			t.Errorf("status %q", g.m.ctx.StatusLine)
+		}
+		if log := g.logged(); !strings.Contains(log, "not 1.2.0: it shares its version with") || !strings.Contains(log, "not 1.3.0: it shares its version with") {
+			t.Errorf("the log does not say why they stop:\n%s", log)
+		}
+	})
 }
 
 // update without PACKAGE gives them the same version, also for --file and
-// --latest-stable.
+// --update-target stable.
 func TestCLIUpdateGivesPackagesSharingAVersionOneTheyAllHave(t *testing.T) {
-	for name, args := range map[string][]string{"all": nil, "latest stable": {"--latest-stable"}, "one project": {"--file"}} {
+	for name, args := range map[string][]string{"all": nil, "stable policy": {"--update-target", "stable"}, "one project": {"--file"}} {
 		t.Run(name, func(t *testing.T) {
 			eachSharedVersion(t, func(t *testing.T, tc sharedVersionCase, root, want string) {
 				argv := append([]string{"update", "--project", root}, args...)

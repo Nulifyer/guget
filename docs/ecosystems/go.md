@@ -299,7 +299,7 @@ Without `--version`, Guget adds the newest release your `go` line can use. A
 module with no release gives its newest prerelease, and one with no tags the
 pseudo-version of its newest commit, as `go get` does. `go get` raises your
 `go` line when that version needs a newer Go; Guget refuses instead and names
-the limit, and `--latest-stable` adds the version anyway.
+the limit, and `--version` adds the version anyway.
 
 Guget writes a direct requirement where the go command keeps direct
 requirements. This is the line `go mod tidy` writes when your code imports
@@ -385,7 +385,7 @@ suggests `go work edit -dropreplace=<path>`.
 
 ## Update a module
 
-`u`, `a`, and `guget update` rewrite the version on the requirement's line,
+`u`, `v`, and `guget update` rewrite the version on the requirement's line,
 or the replacement version of a `go.work` `replace`. `go.mod` names one exact
 version, so the version replaces the old one.
 
@@ -423,8 +423,8 @@ When the raised graph needs a newer `go` line, Guget writes the raises but
 not the `go` line, and leaves `go.sum` to the restore with
 `go.mod needs go raised to 1.23`.
 
-Guget offers the versions the go command would. `a` writes what
-`go get -u` and `go list -m -u` upgrade to:
+Guget offers the versions the go command would. The latest stable version is
+what `go get -u` and `go list -m -u` upgrade to:
 
 - The newest release that is neither retracted nor excluded and is not older
   than the current version. A prerelease is offered only when the current
@@ -466,13 +466,13 @@ version:
   module with 4,000 newer versions. If the module lowered its `go` line
   again in some release, Guget can miss a newer version that fits; `v` lets
   you pick it.
-- When no version fits, `u` offers nothing, and `a` still offers its
-  version.
+- When no version fits, `u` offers nothing, and `v` still lists the newer
+  versions.
 - For a `go.work` replacement, the limit comes from the `go.work`.
 
-`a` ignores the `go` line, so it still offers a version that needs a newer
-Go, and writes it. With `update-target` set to `stable`, `u` writes what `a`
-does. See [update target](../settings.md#update-target).
+`v` ignores the `go` line, so you can still pick a version that needs a newer
+Go. With `update-target` set to `stable`, `u` ignores it too and writes the
+latest stable version. See [update target](../settings.md#update-target).
 
 A newer major version lives at another path, such as `example.com/lib/v3`,
 so changing the version cannot reach it. The detail panel names it, such as
@@ -643,10 +643,10 @@ proxy.example:8443` for a proxy on port 8443, or set `GOAUTH` (see
 [Proxy credentials](#proxy-credentials)). Credentials go to `https://`
 proxies only.
 
-**`u` does not offer the newest version, but `a` does.** That version's
+**`u` does not offer the newest version.** That version's
 `go.mod` asks for a newer Go than your `go` or `toolchain` line, so `go get`
-would raise your project's minimum Go version. See
-[Update a module](#update-a-module).
+would raise your project's minimum Go version. Press
+`v` to pick it anyway. See [Update a module](#update-a-module).
 
 **Removing a module is refused because something uses it.** Delete the
 imports or the `tool` directive the message names, then remove it again.

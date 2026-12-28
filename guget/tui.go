@@ -169,14 +169,14 @@ type App struct {
 	// unreadNote says what the last read could not read, for the status
 	// of the update that goes ahead without it (takeUnreadNote).
 	unreadNote string
-	// updating is the package whose update (u, a, U, A, v) runs: from its
+	// updating is the package whose update (u, U, v) runs: from its
 	// save through its lockfile command and the reload, until its row has
 	// loaded again. A press of an update key on it meanwhile is dropped.
 	updating *updatingPackage
 	// adopting names the package whose files are being checked before u
 	// offers to add it to its manifest (tui_ecosystem_adopt.go).
 	adopting string
-	// heldUpdate is set while the repeats of a held u or a, or presses of
+	// heldUpdate is set while the repeats of a held u, or presses of
 	// it again, arrive during the update of the package under the cursor;
 	// any other key clears it. A lockfile command that ends then leaves
 	// the cursor's row to walk on (asyncReloadSelection).
@@ -187,12 +187,10 @@ type App struct {
 	// noRestore names the projects R found no restore for, for its
 	// summary: "requirements.txt has no restore".
 	noRestore []string
-	// lastShownKey is the key of the Ctrl+U or Ctrl+A run that ended last,
-	// and lastShownUntil when the reloads its writes cause stop counting
-	// as its own in the log.
-	lastShownKey   string
+	// lastShownUntil is when the reloads that the writes of the last
+	// Ctrl+U cause stop counting as its own in the log.
 	lastShownUntil time.Time
-	// shown is the running Ctrl+U or Ctrl+A (tui_update_shown.go).
+	// shown is the running Ctrl+U (tui_update_shown.go).
 	shown *shownUpdate
 
 	// History (tui_history.go). actionKey is the key of the event being
@@ -675,7 +673,7 @@ func (m *App) setStatus(text string, isErr bool) ui.Effect {
 		text = text[:i]
 	}
 	if m.captureShown(text, isErr) {
-		// A package of Ctrl+U or Ctrl+A reports to the run's summary.
+		// A package of Ctrl+U reports to the run's summary.
 		return nil
 	}
 	maxW := m.layoutWidth() - 6 // padding + border

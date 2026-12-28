@@ -64,13 +64,9 @@ func declaredVersions(t *testing.T, path string) map[string]string {
 }
 
 func TestRepeatedQuickUpdatesProcessEveryPackage(t *testing.T) {
-	for _, key := range []rune{'u', 'U', 'a', 'A'} {
+	for _, key := range []rune{'u', 'U'} {
 		t.Run(string(key), func(t *testing.T) {
 			m, messages, path := newActionTestApp(t, "")
-			wantVersion := "2.0.0"
-			if key == 'a' || key == 'A' {
-				wantVersion = "3.0.0"
-			}
 			for _, name := range []string{"A", "B"} {
 				if selectedActionPackage(m) != name {
 					t.Fatalf("selected=%s, want %s", selectedActionPackage(m), name)
@@ -89,8 +85,8 @@ func TestRepeatedQuickUpdatesProcessEveryPackage(t *testing.T) {
 				}
 			}
 			for name, version := range declaredVersions(t, path) {
-				if version != wantVersion {
-					t.Fatalf("%s=%s, want %s", name, version, wantVersion)
+				if version != "2.0.0" {
+					t.Fatalf("%s=%s, want 2.0.0", name, version)
 				}
 			}
 			if m.handleKey(ui.KeyPress(ui.Key{Code: key, IsRepeat: true})) != nil || m.ctx.Saving || m.ctx.Reloading {
@@ -563,7 +559,7 @@ func TestQuickUpdateExplainsUnavailableActions(t *testing.T) {
 				t.Fatal(err)
 			}
 			tt.prepare(m)
-			if cmd := m.updatePackage(false, scopeSelected); cmd != nil {
+			if cmd := m.updatePackage(scopeSelected); cmd != nil {
 				t.Fatal("unavailable action scheduled work")
 			}
 			if !strings.Contains(m.ctx.StatusLine, tt.want) || m.ctx.StatusIsErr != tt.isErr {
@@ -624,7 +620,7 @@ func TestMutationFeedbackIdentifiesWrittenPackageAfterSelectionMoves(t *testing.
 			var want, selected string
 			switch verb {
 			case "update":
-				cmd, want, selected = m.updatePackage(false, scopeSelected), "Updated A to 2.0.0", "B"
+				cmd, want, selected = m.updatePackage(scopeSelected), "Updated A to 2.0.0", "B"
 			case "add":
 				cmd, want, selected = addToSelected(m, "C", "1.0.0"), "Added C 1.0.0", "C"
 			case "remove":
@@ -652,7 +648,7 @@ func TestRecentMutationFeedbackSurvivesWatcherReloads(t *testing.T) {
 	for _, queued := range []bool{false, true} {
 		t.Run(fmt.Sprintf("queued=%v", queued), func(t *testing.T) {
 			m, messages, path := newActionTestApp(t, `<Project><PropertyGroup><TargetFramework>net8.0</TargetFramework></PropertyGroup><ItemGroup><PackageReference Include="A" Version="1.0.0"/><PackageReference Include="B" Version="1.0.0"/></ItemGroup></Project>`)
-			executeActionCmd(t, m, m.updatePackage(false, scopeSelected))
+			executeActionCmd(t, m, m.updatePackage(scopeSelected))
 			notice := m.ctx.StatusLine
 			if !strings.Contains(notice, "Updated A to 2.0.0") {
 				t.Fatalf("missing actual completion: %q", notice)
@@ -673,7 +669,7 @@ func TestRecentMutationFeedbackSurvivesWatcherReloads(t *testing.T) {
 
 func TestMutationFeedbackSurvivesOwnFullReconciliation(t *testing.T) {
 	m, messages, _ := newActionTestApp(t, `<Project><PropertyGroup><TargetFramework>net8.0</TargetFramework></PropertyGroup><ItemGroup><PackageReference Include="A" Version="1.0.0"/><PackageReference Include="B" Version="1.0.0"/></ItemGroup></Project>`)
-	cmd := m.updatePackage(false, scopeSelected)
+	cmd := m.updatePackage(scopeSelected)
 	if cmd == nil {
 		t.Fatal("mutation did not start")
 	}
@@ -696,7 +692,7 @@ func TestReloadDoesNotResurrectObsoleteMutationFeedback(t *testing.T) {
 	for _, reason := range []string{"manual", "newer status", "expired"} {
 		t.Run(reason, func(t *testing.T) {
 			m, messages, path := newActionTestApp(t, `<Project><PropertyGroup><TargetFramework>net8.0</TargetFramework></PropertyGroup><ItemGroup><PackageReference Include="A" Version="1.0.0"/><PackageReference Include="B" Version="1.0.0"/></ItemGroup></Project>`)
-			executeActionCmd(t, m, m.updatePackage(false, scopeSelected))
+			executeActionCmd(t, m, m.updatePackage(scopeSelected))
 			notice := m.ctx.StatusLine
 			req := reloadRequestedMsg{reason: "external files changed", automatic: true, paths: []string{path}}
 			switch reason {

@@ -23,7 +23,7 @@ import (
 // and a hold with pinsStay (a bulk update, which never crosses a pin or a
 // hold). Without pinsStay a pin moves on purpose (u after its question),
 // and takes its group's version, and so does a hold that pick takes past
-// it (u past it, or a, after the question) when its form can follow: it
+// it (u past it, after the question) when its form can follow: it
 // is rewritten in its own form. A hold that stays inside itself stays out
 // of the group. Whatever stays out caps the projects it references: none
 // of them moves past the version it ends on.
@@ -362,7 +362,7 @@ func capByStayers(refs []Ref, policy updates.Policy, references [][]int, pinsSta
 			if crosses, _ := HoldCrossing(d, v, target); crosses {
 				// As ChooseUpdate keeps a hold: the newest inside it.
 				row := NewRow([]Ref{refs[i]}, policy)
-				target = row.UpdateTo(false)
+				target = row.UpdateTo()
 				if crosses, _ := HoldCrossing(d, v, target); crosses {
 					return ""
 				}

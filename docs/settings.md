@@ -89,7 +89,7 @@ one with real-time virus scanning, need longer.
 every ecosystem: the TUI's Available column, status marker, `u` and `U` keys,
 and version-picker default, and the CLI's `updateTarget` field,
 `list --outdated`, and the version `update` and `add` write without
-`--version` or `--latest-stable`.
+`--version`.
 
 | Value | Update target |
 | --- | --- |
@@ -158,15 +158,14 @@ A version counts as one when, for a .NET or .NET Core target framework:
 A package that never had a build for your .NET is not held back: its .NET
 Standard build is the one it has always given you.
 
-`a`, the version picker, `update --latest-stable`, `update --version`, and the
-`stable` target still take the version, and restore accepts it. A project
-already on such a version is not moved back, and it keeps getting updates: from
-Microsoft.Extensions.Logging 11.0.0, a `net8.0` project is offered 11.0.1.
-Those updates stop at a version that also lacks a build for a framework the
-installed one has. A `net6.0` and a `net8.0` project that share
-Microsoft.Extensions.Logging.Abstractions 9.0.0, which has no `net6.0` build,
-are offered 10.0.16, not 11.0.1, which has no `net8.0` build.
-Advice on fixing a vulnerability can name such a version too.
+The version picker, `update --version`, and the `stable` target still take the
+version, and restore accepts it. A project already on such a version is not
+moved back, and it keeps getting updates: from Microsoft.Extensions.Logging
+11.0.0, a `net8.0` project is offered 11.0.1. Those updates stop at a version
+that also lacks a build for a framework the installed one has. A `net6.0` and a
+`net8.0` project that share Microsoft.Extensions.Logging.Abstractions 9.0.0,
+which has no `net6.0` build, are offered 10.0.16, not 11.0.1, which has no
+`net8.0` build. Advice on fixing a vulnerability can name such a version too.
 
 When a package stays back this way, the packages that need its newer version
 stay back with it, since restore would otherwise fail with NU1605. On `net8.0`,
@@ -206,7 +205,7 @@ exception: the update stays inside it.
 | --- | --- |
 | `compatible-stable` | The newest stable version that passes the ecosystem's check, inside the declared range or past it. |
 | `compatible` | The same, but prereleases count too. |
-| `stable` | The latest version, whatever the ecosystem's check says, as `a` does. |
+| `stable` | The latest version, whatever the ecosystem's check says. |
 
 Under `compatible-stable` and `compatible`:
 
@@ -226,7 +225,7 @@ Under `compatible-stable` and `compatible`:
   path, and moving to it changes imports.
 - A pip constraints file (`-c`) still limits the update, because pip
   refuses any version it rules out.
-- npm stops at the `latest` dist-tag, as `a` does. A newer version counts
+- npm stops at the `latest` dist-tag. A newer version counts
   only when the range does not allow the tagged one, or the project cannot
   use it, as `npm update` chooses. Deprecated versions are passed over
   while another one fits.
@@ -239,8 +238,7 @@ Under `compatible-stable` and `compatible`:
 A Python package that has published only prereleases is offered its newest
 prerelease under every value, `stable` included, because pip installs it.
 
-`a`, `A`, and `update --latest-stable` always write the latest version. Each
-ecosystem decides which versions count as prereleases and when it offers
+Each ecosystem decides which versions count as prereleases and when it offers
 one; see [Other ecosystems](tui.md#update-a-package-in-another-ecosystem).
 
 ## Ecosystems

@@ -68,7 +68,7 @@ func (s *helpOverlay) refreshView() {
 	if others {
 		sections = append(sections, tagHelp())
 	}
-	// ⇑ is one status, a newer stable version (a) beyond the update
+	// ⇑ is one status, a newer stable version beyond the update
 	// target (u); what puts it beyond differs by ecosystem.
 	beyond := "one a target framework cannot use, or one past a pinned range"
 	if others {
@@ -76,13 +76,13 @@ func (s *helpOverlay) refreshView() {
 	}
 	packageList := []keyHelpRow{
 		{key: "↑", text: "update available; u applies it"},
-		{key: glyph("⇑"), text: "newer stable version (a) beyond the update target (u)", detail: []string{beyond}},
+		{key: glyph("⇑"), text: "newer stable version beyond the update target (u); v can pick it", detail: []string{beyond}},
 		{key: "✓", text: "up to date under the update target"},
 		{key: "▲  ~", text: "an installed version is vulnerable / deprecated"},
 		{key: "!", text: "an installed version is not usable", detail: []string{"it does not support a target framework of its project"}},
 		{key: "?", text: "nothing says whether it is current", detail: []string{"no source lists the version in use, or a source did not answer"}},
 		{key: ".  ✗", text: "metadata is loading / lookup failed", detail: []string{"✗ also when no version is on every project's sources"}},
-		{key: "1.2.0 (2.0.0)", text: "the Available column", detail: []string{"the update target (u), then the latest stable version (a) when it differs"}},
+		{key: "1.2.0 (2.0.0)", text: "the Available column", detail: []string{"the update target (u), then the latest stable version when it differs"}},
 		{key: "[deps]", text: "update needs other packages changed too", detail: []string{"u lists them in one question and updates them all"}},
 		{key: "pin", text: "pinned by its range (1.2.*, [1.0,2.0), ~1.2.3)", detail: []string{"u stays inside it, and going past it asks first"}},
 	}

@@ -28,13 +28,13 @@ func TestDetailExplainsANewerVersionTheUpdateTargetSkips(t *testing.T) {
 	m := visibilityApp(t, UpdateTargetCompatibleStable, "1.0.0", "2.0.0@net9.0")
 	row := selectedRow(m)
 	detail := text.Strip(m.renderEcoDetail(row))
-	if row.statusIcon() != "✓" || !strings.Contains(strings.Join(strings.Fields(detail), " "), "a 2.0.0 major ! not net8.0") {
+	if row.statusIcon() != "✓" || !strings.Contains(strings.Join(strings.Fields(detail), " "), "v 2.0.0 major ! not net8.0") {
 		t.Fatalf("icon %s detail:\n%s", row.statusIcon(), detail)
 	}
 
 	// An update with a newer stable version beyond it (⇑) gets the same note.
 	m = visibilityApp(t, UpdateTargetCompatibleStable, "1.0.0", "2.0.0@net8.0", "3.0.0@net9.0")
-	if row := selectedRow(m); row.statusIcon() != "⇑" || !strings.Contains(strings.Join(strings.Fields(text.Strip(m.renderEcoDetail(row))), " "), "a 3.0.0 major ! not net8.0") {
+	if row := selectedRow(m); row.statusIcon() != "⇑" || !strings.Contains(strings.Join(strings.Fields(text.Strip(m.renderEcoDetail(row))), " "), "v 3.0.0 major ! not net8.0") {
 		t.Fatalf("icon %s detail:\n%s", row.statusIcon(), text.Strip(m.renderEcoDetail(row)))
 	}
 
@@ -66,9 +66,8 @@ func TestHelpNamesTheActiveUpdateTargetAndTheListConventions(t *testing.T) {
 		for _, want := range []string{
 			"update-target " + string(policy) + ":", summary,
 			"guget config", "GUGET_<KEY>",
-			"Package list", "the update target (u), then the latest stable version (a)",
+			"Package list", "the update target (u), then the latest stable version when it differs",
 			"update to the update target",
-			"latest stable, whatever the frameworks",
 		} {
 			if !strings.Contains(help, want) {
 				t.Fatalf("%s help lacks %q:\n%s", policy, want, help)
@@ -94,7 +93,7 @@ func TestPackagesFooterIsTheSameInAllProjects(t *testing.T) {
 		if !slices.Equal(single, all) {
 			t.Fatalf("%s: All Projects footer %v differs from a project's %v", policy, all, single)
 		}
-		for _, want := range []kv{{"u/U", "update/all"}, {"a/A", "stable/all"}, {"r/R", "restore/all"}} {
+		for _, want := range []kv{{"u/U", "update/all"}, {"r/R", "restore/all"}} {
 			if !slices.Contains(all, want) {
 				t.Fatalf("%s footer lacks %v: %v", policy, want, all)
 			}
@@ -102,8 +101,8 @@ func TestPackagesFooterIsTheSameInAllProjects(t *testing.T) {
 	}
 }
 
-// With nothing newer the project can use, Available offers only what a
-// would write, and u points to v instead of naming a version no framework
+// With nothing newer the project can use, Available shows only the
+// latest stable version, and u points to v instead of naming a version no framework
 // of the project can use.
 func TestQuickUpdateNamesWhatThePolicyLookedFor(t *testing.T) {
 	for _, policy := range []UpdateTarget{UpdateTargetCompatibleStable, UpdateTargetCompatible} {
@@ -111,7 +110,7 @@ func TestQuickUpdateNamesWhatThePolicyLookedFor(t *testing.T) {
 		if row := selectedRow(m); availableVersionText(row) != "(3.0.0)" || row.statusIcon() != "✓" {
 			t.Fatalf("%s: icon %s available %q", policy, row.statusIcon(), availableVersionText(row))
 		}
-		m.updatePackage(false, scopeSelected)
+		m.updatePackage(scopeSelected)
 		if !strings.HasPrefix(m.ctx.StatusLine, "Nothing newer for A; v shows the versions this project can use") {
 			t.Fatalf("%s status %q", policy, m.ctx.StatusLine)
 		}
@@ -169,36 +168,38 @@ func TestUpdateVisibilityFrames(t *testing.T) {
 	}
 }
 
-// Ctrl+A's question says what the list already knows of its targets: a
-// move across a major version, and a target net8.0 cannot use.
-func TestCtrlAQuestionSaysWhatWillNotRestore(t *testing.T) {
-	m := visibilityApp(t, UpdateTargetCompatibleStable, "1.0.0", "1.5.0@net8.0", "3.0.0@net9.0")
+// Ctrl+U's question says what the list already knows of its targets: a
+// move across a major version, and a target net8.0 cannot use, which only
+// the stable policy chooses.
+func TestCtrlUQuestionSaysWhatWillNotRestore(t *testing.T) {
+	m := visibilityApp(t, UpdateTargetStable, "1.0.0", "1.5.0@net8.0", "3.0.0@net9.0")
 	m.HandleEvent(ui.ResizeEvent{Width: 140, Height: 40})
-	m.HandleEvent(ui.KeyPress(ui.Key{Code: 'a', Mod: ui.ModCtrl}))
+	m.HandleEvent(ui.KeyPress(ui.Key{Code: 'u', Mod: ui.ModCtrl}))
 	if !m.confirmShown.active {
-		t.Fatalf("ctrl+a did not ask: %q", m.ctx.StatusLine)
+		t.Fatalf("ctrl+u did not ask: %q", m.ctx.StatusLine)
 	}
 	if frame := text.Strip(m.confirmShown.Render()); !strings.Contains(frame, "1 of 1 is a major update · 1 does not support net8.0") {
 		t.Fatalf("question:\n%s", frame)
 	}
 	m.HandleEvent(ui.KeyPress(ui.Key{Code: ui.KeyEscape}))
-	// Ctrl+U goes to 1.5.0, which net8.0 can use, within the major.
+	// The compatible policy goes to 1.5.0, which net8.0 can use, within the major.
+	setRowPolicy(m, UpdateTargetCompatibleStable)
 	m.HandleEvent(ui.KeyPress(ui.Key{Code: 'u', Mod: ui.ModCtrl}))
 	if frame := text.Strip(m.confirmShown.Render()); strings.Contains(frame, "major") || strings.Contains(frame, "support") {
 		t.Fatalf("ctrl+u question:\n%s", frame)
 	}
 }
 
-// When a's version is one the project's frameworks cannot use, nothing
-// steers to a: its row warns, the files keep their version, and the status
-// line points to v. When a writes it all the same, the status says which
+// When the latest stable version is one the project's frameworks cannot
+// use, its row warns, the files keep their version, and the status line
+// points to v. When v picks it all the same, the status says which
 // framework cannot use it.
 func TestUnusableStableVersionPointsToV(t *testing.T) {
 	m, messages, path := newActionTestAppFeed(t, netProject("A", "1.0.0"), []goldenFeedPackage{testFeedPackage("A", "1.0.0", "2.0.0@net9.0")})
 	m.selectPackageByName("A")
 	detail := strings.Join(strings.Fields(text.Strip(m.renderEcoDetail(selectedRow(m)))), " ")
 	for _, want := range []string{
-		"a 2.0.0 major ! not net8.0",
+		"v 2.0.0 major ! not net8.0",
 		"App.csproj 1.0.0",
 	} {
 		if !strings.Contains(detail, want) {
@@ -208,26 +209,26 @@ func TestUnusableStableVersionPointsToV(t *testing.T) {
 	if strings.Contains(detail, "→") {
 		t.Errorf("the files show a version the project cannot use:\n%s", detail)
 	}
-	if m.updatePackage(false, scopeSelected) != nil || m.ctx.StatusLine != "Nothing newer for A; v shows the versions this project can use" {
+	if m.updatePackage(scopeSelected) != nil || m.ctx.StatusLine != "Nothing newer for A; v shows the versions this project can use" {
 		t.Fatalf("u status %q", m.ctx.StatusLine)
 	}
-	executeActionCmd(t, m, m.updatePackage(true, scopeSelected))
+	executeActionCmd(t, m, m.applyEcoVersion(selectedRow(m), "2.0.0", scopeSelected))
 	finishActionReload(t, m, messages)
 	if want := "▲ Updated A to 2.0.0 (1 file); net8.0 cannot use 2.0.0"; !strings.HasPrefix(m.ctx.StatusLine, want) {
-		t.Fatalf("a status %q, want %q", m.ctx.StatusLine, want)
+		t.Fatalf("v status %q, want %q", m.ctx.StatusLine, want)
 	}
 	if !strings.Contains(readFile(t, path), `Version="2.0.0"`) {
-		t.Fatalf("a did not write 2.0.0:\n%s", readFile(t, path))
+		t.Fatalf("v did not write 2.0.0:\n%s", readFile(t, path))
 	}
 }
 
-// Ctrl+A's risk line wraps instead of cutting the compatibility count.
-func TestCtrlAQuestionWrapsItsRiskLine(t *testing.T) {
-	m := visibilityApp(t, UpdateTargetCompatibleStable, "1.0.0", "1.5.0@net8.0", "3.0.0@net9.0")
+// Ctrl+U's risk line wraps instead of cutting the compatibility count.
+func TestCtrlUQuestionWrapsItsRiskLine(t *testing.T) {
+	m := visibilityApp(t, UpdateTargetStable, "1.0.0", "1.5.0@net8.0", "3.0.0@net9.0")
 	m.HandleEvent(ui.ResizeEvent{Width: 80, Height: 24})
-	m.HandleEvent(ui.KeyPress(ui.Key{Code: 'a', Mod: ui.ModCtrl}))
+	m.HandleEvent(ui.KeyPress(ui.Key{Code: 'u', Mod: ui.ModCtrl}))
 	if !m.confirmShown.active {
-		t.Fatalf("ctrl+a did not ask: %q", m.ctx.StatusLine)
+		t.Fatalf("ctrl+u did not ask: %q", m.ctx.StatusLine)
 	}
 	// The reviewer's workspace: 18 majors, 7 targets their projects'
 	// frameworks cannot use.

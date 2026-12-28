@@ -282,7 +282,6 @@ func TestUpdateLatestSelectors(t *testing.T) {
 		{[]string{}, "2.0.0"},
 		{[]string{"--latest"}, "2.0.0"},
 		{[]string{"--latest", "--update-target", "stable"}, "3.0.0"},
-		{[]string{"--latest-stable"}, "3.0.0"},
 		{[]string{"--update-target", "stable"}, "3.0.0"},
 		{[]string{"--latest-compatible"}, "2.0.0"},
 		{[]string{"--update-target", "compatible"}, "4.0.0-beta"},
@@ -310,8 +309,7 @@ func TestUpdateLatestSelectors(t *testing.T) {
 		root, projects := latestWorkspace(t)
 		for _, args := range [][]string{
 			{"--latest", "--version", "2.0.0"},
-			{"--latest", "--latest-stable"},
-			{"--latest-stable", "--update-target", "stable"},
+			{"--latest", "--latest-compatible"},
 			{"--latest-compatible", "--update-target", "compatible"},
 			{"--version", "2.0.0", "--update-target", "stable"},
 		} {
@@ -332,8 +330,8 @@ func TestUpdateLatestSelectors(t *testing.T) {
 }
 
 // add without --version writes the update target of a new reference: the
-// newest stable version the project's frameworks can use; --latest the
-// latest stable version, and --update-target the policy's choice.
+// newest stable version the project's frameworks can use, also with
+// --latest, and --update-target the policy's choice.
 func TestAddWithoutVersionWritesTheUpdateTarget(t *testing.T) {
 	cases := []struct {
 		args []string
@@ -341,7 +339,6 @@ func TestAddWithoutVersionWritesTheUpdateTarget(t *testing.T) {
 	}{
 		{[]string{}, "2.0.0"},
 		{[]string{"--latest"}, "2.0.0"},
-		{[]string{"--latest-stable"}, "3.0.0"},
 		{[]string{"--latest-compatible"}, "2.0.0"},
 		{[]string{"--update-target", "compatible"}, "4.0.0-beta"},
 	}

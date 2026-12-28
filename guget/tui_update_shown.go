@@ -18,12 +18,11 @@ import (
 	style "github.com/nulifyer/guget/internal/ui/style"
 )
 
-// Ctrl+U and Ctrl+A update every outdated package the list shows: Ctrl+U
-// to its update target, as u does, and Ctrl+A to the latest stable
-// version, as a does. They follow what the list shows, so the e filter and
+// Ctrl+U updates every outdated package the list shows to its update
+// target, as u does. It follows what the list shows, so the e filter and
 // the selected project choose the packages. One question comes first,
 // Cancel focused, with the count per ecosystem and what is skipped. Then
-// the run is one batch: each package is planned as u and a plan it, the
+// the run is one batch: each package is planned as u plans it, the
 // manifest edits of each project are written in one transaction, and the
 // workspace reloads once at the end. It runs no tool: the lockfiles stay
 // behind, and the moves inside declared specs wait for r or R, as u's do.
@@ -32,17 +31,12 @@ import (
 // read-only rows are skipped: a pin moves only when its own key asks
 // first.
 
-// shownUpdateKey is the history key of the run: "ctrl+u" or "ctrl+a".
-func shownUpdateKey(stable bool) string {
-	if stable {
-		return "ctrl+a"
-	}
-	return "ctrl+u"
-}
+// shownUpdateKey is the key of the run, in its history entry and in what
+// the status row and the log say of it.
+const shownUpdateKey = "ctrl+u"
 
-// shownUpdatePlan is what Ctrl+U or Ctrl+A would update.
+// shownUpdatePlan is what Ctrl+U would update.
 type shownUpdatePlan struct {
-	stable bool
 	// rows are the packages to update, in list order.
 	rows []packageRow
 	// counts are the packages per ecosystem, in ecosystemOrder.
@@ -67,11 +61,6 @@ type shownUpdatePlan struct {
 	// platforms ("net8.0").
 	majors, unusable int
 	platforms        []string
-	// dropped counts the rows whose target stopped building for a project's
-	// platform (ecosystem.Dropped), and droppedWhy is their one reason, or
-	// "" when they differ.
-	dropped    int
-	droppedWhy string
 	// shared counts the rows that take their version from one definition
 	// with another package, and have no newer version in common with it.
 	shared int
@@ -88,12 +77,12 @@ type ecoCount struct {
 }
 
 // planShownUpdate is the plan for the rows the list shows.
-func (m *App) planShownUpdate(stable bool) shownUpdatePlan {
-	plan := shownUpdatePlan{stable: stable}
+func (m *App) planShownUpdate() shownUpdatePlan {
+	var plan shownUpdatePlan
 	byEco := map[ecosystem.ID]int{}
 	var candidates []packageRow
 	var ups []ecoUpdate
-	pick := shownPick(stable)
+	pick := ecoKeyPick(false)
 	for _, row := range m.packages.rows {
 		if row.rule != nil || row.eco == nil {
 			continue
@@ -102,8 +91,8 @@ func (m *App) planShownUpdate(stable bool) shownUpdatePlan {
 			plan.loading++
 			continue
 		}
-		if row.eco.UpdateTo(stable) == "" {
-			if !stable && row.eco.PastHold != "" && !row.eco.readOnly() {
+		if row.eco.UpdateTo() == "" {
+			if row.eco.PastHold != "" && !row.eco.readOnly() {
 				// Nothing newer inside its hold; it stays pinned.
 				plan.pinned++
 			}
@@ -131,7 +120,7 @@ func (m *App) planShownUpdate(stable bool) shownUpdatePlan {
 	}
 	// A row every move of which waits for another package is no update:
 	// the run would leave it where it is.
-	held, lowered := m.heldShownMoves(ups, stable)
+	held, lowered := m.heldShownMoves(ups)
 	for i, row := range candidates {
 		if len(held[i]) > 0 && len(held[i]) == len(ups[i].edited) {
 			// Every move waits: for another package, or on a limit no
@@ -153,11 +142,9 @@ func (m *App) planShownUpdate(stable bool) shownUpdatePlan {
 		up := ups[i]
 		plan.rows = append(plan.rows, row)
 		byEco[row.eco.project().project.Ecosystem]++
-		change, compat := targetRisk(row.eco.Row, stable)
-		if stable && !slices.Contains(up.targets, row.eco.UpdateTo(true)) {
-			// Every declaration moves inside its hold: u's move, not a's.
-			change, compat = row.eco.UpdateChange, row.eco.UpdateCompat
-		}
+		// u's own change and compatibility: for a row whose projects each
+		// get their own target, the largest move and the worst of theirs.
+		change, compat := row.eco.UpdateChange, row.eco.UpdateCompat
 		if len(lowered[i]) > 0 {
 			// Not the row's own target, but the one it shares.
 			change, compat = ecosystem.ChangeUnknown, ecosystem.CompatUnknown
@@ -169,14 +156,6 @@ func (m *App) planShownUpdate(stable bool) shownUpdatePlan {
 		}
 		if change == ecosystem.ChangeMajor {
 			plan.majors++
-		}
-		if stable && compat == ecosystem.Dropped && row.eco.StableReason != "" {
-			plan.dropped++
-			if plan.dropped == 1 {
-				plan.droppedWhy = row.eco.StableReason
-			} else if plan.droppedWhy != row.eco.StableReason {
-				plan.droppedWhy = ""
-			}
 		}
 		if compat == ecosystem.Incompatible {
 			plan.unusable++
@@ -198,25 +177,6 @@ func (m *App) planShownUpdate(stable bool) shownUpdatePlan {
 		}
 	}
 	return plan
-}
-
-// targetRisk is how far the row's Ctrl+U (stable false) or Ctrl+A target
-// moves it, and whether its projects' platforms can use it, from what the
-// assessment already knows; unknown when it does not say.
-func targetRisk(r model.Row, stable bool) (ecosystem.Change, ecosystem.Compatibility) {
-	o := r.Offer
-	// u's own change and compatibility: for a row whose projects each
-	// get their own target, the largest move and the worst of theirs.
-	switch target := r.UpdateTo(stable); {
-	case target == "":
-	case !stable && target == r.Update:
-		return r.UpdateChange, r.UpdateCompat
-	case target == o.LatestUpdate:
-		return o.LatestChange, o.LatestCompat
-	case target == r.Update:
-		return r.UpdateChange, r.UpdateCompat
-	}
-	return ecosystem.ChangeUnknown, ecosystem.CompatUnknown
 }
 
 // riskText is "12 of 25 are major updates · 2 do not support net8.0", or
@@ -242,16 +202,6 @@ func (p shownUpdatePlan) riskText() string {
 			what = strings.Join(p.platforms, ", ")
 		}
 		parts = append(parts, fmt.Sprintf("%d %s %s", p.unusable, verb, what))
-	}
-	if p.dropped > 0 {
-		verb, why := "have", p.droppedWhy
-		if p.dropped == 1 {
-			verb = "has"
-		}
-		if why == "" {
-			why = "no build for what their projects target"
-		}
-		parts = append(parts, fmt.Sprintf("%d %s %s", p.dropped, verb, why))
 	}
 	return strings.Join(parts, " · ")
 }
@@ -308,40 +258,29 @@ func (m *App) countsText(counts []ecoCount) string {
 	return strings.Join(parts, " · ")
 }
 
-// pressUpdateShown is Ctrl+U (stable false) or Ctrl+A: it asks first.
-func (m *App) pressUpdateShown(stable bool) ui.Effect {
-	key := shownUpdateKey(stable)
+// pressUpdateShown is Ctrl+U: it asks first.
+func (m *App) pressUpdateShown() ui.Effect {
 	switch {
 	case m.workspaceStale:
 		return m.errorStatus(staleStatus)
 	case m.shown != nil:
-		// Short, so the running line has room for it beside the run.
-		if m.shown.key == key {
-			return m.noticeStatus(key + " is already running; esc stops it")
-		}
-		return m.noticeStatus(key + ": " + m.shown.key + " is running; esc stops it")
+		return m.noticeStatus(shownUpdateKey + " is already running; esc stops it")
 	case m.actionBusy() || m.eco.loading || m.refreshJob != nil:
-		return m.noticeStatus(key + ": wait for the running change to finish, then press it again")
+		return m.noticeStatus(shownUpdateKey + ": wait for the running change to finish, then press it again")
 	}
-	plan := m.planShownUpdate(stable)
-	if !stable {
-		ups := make([]ecoUpdate, len(plan.rows))
-		for i, row := range plan.rows {
-			ups[i] = chooseEcoUpdate(row.eco.refs, model.UpdateOptions{SkipPins: true}, shownPick(false))
-			ups[i].everyProject = m.updatesEveryProject(scopeSelected)
-		}
-		again := queuedAction{key: key, name: key, item: m.selectedItemKey(), run: func(m *App) ui.Effect { return m.pressUpdateShown(false) }}
-		if effect, ok := m.readForUpdate(ups, again); ok {
-			return effect
-		}
-		plan.unread = m.takeUnreadNote()
+	plan := m.planShownUpdate()
+	ups := make([]ecoUpdate, len(plan.rows))
+	for i, row := range plan.rows {
+		ups[i] = chooseEcoUpdate(row.eco.refs, model.UpdateOptions{SkipPins: true}, ecoKeyPick(false))
+		ups[i].everyProject = m.updatesEveryProject(scopeSelected)
 	}
+	again := queuedAction{key: shownUpdateKey, name: shownUpdateKey, item: m.selectedItemKey(), run: func(m *App) ui.Effect { return m.pressUpdateShown() }}
+	if effect, ok := m.readForUpdate(ups, again); ok {
+		return effect
+	}
+	plan.unread = m.takeUnreadNote()
 	if len(plan.rows) == 0 {
-		what := "the update target"
-		if stable {
-			what = "the latest stable version"
-		}
-		text := "Nothing shown to update to " + what
+		text := "Nothing shown to update to the update target"
 		if skipped := plan.skippedText(); skipped != "" {
 			text += "; skipped: " + skipped
 		}
@@ -357,10 +296,8 @@ func (m *App) pressUpdateShown(stable bool) ui.Effect {
 	return nil
 }
 
-// shownUpdate is a running Ctrl+U or Ctrl+A.
+// shownUpdate is a running Ctrl+U.
 type shownUpdate struct {
-	key    string
-	stable bool
 	action *history.Action
 	since  time.Time
 	total  int
@@ -456,30 +393,25 @@ func addProblem(problems []shownProblem, reason string, names ...string) []shown
 // where its tool takes several packages, and the workspace reloads once at
 // the end.
 func (m *App) startShownUpdate(plan shownUpdatePlan) ui.Effect {
-	key := shownUpdateKey(plan.stable)
-	what := "update target"
-	if plan.stable {
-		what = "latest stable"
-	}
-	title := fmt.Sprintf("update %s to the %s (%s)", plural(len(plan.rows), "package"), what, m.countsText(plan.counts))
-	action := history.New(key, title, m.timeNow)
+	title := fmt.Sprintf("update %s to the update target (%s)", plural(len(plan.rows), "package"), m.countsText(plan.counts))
+	action := history.New(shownUpdateKey, title, m.timeNow)
 	action.Hold()
 	m.liveActions = append(m.liveActions, action)
 	m.appendLogEntry(logEntry{action: action})
 	m.actionStarted(action)
-	s := &shownUpdate{key: key, stable: plan.stable, action: action, since: m.timeNow(), total: len(plan.rows),
+	s := &shownUpdate{action: action, since: m.timeNow(), total: len(plan.rows),
 		updated: map[ecosystem.ID]int{}, pinned: plan.pinned, readOnly: plan.readOnly, loading: plan.loading, unanswered: plan.unanswered, unread: plan.unread}
 	m.shown = s
 	if skipped := plan.skippedText(); skipped != "" {
 		action.Note(logging.LevelInfo, "skipped: "+skipped)
 	}
-	pick := shownPick(plan.stable)
+	pick := ecoKeyPick(false)
 	for _, row := range plan.rows {
 		up := chooseEcoUpdate(row.eco.refs, model.UpdateOptions{SkipPins: true}, pick)
 		for _, note := range up.capped {
 			action.Note(logging.LevelWarn, row.name+": "+note)
 		}
-		for _, note := range limitStops(row.name, up, plan.stable) {
+		for _, note := range limitStops(row.name, up) {
 			action.Note(logging.LevelInfo, note)
 		}
 		if len(up.edited) == 0 {
@@ -491,8 +423,8 @@ func (m *App) startShownUpdate(plan shownUpdatePlan) ui.Effect {
 	}
 	// A move that needs another package updated first goes along when the
 	// run moves that one far enough in the same project; otherwise it
-	// waits, as u refuses it, and so do the moves that need it. Ctrl+A
-	// settles too, so every bulk update leaves a workspace that restores.
+	// waits, as u refuses it, and so do the moves that need it, so the
+	// run leaves a workspace that restores.
 	m.settleShownItems(s)
 	for _, it := range s.items {
 		names, _ := leftBehind(it.name, it.all, it.scope, it.up.edited, it.up.versions)
@@ -521,43 +453,22 @@ func (m *App) startShownUpdate(plan shownUpdatePlan) ui.Effect {
 	s.writing = true
 	m.ctx.Saving = true
 	m.savingSince = m.timeNow()
-	m.saveKey = key
+	m.saveKey = shownUpdateKey
 	action.Note(logging.LevelInfo, fmt.Sprintf("Writing the edits of %s", plural(len(s.items), "package")))
 	items := slices.Clone(s.items)
 	projects := m.eco.projects
 	ctx := m.ecoContext()
-	return func() ui.Event { return writeShownBatch(ctx, key, items, projects) }
-}
-
-// shownPick is the version Ctrl+U (stable false) or Ctrl+A moves a
-// declaration's row to: its update target, or the latest stable version,
-// stopping below an update limit at the newest version the limit allows
-// (model.Row.UpdateUnderLimits). When the limit allows nothing newer, it
-// is the version past the limit, which the settling then holds back and
-// counts as capped by another package.
-func shownPick(stable bool) model.UpdatePick {
-	return func(r model.Row) (string, bool) {
-		if r.State == model.Loading {
-			return "", true
-		}
-		if under := r.UpdateUnderLimits(stable); under != "" {
-			return under, false
-		}
-		return r.UpdateTo(stable), false
-	}
+	return func() ui.Event { return writeShownBatch(ctx, items, projects) }
 }
 
 // limitStops say where up stops below an update limit, as update --all
 // does: "Sub stops at 1.5.0 in T.csproj, not 2.0.0: Auto 1.0.0 allows
 // Sub < 2.0.0 only (T.csproj)".
-func limitStops(name string, up ecoUpdate, stable bool) []string {
+func limitStops(name string, up ecoUpdate) []string {
 	var notes []string
 	for i, ref := range up.edited {
 		row := newEcoPackageRow(ref.project, ref.index).eco
 		passed, limits := row.Offer.Capped, row.Limits
-		if stable && row.Offer.LatestCapped != "" {
-			passed, limits = row.Offer.LatestUpdate, row.StableLimits
-		}
 		if passed == "" || len(limits) == 0 || i >= len(up.versions) || !ecosystem.Newer(row.Versioning(), passed, up.versions[i]) {
 			continue
 		}
@@ -579,7 +490,7 @@ func (m *App) settleShownItems(s *shownUpdate) {
 	for i, it := range s.items {
 		ups[i] = it.up
 	}
-	drop, lowered := m.heldShownMoves(ups, s.stable)
+	drop, lowered := m.heldShownMoves(ups)
 	kept := s.items[:0:0]
 	for i, it := range s.items {
 		it.up = ups[i]
@@ -640,7 +551,7 @@ func waitReason(b model.Blocker) string {
 // holds each. Packages that take their version from one definition first get
 // one version (model.SettleShared): ups then hold it, and lowered says, for
 // each update, where that is less far than the package's own target.
-func (m *App) heldShownMoves(ups []ecoUpdate, stable bool) (drop map[int]map[int]*model.Blocker, lowered map[int][]string) {
+func (m *App) heldShownMoves(ups []ecoUpdate) (drop map[int]map[int]*model.Blocker, lowered map[int][]string) {
 	ws := &model.Workspace{}
 	byProject := map[*ecoProject]*model.Project{}
 	for _, p := range m.eco.projects {
@@ -664,7 +575,7 @@ func (m *App) heldShownMoves(ups []ecoUpdate, stable bool) (drop map[int]map[int
 		}
 	}
 	lowered = map[int][]string{}
-	shared := model.SettleShared(ws, refs, versions, "", stable, shownPick(stable))
+	shared := model.SettleShared(ws, refs, versions, "", ecoKeyPick(false))
 	for k, move := range shared {
 		if move.With == "" {
 			continue
@@ -745,11 +656,11 @@ type shownSave struct {
 // its own, so one project's failure leaves the others written. A package
 // whose edit of a file overlaps another's is planned again on top of the
 // others (ecosystem.FollowUpdater), or, when its adapter cannot, left for
-// another press of key: packages sharing a version definition already have
+// another press of Ctrl+U: packages sharing a version definition already have
 // one version (model.SettleShared). It
 // runs no command: the moves inside declared specs come back to wait for
 // r, and the lockfiles of the edited projects stay behind.
-func writeShownBatch(ctx context.Context, key string, items []shownItem, projects []*ecoProject) shownWrittenMsg {
+func writeShownBatch(ctx context.Context, items []shownItem, projects []*ecoProject) shownWrittenMsg {
 	msg := shownWrittenMsg{refused: map[int]string{}, failed: map[int]string{}, moved: map[int]bool{}}
 	type planned struct {
 		item    int
@@ -882,7 +793,7 @@ func writeShownBatch(ctx context.Context, key string, items []shownItem, project
 			for _, c := range edits {
 				follower, ok := c.project.adapter.(ecosystem.FollowUpdater)
 				if !ok {
-					refusal = "it edits the same part of " + filepath.Base(c.change.Path) + " as another package; press " + key + " again"
+					refusal = "it edits the same part of " + filepath.Base(c.change.Path) + " as another package; press " + shownUpdateKey + " again"
 					break
 				}
 				change, err := follower.UpdateVersionAfter(ctx, next, c.project.project, c.index, c.version)
@@ -1139,7 +1050,7 @@ func (m *App) settleShown() ui.Effect {
 func (m *App) finishShown() ui.Effect {
 	s := m.shown
 	m.shown = nil
-	m.lastShownKey, m.lastShownUntil = s.key, m.timeNow().Add(shownReloadAfter)
+	m.lastShownUntil = m.timeNow().Add(shownReloadAfter)
 	summary, full, isErr := m.shownSummary(s)
 	level := logging.LevelInfo
 	if isErr {
@@ -1444,10 +1355,10 @@ func (m *App) shownProgress() string {
 	if s == nil {
 		return ""
 	}
-	return s.key + " · " + plural(len(s.items), "package")
+	return shownUpdateKey + " · " + plural(len(s.items), "package")
 }
 
-// confirmShown asks before Ctrl+U or Ctrl+A runs. Cancel has the focus,
+// confirmShown asks before Ctrl+U runs. Cancel has the focus,
 // so enter alone changes nothing; y, or moving to Update and enter, runs.
 type confirmShown struct {
 	sectionBase
@@ -1494,7 +1405,7 @@ func (s *confirmShown) confirm() ui.Effect {
 	s.closeOverlay()
 	s.plan = shownUpdatePlan{}
 	if !s.app.canMutate() || s.app.actionBusy() || s.app.refreshJob != nil {
-		return s.app.noticeStatus(shownUpdateKey(plan.stable) + ": wait for the running change to finish, then press it again")
+		return s.app.noticeStatus(shownUpdateKey + ": wait for the running change to finish, then press it again")
 	}
 	return s.app.startShownUpdate(plan)
 }
@@ -1509,10 +1420,6 @@ func (s *confirmShown) Render() string {
 	w := s.Width()
 	innerW := w - 6
 	plan := s.plan
-	target := "to the update target"
-	if plan.stable {
-		target = "to the latest stable version"
-	}
 	where := "in All Projects"
 	if p := m.selectedEco(); p != nil {
 		where = "in " + ecoProjectName(p)
@@ -1526,7 +1433,7 @@ func (s *confirmShown) Render() string {
 	for _, line := range strings.Split(wordWrap(m.countsText(plan.counts), innerW), "\n") {
 		lines = append(lines, styleSubtle.Render(line))
 	}
-	lines = append(lines, styleSubtle.Render(truncate(target+", "+where, innerW)))
+	lines = append(lines, styleSubtle.Render(truncate("to the update target, "+where, innerW)))
 	for _, line := range wrapParts(plan.riskText(), innerW) {
 		// Wrapped, not cut: the compatibility count follows the majors.
 		lines = append(lines, styleYellow.Render(line))
@@ -1535,7 +1442,7 @@ func (s *confirmShown) Render() string {
 		lines = append(lines, styleYellow.Render(truncate("Skipped: "+skipped, innerW)))
 	}
 	if plan.pinned > 0 && m.overlayHeight() >= 12 {
-		lines = append(lines, styleSubtle.Render(truncate("A pin moves with u, a, U, or A, which ask first.", innerW)))
+		lines = append(lines, styleSubtle.Render(truncate("A pin moves with u, U, or v, which ask first.", innerW)))
 	}
 	lines = append(lines, "")
 	buttons := []overlayButton{

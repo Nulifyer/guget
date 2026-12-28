@@ -101,9 +101,9 @@ func TestTUILockfileMoveRunsAsAToolJob(t *testing.T) {
 			}
 		}
 		// An edit of the project waits for its restore.
-		m.HandleEvent(ui.KeyPress(ui.Key{Code: 'a'}))
+		m.HandleEvent(ui.KeyPress(ui.Key{Code: 'u'}))
 		if len(m.actionQueue) != 1 || m.ctx.Saving {
-			t.Errorf("a did not wait for the restore: %q", m.ctx.StatusLine)
+			t.Errorf("u did not wait for the restore: %q", m.ctx.StatusLine)
 		}
 		m.HandleEvent(ui.KeyPress(ui.Key{Code: ui.KeyEscape}))
 		if !strings.Contains(footerText(m), "stopping…") {

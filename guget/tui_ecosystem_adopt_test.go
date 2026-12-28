@@ -80,7 +80,7 @@ func TestUAdoptsACopiedLibraryAfterAQuestion(t *testing.T) {
 		t.Fatal("U adopted")
 	}
 	m.packages.cursor = rowNamed(t, m, "bootstrap")
-	follow(t, m, m.pressUpdateShown(false))
+	follow(t, m, m.pressUpdateShown())
 	if m.confirmShown.active {
 		m.confirmShown.closeOverlay()
 	}

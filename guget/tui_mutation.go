@@ -75,7 +75,7 @@ func (m *App) changeReloadSelection(name string) *reloadSelection {
 // asyncReloadSelection is where the cursor goes when a lockfile command
 // ends and its reload re-sorts the list, a second or more after the key
 // that started it: on the package it is on, so the next key acts on the
-// package the user is looking at. Only a held u or a, still on the
+// package the user is looking at. Only a held u, still on the
 // package being updated, keeps its row and walks on to the next package.
 func (m *App) asyncReloadSelection() *reloadSelection {
 	selection := m.packageSelection()

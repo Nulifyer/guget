@@ -92,8 +92,8 @@ func TestLinkedProjectsShareOneVersion(t *testing.T) {
 					m.packages.cursor = i
 				}
 			}
-			if row := selectedRow(m); row.eco.UpdateTo(false) != "4.0.0" || row.eco.RefUpdates == nil {
-				t.Fatalf("row u %q, per project %v", row.eco.UpdateTo(false), row.eco.RefUpdates)
+			if row := selectedRow(m); row.eco.UpdateTo() != "4.0.0" || row.eco.RefUpdates == nil {
+				t.Fatalf("row u %q, per project %v", row.eco.UpdateTo(), row.eco.RefUpdates)
 			}
 			executeActionCmd(t, m, m.HandleEvent(ui.KeyPress(ui.Key{Code: 'u', Text: "u"})))
 			if !strings.HasPrefix(m.ctx.StatusLine, status) {
@@ -205,8 +205,8 @@ func TestLinkedProjectsStayLinkedOnTheNextUpdate(t *testing.T) {
 					}
 					row := selectedRow(m)
 					offers := len(tc.outdated) > 0
-					if (row.eco.UpdateTo(false) != "") != offers || (row.eco.Status() != model.StatusCurrent && !offers) {
-						t.Fatalf("row u %q, status %v, per project %v", row.eco.UpdateTo(false), row.eco.Status(), row.eco.RefUpdates)
+					if (row.eco.UpdateTo() != "") != offers || (row.eco.Status() != model.StatusCurrent && !offers) {
+						t.Fatalf("row u %q, status %v, per project %v", row.eco.UpdateTo(), row.eco.Status(), row.eco.RefUpdates)
 					}
 					for range 2 {
 						if key == "u" {

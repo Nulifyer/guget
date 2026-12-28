@@ -20,11 +20,11 @@ import (
 
 // manifestConflict is why a package action on projects (manifest paths)
 // must wait, or "": a restore of one of them runs, which may write their
-// files, or Ctrl+U or Ctrl+A, whose edits are one batch. A save or reload
+// files, or Ctrl+U, whose edits are one batch. A save or reload
 // waits app-wide, briefly (actionBusy).
 func (m *App) manifestConflict(manifests []string) string {
 	if m.shown != nil {
-		return m.shown.key + " is running"
+		return shownUpdateKey + " is running"
 	}
 	job := m.refreshJob
 	if job == nil {

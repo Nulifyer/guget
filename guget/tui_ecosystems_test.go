@@ -160,30 +160,23 @@ func TestNuGetOnlyWorkspaceHasNoEcosystemChrome(t *testing.T) {
 }
 
 func TestEcosystemUpdateKeepsTheRangeStyle(t *testing.T) {
-	for _, tc := range []struct {
-		key  rune
-		want string
-	}{
-		{'u', `"react": "^19.0.0"`}, // newest usable, past ^18.2.0
-		{'a', `"react": "^19.0.0"`}, // latest stable
-	} {
-		m, root := newMixedEcosystemApp(t)
-		m.packages.cursor = rowNamed(t, m, "react")
-		effect := m.HandleEvent(ui.KeyPress(ui.Key{Code: tc.key}))
-		if effect == nil {
-			t.Fatalf("%c: no write (status %q)", tc.key, m.ctx.StatusLine)
-		}
-		result, ok := effect().(writeResultMsg)
-		if !ok || result.err != nil || result.written != 1 {
-			t.Fatalf("%c: result %+v", tc.key, result)
-		}
-		data, err := os.ReadFile(filepath.Join(root, "ClientApp", "package.json"))
-		if err != nil {
-			t.Fatal(err)
-		}
-		if !strings.Contains(string(data), tc.want) || !strings.Contains(string(data), `"vite": "^5.0.0"`) {
-			t.Errorf("%c: package.json =\n%s", tc.key, data)
-		}
+	m, root := newMixedEcosystemApp(t)
+	m.packages.cursor = rowNamed(t, m, "react")
+	effect := m.HandleEvent(ui.KeyPress(ui.Key{Code: 'u'}))
+	if effect == nil {
+		t.Fatalf("no write (status %q)", m.ctx.StatusLine)
+	}
+	result, ok := effect().(writeResultMsg)
+	if !ok || result.err != nil || result.written != 1 {
+		t.Fatalf("result %+v", result)
+	}
+	data, err := os.ReadFile(filepath.Join(root, "ClientApp", "package.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The newest usable version, past ^18.2.0.
+	if !strings.Contains(string(data), `"react": "^19.0.0"`) || !strings.Contains(string(data), `"vite": "^5.0.0"`) {
+		t.Errorf("package.json =\n%s", data)
 	}
 }
 
@@ -194,7 +187,7 @@ func TestReadOnlyEcosystemRowsRefuseChanges(t *testing.T) {
 		t.Fatalf("vendored bootstrap: read-only %v icon %q", row.eco.readOnly(), row.statusIcon())
 	}
 	// Changing keys are refused; n and t only read, so they are not.
-	for _, key := range []rune{'u', 'a', 'v', 'd'} {
+	for _, key := range []rune{'u', 'v', 'd'} {
 		if effect := m.HandleEvent(ui.KeyPress(ui.Key{Code: key})); effect != nil {
 			if _, write := effect().(writeResultMsg); write {
 				t.Fatalf("%c wrote a vendored library", key)

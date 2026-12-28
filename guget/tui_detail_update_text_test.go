@@ -36,7 +36,7 @@ func TestDetailFilesNameEveryDeclarationAndThePin(t *testing.T) {
 		}
 	}
 	pinned := detail(ecoProjectKey(ecoProjectAt(t, m, root, "a-pinned/Cargo.toml")))
-	for _, want := range []string{"pinned pinned u a 2.0.0 major moves pin", "Cargo.toml =1.0.0 → =2.0.0"} {
+	for _, want := range []string{"pinned pinned u 2.0.0 major moves pin", "Cargo.toml =1.0.0 → =2.0.0"} {
 		if !strings.Contains(pinned, want) {
 			t.Errorf("pinned project detail lacks %q:\n%s", want, pinned)
 		}
@@ -56,7 +56,7 @@ func TestDetailFilesShowALockfileMoveKeepsTheManifest(t *testing.T) {
 		"Cargo.lock": moveLock,
 	}, map[string][]string{"serde": {"2.0.0~x", "1.0.200", "1.0.193", "1.0.190"}})
 	got := selectedDetail(t, m, "serde")
-	for _, want := range []string{"u 1.0.200 patch", "a 2.0.0 major ! not", "Cargo.toml 1.0.190 Cargo.lock 1.0.193 → 1.0.200 then r"} {
+	for _, want := range []string{"u 1.0.200 patch", "v 2.0.0 major ! not", "Cargo.toml 1.0.190 Cargo.lock 1.0.193 → 1.0.200 then r"} {
 		if !strings.Contains(got, want) {
 			t.Errorf("detail lacks %q:\n%s", want, got)
 		}

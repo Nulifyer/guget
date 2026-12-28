@@ -15,7 +15,7 @@ import (
 )
 
 // r makes a project ready to build with the package manager's own install,
-// scripts on, as the native tool runs it; u, a, and Ctrl+U bring the
+// scripts on, as the native tool runs it; u and Ctrl+U bring the
 // lockfile of the manifests they edit along at once, lockfile only. The
 // tools are the recording fake on PATH: nothing real runs.
 
@@ -359,7 +359,7 @@ func TestNuGetAddRunsNothing(t *testing.T) {
 	}
 }
 
-// r after a moves an npm package across a major updates the lockfile even
+// r after u moves an npm package across a major updates the lockfile even
 // when npm has to override a peer dependency to do it, which npm says only
 // in a warning: the result says it too. The output is npm 11's, as
 // captured.
@@ -373,11 +373,11 @@ func TestRSaysNPMOverrodeAPeerDependency(t *testing.T) {
 		t.Setenv("GUGET_FAKE_TOOL_OUTPUT", filepath.Join(captured, output))
 		g.selectProject("web")
 		g.selectPackage("alpha")
-		g.handleKey("a")
+		g.handleKey("u")
 		g.pumpUntil("the update", 15*time.Second, func() bool { return !g.m.ctx.Saving && g.m.refreshJob == nil && !g.m.ctx.Reloading })
 		g.settle()
 		if runs := runsIn(t, calls); len(runs) > 0 {
-			t.Fatalf("a ran %q", runs)
+			t.Fatalf("u ran %q", runs)
 		}
 		g.handleKey("r")
 		g.pumpUntil("the restore", 15*time.Second, func() bool { return g.m.refreshJob == nil && !g.m.ctx.Reloading })

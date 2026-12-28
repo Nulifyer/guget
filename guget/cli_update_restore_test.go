@@ -283,9 +283,9 @@ func TestUpdateWithNothingUsableSaysWhatMovesIt(t *testing.T) {
 		args []string
 		want string
 	}{
-		{[]string{"django", "--all", "--include-pinned"}, "--include-pinned --latest-stable updates django to 6.1.4"},
-		{[]string{"django", "--file", "site/requirements.txt"}, "--include-pinned --latest-stable updates django to 6.1.4"},
-		{[]string{"flask", "--all"}, "; --latest-stable updates flask to 3.0.3"},
+		{[]string{"django", "--all", "--include-pinned"}, "--include-pinned --version 6.1.4 updates django anyway"},
+		{[]string{"django", "--file", "site/requirements.txt"}, "--include-pinned --version 6.1.4 updates django anyway"},
+		{[]string{"flask", "--all"}, "; --version 3.0.3 updates flask anyway"},
 	} {
 		code, stdout, stderr := runHermetic(t, append([]string{"update", "--project", root, "--format", "json"}, c.args...)...)
 		if doc := decodePlan(t, stdout); code != ExitSuccess || len(doc.Warnings) != 1 || !strings.Contains(doc.Warnings[0], c.want) {

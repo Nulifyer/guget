@@ -21,7 +21,7 @@ their existing order within each directory. Select an individual
 project, then press `Tab` or `Enter` to focus its packages. Use `Tab` and
 `Shift+Tab` to move between panels. `Enter` on a package focuses its detail,
 and `Esc` goes back to the package list. With the detail focused, `u`, `U`,
-`a`, `A`, `Ctrl+U`, `Ctrl+A`, `d`, `t`, `v`, and `n` act on the package it
+`Ctrl+U`, `d`, `t`, `v`, and `n` act on the package it
 shows, as they do in the list.
 
 **Below 120 columns the package list has priority.** Two panels show at a
@@ -53,8 +53,8 @@ vite ↗                                          npmjs
 ─────────────────────────────────────────────────────
 bookshelf-web · dev
 
-u a  8.4.3  major  fixes 20/20
-v    6.4.4  major  fixes 20/20  lowest
+u  8.4.3  major  fixes 20/20
+v  6.4.4  major  fixes 20/20  lowest
 
 ! also updates
   @vitejs/plugin-react  4.2.1 → 5.2.0
@@ -66,12 +66,13 @@ bun.lock      5.1.4  then r
   high     GHSA-c27g-q93r-2cwf ↗                5.4.9
 ```
 
-- **Keys.** The version `u` and `a` write, how far it moves, and how many of
-  the known vulnerabilities it fixes. `v … lowest` is the lowest version that
-  fixes them all, when `u` and `a` go further. `! not net8.0` marks a version
-  the project cannot use, `moves pin` an exact pin (the key asks first),
-  `past pin` a version past a pinned range, `edit by hand` a range Guget
-  cannot rewrite, and `per project` a version that differs by project.
+- **Keys.** The version `u` writes, how far it moves, and how many of the known
+  vulnerabilities it fixes. A `v` row is a version you can pick with `v`: the
+  latest stable version when `u` stops before it, and `v … lowest`, the lowest
+  version that fixes them all, when `u` goes further. `! not net8.0` marks a
+  version the project cannot use, `moves pin` an exact pin (the key asks
+  first), `past pin` a version past a pinned range, `edit by hand` a range
+  Guget cannot rewrite, and `per project` a version that differs by project.
 - **Problems.** Only what needs attention, each with its marker.
 - **Files.** Each file that changes, with its request and what the key makes
   of it. `then r` says the restore updates the lockfile, and `on r` that a
@@ -112,10 +113,9 @@ For quick updates from the package panel:
 | --- | --- |
 | `u` | The update target for the selected project. |
 | `U` | Apply the selected package's update target across projects. |
-| `a` | The `stable` target for the selected project: the newest stable version, whatever its frameworks. |
-| `A` | Apply the selected package's `stable` target across projects. |
 | `Ctrl+U` | Update every outdated package the list shows to its update target. See [update every package shown](#update-every-package-shown). |
-| `Ctrl+A` | The same, to the latest stable version. |
+
+To go past the update target, press `v` and pick a version.
 
 Each press updates the selected row, and the selection stays at the same
 list position. With the default sort, an updated row moves down and the next
@@ -161,8 +161,7 @@ The update target follows the [`update-target` setting](settings.md#update-targe
 The default, `compatible-stable`, is the newest stable version every affected
 framework can use. It passes over a version that [has no build for the
 project's .NET](settings.md#versions-without-a-build-for-your-net) when an older
-one does. `a` and `A` always choose what `dotnet package update`
-would, the `stable` setting.
+one does. The `stable` setting chooses what `dotnet package update` would.
 
 A reference on a prerelease, such as `11.0.0-preview.6`, follows these rules:
 
@@ -177,38 +176,39 @@ these:
 
 - `Polly is up to date`: it is at the target, or past it.
 - `Polly 99.0.0 is not listed by any source; v picks a version`.
-- `Nothing newer for Polly; v shows the versions this project can use`: only
-  `a` has a newer version, and the project cannot use it.
+- `Nothing newer for Polly; v shows the versions this project can use`: a
+  newer version exists, and the project cannot use it.
 - `Nothing newer for Microsoft.Data.SqlClient; 8.0.0 has no net8.0 build`:
-  the version `a` would write has no build for the project's .NET.
-- `Nothing newer that AutoFixture.AutoNSubstitute allows; a updates
-  NSubstitute to 6.2.0`: `a` has a newer version past a limit another
-  package sets, or past the range (`Nothing newer within …`).
+  the latest stable version has no build for the project's .NET.
+- `Nothing newer that AutoFixture.AutoNSubstitute allows; v can update
+  NSubstitute to 6.2.0`: a newer version is past a limit another package
+  sets, or past the range (`Nothing newer within …`).
 
 A pinned reference, such as `[13.0.1]`, moves only after you confirm, from a
-selected project and from All Projects alike, with `u`, `U`, `a`, `A`, or
-`v`. The question names every project whose pin would move and shows each
-pin as its project writes it. `Cancel` comes first and has the focus, so
-`Enter` alone leaves the pin; press `y`, or `→` then `Enter`, to move it. The
-moved reference stays a pin. `Ctrl+U` and `Ctrl+A` leave pins alone.
+selected project and from All Projects alike, with `u`, `U`, or `v`. The
+question names every project whose pin would move and shows each pin as its
+project writes it. `Cancel` comes first and has the focus, so `Enter` alone
+leaves the pin; press `y`, or `→` then `Enter`, to move it. The moved reference
+stays a pin. `Ctrl+U` leaves pins alone.
 
 A range narrowed on purpose, such as NuGet's `1.2.*` or `[1.0,2.0)`, npm's
 `~5.4.2` or `18.x`, or Python's `~=1.4`, is pinned by its range. The CLI's
 [pinned ranges](cli.md#pinned-ranges) list every form. `u` stays inside it,
 with no question: `~5.4.2` becomes `~5.4.5`. Going past it asks the same
-question: `a`, `A`, `U`, or `v` to a version past it, and `u` when nothing
-newer is inside it. The Requested column tags the row `pin`, and the detail panel shows the version past it with the key that
-goes there and `past pin`. The rewrite keeps the range's form: `~5.4.2` becomes `~7.0.2` and `1.2.*`
-becomes `2.1.*`. A range with an explicit upper bound, such as
-`>=3.0.0 <3.3.0` or `[1.0,2.0)`, cannot move past itself: the detail panel says `edit by hand`. `Ctrl+U` and `Ctrl+A` move a pinned range only inside it.
+question: `U`, or `v` to a version past it, and `u` when nothing newer is
+inside it. The Requested column tags the row `pin`, and the detail panel shows
+the version past it with the key that goes there and `past pin`. The rewrite
+keeps the range's form: `~5.4.2` becomes `~7.0.2` and `1.2.*` becomes `2.1.*`.
+A range with an explicit upper bound, such as `>=3.0.0 <3.3.0` or `[1.0,2.0)`,
+cannot move past itself: the detail panel says `edit by hand`. `Ctrl+U` moves a
+pinned range only inside it.
 
 To see which setting is active, press `?`: the Settings section of the help
-names it and what it chooses. The footer reads `u/U update/all ·
-a/A stable/all` under every setting, with a project or All Projects selected.
-"All" is all projects: `U` and `A` apply the selected package in all projects.
+names it and what it chooses. The footer reads `u/U update/all` under every
+setting, with a project or All Projects selected. "All" is all projects: `U`
+applies the selected package in all projects.
 
-When All Projects is selected, lowercase quick-update keys also operate across
-projects.
+When All Projects is selected, `u` also works across projects.
 
 On All Projects, `u`, `U`, and `Ctrl+U` give each project its own newest
 version that its frameworks can use. When a test project targets `net6.0` and
@@ -236,18 +236,17 @@ a project that references it, which restore would refuse (NU1605); it stays
 where it is. A pinned or held reference that stays where it is stays out of
 the group, and a project it references does not move past the version it
 stays at, for the same reason: it moves up to that version when it can use
-it, and otherwise stays. A pin or a hold that `u` or `a` moves on
+it, and otherwise stays. A pin or a hold that `u` moves on
 purpose, after its question, joins the group and takes its version in its
 own form: `[1.0.0]` becomes `[2.0.0]` and `1.*` becomes `2.*`.
-In one project's view, `u`, `a`, and the version picker move that project
+In one project's view, `u` and the version picker move that project
 only, as you asked, and the status line warns about the linked projects it
 leaves lower: `▲ Updated Db to 2.0.0; S6.csproj and S8.csproj are linked and
 stay at 1.0.0; U updates them too`. Until they move, restore can refuse a
 project that builds against a newer version than its own (NU1605); the log
-names each one. `Ctrl+U` and `Ctrl+A` in one project's view say so in their
-summary: `2 linked projects stay lower`. Latest stable and explicit
-picker choices can require newer frameworks; restore and test each affected
-project.
+names each one. `Ctrl+U` in one project's view says so in its summary:
+`2 linked projects stay lower`. A version you pick, or the `stable` setting,
+can require newer frameworks. Restore and test each affected project.
 When a project uses a version its frameworks cannot use, the detail panel adds
 `! 3.0.0 not usable by net8.0`. The row is marked `!` when no update is
 available.
@@ -261,7 +260,7 @@ available from the NuGet sources of Worker.csproj, which take its version from
 Directory.Packages.props (shared by App.csproj, Worker.csproj)`.
 
 The Available column shows the update target first. When the latest stable
-version (the `a` choice) differs, it follows in parentheses:
+version differs, it follows in parentheses:
 
 | Setting | Available shows |
 | --- | --- |
@@ -270,7 +269,8 @@ version (the `a` choice) differs, it follows in parentheses:
 | `stable` | Newest stable version only. |
 
 For example, `11.12.0 (12.2.0)` under `compatible-stable` means `u` goes to
-11.12.0 and `a` goes to 12.2.0, which a target framework cannot use. When the
+11.12.0 and the latest stable version is 12.2.0, which a target framework
+cannot use. When the
 package is already at 11.12.0, its marker is `✓`, Available shows only
 `(12.2.0)`, since `u` has nothing to install, and the detail panel marks the
 parenthesized version `! not net8.0`.
@@ -324,7 +324,7 @@ needed under `! update first`.
 
 Guget reads this from what the versions declare: NuGet dependency groups, npm
 `peerDependencies`, and Python requirements. Restore still validates the full
-dependency graph. `v` and `a` write their version without this check.
+dependency graph. `v` writes its version without this check.
 
 With All Projects selected, and with `U`, this also counts what .NET projects
 linked by `ProjectReference` declare. An update of one selected project looks
@@ -342,10 +342,9 @@ You can continue navigating while saving, reloading, or fetching package informa
 ### Update every package shown
 
 `Ctrl+U` updates every package the list shows that has an update, to the
-update target, as `u` would. `Ctrl+A` updates each to the latest stable
-version, as `a` would. They follow what the list shows: All Projects or the
-selected project, and the ecosystem [`e` shows](#show-one-ecosystem). Both
-work in every ecosystem, and from the Projects panel too.
+update target, as `u` would. It follows what the list shows: All Projects or
+the selected project, and the ecosystem [`e` shows](#show-one-ecosystem). It
+works in every ecosystem, and from the Projects panel too.
 
 One question comes first, with `Cancel` focused, so `Enter` alone changes
 nothing. It counts the packages per ecosystem and says what it skips. When
@@ -361,37 +360,34 @@ to the latest stable version, in All Projects
 Skipped: 3 pinned, 2 read-only
 ```
 
-Press `y`, or move to `Update` with the arrow keys or `Tab` and press
-`Enter`. Exact pins and read-only rows are skipped, and a pinned range moves
-only inside itself and counts as pinned when nothing newer is inside it: a
-pin moves only with `u`, `a`, `U`, or `A`, which ask first. A package still loading is skipped
-too, and so is one that
-[a source did not answer for](#when-one-source-does-not-answer), counted as
-`not fully checked`, and the summary starts with `▲`. `guget update --all`
-skips it too, and exits 7.
+Press `y`, or move to `Update` with the arrow keys or `Tab` and press `Enter`.
+Exact pins and read-only rows are skipped, and a pinned range moves only inside
+itself and counts as pinned when nothing newer is inside it: a pin moves only
+with `u`, `U`, or `v`, which ask first. A package still loading is skipped too,
+and so is one that [a source did not answer
+for](#when-one-source-does-not-answer), counted as `not fully checked`, and the
+summary starts with `▲`. `guget update --all` skips it too, and exits 7.
 
-The run then plans every package at once. `Ctrl+U` and `Ctrl+A` settle the
-plan one project at a time, so every bulk update leaves a workspace that
-restores: a NuGet package whose new version needs another package
-of the project newer (a `[deps]` row) goes along when the same run moves that
-package far enough in that project. When it does not, for example because
-that package is pinned, or is a central version that pins a package the
-project only gets transitively, the package stays where it is in that project only,
-and so do that project's packages that need its new version. It also stays
-in the projects that project references, which restore would otherwise
-refuse (NU1605). The other projects still get it. The log names each package that stayed and the
-project, and the summary counts them: `2 kept in some projects: Core (needs
-Cache first)`. For `Ctrl+U` the result is what `guget update --all` writes.
-`a` on one row and `guget update --latest-stable` do not settle.
+The run then plans every package at once. `Ctrl+U` settles the plan one project
+at a time, so every bulk update leaves a workspace that restores: a NuGet
+package whose new version needs another package of the project newer (a
+`[deps]` row) goes along when the same run moves that package far enough in
+that project. When it does not, for example because that package is pinned, or
+is a central version that pins a package the project only gets transitively,
+the package stays where it is in that project only, and so do that project's
+packages that need its new version. It also stays in the projects that project
+references, which restore would otherwise refuse (NU1605). The other projects
+still get it. The log names each package that stayed and the project, and the
+summary counts them: `2 kept in some projects: Core (needs Cache first)`. The
+result is what `guget update --all` writes.
 
-When another installed package allows only older versions of a package,
-such as AutoFixture.AutoNSubstitute 4.18.1 allowing NSubstitute below
-6.0.0, `Ctrl+U` and `Ctrl+A` both stop at the newest version that limit
-allows, as `u` does, and the log says so: `NSubstitute stops at 5.3.0 in
-Tests.csproj, not 6.2.0: AutoFixture.AutoNSubstitute 4.18.1 allows
-NSubstitute < 6.0.0 only (Tests.csproj)`. When the limit allows nothing
-newer, the package stays and the question counts it as `capped by another
-package`.
+When another installed package allows only older versions of a package, such as
+AutoFixture.AutoNSubstitute 4.18.1 allowing NSubstitute below 6.0.0, `Ctrl+U`
+stops at the newest version that limit allows, as `u` does, and the log says
+so: `NSubstitute stops at 5.3.0 in Tests.csproj, not 6.2.0:
+AutoFixture.AutoNSubstitute 4.18.1 allows NSubstitute < 6.0.0 only
+(Tests.csproj)`. When the limit allows nothing newer, the package stays and the
+question counts it as `capped by another package`.
 
 The run writes each project's edits in one transaction; projects that share a file, such as a pnpm catalog or a
 `Directory.Packages.props`, write together. A failed write leaves that
@@ -440,10 +436,10 @@ restores`.
 ### Queued changes
 
 Guget saves one package change at a time, and a save and the reload after it
-take milliseconds. A change you press during one waits in a queue: `u`, `a`,
-`U`, `A`, `d` (after you confirm), and an add. A change also waits while a
+take milliseconds. A change you press during one waits in a queue: `u`,
+`U`, `d` (after you confirm), and an add. A change also waits while a
 restore (`r` or `R`) of its project runs, because the restore could undo it,
-and while `Ctrl+U` or `Ctrl+A` runs. An edit of another project is written
+and while `Ctrl+U` runs. An edit of another project is written
 at once meanwhile. The row of a queued change turns with the spinner, and
 the detail panel says what it waits for, as in `… u queued`. The status row shows
 the queue after the work it waits for, for example:
@@ -860,7 +856,7 @@ Every other entry has a level: `ERROR` for a failure, `WARN` for a request
 Guget refused or a package it could not check, and `INFO` for the rest. Only
 the level and the outcome marks are coloured. A reload is one line that counts
 the projects and packages of every ecosystem and says why it happened. The
-reload a `Ctrl+U` or `Ctrl+A` run causes, and those up to 5 seconds after
+reload a `Ctrl+U` run causes, and those up to 5 seconds after
 it, are one line, `reloaded (ctrl+u changes)`, with a count. When a
 package source cannot answer, one `ERROR` line names the source, how many
 packages it could not check, and why, also when another source answered for
@@ -925,9 +921,9 @@ change a setting.
 | `▲` | A known vulnerability is reported for an installed version. |
 | `~` | The source marks an installed version deprecated. |
 | `!` | No update is available, and the source lists an installed version without support for a target framework of its project. The detail panel says `not usable by` and the framework, and `v` marks the versions that are usable. |
-| `?` | No source lists the version in use, and every version it lists is older, as for a mistyped `99.0.0`. The detail panel shows `? 99.0.0 not listed`, and `u` or `a` on it says `Polly 99.0.0 is not listed by any source; v picks a version`. An All Projects row whose projects' version lists share no version also shows `?`; `u` on it says `Cannot update Polly: its projects' sources share no version`. A package that looks current also shows `?` when [one of its sources did not answer](#when-one-source-does-not-answer). |
+| `?` | No source lists the version in use, and every version it lists is older, as for a mistyped `99.0.0`. The detail panel shows `? 99.0.0 not listed`, and `u` on it says `Polly 99.0.0 is not listed by any source; v picks a version`. An All Projects row whose projects' version lists share no version also shows `?`; `u` on it says `Cannot update Polly: its projects' sources share no version`. A package that looks current also shows `?` when [one of its sources did not answer](#when-one-source-does-not-answer). |
 | `↑` | An update to the update target is available. |
-| `⇑` | A newer stable version (`a`) is beyond the update target (`u`). For NuGet it is one some target framework cannot use; for npm or Cargo it is a newer major outside the requested range. In every ecosystem it can be one past a pinned range, which `u` stays inside. For NuGet it can also be one past the upper limit another installed package sets on it, such as AutoFixture.AutoNSubstitute 4.18.1 allowing NSubstitute below 6.0.0; `u` stops below the limit and the detail panel names the limit, as in `! AutoFixture.AutoNSubstitute 4.18.1 allows NSubstitute < 6.0.0`. |
+| `⇑` | A newer stable version is beyond the update target (`u`); `v` can pick it. For NuGet it is one some target framework cannot use; for npm or Cargo it is a newer major outside the requested range. In every ecosystem it can be one past a pinned range, which `u` stays inside. For NuGet it can also be one past the upper limit another installed package sets on it, such as AutoFixture.AutoNSubstitute 4.18.1 allowing NSubstitute below 6.0.0; `u` stops below the limit and the detail panel names the limit, as in `! AutoFixture.AutoNSubstitute 4.18.1 allows NSubstitute < 6.0.0`. |
 | `✓` | No update is available under the update target. A newer version that a framework cannot use does not count; Available shows it in parentheses and the detail panel says what cannot use it. |
 
 A row shows one marker. The first that applies wins, in this order: `.`, `▲`,
@@ -937,7 +933,7 @@ A row shows one marker. The first that applies wins, in this order: `.`, `▲`,
 The help overlay (`?`) gives each key a one-line answer, with its notes
 indented beneath. It repeats these markers and the Available convention under
 **Package list**. In a workspace with projects outside NuGet, **Update rules**
-lists what `u` and `a` write: ranges, pinned ranges, Go majors, and LibMan
+lists what `u` writes: ranges, pinned ranges, Go majors, and LibMan
 libraries with no version. When the help is longer than the overlay, its last
 line says which lines show, such as `lines 1–34 of 150, pgdn for more`.
 
@@ -995,7 +991,7 @@ whose files changed is looked up again. `Ctrl+R` always asks every source
 again, including the ones that failed.
 
 The log has one line for each source with the number of its packages that
-failed and the first error. `u` or `a` on such a package says the same, for
+failed and the first error. `u` on such a package says the same, for
 example `✗ Cannot update C: api.nuget.org did not answer; ctrl+r retries · l
 for logs`, and the detail panel shows it under `✗ lookup failed` in the same
 words.
@@ -1015,8 +1011,8 @@ in the version picker, and `?` instead of `✓` in the list. The name is the
 source's key in `NuGet.Config`. A source that answered with an error, such as
 a refused sign-in, shows as `corp failed` with the reason.
 
-`u`, `a`, `U`, and `A` ask before they update such a package, with `Cancel`
-focused, and `Ctrl+U` and `Ctrl+A` leave it alone. `v` writes the version you
+`u` and `U` ask before they update such a package, with `Cancel` focused,
+and `Ctrl+U` leaves it alone. `v` writes the version you
 pick. `Ctrl+R` asks every source again.
 
 [Package Source Mapping](sources.md#restrict-packages-to-sources) keeps a
@@ -1122,11 +1118,11 @@ cuts the request and keeps the installed version: `1.0.1… → 1.0.229`.
 | `ro` | Requested | Read-only: Guget cannot edit this version. |
 | `lock` | Package | The lockfile is behind the requested version, or a lockfile move waits for `r`. The row describes the requested version; `r` restores, which updates the lockfile. Shown in yellow, after any other Package tag. |
 
-The Available column shows the newest version the project can use, which
-`u` writes, yellow when it is newer than the installed version. When the
-latest stable version is newer still, because the project's platform cannot
-use it, it follows in parentheses: `18.3.1 (19.3.1)` means `u` goes to 18.3.1
-and `a` goes to 19.3.1, which needs a newer Node.js than the project's
+The Available column shows the newest version the project can use, which `u`
+writes, yellow when it is newer than the installed version. When the latest
+stable version is newer still, because the project's platform cannot use it, it
+follows in parentheses: `18.3.1 (19.3.1)` means `u` goes to 18.3.1 and the
+latest stable version is 19.3.1, which needs a newer Node.js than the project's
 `engines.node`. Once 18.3.1 is installed, Requested shows `^18.2.0 → 18.3.1`
 and Available only `(19.3.1)`. `-` means no version qualifies.
 
@@ -1145,7 +1141,7 @@ applies, in this order:
 | `⠋` (spinner) | Package data is loading. |
 | `▲` | A known vulnerability affects the installed version. An informational advisory, such as an unmaintained crate, does not set it. |
 | `✗` | The registry could not answer for the package. The detail panel shows the error. |
-| `⇑` | A newer version exists that the project's platform cannot use, that another installed package's upper limit keeps `u` below, or, for Go, a newer major version. `a` writes it. |
+| `⇑` | A newer version exists that the project's platform cannot use, that another installed package's upper limit keeps `u` below, or, for Go, a newer major version. `v` can pick it. |
 | `↑` | A newer version the project can use exists. `u` writes it. |
 | `~` | The installed version is deprecated, yanked, or retracted. |
 | `!` | No update is available, and the project's platform, such as its `rust-version` or Python version, cannot use the installed version. The detail panel says so. npm only warns about `engines.node`, so an npm row does not get `!`. |
@@ -1175,7 +1171,7 @@ column shows `ro`, and the detail panel shows the reason.
 Examples are an npm `workspace:` link; a git, file, or URL dependency; a
 range with no single version to rewrite, such as `>=4.17.0 || ^3.0.0`; a Cargo path
 dependency; a Go module replaced with `replace`; a Gradle plugin applied from
-the build classpath; and a vendored library. `u`, `a`, and `v` on such a row
+the build classpath; and a vendored library. `u` and `v` on such a row
 report `▲ Not updated:` or `▲ No version picker:`, the reason, and the way
 forward, for example `▲ Not updated: read-only, "github:stevemao/left-pad"
 does not name a registry version; edit src/client/package.json to change it`.
@@ -1185,7 +1181,7 @@ A LibMan library copied into `wwwroot/lib`, or one `libman.json` names with
 no version, is the exception: `u` checks its files against cdnjs, jsDelivr,
 and unpkg, then asks, with Cancel selected, before it adds the library to
 `libman.json` as it is. `v` does the same at the version you pick. It works
-on one row at a time: Ctrl+U, Ctrl+A, and `U` skip these rows. See
+on one row at a time: `Ctrl+U` and `U` skip these rows. See
 [bring a copied library under LibMan](ecosystems/libman.md#bring-a-copied-library-under-libman).
 
 `d` removes a read-only declaration when deleting its line needs no version:
@@ -1197,20 +1193,18 @@ others, such as a workspace link, a replaced Go module, or a vendored library,
 
 | Key | Scope and version |
 | --- | --- |
-| `u` | The newest version the project can use, for the selected project, past the range and across major versions if need be. From All Projects, for every project in the row. Under the `stable` [update target](settings.md#other-ecosystems), the latest stable version, as `a` writes. |
+| `u` | The newest version the project can use, for the selected project, past the range and across major versions if need be. From All Projects, for every project in the row. Under the `stable` [update target](settings.md#other-ecosystems), the latest stable version. |
 | `U` | The same, for every declaration of the package in that ecosystem with the same kind, such as `devDependencies`, across projects. |
-| `a` | The latest stable version, whatever the project's platform can use, for the selected project or every project in the row. |
-| `A` | The latest stable version for every declaration, as `U` chooses them. |
-| `Ctrl+U` / `Ctrl+A` | Every outdated package shown, as `u` / `a`, after one question. See [update every package shown](#update-every-package-shown). |
+| `Ctrl+U` | Every outdated package shown, as `u`, after one question. See [update every package shown](#update-every-package-shown). |
 
 What the project can use follows the ecosystem's own check: npm compares a
 version's `engines.node` with the project's, Cargo its `rust-version`, Python
 its `Requires-Python` with the project's oldest Python, Go the module's `go`
 line with the project's, and Maven and Gradle the Java release the artifact was
-built for with the project's. `u` and `a`
-rewrite the range in its own style: `^4.18.0` becomes `^5.3.0`, `>=2.0`
+built for with the project's. `u`
+rewrites the range in its own style: `^4.18.0` becomes `^5.3.0`, `>=2.0`
 becomes `>=3.1.0`, and an exact version stays exact. For npm, `u` stops at
-the `latest` dist-tag, as `a` does. A pinned range, such as
+the `latest` dist-tag. A pinned range, such as
 `~4.1.0`, `18.x`, `~=1.4`, or `>=2.0,<3`, holds `u` inside it: `~4.1.0`
 becomes `~4.1.2`, and going past it asks first, as for an exact pin (see
 [Update a package](#update-a-package)). A pip constraints file (`-c`) still
@@ -1222,19 +1216,19 @@ module path.
 
 When the only newer version is one the project cannot use, `u` writes nothing
 and points to `v`, for example `Nothing newer for react; v shows the versions
-this project can use`. The detail panel then marks `a`'s version with
-what cannot use it, as in `! not net6.0`, and its files show no change.
-`a` still writes that version when pressed; the status line then says what
-cannot use it, for example `▲ Updated Microsoft.EntityFrameworkCore to 11.0.1
-(1 file); net6.0 cannot use 11.0.1`.
+this project can use`. The detail panel then marks the latest stable version
+with what cannot use it, as in `! not net6.0`, and its files show no change.
+`v` still writes that version when you pick it, and the status line then says
+what cannot use it, for example `▲ Updated Microsoft.EntityFrameworkCore to
+11.0.1 (1 file); net6.0 cannot use 11.0.1`.
 
 After an update the cursor keeps its row, as it does for a NuGet package. When
 the updated package moves down a list sorted by status, the next package comes
 under the cursor.
 
-Each declaration moves to its own target. `U` and `A` never write one
-project's target into another project, and they skip a declaration already at
-or past its target, so they never lower a version. The status line counts
+Each declaration moves to its own target. `U` never writes one project's
+target into another project, and it skips a declaration already at or past
+its target, so it never lowers a version. The status line counts
 those as `already newer`.
 
 A version that comes from a shared entry, such as a catalog, a property, or
@@ -1256,7 +1250,7 @@ When the new version is inside the declared range and the project's
 lockfile records the package, the update is the package manager's own
 one-package move in the lockfile, and the manifest stays as it is. Guget
 writes that move into the lockfile itself. When it leaves the lockfile to
-the package manager, `u` and `a` write nothing: the move waits for the
+the package manager, `u` writes nothing: the move waits for the
 project's next restore, and `r` makes it (see
 [lockfiles follow a restore](#lockfiles-follow-a-restore)). The move `r`
 makes then:
@@ -1275,22 +1269,22 @@ deprecated versions). Guget waits for such a move only when that is the
 version you chose, as the last status check saw it, and edits the manifest
 otherwise.
 
-Otherwise, and for pnpm, Yarn, Bun, Go, Maven, Gradle, LibMan, and
-pip-tools, Guget edits the manifest, or the file holding the shared entry,
-and the lockfile, and runs nothing. The status line says which key
-restores, for example `✓ Updated alpha to 2.0.0 (2 files); r restores`. A `u` or `a` pressed while a restore of the project runs,
-`libman restore` included, waits in the [queue](#queued-changes).
+Otherwise, and for pnpm, Yarn, Bun, Go, Maven, Gradle, LibMan, and pip-tools,
+Guget edits the manifest, or the file holding the shared entry, and the
+lockfile, and runs nothing. The status line says which key restores, for
+example `✓ Updated alpha to 2.0.0 (2 files); r restores`. A `u` pressed while a
+restore of the project runs, `libman restore` included, waits in the
+[queue](#queued-changes).
 
-An exact pin, such as Cargo's `=1.2.3` or Python's `===1.2.3`, moves only
-after you confirm, as a NuGet pin does: `u`, `U`, `a`, `A`, and `v` ask
-first, from the pin's project and from All Projects, naming every project
-whose pin would move. The moved declaration stays a pin. A pin does not
-limit `u`: it moves to the newest version, as `a` does. `Ctrl+U` and
-`Ctrl+A` leave pins alone.
+An exact pin, such as Cargo's `=1.2.3` or Python's `===1.2.3`, moves only after
+you confirm, as a NuGet pin does: `u`, `U`, and `v` ask first, from the pin's
+project and from All Projects, naming every project whose pin would move. The
+moved declaration stays a pin. A pin does not limit `u`: it moves to the newest
+version the project can use. `Ctrl+U` leaves pins alone.
 
 An npm exact version, such as `1.2.3`, is not a pin. npm has no pin syntax of
 its own, and writes an exact version for every package under `save-exact`, so
-`u`, `a`, `Ctrl+U`, and `Ctrl+A` move it without asking, and it stays exact:
+`u` and `Ctrl+U` move it without asking, and it stays exact:
 `"react": "18.2.0"` becomes `"react": "19.3.1"`. Python's `==1.2.3` is not a
 pin either: `pip freeze` and the lockfile tools' exports write it for every
 package. It moves the same way, `requests==2.28.0` becoming
@@ -1402,8 +1396,8 @@ then press r again`.
 
 ### Lockfiles follow a restore
 
-`u`, `a`, `U`, `A`, `d`, an add (`/`), a version chosen with `v`, `Ctrl+U`,
-and `Ctrl+A` write the manifest, or the file holding a shared entry, and
+`u`, `U`, `d`, an add (`/`), a version chosen with `v`, and `Ctrl+U` write
+the manifest, or the file holding a shared entry, and
 the project's lockfile, as its package manager would write it after the
 edit. They run no package manager. Guget writes these lockfiles:
 
@@ -1508,7 +1502,7 @@ The footer shows the keys of the focused panel, the same in every ecosystem:
 | Focus | Keys |
 | --- | --- |
 | Projects | `tab/↑↓` nav, `enter` packages, `^r` reload, `r/R`, `T` deps, `/` add, `?` help, `q` quit |
-| Packages | `tab/↑↓` nav, `u/U` update/all, `a/A` stable/all, `^u/^a` all packages, `v` version, `d` remove, `o/O` sort/dir, `t/T` deps, `n` notes, `r/R`, `^r` reload, `/` add, `?` help, `q` quit |
+| Packages | `tab/↑↓` nav, `u/U` update/all, `^u` all packages, `v` version, `d` remove, `o/O` sort/dir, `t/T` deps, `n` notes, `r/R`, `^r` reload, `/` add, `?` help, `q` quit |
 | Detail | `tab` focus, `esc` back, `↑↓` scroll, `u/U` update/all, `a/A` stable/all, `v` version, `n` notes, `^r` reload, `r/R`, `?` help, `q` quit |
 
 The `r/R` label is `restore/all` whatever is selected: in every ecosystem,
@@ -1518,8 +1512,8 @@ While a command runs, `q quit` becomes `esc stop · q quit`.
 
 The key hints take one row whatever the focus, so the panels do not resize.
 Hints that do not fit are left out, in this order: `o/O`, `n`, `t/T`, `T`,
-`^r`, the navigation keys and `enter`, `/`, `d`, `v`, `^u/^a`, and `a/A`. `?` help, which lists
-every key, and `esc` and `q` always stay.
+`^r`, the navigation keys and `enter`, `/`, `d`, `v`, and `^u`. `?` help, which
+lists every key, and `esc` and `q` always stay.
 
 When a narrow Projects panel cannot show a project's whole name, it drops the
 file extension, then keeps the last dot-separated part of the name whole and

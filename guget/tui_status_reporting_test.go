@@ -371,7 +371,7 @@ func TestNuGetEditsShowUntilRestored(t *testing.T) {
 	m, messages, _ := newActionTestApp(t, "")
 	m.HandleEvent(ui.ResizeEvent{Width: 180, Height: 40})
 	m.selectPackageByName("A")
-	executeActionCmd(t, m, m.updatePackage(false, scopeSelected))
+	executeActionCmd(t, m, m.updatePackage(scopeSelected))
 	finishActionReload(t, m, messages)
 	if !strings.HasSuffix(m.ctx.StatusLine, "; r restores") {
 		t.Fatalf("status %q lacks the restore hint", m.ctx.StatusLine)

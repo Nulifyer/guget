@@ -126,7 +126,7 @@ func ChooseUpdate(refs []Ref, opts UpdateOptions, pick UpdatePick) UpdateChoice 
 				// The newest version inside the hold, or nothing.
 				target = ""
 				if !opts.Exact {
-					target = row.UpdateTo(false)
+					target = row.UpdateTo()
 				}
 				if crosses, _ := HoldCrossing(dep, row.Versioning(), target); crosses || target == "" {
 					c.Pinned++

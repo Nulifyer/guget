@@ -68,7 +68,7 @@ An update edits the version where it is written:
 - A declaration whose condition names a target framework, such as
   `'$(TargetFramework)' == 'net8.0'`, gets the newest version that framework
   can use. In a project's list in the TUI it is a separate row; on All
-  Projects, and with `U` or `A`, one press writes every definition the row
+  Projects, and with `U`, one press writes every definition the row
   covers, each with its own version.
 - A version taken from a property, such as `Version="$(XunitVersion)"`, is
   edited where the property is defined, in the project or a `.props` or
@@ -282,8 +282,8 @@ TUI compares the version restore would pick from the package source.
 
 Guget treats `[1.0.0]` as an exact pin. The TUI requires confirmation to update
 a pin, from a selected project and from All Projects, and the question names
-every project whose pin would move. `Ctrl+U` and `Ctrl+A`, which update every
-package shown, skip pinned references. In the CLI, `update --all` skips
+every project whose pin would move. `Ctrl+U`, which updates every
+package shown, skips pinned references. In the CLI, `update --all` skips
 pins, and `update --file` refuses them with exit 4. Pass `--include-pinned` to
 update them. The edit keeps the brackets. See [exact pins](cli.md#exact-pins).
 
@@ -327,8 +327,8 @@ edit. A restore without edits never adds `--force-evaluate`.
 In the other ecosystems, `--restore` runs the same restore as `guget restore`:
 the package manager's own install, such as `npm install` or `uv sync`, which
 also runs the packages' install scripts. It brings the lockfile up to date
-and makes any lockfile moves that wait. In the TUI, `u`, `a`, `Ctrl+U`, and
-`Ctrl+A` edit manifests and lockfiles and run no package manager. A
+and makes any lockfile moves that wait. In the TUI, `u`, `U`, `v`, and
+`Ctrl+U` edit manifests and lockfiles and run no package manager. A
 lockfile Guget cannot write stays behind until `r` or `R` restores, and an
 update inside the declared range then waits for that restore too (see
 [lockfiles follow a restore](tui.md#lockfiles-follow-a-restore)). .NET
