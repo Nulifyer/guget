@@ -37,7 +37,7 @@ Plan:
 7. Done: B1 to B5 of that report are fixed, each with a test that failed first (ddff1a57, 5db8e664, ea104955, 97c75c34, 17ca34ff).
 Dependencies: the owner's answers to the open questions below, before step 4; until then the recommended answers stand as assumptions.
 Integration: workers (Opus, medium effort) build each step in a worktree; the supervisor reviews, runs the full checks of TESTING.md, and fast-forwards local main. Nothing is pushed.
-Next action: review the worker's branch when it returns (CLI `update` through the shared batch), then step 4's bulk half.
+Next action: review the two workers' branches when they return (CLI `update` through the shared batch, whose step 3 half is done on its branch at 23863b35; five suspected bugs confirmed or refuted), then step 4's bulk half.
 
 ## Decisions
 | Decision | Reason | Evidence |
@@ -79,6 +79,7 @@ Next action: review the worker's branch when it returns (CLI `update` through th
 - Open: does the `stable` update target stay? Under it `u` and `Ctrl+U` write versions a project's platform may not use, which the goal argues against; `dotnet package update` writes the same, and `--update-target stable` is in v1.12.0's docs, so removing it breaks scripts. Under it `update PACKAGE` and `add` also pass another NuGet package's limit without a warning. Asked, not answered.
 - Step 6 is sized at 1,300 to 1,900 lines added and 2,300 to 2,800 deleted, which its author says could be off by half. Owner answers it needs: what `skipped` counts, `add --version` with no source, `add` of a package already there, and whether one target without metadata fails the command.
 - Seen by the step 2 worker and not checked: `U` on a package defined per framework in an imported `Shared.props` is refused as having no version written; conditional central `PackageVersion` entries may count as one entry; a plan row for a Go module already pending higher names the version asked for.
+- Decided by the supervisor from the group rule, 2026-12-28: in CLI `update` a group's manifests and its lockfile are one transaction, so a failed manifest write rolls the group back whole and an interrupt leaves no written manifest without its lockfile; three tests in cli_update_all_locks_test.go change with it.
 - Open, from the inventory section 9, with the recommended answer the work assumes until the owner says otherwise:
   - Step 3: read-only guards such as a shared `NuGet.Config` do not join projects into one transaction; a needed set that spans groups writes all or none; TUI and CLI both write flushed.
   - Step 4: `v` and `--version` write a version the sharers of a definition lack, with a warning.
