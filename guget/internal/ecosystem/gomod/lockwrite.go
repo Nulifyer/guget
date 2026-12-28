@@ -41,7 +41,7 @@ func (a *Adapter) WriteLock(ctx context.Context, lockfile string, changes []edit
 	}
 	dir := filepath.Dir(lockfile)
 	gomod := filepath.Join(dir, "go.mod")
-	data, err := readThrough(changes, gomod)
+	data, err := edit.ReadAfter(changes, gomod)
 	if err != nil {
 		return edit.Change{}, nil, false, "", err
 	}
@@ -61,16 +61,6 @@ func (a *Adapter) WriteLock(ctx context.Context, lockfile string, changes []edit
 		return edit.Change{}, nil, false, "", err
 	}
 	return change, nil, true, "", nil
-}
-
-// readThrough reads path as changes leave it, else from disk.
-func readThrough(changes []edit.Change, path string) ([]byte, error) {
-	for i := len(changes) - 1; i >= 0; i-- {
-		if filepath.Clean(changes[i].Path) == filepath.Clean(path) && !changes[i].Delete {
-			return changes[i].After, nil
-		}
-	}
-	return os.ReadFile(path)
 }
 
 // droppedRequires are the module paths the go.mod at path required before

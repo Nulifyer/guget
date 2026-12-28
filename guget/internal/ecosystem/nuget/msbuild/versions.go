@@ -130,9 +130,10 @@ func packageVersions(uses []FrameworkUse, separate bool) map[string]PackageVersi
 // declares itself is written (a central PackageVersion, a
 // GlobalPackageReference, or a PackageReference in a shared .props file),
 // by lowercase package ID, as static evaluation of the file alone finds
-// it: its own text, or a property it or its imports define.
-func fileVersions(path string) (map[string]PackageVersions, error) {
-	e, err := runEvaluation(path, Options{})
+// it: its own text, or a property it or its imports define. Files are read
+// through read (see Options.ReadFile).
+func fileVersions(path string, read func(string) ([]byte, error)) (map[string]PackageVersions, error) {
+	e, err := runEvaluation(path, Options{ReadFile: read})
 	if err != nil {
 		return nil, err
 	}

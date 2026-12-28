@@ -214,12 +214,7 @@ func planVersionSites(project *msbuild.ParsedProject, frameworks []string, packa
 	if versions.Unwritten != "" {
 		return nil, nil, UnwrittenVersionError{Package: packageID, Project: project.FileName, Reason: versions.Unwritten}
 	}
-	var sites []msbuild.VersionSite
-	for _, group := range versionGroups(project, packageID) {
-		if frameworks == nil || slices.Equal(group.Frameworks, frameworks) {
-			sites = append(sites, group.Sites...)
-		}
-	}
+	sites := groupSites(project, packageID, frameworks)
 	if len(sites) == 0 {
 		return nil, nil, fmt.Errorf("%s has no version written in %s or the files it imports", packageID, project.FileName)
 	}

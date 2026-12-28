@@ -33,11 +33,18 @@ func PlanSetValues(path string, edits []ValueEdit) (editplan.Change, error) {
 	if err != nil {
 		return editplan.Change{}, fmt.Errorf("read %s: %w", path, err)
 	}
+	return SetValues(path, data, data, edits)
+}
+
+// SetValues is PlanSetValues for a file edits not written yet change: the
+// edits are of data, the file as those leave it, and the change's Before is
+// before, the file on disk.
+func SetValues(path string, before, data []byte, edits []ValueEdit) (editplan.Change, error) {
 	after, err := setValues(data, path, edits)
 	if err != nil {
 		return editplan.Change{}, err
 	}
-	return newProjectChange(path, data, after)
+	return newProjectChange(path, before, after)
 }
 
 func setValues(data []byte, path string, edits []ValueEdit) ([]byte, error) {

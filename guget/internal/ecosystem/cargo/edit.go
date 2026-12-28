@@ -4,8 +4,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/nulifyer/guget/internal/ecosystem"
@@ -22,7 +22,15 @@ import (
 // which guget writes itself (WriteLock): cargo update's move, or the
 // version a manifest edit writes. The cargo command stays the fallback
 // for a lockfile guget leaves to Cargo.
-func (a *Adapter) UpdateVersion(_ context.Context, project ecosystem.Project, dep int, version string) (ecosystem.Update, error) {
+func (a *Adapter) UpdateVersion(ctx context.Context, project ecosystem.Project, dep int, version string) (ecosystem.Update, error) {
+	return a.UpdateVersionWith(ctx, nil, project, dep, version)
+}
+
+var _ ecosystem.PendingUpdater = (*Adapter)(nil)
+
+// UpdateVersionWith is UpdateVersion planned from the files as pending
+// leaves them.
+func (a *Adapter) UpdateVersionWith(_ context.Context, pending []edit.Change, project ecosystem.Project, dep int, version string) (ecosystem.Update, error) {
 	if commands, ok := lockfileMove(project, dep, version); ok {
 		u := ecosystem.Update{Commands: commands}
 		if nativeLock(project) {
@@ -30,7 +38,7 @@ func (a *Adapter) UpdateVersion(_ context.Context, project ecosystem.Project, de
 		}
 		return u, nil
 	}
-	change, err := a.editVersion(project, dep, version)
+	change, err := a.editVersionWith(pending, project, dep, version)
 	if err != nil {
 		return ecosystem.Update{}, err
 	}
@@ -95,6 +103,12 @@ func (a *Adapter) MovesLockfileOnly(project ecosystem.Project, index int, versio
 // keeps the requirement's operator and every other byte of the file, and
 // changes only that one declaration. Cargo.lock is not changed.
 func (a *Adapter) editVersion(project ecosystem.Project, dep int, version string) (edit.Change, error) {
+	return a.editVersionWith(nil, project, dep, version)
+}
+
+// editVersionWith is editVersion planned from the files as pending leaves
+// them.
+func (a *Adapter) editVersionWith(pending []edit.Change, project ecosystem.Project, dep int, version string) (edit.Change, error) {
 	if dep < 0 || dep >= len(project.Dependencies) {
 		return edit.Change{}, fmt.Errorf("%s has no dependency %d", project.Manifest, dep)
 	}
@@ -115,7 +129,7 @@ func (a *Adapter) editVersion(project ecosystem.Project, dep int, version string
 		return edit.Change{}, fmt.Errorf("%s %q already allows %s; only Cargo.lock can move to it", d.Name, d.EffectiveSpec, version)
 	}
 
-	manifestData, err := os.ReadFile(project.Manifest)
+	manifestData, err := edit.ReadBefore(pending, project.Manifest)
 	if err != nil {
 		return edit.Change{}, err
 	}
@@ -124,10 +138,11 @@ func (a *Adapter) editVersion(project ecosystem.Project, dep int, version string
 		return edit.Change{}, err
 	}
 	owner, data := project.Manifest, manifestData
+	declared := entry
 	if entry.workspace {
 		// Inherited: the version lives in the root's [workspace.dependencies].
 		owner = d.VersionOwner
-		if data, err = os.ReadFile(owner); err != nil {
+		if data, err = edit.ReadBefore(pending, owner); err != nil {
 			return edit.Change{}, err
 		}
 		root, err := parseManifest(owner, data)
@@ -149,11 +164,59 @@ func (a *Adapter) editVersion(project ecosystem.Project, dep int, version string
 	if !entry.hasVersion || entry.version != d.EffectiveSpec || entry.path != "" || entry.git != "" {
 		return edit.Change{}, fmt.Errorf("%s changed since it was read: %s is no longer %q", owner, d.Name, d.EffectiveSpec)
 	}
+	before := data
+	if len(pending) > 0 {
+		if _, _, err := pendingEntry(pending, project.Manifest, declared); err != nil {
+			return edit.Change{}, err
+		}
+		now, after, err := pendingEntry(pending, owner, entry)
+		if err != nil {
+			return edit.Change{}, err
+		}
+		takes, err := ecosystem.PendingTakes(owner, entry.place(), entry.version, now.version, spec)
+		if err != nil {
+			return edit.Change{}, err
+		}
+		if !takes {
+			return edit.NewChange(owner, before, after)
+		}
+		entry, data = now, after
+	}
 	after, err := toml.ReplaceString(data, entry.versionAt, spec)
 	if err != nil {
 		return edit.Change{}, fmt.Errorf("%s: %w", owner, err)
 	}
-	return edit.NewChange(owner, data, after)
+	return edit.NewChange(owner, before, after)
+}
+
+// pendingEntry finds e, an entry of the manifest at path on disk, in the
+// file as pending leaves it: its table and key name it there too. It
+// returns the file's bytes with it.
+func pendingEntry(pending []edit.Change, path string, e *depEntry) (*depEntry, []byte, error) {
+	data, err := edit.ReadAfter(pending, path)
+	if err != nil {
+		return nil, nil, err
+	}
+	m, err := parseManifest(path, data)
+	if err != nil {
+		return nil, nil, fmt.Errorf("%s: %w", path, err)
+	}
+	for _, now := range append(slices.Clone(m.deps), m.wsDeps...) {
+		if now.kind == e.kind && now.target == e.target && now.key == e.key && now.crate() == e.crate() &&
+			now.workspace == e.workspace && now.hasVersion == e.hasVersion && now.path == e.path && now.git == e.git {
+			return now, data, nil
+		}
+	}
+	return nil, nil, fmt.Errorf("%s: the edits not written yet no longer declare %s", path, e.place())
+}
+
+// place names the entry in its manifest, as "dependencies.serde".
+func (d *depEntry) place() string {
+	name := d.kind + "." + d.key
+	if d.target != "" {
+		name = "target." + d.target + "." + name
+	}
+	return name
 }
 
 // declaration finds the manifest entry Load reported as Dependencies[index]:

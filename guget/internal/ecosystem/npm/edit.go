@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"os"
 	"path/filepath"
 	"slices"
 	"strconv"
@@ -25,7 +24,15 @@ import (
 // the update also names what moves in it (Update.Lock): npm update's move,
 // or the version a manifest edit writes. npm update stays the fallback for
 // a lockfile guget leaves to npm.
-func (a *Adapter) UpdateVersion(_ context.Context, project ecosystem.Project, index int, version string) (ecosystem.Update, error) {
+func (a *Adapter) UpdateVersion(ctx context.Context, project ecosystem.Project, index int, version string) (ecosystem.Update, error) {
+	return a.UpdateVersionWith(ctx, nil, project, index, version)
+}
+
+var _ ecosystem.PendingUpdater = (*Adapter)(nil)
+
+// UpdateVersionWith is UpdateVersion planned from the files as pending
+// leaves them.
+func (a *Adapter) UpdateVersionWith(_ context.Context, pending []edit.Change, project ecosystem.Project, index int, version string) (ecosystem.Update, error) {
 	if commands, ok := a.lockfileMove(project, index, version); ok {
 		u := ecosystem.Update{Commands: commands}
 		if nativeLock(project) {
@@ -33,7 +40,7 @@ func (a *Adapter) UpdateVersion(_ context.Context, project ecosystem.Project, in
 		}
 		return u, nil
 	}
-	change, err := a.editVersion(project, index, version)
+	change, err := a.editVersion(pending, project, index, version)
 	if err != nil {
 		return ecosystem.Update{}, err
 	}
@@ -209,8 +216,8 @@ func (a *Adapter) MovesLockfileOnly(project ecosystem.Project, index int, versio
 // in the file that owns it (the project manifest, the catalog for a catalog:
 // spec, or the file holding an override), keeping the range operator and
 // every other byte of the file. The lockfile is not changed; installing
-// updates it.
-func (a *Adapter) editVersion(project ecosystem.Project, index int, version string) (edit.Change, error) {
+// updates it. The file is read as pending leaves it.
+func (a *Adapter) editVersion(pending []edit.Change, project ecosystem.Project, index int, version string) (edit.Change, error) {
 	if index < 0 || index >= len(project.Dependencies) {
 		return edit.Change{}, fmt.Errorf("%s has no dependency %d", project.Manifest, index)
 	}
@@ -232,35 +239,111 @@ func (a *Adapter) editVersion(project ecosystem.Project, index int, version stri
 	case newSpec == dep.EffectiveSpec:
 		return edit.Change{}, fmt.Errorf("%s %q already allows %s; only its lockfile can move to it", name, dep.EffectiveSpec, version)
 	}
-	before, err := os.ReadFile(dep.VersionOwner)
+	before, err := edit.ReadBefore(pending, dep.VersionOwner)
 	if err != nil {
 		return edit.Change{}, err
 	}
-	var after []byte
+	var edits []specEdit
 	ov, overridden := currentOverride(project, *dep)
 	switch {
 	case overridden && filepath.Ext(ov.owner) == ".yaml":
-		after, err = replaceYAMLEntry(before, ov.path[:len(ov.path)-1], ov.path[len(ov.path)-1], newSpec)
+		edits = []specEdit{{yaml: true, paths: [][]string{ov.path}, new: newSpec}}
 	case overridden:
-		after, err = replaceJSONString(before, [][]string{ov.path}, dep.EffectiveSpec, newSpec)
-		if err == nil && project.Tool == "npm" && dep.VersionOwner == project.Manifest {
+		edits = []specEdit{{paths: [][]string{ov.path}, old: dep.EffectiveSpec, new: newSpec}}
+		if project.Tool == "npm" && dep.VersionOwner == project.Manifest {
 			// npm insists a root dependency and its override agree.
-			after, err = replaceJSONString(after, [][]string{{dep.Kind, dep.Name}}, dep.Spec, newSpec)
+			edits = append(edits, specEdit{paths: [][]string{{dep.Kind, dep.Name}}, old: dep.Spec, new: newSpec})
 		}
 	case strings.HasSuffix(dep.VersionOwner, ".yaml") || strings.HasSuffix(dep.VersionOwner, ".yml"):
 		// A catalog in pnpm-workspace.yaml or .yarnrc.yml.
-		after, err = replaceYAMLEntry(before, catalogHeader(strings.TrimPrefix(dep.Spec, "catalog:")), name, newSpec)
+		edits = []specEdit{{yaml: true, paths: [][]string{append(catalogHeader(strings.TrimPrefix(dep.Spec, "catalog:")), name)}, new: newSpec}}
 	case dep.Via == "" && dep.Spec != dep.EffectiveSpec && strings.HasSuffix(dep.Spec, ":"+dep.EffectiveSpec):
 		// A pnpm named registry keeps its prefix: "work:^2.0.0".
 		named := strings.TrimSuffix(dep.Spec, dep.EffectiveSpec)
-		after, err = replaceJSONString(before, jsonPaths(*dep), dep.Spec, named+newSpec)
+		edits = []specEdit{{paths: jsonPaths(*dep), old: dep.Spec, new: named + newSpec}}
 	default:
-		after, err = replaceJSONString(before, jsonPaths(*dep), dep.EffectiveSpec, newSpec)
+		edits = []specEdit{{paths: jsonPaths(*dep), old: dep.EffectiveSpec, new: newSpec}}
 	}
-	if err != nil {
-		return edit.Change{}, fmt.Errorf("%s: %w", dep.VersionOwner, err)
+	after := before
+	for _, e := range edits {
+		if after, err = e.write(after); err != nil {
+			return edit.Change{}, fmt.Errorf("%s: %w", dep.VersionOwner, err)
+		}
+	}
+	if len(pending) > 0 {
+		if after, err = writePending(pending, dep.VersionOwner, before, edits); err != nil {
+			return edit.Change{}, err
+		}
 	}
 	return edit.NewChange(dep.VersionOwner, before, after)
+}
+
+// specEdit replaces the version at the first of paths that a package.json,
+// or a YAML file, has.
+type specEdit struct {
+	yaml  bool
+	paths [][]string
+	// old is what a package.json must hold there now.
+	old, new string
+}
+
+func (e specEdit) write(data []byte) ([]byte, error) {
+	if e.yaml {
+		path := e.paths[0]
+		return replaceYAMLEntry(data, path[:len(path)-1], path[len(path)-1], e.new)
+	}
+	return replaceJSONString(data, e.paths, e.old, e.new)
+}
+
+// read is the version data holds at e's place, and that place's name.
+func (e specEdit) read(data []byte) (spec, place string, err error) {
+	if e.yaml {
+		path := e.paths[0]
+		start, end, err := findYAMLEntry(data, path[:len(path)-1], path[len(path)-1])
+		if err != nil {
+			return "", "", err
+		}
+		return strings.Trim(string(data[start:end]), `'"`), strings.Join(path, "."), nil
+	}
+	for _, path := range e.paths {
+		start, end, err := findJSONString(data, path)
+		if err != nil {
+			continue
+		}
+		spec, err := strconv.Unquote(string(data[start:end]))
+		return spec, strings.Join(path, "."), err
+	}
+	return "", "", fmt.Errorf("no %s entry found", strings.Join(e.paths[0], "."))
+}
+
+// writePending writes edits, which fit before, to the file at path as
+// pending leaves it. The keys that lead to a version find it there too.
+func writePending(pending []edit.Change, path string, before []byte, edits []specEdit) ([]byte, error) {
+	data, err := edit.ReadAfter(pending, path)
+	if err != nil {
+		return nil, err
+	}
+	for _, e := range edits {
+		was, _, err := e.read(before)
+		if err != nil {
+			return nil, fmt.Errorf("%s: %w", path, err)
+		}
+		now, place, err := e.read(data)
+		if err != nil {
+			return nil, fmt.Errorf("%s, as the edits not written yet leave it: %w", path, err)
+		}
+		takes, err := ecosystem.PendingTakes(path, place, was, now, e.new)
+		if err != nil {
+			return nil, err
+		}
+		if !takes {
+			continue
+		}
+		if data, err = e.write(data); err != nil {
+			return nil, fmt.Errorf("%s: %w", path, err)
+		}
+	}
+	return data, nil
 }
 
 // currentOverride finds the override Load attributed dep to, read afresh:
@@ -459,9 +542,28 @@ func (s *jsonScanner) value() (int, int, error) {
 // wantHeader (["catalog"], ["catalogs", "react17"], ["overrides"]) of a
 // pnpm-workspace.yaml or .yarnrc.yml, keeping quoting and comments.
 func replaceYAMLEntry(data []byte, wantHeader []string, name, spec string) ([]byte, error) {
-	lines := strings.SplitAfter(string(data), "\n")
+	start, end, err := findYAMLEntry(data, wantHeader, name)
+	if err != nil {
+		return nil, err
+	}
+	quote := ""
+	if start < end && (data[start] == '\'' || data[start] == '"') {
+		quote = string(data[start])
+	}
+	out := make([]byte, 0, len(data)+len(spec))
+	out = append(out, data[:start]...)
+	out = append(out, quote+spec+quote...)
+	return append(out, data[end:]...), nil
+}
+
+// findYAMLEntry returns the byte range, quotes included, of the value of
+// name in the block mapping at the path wantHeader.
+func findYAMLEntry(data []byte, wantHeader []string, name string) (int, int, error) {
 	depth, headerIndent, blockIndent := 0, -1, -1
-	for i, raw := range lines {
+	next := 0
+	for raw := range strings.SplitAfterSeq(string(data), "\n") {
+		lineStart := next
+		next += len(raw)
 		trimmed := strings.TrimLeft(raw, " ")
 		indent := len(raw) - len(trimmed)
 		text := strings.TrimRight(trimmed, "\r\n")
@@ -495,13 +597,8 @@ func replaceYAMLEntry(data []byte, wantHeader []string, name, spec string) ([]by
 		if indent != blockIndent || !ok || key != name {
 			continue
 		}
-		valueStart := indent + len(stripped) - len(rest)
-		quote := ""
-		if strings.HasPrefix(rest, "'") || strings.HasPrefix(rest, `"`) {
-			quote = rest[:1]
-		}
-		lines[i] = raw[:valueStart] + quote + spec + quote + raw[valueStart+len(rest):]
-		return []byte(strings.Join(lines, "")), nil
+		valueStart := lineStart + indent + len(stripped) - len(rest)
+		return valueStart, valueStart + len(rest), nil
 	}
-	return nil, fmt.Errorf("no %s entry for %s", strings.Join(wantHeader, "."), name)
+	return 0, 0, fmt.Errorf("no %s entry for %s", strings.Join(wantHeader, "."), name)
 }

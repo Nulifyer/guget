@@ -137,7 +137,12 @@ func readManifest(path string) (manifestFile, error) {
 	if err != nil {
 		return m, err
 	}
-	err = json.Unmarshal(stripJSONC(data), &m)
+	return parseManifest(data)
+}
+
+func parseManifest(data []byte) (manifestFile, error) {
+	var m manifestFile
+	err := json.Unmarshal(stripJSONC(data), &m)
 	return m, err
 }
 
@@ -681,7 +686,15 @@ func appendUnique(values []string, v string) []string {
 // which occurrence changes, counting in file order. It refuses a version
 // that lacks a file the entry names, as libman update does (LIB018).
 func (a *Adapter) UpdateVersion(ctx context.Context, project ecosystem.Project, index int, version string) (ecosystem.Update, error) {
-	change, err := a.editVersion(ctx, project, index, version)
+	return a.UpdateVersionWith(ctx, nil, project, index, version)
+}
+
+var _ ecosystem.PendingUpdater = (*Adapter)(nil)
+
+// UpdateVersionWith is UpdateVersion planned from the files as pending
+// leaves them.
+func (a *Adapter) UpdateVersionWith(ctx context.Context, pending []edit.Change, project ecosystem.Project, index int, version string) (ecosystem.Update, error) {
+	change, err := a.editVersion(ctx, pending, project, index, version)
 	if err != nil {
 		return ecosystem.Update{}, err
 	}
@@ -689,7 +702,7 @@ func (a *Adapter) UpdateVersion(ctx context.Context, project ecosystem.Project, 
 }
 
 // editVersion is UpdateVersion's manifest edit.
-func (a *Adapter) editVersion(ctx context.Context, project ecosystem.Project, index int, version string) (edit.Change, error) {
+func (a *Adapter) editVersion(ctx context.Context, pending []edit.Change, project ecosystem.Project, index int, version string) (edit.Change, error) {
 	if index < 0 || index >= len(project.Dependencies) {
 		return edit.Change{}, fmt.Errorf("%s has no dependency %d", project.Manifest, index)
 	}
@@ -697,7 +710,7 @@ func (a *Adapter) editVersion(ctx context.Context, project ecosystem.Project, in
 	if !dep.Edit.Supported {
 		return edit.Change{}, errors.New(dep.Edit.Reason)
 	}
-	before, err := os.ReadFile(dep.VersionOwner)
+	before, err := edit.ReadBefore(pending, dep.VersionOwner)
 	if err != nil {
 		return edit.Change{}, err
 	}
@@ -713,15 +726,10 @@ func (a *Adapter) editVersion(ctx context.Context, project ecosystem.Project, in
 			total++
 		}
 	}
-	old := []byte(strconv.Quote(dep.Name + "@" + dep.Spec))
-	if bytes.Count(before, old) != total {
-		return edit.Change{}, fmt.Errorf("%s: expected %d of %s", dep.VersionOwner, total, old)
+	start, end, err := librarySpan(dep.VersionOwner, before, dep.Name+"@"+dep.Spec, nth, total)
+	if err != nil {
+		return edit.Change{}, err
 	}
-	at := 0
-	for range nth {
-		at += bytes.Index(before[at:], old) + len(old)
-	}
-	at += bytes.Index(before[at:], old)
 	// libman update refuses a version that lacks a file the entry names,
 	// and so does guget. The latest version's file list is usually cached
 	// by Assess; any other version is asked for here, with a time limit.
@@ -732,9 +740,90 @@ func (a *Adapter) editVersion(ctx context.Context, project ecosystem.Project, in
 	if err := a.checkFilesExist(ctx, m, entry, dep.Source, dep.Name, version); err != nil {
 		return edit.Change{}, err
 	}
-	after := make([]byte, 0, len(before)+len(version))
-	after = append(after, before[:at]...)
+	data := before
+	if len(pending) > 0 {
+		if data, err = edit.ReadAfter(pending, dep.VersionOwner); err != nil {
+			return edit.Change{}, err
+		}
+		now := ""
+		if now, start, end, err = pendingLibrary(dep, before, data, nth); err != nil {
+			return edit.Change{}, err
+		}
+		takes, err := ecosystem.PendingTakes(dep.VersionOwner, dep.Name, dep.Spec, now, version)
+		if err != nil {
+			return edit.Change{}, err
+		}
+		if !takes {
+			return edit.NewChange(dep.VersionOwner, before, data)
+		}
+	}
+	after := make([]byte, 0, len(data)+len(version))
+	after = append(after, data[:start]...)
 	after = append(after, strconv.Quote(dep.Name+"@"+version)...)
-	after = append(after, before[at+len(old):]...)
+	after = append(after, data[end:]...)
 	return edit.NewChange(dep.VersionOwner, before, after)
+}
+
+// librarySpan is where the nth of total entries of library ("name@version")
+// is written in the libman.json data, quotes included.
+func librarySpan(path string, data []byte, library string, nth, total int) (int, int, error) {
+	quoted := []byte(strconv.Quote(library))
+	if bytes.Count(data, quoted) != total {
+		return 0, 0, fmt.Errorf("%s: expected %d of %s", path, total, quoted)
+	}
+	at := 0
+	for range nth {
+		at += bytes.Index(data[at:], quoted) + len(quoted)
+	}
+	at += bytes.Index(data[at:], quoted)
+	return at, at + len(quoted), nil
+}
+
+// pendingLibrary finds in data, a libman.json as edits not written yet
+// leave it, the entry that is the nth of dep's name and version in before,
+// the file on disk: the entries of one library keep their order whatever
+// their versions. It returns the version there and where it is written.
+func pendingLibrary(dep ecosystem.Dependency, before, data []byte, nth int) (version string, start, end int, err error) {
+	was, err := parseManifest(before)
+	if err != nil {
+		return "", 0, 0, err
+	}
+	is, err := parseManifest(data)
+	if err != nil {
+		return "", 0, 0, err
+	}
+	versions := func(m manifestFile) (out []string) {
+		for _, l := range m.Libraries {
+			if name, version := splitLibrary(l.Library); name == dep.Name {
+				out = append(out, version)
+			}
+		}
+		return out
+	}
+	old, now := versions(was), versions(is)
+	at := -1
+	for i, v := range old {
+		if v == dep.Spec {
+			if nth == 0 {
+				at = i
+				break
+			}
+			nth--
+		}
+	}
+	if at < 0 || len(old) != len(now) {
+		return "", 0, 0, fmt.Errorf("%s: the edits not written yet add or remove %s", dep.VersionOwner, dep.Name)
+	}
+	version = now[at]
+	earlier, total := 0, 0
+	for i, v := range now {
+		if v == version {
+			if i < at {
+				earlier++
+			}
+			total++
+		}
+	}
+	start, end, err = librarySpan(dep.VersionOwner, data, dep.Name+"@"+version, earlier, total)
+	return version, start, end, err
 }

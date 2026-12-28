@@ -155,7 +155,15 @@ func rewriteSpec(spec, version string) (string, int, int, bool) {
 // also names what moves in it (Update.Lock): the tool's own move, or the
 // version a manifest edit writes. The tool's command stays the fallback
 // for a lockfile guget leaves to the tool.
-func (a *Adapter) UpdateVersion(_ context.Context, project ecosystem.Project, index int, version string) (ecosystem.Update, error) {
+func (a *Adapter) UpdateVersion(ctx context.Context, project ecosystem.Project, index int, version string) (ecosystem.Update, error) {
+	return a.UpdateVersionWith(ctx, nil, project, index, version)
+}
+
+var _ ecosystem.PendingUpdater = (*Adapter)(nil)
+
+// UpdateVersionWith is UpdateVersion planned from the files as pending
+// leaves them.
+func (a *Adapter) UpdateVersionWith(_ context.Context, pending []edit.Change, project ecosystem.Project, index int, version string) (ecosystem.Update, error) {
 	if commands, ok := a.lockfileMove(project, index, version); ok {
 		u := ecosystem.Update{Commands: commands}
 		if nativeLock(project) {
@@ -163,7 +171,7 @@ func (a *Adapter) UpdateVersion(_ context.Context, project ecosystem.Project, in
 		}
 		return u, nil
 	}
-	change, err := a.editVersion(project, index, version)
+	change, err := a.editVersion(pending, project, index, version)
 	if err != nil {
 		return ecosystem.Update{}, err
 	}
@@ -342,8 +350,9 @@ func (a *Adapter) MovesLockfileOnly(project ecosystem.Project, index int, versio
 
 // editVersion rewrites the version of project.Dependencies[index] in the
 // file that owns it, changing only the version inside the requirement
-// string or line. Lockfiles are left to the tool (see Restore).
-func (a *Adapter) editVersion(project ecosystem.Project, index int, version string) (edit.Change, error) {
+// string or line. The file is read as pending leaves it. Lockfiles are left
+// to the tool (see Restore).
+func (a *Adapter) editVersion(pending []edit.Change, project ecosystem.Project, index int, version string) (edit.Change, error) {
 	if index < 0 || index >= len(project.Dependencies) {
 		return edit.Change{}, fmt.Errorf("%s has no dependency %d", project.Manifest, index)
 	}
@@ -371,33 +380,53 @@ func (a *Adapter) editVersion(project ecosystem.Project, index int, version stri
 			return edit.Change{}, fmt.Errorf("a constraints file rules out %s %s: its constraints are %q", dep.Name, version, dep.Constraints)
 		}
 	}
-	before, target, err := locateDecl(project, index)
+	before, target, err := locateDeclIn(project, index, func(path string) ([]byte, error) { return edit.ReadBefore(pending, path) })
 	if err != nil {
 		return edit.Change{}, err
+	}
+	data := before
+	if len(pending) > 0 {
+		var now *decl
+		if data, now, err = pendingDecl(pending, project, index, before, target); err != nil {
+			return edit.Change{}, err
+		}
+		wanted, _, _, _ := rewriteSpec(target.spec, version)
+		takes, err := ecosystem.PendingTakes(dep.VersionOwner, dep.Name, target.spec, now.spec, wanted)
+		if err != nil {
+			return edit.Change{}, err
+		}
+		if !takes {
+			return edit.NewChange(dep.VersionOwner, before, data)
+		}
+		target = now
 	}
 	if target.at == nil {
 		return edit.Change{}, errors.New("the requirement is written with escape sequences guget does not rewrite")
 	}
 	next, start, end, _ := rewriteSpec(target.spec, version)
 	from, to := target.at(start), target.at(end-1)+1
-	if to-from != end-start || string(before[from:to]) != target.spec[start:end] {
+	if to-from != end-start || string(data[from:to]) != target.spec[start:end] {
 		return edit.Change{}, fmt.Errorf("%s: the version of %s is split across lines", dep.VersionOwner, dep.Name)
 	}
 	// What replaces the floor's text: version, or a hold's form of it
 	// ("2.1" in "~=2.1", "2.1.*" in "==2.1.*").
 	written := next[start : len(next)-(len(target.spec)-end)]
-	after := make([]byte, 0, len(before)+len(written))
-	after = append(after, before[:from]...)
+	after := make([]byte, 0, len(data)+len(written))
+	after = append(after, data[:from]...)
 	after = append(after, written...)
-	after = append(after, before[to:]...)
+	after = append(after, data[to:]...)
 	return edit.NewChange(dep.VersionOwner, before, after)
 }
 
 // locateDecl re-reads the file that owns project.Dependencies[index] and
 // finds the declaration in it.
 func locateDecl(project ecosystem.Project, index int) ([]byte, *decl, error) {
+	return locateDeclIn(project, index, os.ReadFile)
+}
+
+func locateDeclIn(project ecosystem.Project, index int, read func(string) ([]byte, error)) ([]byte, *decl, error) {
 	dep := &project.Dependencies[index]
-	before, err := os.ReadFile(dep.VersionOwner)
+	before, err := read(dep.VersionOwner)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -428,6 +457,46 @@ func locateDecl(project ecosystem.Project, index int) ([]byte, *decl, error) {
 		}
 	}
 	return nil, nil, fmt.Errorf("%s: %s %s changed since it was read", dep.VersionOwner, dep.Name, dep.Spec)
+}
+
+// pendingDecl finds target, the declaration of project.Dependencies[index]
+// in before, in its file as pending leaves it, and returns the file's bytes
+// with it. The declarations of one package and kind keep their order
+// whatever their versions.
+func pendingDecl(pending []edit.Change, project ecosystem.Project, index int, before []byte, target *decl) ([]byte, *decl, error) {
+	dep := &project.Dependencies[index]
+	data, err := edit.ReadAfter(pending, dep.VersionOwner)
+	if err != nil {
+		return nil, nil, err
+	}
+	alike := func(data []byte) ([]*decl, error) {
+		decls, err := ownerDecls(dep.VersionOwner, data)
+		if err != nil {
+			return nil, fmt.Errorf("%s: %w", dep.VersionOwner, err)
+		}
+		var out []*decl
+		for i := range decls {
+			if d := &decls[i]; normalize(d.name) == normalize(target.name) && d.kind == target.kind && (d.at == nil) == (target.at == nil) {
+				out = append(out, d)
+			}
+		}
+		return out, nil
+	}
+	was, err := alike(before)
+	if err != nil {
+		return nil, nil, err
+	}
+	is, err := alike(data)
+	if err != nil {
+		return nil, nil, err
+	}
+	at := slices.IndexFunc(was, func(d *decl) bool {
+		return target.at != nil && d.spec == target.spec && d.at(0) == target.at(0)
+	})
+	if at < 0 || len(was) != len(is) {
+		return nil, nil, fmt.Errorf("%s: the edits not written yet add or remove %s", dep.VersionOwner, dep.Name)
+	}
+	return data, is[at], nil
 }
 
 // ownerDecls re-reads the declarations of a file that owns versions.

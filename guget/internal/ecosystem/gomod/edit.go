@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"os"
 	"path/filepath"
 
 	"golang.org/x/mod/modfile"
@@ -22,7 +21,15 @@ import (
 // kept. Lock pins the module at version, for WriteLock to write
 // go.sum.
 func (a *Adapter) UpdateVersion(ctx context.Context, project ecosystem.Project, index int, version string) (ecosystem.Update, error) {
-	change, err := a.UpdateVersionAfter(ctx, nil, project, index, version)
+	return a.UpdateVersionWith(ctx, nil, project, index, version)
+}
+
+var _ ecosystem.PendingUpdater = (*Adapter)(nil)
+
+// UpdateVersionWith is UpdateVersion planned from the file as pending
+// leaves it (UpdateVersionAfter).
+func (a *Adapter) UpdateVersionWith(ctx context.Context, pending []edit.Change, project ecosystem.Project, index int, version string) (ecosystem.Update, error) {
+	change, err := a.UpdateVersionAfter(ctx, pending, project, index, version)
 	if err != nil {
 		return ecosystem.Update{}, err
 	}
@@ -64,13 +71,13 @@ func (a *Adapter) UpdateVersionAfter(ctx context.Context, changes []edit.Change,
 	}
 
 	owner := dep.VersionOwner
-	disk, err := os.ReadFile(owner)
+	disk, err := edit.ReadBefore(changes, owner)
 	if err != nil {
 		return edit.Change{}, err
 	}
 	before := disk
 	if len(changes) > 0 {
-		if before, err = readThrough(changes, owner); err != nil {
+		if before, err = edit.ReadAfter(changes, owner); err != nil {
 			return edit.Change{}, err
 		}
 	}

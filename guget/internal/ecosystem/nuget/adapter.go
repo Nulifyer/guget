@@ -1,6 +1,7 @@
 package nuget
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"errors"
@@ -17,6 +18,7 @@ import (
 	"github.com/nulifyer/guget/internal/ecosystem/nuget/feed"
 	"github.com/nulifyer/guget/internal/ecosystem/nuget/framework"
 	"github.com/nulifyer/guget/internal/ecosystem/nuget/msbuild"
+	"github.com/nulifyer/guget/internal/ecosystem/nuget/projectedit"
 	nugetversion "github.com/nulifyer/guget/internal/ecosystem/nuget/version"
 	"github.com/nulifyer/guget/internal/edit"
 	"github.com/nulifyer/guget/internal/parallel"
@@ -651,10 +653,16 @@ func sameFile(a, b string) bool {
 // they are now: a project file with static evaluation, an imported .props
 // file as a project of its own declarations.
 func (a *Adapter) readAgain(project ecosystem.Project) (*msbuild.ParsedProject, error) {
+	return parseReading(project, nil)
+}
+
+// parseReading parses project's file and what it imports through read, or
+// from disk when read is nil.
+func parseReading(project ecosystem.Project, read func(string) ([]byte, error)) (*msbuild.ParsedProject, error) {
 	if project.Imported {
-		return msbuild.ParsePropsAsProject(project.Manifest)
+		return msbuild.ParsePropsAsProjectReading(project.Manifest, read)
 	}
-	return msbuild.ParseCsproj(project.Manifest)
+	return msbuild.NewProjectParserReading(nil, read)(project.Manifest)
 }
 
 // parsedProject is project as the last Load parsed it, or a fresh parse.
@@ -687,7 +695,17 @@ func (a *Adapter) parsedProject(project ecosystem.Project) (*msbuild.ParsedProje
 // the last Load, applying the update refuses with edit.ErrStale instead of
 // writing a version chosen from what is no longer there.
 func (a *Adapter) UpdateVersion(ctx context.Context, project ecosystem.Project, dep int, version string) (ecosystem.Update, error) {
-	changes, err := a.editVersion(ctx, project, dep, version)
+	return a.UpdateVersionWith(ctx, nil, project, dep, version)
+}
+
+var _ ecosystem.PendingUpdater = (*Adapter)(nil)
+
+// UpdateVersionWith is UpdateVersion planned from the files as pending
+// leaves them. The checks and the guards are of the files on disk; the
+// edits go to where the project, evaluated again from the pending files,
+// has the version written.
+func (a *Adapter) UpdateVersionWith(ctx context.Context, pending []edit.Change, project ecosystem.Project, dep int, version string) (ecosystem.Update, error) {
+	changes, err := a.editVersion(ctx, pending, project, dep, version)
 	if err != nil {
 		return ecosystem.Update{}, err
 	}
@@ -795,7 +813,7 @@ func (a *Adapter) inputGuards(projects []*msbuild.ParsedProject) []edit.Change {
 
 // editVersion is UpdateVersion's manifest edits: one per file the
 // declaration's version is written in.
-func (a *Adapter) editVersion(ctx context.Context, project ecosystem.Project, dep int, version string) ([]edit.Change, error) {
+func (a *Adapter) editVersion(ctx context.Context, pending []edit.Change, project ecosystem.Project, dep int, version string) ([]edit.Change, error) {
 	if dep < 0 || dep >= len(project.Dependencies) {
 		return nil, fmt.Errorf("no dependency %d in %s", dep, project.Manifest)
 	}
@@ -819,7 +837,90 @@ func (a *Adapter) editVersion(ctx context.Context, project ecosystem.Project, de
 	if len(changes) == 0 {
 		return nil, fmt.Errorf("%s is already at %s in %s", d.Name, version, filepath.Base(d.VersionOwner))
 	}
+	if len(pending) == 0 {
+		return changes, nil
+	}
+	return editPending(pending, project, d, target, version)
+}
+
+// editPending is the edit of target, the declaration d of project on disk,
+// to version, planned from the files as pending leaves them. The project is
+// evaluated from those files; an update moves only version texts, so the
+// places the version is written come in the order they have on disk.
+func editPending(pending []edit.Change, project ecosystem.Project, d ecosystem.Dependency, target MutationTarget, version string) ([]edit.Change, error) {
+	skipped := 0
+	edits, _, err := planVersionSites(target.Project, target.Frameworks, d.Name, version, msbuild.PackageReference{}, MutationOptions{}, &skipped)
+	if err != nil {
+		return nil, err
+	}
+	now, err := parseReading(project, func(path string) ([]byte, error) { return edit.ReadAfter(pending, path) })
+	if err != nil {
+		return nil, fmt.Errorf("with the edits not written yet: %w", err)
+	}
+	was, is := groupSites(target.Project, d.Name, target.Frameworks), groupSites(now, d.Name, target.Frameworks)
+	moved := fmt.Errorf("the edits not written yet change where %s writes the version of %s", now.FileName, d.Name)
+	if len(was) != len(is) {
+		return nil, moved
+	}
+	values := map[string][]projectedit.ValueEdit{}
+	var files []string
+	for _, e := range edits {
+		at := slices.IndexFunc(was, func(s msbuild.VersionSite) bool {
+			return s.File == e.file && s.Start == e.Start && s.Attribute == e.Attribute
+		})
+		if at < 0 || is[at].File != e.file || is[at].Attribute != e.Attribute || is[at].Property != was[at].Property {
+			return nil, moved
+		}
+		site := is[at]
+		place := d.Name
+		if site.Property != "" {
+			place = "$(" + site.Property + ")"
+		}
+		takes, err := ecosystem.PendingTakes(e.file, place, e.Old, site.Text, e.New)
+		if err != nil {
+			return nil, err
+		}
+		if _, seen := values[e.file]; !seen {
+			files = append(files, e.file)
+			values[e.file] = nil
+		}
+		if takes {
+			values[e.file] = append(values[e.file], projectedit.ValueEdit{
+				Start: site.Start, TagEnd: site.TagEnd, InnerEnd: site.InnerEnd, Attribute: site.Attribute, Old: site.Text, New: e.New,
+			})
+		}
+	}
+	var changes []edit.Change
+	for _, file := range files {
+		before, err := edit.ReadBefore(pending, file)
+		if err != nil {
+			return nil, err
+		}
+		data, err := edit.ReadAfter(pending, file)
+		if err != nil {
+			return nil, err
+		}
+		change, err := projectedit.SetValues(file, before, data, values[file])
+		if err != nil {
+			return nil, err
+		}
+		if !bytes.Equal(change.Before, change.After) {
+			changes = append(changes, change)
+		}
+	}
 	return changes, nil
+}
+
+// groupSites are the places packageID's version is written for frameworks,
+// or every place without them.
+func groupSites(project *msbuild.ParsedProject, packageID string, frameworks []string) []msbuild.VersionSite {
+	var sites []msbuild.VersionSite
+	for _, group := range versionGroups(project, packageID) {
+		if frameworks == nil || slices.Equal(group.Frameworks, frameworks) {
+			sites = append(sites, group.Sites...)
+		}
+	}
+	return sites
 }
 
 // UpdateVersions writes each of deps, the definitions of one package for

@@ -50,7 +50,11 @@ type catalog struct {
 }
 
 func loadCatalog(name, path string) (*catalog, error) {
-	data, err := os.ReadFile(path)
+	return loadCatalogReading(name, path, os.ReadFile)
+}
+
+func loadCatalogReading(name, path string, read func(string) ([]byte, error)) (*catalog, error) {
+	data, err := read(path)
 	if err != nil {
 		return nil, err
 	}

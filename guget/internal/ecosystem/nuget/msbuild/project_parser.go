@@ -896,7 +896,7 @@ func ParsePropsAsProjectReading(filePath string, read func(string) ([]byte, erro
 	// Where each version is written, for an update of the file's own
 	// declarations. A file static evaluation cannot read has none, and
 	// its updates are refused.
-	result.Versions, _ = fileVersions(absPath)
+	result.Versions, _ = fileVersions(absPath, read)
 
 	cachePackageOwnerIdentities(result)
 	return result, nil

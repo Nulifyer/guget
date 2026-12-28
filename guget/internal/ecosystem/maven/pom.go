@@ -95,6 +95,8 @@ type pomSet struct {
 	// remote is set for POMs fetched from a repository: parents are found
 	// by coordinates alone, never on disk.
 	remote bool
+	// read reads a POM's bytes; nil reads the file system.
+	read func(string) ([]byte, error)
 }
 
 func newPomSet(root string) *pomSet {
@@ -108,7 +110,11 @@ func (s *pomSet) load(path string) (*pomFile, error) {
 	if err, ok := s.errs[path]; ok {
 		return nil, err
 	}
-	data, err := os.ReadFile(path)
+	read := s.read
+	if read == nil {
+		read = os.ReadFile
+	}
+	data, err := read(path)
 	var p *pomFile
 	if err == nil {
 		p, err = parsePOM(path, data)
