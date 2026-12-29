@@ -23,6 +23,8 @@ type ecoVersionPicker struct {
 	addMode bool
 	source  *ecoProject
 	targets []*ecoProject
+	// marking is set while the versions' advisories are looked up.
+	marking bool
 }
 
 func newEcoVersionPicker(m *App, info ecosystem.PackageInfo, source *ecoProject) ecoVersionPicker {
@@ -73,6 +75,18 @@ func (s *ecoVersionPicker) defaultCursor() int {
 func (s *ecoVersionPicker) closeOverlay() {
 	s.sectionBase.closeOverlay()
 	s.targets, s.source, s.row = nil, nil, packageRow{}
+}
+
+// mark shows what MarkVersions found: the same versions in the same order.
+func (s *ecoVersionPicker) mark(info ecosystem.PackageInfo) {
+	s.info.Versions, s.info.AdvisoryErr, s.marking = info.Versions, info.AdvisoryErr, false
+}
+
+// unusableWords is why the project cannot use v, in a few words: "needs Go
+// 1.25" of "v2.0.0 needs Go 1.25, but this project says go 1.21."
+func unusableWords(v ecosystem.PublishedVersion) string {
+	words, _, _ := strings.Cut(strings.TrimSuffix(v.Reason, "."), ", but ")
+	return strings.TrimPrefix(words, v.Version+" ")
 }
 
 func (s *ecoVersionPicker) FooterKeys() []kv {
@@ -162,7 +176,8 @@ func (s *ecoVersionPicker) legend(width int) []string {
 	if compat {
 		parts = []string{styleGreen.Render("■") + " compat", styleYellow.Render("■") + " pre", styleRed.Render("■") + " incompat"}
 	}
-	if compat || slices.ContainsFunc(s.info.Versions, func(v ecosystem.PublishedVersion) bool { return len(v.Advisories) > 0 }) {
+	checked := s.info.AdvisoryErr == "" && !s.marking
+	if compat && checked || slices.ContainsFunc(s.info.Versions, func(v ecosystem.PublishedVersion) bool { return len(v.Advisories) > 0 }) {
 		parts = append(parts, styleRed.Render("▲")+" vuln")
 	}
 	if words := s.tildeWords(); len(words) > 0 {
@@ -214,6 +229,9 @@ func (s *ecoVersionPicker) Render() string {
 	if s.addMode && s.app.eco.addFrom != "" {
 		name += " · from " + s.app.eco.addFrom
 	}
+	if s.marking {
+		name += " · checking vulnerabilities…"
+	}
 	lines := []string{
 		overlayTitleLine("Select version", innerW),
 		styleSubtle.Render(truncate(name, innerW)),
@@ -230,6 +248,10 @@ func (s *ecoVersionPicker) Render() string {
 	}
 	if len(s.info.Unanswered) > 0 {
 		lines = append(lines, truncateStyled(styleYellow.Render("? "+unansweredHead(s.info.Unanswered))+styleMuted.Render("  versions may be missing"), innerW))
+	}
+	if s.info.AdvisoryErr != "" {
+		st, why := uncheckedAdvisories(name, s.info.AdvisoryErr)
+		lines = append(lines, truncateStyled(st.Render("? vulnerabilities not checked")+styleMuted.Render("  "+why), innerW))
 	}
 	if s.app.overlayHeight() >= len(lines)+7 {
 		lines = append(lines, styleBorder.Render(strings.Repeat("─", innerW)))
@@ -307,7 +329,13 @@ func (s *ecoVersionPicker) Render() string {
 		if selected && knowsCompat {
 			switch {
 			case !usable:
-				extras += styleRed.Render(" ✗")
+				mark := styleRed.Render(" ✗")
+				if v.WarnOnly {
+					mark = styleYellow.Render(" !")
+				}
+				if extras += mark; v.Reason != "" {
+					extras += styleSubtle.Render(" " + unusableWords(v))
+				}
 			case v.Compat == ecosystem.Dropped:
 				extras += styleSubtle.Render(" " + v.Reason)
 			case declared:

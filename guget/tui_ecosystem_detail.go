@@ -389,15 +389,7 @@ func (m *App) detailIssues(row packageRow, info *ecosystem.PackageInfo, w int) [
 	}
 	if a := e.Assessment; a != nil {
 		if a.AdvisoryErr != "" && len(a.Advisories) == 0 {
-			st := styleYellow // a failure: retrying may help
-			if ecosystem.Deliberate(a.AdvisoryErr) {
-				st = styleMuted // left out on purpose, such as a private package
-			}
-			why := shortProblem(a.AdvisoryErr)
-			if !ecosystem.Deliberate(a.AdvisoryErr) {
-				// A failure, in the status row's words.
-				why = shortProblem(describeProblem("", row.name, logging.RedactCredentials(a.AdvisoryErr)))
-			}
+			st, why := uncheckedAdvisories(row.name, a.AdvisoryErr)
 			issue("?", st, "vulnerabilities not checked", subtle(why))
 		}
 		if a.Successor != "" {
@@ -460,6 +452,17 @@ func installedProblem(e *ecoRow, installed model.Unusable) string {
 // problemURL finds the URLs in an error, which the panel shortens to
 // their hosts; the log has them whole.
 var problemURL = regexp.MustCompile(`https?://([^/\s"]+)[^\s":;,]*`)
+
+// uncheckedAdvisories is why the advisories of a package were not looked up,
+// and its colour: yellow for a failure, which retrying may help, and muted
+// for one left out on purpose, such as a private package.
+func uncheckedAdvisories(name, problem string) (style.Style, string) {
+	if ecosystem.Deliberate(problem) {
+		return styleMuted, shortProblem(problem)
+	}
+	// A failure, in the status row's words.
+	return styleYellow, shortProblem(describeProblem("", name, logging.RedactCredentials(problem)))
+}
 
 // shortProblem is an advisory error without what its heading says already
 // and with hosts for URLs.

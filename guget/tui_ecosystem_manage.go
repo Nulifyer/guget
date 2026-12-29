@@ -37,6 +37,16 @@ type ecoAwait struct {
 	action    string // "versions" (v), "notes" (n), or "add" (/)
 	row       packageRow
 	project   *ecoProject
+	// key is the package's in the cache.
+	key string
+}
+
+// ecoMarksMsg carries what MarkVersions found for the version picker
+// requestID opened.
+type ecoMarksMsg struct {
+	key       string
+	info      ecosystem.PackageInfo
+	requestID int
 }
 
 // ecoPackageMsg carries what Package returned. requestID continues the
@@ -161,9 +171,9 @@ func (m *App) awaitEcoPackage(action string, row packageRow, p *ecoProject, sour
 		key += " (add)"
 	}
 	if info := m.cachedEcoPackage(key); info != nil {
-		return m.continueEcoAction(ecoAwait{action: action, row: row, project: p}, *info)
+		return m.continueEcoAction(ecoAwait{action: action, row: row, project: p, key: key}, *info)
 	}
-	m.eco.awaiting = ecoAwait{requestID: m.nextRequestID(), action: action, row: row, project: p}
+	m.eco.awaiting = ecoAwait{requestID: m.nextRequestID(), action: action, row: row, project: p, key: key}
 	if action != "add" {
 		m.noticeStatus("Loading " + name + " from its registry...")
 	}
@@ -225,7 +235,10 @@ func (m *App) finishEcoAwait(await ecoAwait, entry *ecoPackageEntry) ui.Effect {
 func (m *App) continueEcoAction(await ecoAwait, info ecosystem.PackageInfo) ui.Effect {
 	switch await.action {
 	case "versions":
-		return m.openEcoVersionPicker(await.row, info)
+		if refused := m.openEcoVersionPicker(await.row, info); !m.ecoPicker.active {
+			return refused
+		}
+		return m.markEcoPicker(await, await.row.eco.Dep)
 	case "notes":
 		return m.openEcoReleaseNotesWith(await.row, info)
 	case "add":
@@ -240,9 +253,49 @@ func (m *App) continueEcoAction(await ecoAwait, info ecosystem.PackageInfo) ui.E
 		}
 		m.ecoPicker = newEcoVersionPicker(m, info, await.project)
 		m.ecoPicker.addMode, m.ecoPicker.targets = true, targets
-		return nil
+		return m.markEcoPicker(await, ecosystem.Dependency{Name: info.Name, Source: info.Source})
 	}
 	return nil
+}
+
+// markEcoPicker fills the open version picker with what is known against
+// each version (ecosystem.VersionMarker): now when it was looked up before,
+// or in the background while the picker is in use. dep is what the picker
+// changes or adds.
+func (m *App) markEcoPicker(await ecoAwait, dep ecosystem.Dependency) ui.Effect {
+	p, s := await.project, &m.ecoPicker
+	marker, ok := p.adapter.(ecosystem.VersionMarker)
+	if !ok {
+		return nil
+	}
+	// The project's platforms are part of the answer.
+	key := await.key + " (marks " + strings.Join(p.project.Platforms, ",") + ")"
+	if info := m.cachedEcoPackage(key); info != nil {
+		s.mark(*info)
+		return nil
+	}
+	s.marking = true
+	ctx, info, id := m.ecoContext(), s.info, s.requestID
+	return func() ui.Event {
+		return ecoMarksMsg{key: key, info: marker.MarkVersions(ctx, p.project, dep, info), requestID: id}
+	}
+}
+
+// handleEcoMarks keeps what MarkVersions found and shows it when the picker
+// that asked is still open. After a failure the next picker asks again.
+func (m *App) handleEcoMarks(msg ecoMarksMsg) {
+	if failed := msg.info.AdvisoryErr; failed != "" && !ecosystem.Deliberate(failed) {
+		logging.Warn("vulnerabilities of %s not checked: %s", msg.info.Name, logging.RedactCredentials(failed))
+	} else {
+		if m.eco.packages == nil {
+			m.eco.packages = map[string]*ecoPackageEntry{}
+		}
+		info := msg.info
+		m.eco.packages[msg.key] = &ecoPackageEntry{info: &info}
+	}
+	if m.ecoPicker.active && m.ecoPicker.requestID == msg.requestID {
+		m.ecoPicker.mark(msg.info)
+	}
 }
 
 func (m *App) hasEcoProject(p *ecoProject) bool {

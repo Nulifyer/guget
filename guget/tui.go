@@ -606,6 +606,9 @@ func (m *App) HandleEvent(msg ui.Event) ui.Effect {
 	case ecoPackageMsg:
 		cmds = append(cmds, m.handleEcoPackage(msg))
 
+	case ecoMarksMsg:
+		m.handleEcoMarks(msg)
+
 	case adoptPlannedMsg:
 		cmds = append(cmds, m.handleAdoptPlanned(msg))
 
