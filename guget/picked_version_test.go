@@ -65,6 +65,11 @@ func TestPickedNuGetVersionIsWrittenAsNamed(t *testing.T) {
 			moves: []string{"app.csproj A 1.5.0"}}},
 		{pkg: "A", version: "1.5.0", says: "app.csproj is linked and stays at 1.0.0", bulkCase: bulkCase{name: "one linked project, the other left lower", file: "lib/lib.csproj", files: linkedAt("1.0.0", "2.0.0"),
 			moves: []string{"lib.csproj A 1.5.0"}}},
+		{pkg: "A", version: "1.0.0", bulkCase: bulkCase{name: "a reference for each framework, lower", file: "one/one.csproj",
+			files: map[string]string{"one/one.csproj": `<Project Sdk="Microsoft.NET.Sdk"><PropertyGroup><TargetFrameworks>net8.0;net9.0</TargetFrameworks></PropertyGroup>` +
+				`<ItemGroup Condition="'$(TargetFramework)' == 'net8.0'"><PackageReference Include="A" Version="1.5.0"/></ItemGroup>` +
+				`<ItemGroup Condition="'$(TargetFramework)' == 'net9.0'"><PackageReference Include="A" Version="2.0.0"/></ItemGroup></Project>`},
+			moves: []string{"one.csproj A 1.0.0"}}},
 	}, (*singleCase).serveNuGet)
 }
 

@@ -1099,6 +1099,7 @@ func (a *Adapter) UpdateVersions(ctx context.Context, pending []edit.Change, pro
 	name := ""
 	targets := make([]MutationTarget, len(deps))
 	byFrameworks := map[string]string{}
+	lowers := false // an older version was picked
 	for i, dep := range deps {
 		if dep < 0 || dep >= len(project.Dependencies) {
 			return ecosystem.Update{}, fmt.Errorf("no dependency %d in %s", dep, project.Manifest)
@@ -1118,8 +1119,9 @@ func (a *Adapter) UpdateVersions(ctx context.Context, pending []edit.Change, pro
 		}
 		targets[i] = MutationTarget{Project: parsed, Frameworks: frameworks}
 		byFrameworks[frameworksKey(frameworks)] = versions[i]
+		lowers = lowers || Downgrades(d.EffectiveSpec, versions[i])
 	}
-	options := MutationOptions{Context: ctx, NoDowngrade: true, checked: a.checkedFiles(),
+	options := MutationOptions{Context: ctx, NoDowngrade: !lowers, checked: a.checkedFiles(),
 		SelectVersion: func(view *msbuild.ParsedProject, _ msbuild.PackageReference) (string, bool) {
 			var frameworks []string
 			for tf := range view.TargetFrameworks {
