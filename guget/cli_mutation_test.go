@@ -144,7 +144,7 @@ func TestUpdateLeavesExactPinsOfEveryEcosystemToInclusion(t *testing.T) {
 	}
 
 	code, stdout, stderr := runHermetic(t, "update", "serde", "--all", "--version", "1.0.5", "--project", root, "--dry-run", "--format", "json")
-	if got := neededText(decodePlan(t, stdout).AlsoUpdates); code != ExitRefused || got != "serde 1.0.0 > 1.0.5 pinned" || !strings.Contains(stderr, "pass --include-pinned") {
+	if got := neededText(decodePlan(t, stdout).AlsoUpdates); code != ExitSuccess || got != "serde 1.0.0 > 1.0.5 pinned" || !strings.Contains(stderr, "pass --include-pinned") {
 		t.Errorf("--all: code %d, lists %q: %s", code, got, stderr)
 	}
 	doc := run("update", "serde", "--all", "--version", "1.0.5", "--include-pinned")

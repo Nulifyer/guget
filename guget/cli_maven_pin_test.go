@@ -52,7 +52,7 @@ func TestUpdateTreatsMavenAndGradleFixedVersionsAsPins(t *testing.T) {
 
 	code, stdout, stderr := runHermetic(t, "update", "com.example:lib", "--all", "--version", "1.0.5", "--dry-run", "--project", root, "--format", "json")
 	const lib = "com.example:lib 1.0.0 > 1.0.5 pinned"
-	if got := neededText(decodePlan(t, stdout).AlsoUpdates); code != ExitRefused || got != lib+", "+lib || !strings.Contains(stderr, "pass --include-pinned to update them") {
+	if got := neededText(decodePlan(t, stdout).AlsoUpdates); code != ExitSuccess || got != lib+", "+lib || !strings.Contains(stderr, "pass --include-pinned to update them") {
 		t.Errorf("--all: code %d, lists %q: %s", code, got, stderr)
 	}
 	doc := run("update", "--all", "--latest", "--dry-run")

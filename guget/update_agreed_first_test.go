@@ -34,7 +34,8 @@ func TestUpdateAsksWhatTheKeysAsk(t *testing.T) {
 		{"pin, the flag", pinned, true, "", []string{"--include-pinned"}, ExitSuccess, true, 0, nil},
 		{"pin, no terminal", pinned, false, "", nil, ExitRefused, false, 0, []string{`a is pinned at "=1.0.0" in `, "pass --include-pinned to update it"}},
 		{"pin, JSON on a terminal", pinned, true, "y\n", json, ExitRefused, false, 0, []string{"pass --include-pinned"}},
-		{"pin, dry run", pinned, true, "", []string{"--dry-run"}, ExitRefused, false, 0, []string{"pass --include-pinned"}},
+		{"pin, dry run", pinned, true, "", []string{"--dry-run"}, ExitSuccess, false, 0, []string{`a is pinned at "=1.0.0" in `, "pass --include-pinned to update it"}},
+		{"bounded range, dry run", bounded, true, "", []string{"--version", "2.0.0", "--dry-run"}, ExitRefused, false, 0, []string{"by hand"}},
 		{"pin, a version named, yes", pinned, true, "y\n", []string{"--version", "2.0.0"}, ExitSuccess, true, 1, []string{"Move this pin? [y/N]"}},
 		{"pin, a version named, no terminal", pinned, false, "", []string{"--version", "2.0.0"}, ExitRefused, false, 0, []string{"pass --include-pinned"}},
 		{"pins, yes", inTwo, true, "y\n", nil, ExitSuccess, true, 1, []string{"=1.0.0 -> 2.0.0  two/Cargo.toml", "Move these 2 pins? [y/N]"}},
@@ -74,6 +75,31 @@ func TestUpdateAsksWhatTheKeysAsk(t *testing.T) {
 				t.Logf("stdout %s\nstderr %s", stdout, stderr)
 			}
 		})
+	}
+}
+
+// A dry run plans what yes writes, lists the pin and notes the flag, in every
+// project as in one named with --file.
+func TestDryRunPlansAPinAsYesWritesIt(t *testing.T) {
+	for _, args := range [][]string{nil, {"--file", "one/Cargo.toml"}, {"--version", "2.0.0"}} {
+		tc := bulkCase{files: pinInOne, answers: newMajor}
+		tc.serve(t)
+		root := tc.write(t)
+		run := func(flags ...string) (ExitCode, planDocument) {
+			code, stdout, _ := runHermetic(t, slices.Concat([]string{"update", "a", "--project", root, "--format", "json"}, args, flags)...)
+			return code, decodePlan(t, stdout)
+		}
+		code, plan := run("--dry-run")
+		if note := strings.Join(plan.Notes, "\n"); code != ExitSuccess || neededText(plan.AlsoUpdates) != "a 1.0.0 > 2.0.0 pinned" ||
+			!strings.Contains(note, `a is pinned at "=1.0.0" in `) || !strings.Contains(note, "--include-pinned") {
+			t.Errorf("%q: exit %d, alsoUpdates %q, notes %q", args, code, neededText(plan.AlsoUpdates), plan.Notes)
+		}
+		if code, _ := run(); code != ExitRefused {
+			t.Errorf("%q: the run exits %d", args, code)
+		}
+		if code, written := run("--include-pinned"); code != ExitSuccess || planSummary(plan) != planSummary(written) {
+			t.Errorf("%q: planned %s, exit %d and wrote %s", args, planSummary(plan), code, planSummary(written))
+		}
 	}
 }
 

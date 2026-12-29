@@ -923,8 +923,11 @@ Move this pin? [y/N]
 `y` updates the package in every project, the pinned ones included. Any other
 answer writes nothing and exits 4. Where nobody can answer, the command exits 4
 at once, writes nothing, and lists each pin in `alsoUpdates` with `package` set
-to the package you named and `pinned: true`. `--dry-run` does the same. To leave
-the pin and update the other projects, name them with `--file`.
+to the package you named and `pinned: true`. To leave the pin and update the
+other projects, name them with `--file`.
+
+`--dry-run` never asks. It plans what `y` would write and exits 0, lists the
+pins in `alsoUpdates`, and adds a note that names them and `--include-pinned`.
 
 For a .NET package, `update PACKAGE` leaves a pin where it is, and the plan
 lists it with the operation `skip (pinned)`, which `skipped` counts. A pin in a

@@ -249,7 +249,7 @@ func mutationVerbSpec(verb string, order int) cliVerbSpec {
 			helpTopic{"Without PACKAGE", "update moves every outdated package the projects of the workspace, or the --file targets, declare to its update target: the packages guget list --outdated reports, Go // indirect requirements included.\n" +
 				"Exact pins are skipped, and a pinned range moves only inside itself and is skipped when nothing newer is inside it, unless --include-pinned is given.\n" +
 				"Each package is planned and written on its own; with --restore, one restore runs at the end: of every project of the edited ecosystems, or of the --file targets and the projects their edits affect."},
-			helpTopic{"Exact pins", "Without PACKAGE, exact pins are skipped. update PACKAGE asks before it moves one, and exits 4 and lists it in alsoUpdates where nobody can answer or with --dry-run. For NuGet it skips it, or exits 4 with --file. --include-pinned moves it, keeping its form.\n" +
+			helpTopic{"Exact pins", "Without PACKAGE, exact pins are skipped. update PACKAGE asks before it moves one, and exits 4 and lists it in alsoUpdates where nobody can answer. --dry-run plans the move and lists it too. For NuGet it skips it, or exits 4 with --file. --include-pinned moves it, keeping its form.\n" +
 				"  NuGet, Maven\t[1.2.3]\n" +
 				"  Gradle\tstrictly or 1.2.3!!\n" +
 				"  Cargo\t=1.2.3\n" +

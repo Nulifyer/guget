@@ -75,9 +75,9 @@ press `v` and pick a version.
   v1.12.0 exited 0.
 - Outside .NET, `update PACKAGE` does not skip an exact pin as it does for a
   .NET package. It asks on a terminal. Without one it writes nothing, exits 4,
-  and lists the pins in `alsoUpdates`, with `--version` and `--dry-run` too. Pass
-  `--include-pinned` to move them, or `--file` to leave them out. See
-  [exact pins](cli.md#exact-pins).
+  and lists the pins in `alsoUpdates`, with `--version` too. `--dry-run` plans
+  the move and exits 0. Pass `--include-pinned` to move them, or `--file` to
+  leave them out. See [exact pins](cli.md#exact-pins).
 - Outside .NET, `update PACKAGE --include-pinned` stays inside a pinned range
   while any project in scope has a newer version to move to: `~1.0.0` becomes
   `~1.0.4`, not `~2.0.0`.

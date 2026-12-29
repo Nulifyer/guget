@@ -103,9 +103,7 @@ func (r *cliRuntime) confirmNeeded(ctx context.Context, inv *cliInvocation, doc 
 // confirmUpdate decides whether update PACKAGE, called name, may write
 // versions and move doc.AlsoUpdates, as u's question does in the TUI:
 // PACKAGE's own pins, and other packages. --include-needed says yes to the
-// packages, and --include-pinned to pins. A dry run lists the packages,
-// and is refused for a pin of PACKAGE, as the run is where nobody can answer.
-// Otherwise it asks once, when someone can answer: on a terminal, and not for
+// packages, and --include-pinned to pins; a dry run lists both. Otherwise it asks once, when someone can answer: on a terminal, and not for
 // JSON output, which a program reads. When nobody can, it refuses, naming
 // every one and the flags, and never waits.
 //
@@ -158,17 +156,24 @@ func (r *cliRuntime) confirmUpdate(ctx context.Context, inv *cliInvocation, doc 
 		short, long = append(short, needs), append(long, needs+": "+strings.Join(texts, ", "))
 	}
 	why := strings.Join(short, "; ")
-	dryRun := args.bools["dry-run"]
-	if dryRun && len(pins) == 0 {
-		note := why + "; " + answer + "make " + them(len(others))
+	makeThem, updateThem := "make "+them(len(doc.AlsoUpdates)), "update "+them(len(pins))
+	if args.bools["dry-run"] {
+		do := makeThem
+		if len(others) == 0 {
+			do = updateThem
+		}
+		if len(pins) > 0 {
+			short[0] = long[0] // the note names the pins, and the plan the rest
+		}
+		note := strings.Join(short, "; ") + "; " + answer + do
 		doc.Notes = append(doc.Notes, note)
 		fmt.Fprintln(r.stderr, "guget: "+note)
 		return ExitSuccess
 	}
-	if dryRun || !r.canAsk(inv) {
-		do := "make " + them(len(doc.AlsoUpdates)) + " too"
+	if !r.canAsk(inv) {
+		do := makeThem + " too"
 		if len(others) == 0 {
-			do = "update " + them(len(pins))
+			do = updateThem
 		}
 		return inv.fail(ExitRefused, "edit refused: %s; %s%s", strings.Join(long, "; "), answer, do)
 	}
