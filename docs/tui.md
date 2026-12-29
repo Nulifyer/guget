@@ -722,13 +722,14 @@ and a reload after an outside change says `reloaded after 1 disk change`
 unless the status line shows an error, or something it showed in the last 5
 seconds, such as the answer to a key.
 
-After a NuGet update, add, or remove, the status line ends with `; r restores`,
-and the right of the status row keeps a reminder, `1 edited file not restored ·
-r`, until a restore that covers the edit succeeds. Guget writes the `packages.lock.json` of each project that reads the
-edited file. One it leaves to the restore counts too: `1 edited file not
+After an update, add, or remove that a restore has to follow, the status line
+ends with `; r restores`, and the right of the status row keeps a reminder,
+`1 edited file not restored · r`, until a restore that covers the edit
+succeeds. A lockfile Guget leaves to the restore counts too: `1 edited file not
 restored, 1 lockfile behind · r`. When the edited file feeds
 other projects too, such as a shared `Directory.Packages.props` with one
-project selected, both say `R`, which restores them all. A run that takes
+project selected, both say `R`, which restores them all. So does the reminder
+when an edit of another project waits. A run that takes
 under a second states no time.
 If a reload fails while a file is being saved, you can keep browsing the previous
 view. Finish or repair the save, then reload successfully before making changes.

@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/nulifyer/guget/internal/ecosystem"
+	"github.com/nulifyer/guget/internal/ui"
 	"github.com/nulifyer/guget/internal/ui/text"
 )
 
@@ -158,6 +159,78 @@ func TestAddOffersNoProjectThatCannotTakeTheName(t *testing.T) {
 		}
 		if want := []string{"api/package.json", "web/package.json"}; !g.m.ecoChoice.multi || !slices.Equal(offered, want) {
 			t.Errorf("/ offers %q, want %q", offered, want)
+		}
+	})(t)
+}
+
+// The reminder of what waits for a restore counts the projects lockfilesBehind
+// lists for the same edit, until their restore ends.
+func TestPendingRestoreNoteCountsEveryEcosystem(t *testing.T) {
+	bubble(func(t *testing.T) {
+		tc := bulkCase{files: map[string]string{"api/package.json": packageJSON("api", `"dependencies":{"a":"^1.0.0"}`), "web/package.json": packageJSON("web", `"dependencies":{"a":"^1.0.0"}`)},
+			npm: peerDocs{"a": {{"1.0.0", ""}, {"2.0.0", ""}}}}
+		tc.serve(t)
+		root := tc.write(t)
+		_, stdout, _ := runHermetic(t, "update", "a", "--dry-run", "--project", root, "--format", "json")
+		if behind := decodePlan(t, stdout).LockfilesBehind; len(behind) != 2 {
+			t.Fatalf("update leaves %+v", behind)
+		}
+		g := newGoldenApp(t, root, 200, 40)
+		api, web := filepath.Join(root, "api", "package.json"), filepath.Join(root, "web", "package.json")
+		selectProjectFile(t, g.m, api)
+		g.m.focus = focusPackages
+		g.selectPackage("a")
+		note := func(want string) {
+			t.Helper()
+			if got := text.Strip(g.m.pendingRestoreNote()); got != want {
+				t.Errorf("the note is %q, want %q", got, want)
+			}
+		}
+		note("")
+		g.press("u")
+		g.settle()
+		note("1 edited file not restored · r")
+		selectProjectFile(t, g.m, web)
+		note("1 edited file not restored · R")
+		g.m.focus = focusPackages
+		g.selectPackage("a")
+		g.press("u")
+		g.settle()
+		note("2 edited files not restored · R")
+		g.handle(lockfilesRefreshedMsg{runs: 1, done: 1, restores: 1, updated: []string{api}})
+		note("1 edited file not restored · r")
+		g.handle(lockfilesRefreshedMsg{runs: 1, failed: 1, failedManifests: []string{web}})
+		note("1 edited file not restored · r")
+		g.handle(lockfilesRefreshedMsg{runs: 1, done: 1, restores: 1, updated: []string{web}})
+		note("")
+	})(t)
+}
+
+// A lockfile left to the restore counts beside the edited file, as
+// lockfilesBehind names it, and a restore of the project ends both.
+func TestPendingRestoreNoteCountsALockfileOutsideNuGet(t *testing.T) {
+	bubble(func(t *testing.T) {
+		tc := bulkCase{files: map[string]string{"api/package.json": packageJSON("api", `"dependencies":{"a":"^1.0.0"}`), "api/bun.lockb": "binary"},
+			npm: peerDocs{"a": {{"1.0.0", ""}, {"2.0.0", ""}}}}
+		tc.serve(t)
+		root := tc.write(t)
+		_, stdout, _ := runHermetic(t, "update", "a", "--dry-run", "--project", root, "--format", "json")
+		if behind := decodePlan(t, stdout).LockfilesBehind; len(behind) != 1 || filepath.Base(behind[0].Lockfile) != "bun.lockb" {
+			t.Fatalf("update leaves %+v", behind)
+		}
+		g := newGoldenApp(t, root, 200, 40)
+		g.selectProject("All Projects")
+		g.m.focus = focusPackages
+		g.handle(ctrl('u'))
+		g.settle()
+		g.handle(ui.KeyPress(ui.Key{Code: 'y'}))
+		g.pumpUntil("the run", hangLimit, func() bool { return g.m.shown == nil })
+		if got := text.Strip(g.m.pendingRestoreNote()); got != "1 edited file not restored, 1 lockfile behind · r" {
+			t.Errorf("the note is %q", got)
+		}
+		g.handle(lockfilesRefreshedMsg{runs: 1, done: 1, restores: 1, updated: []string{filepath.Join(root, "api", "package.json")}})
+		if got := g.m.pendingRestoreNote(); got != "" {
+			t.Errorf("after the restore the note is %q", got)
 		}
 	})(t)
 }

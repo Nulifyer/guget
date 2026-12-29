@@ -588,23 +588,78 @@ func npmConflict(tail []string) string {
 	return ""
 }
 
+// unrestoredEdit is what guget edited of a project outside NuGet since its last
+// restore.
+type unrestoredEdit struct {
+	files []string
+	// covers are the manifests the project's restore covers: those of the
+	// workspace members with its lockfile.
+	covers []string
+	// behind is the lockfile the last edit left behind, or empty.
+	behind string
+}
+
+// noteEcoPendingRestore adds an edit of touched that changed the files changed
+// to m.eco.unrestored, for the projects lockfilesBehind would list: those with
+// something to restore. The lockfiles guget wrote, locked, are not behind.
+func (m *App) noteEcoPendingRestore(touched []*ecoProject, changed, locked []string) {
+	for _, p := range touched {
+		if workspaceRestore(p) {
+			continue
+		}
+		manifest, lock := p.project.Manifest, p.project.Lockfile
+		files := slices.DeleteFunc(slices.Clone(changed), func(file string) bool {
+			return slices.Contains(locked, file) || file == lock ||
+				!samePath(file, manifest) && !slices.ContainsFunc(p.project.Inputs, func(in string) bool { return samePath(in, file) })
+		})
+		if len(files) == 0 {
+			continue
+		}
+		steps := restoreRefreshes([]*ecoProject{p}, nil, nil)
+		if len(steps) == 0 {
+			continue
+		}
+		e := unrestoredEdit{files: append(files, m.eco.unrestored[manifest].files...), covers: steps[0].manifests}
+		if lock != "" && !lockedIn(p, locked) {
+			e.behind = lock
+		}
+		if m.eco.unrestored == nil {
+			m.eco.unrestored = map[string]unrestoredEdit{}
+		}
+		m.eco.unrestored[manifest] = e
+	}
+}
+
 // pendingRestoreNote is the status row's reminder of package edits no
-// restore has covered yet: "2 edited files not restored · r", and the .NET
-// lock files they leave behind: "1 edited file not restored, 1 lockfile
+// restore has covered yet: "2 edited files not restored · r", and the
+// lockfiles they leave behind: "1 edited file not restored, 1 lockfile
 // behind · r". A lock file guget wrote with the edit is neither.
 func (m *App) pendingRestoreNote() string {
 	locks := m.lockfilesBehindEdits(m.pendingRestoreChanges)
 	files := slices.DeleteFunc(slices.Clone(m.pendingRestoreChanges), func(file string) bool { return slices.Contains(locks, file) })
+	key := m.restoreKeyFor(files)
+	behind := slices.Clone(m.pendingLocksBehind)
+	selected := m.selectedEco()
+	for _, e := range m.eco.unrestored {
+		files = append(files, e.files...)
+		if e.behind != "" {
+			behind = append(behind, e.behind)
+		}
+		if selected != nil && !slices.Contains(e.covers, selected.project.Manifest) {
+			key = "R"
+		}
+	}
 	slices.Sort(files)
 	files = slices.Compact(files)
 	if len(files) == 0 {
 		return ""
 	}
 	what := plural(len(files), "edited file") + " not restored"
-	if n := len(m.pendingLocksBehind); n > 0 {
+	slices.Sort(behind)
+	if n := len(slices.Compact(behind)); n > 0 {
 		what += ", " + plural(n, "lockfile") + " behind"
 	}
-	return styleYellow.Render(what) + styleMuted.Render(" · ") + styleAccentBold.Render(m.restoreKeyFor(files))
+	return styleYellow.Render(what) + styleMuted.Render(" · ") + styleAccentBold.Render(key)
 }
 
 // notePendingRestore adds changed, the files an edit wrote, to the edits

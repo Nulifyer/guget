@@ -465,6 +465,7 @@ func (m *App) HandleEvent(msg ui.Event) ui.Effect {
 			m.refreshDetail()
 		} else {
 			m.notePendingRestore(msg.changed)
+			m.noteEcoPendingRestore(msg.touched, msg.files, msg.locked)
 			status := "✓ Saved"
 			if msg.written > 0 && msg.skipped > 0 {
 				status = fmt.Sprintf("✓ Saved %d, %d pinned skipped", msg.written, msg.skipped)

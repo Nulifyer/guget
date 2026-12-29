@@ -147,6 +147,9 @@ type ecoState struct {
 	refreshing int
 	// edited are the dependencies edited since each lockfile's last update.
 	edited pendingChanges
+	// unrestored are the edits outside NuGet that no restore has covered yet,
+	// by the manifest of the project (App.pendingRestoreChanges has NuGet's).
+	unrestored map[string]unrestoredEdit
 	// moves are the updates inside a declared spec that wait for the
 	// project's restore, which makes them (pendingMove): r or R.
 	moves pendingMoves

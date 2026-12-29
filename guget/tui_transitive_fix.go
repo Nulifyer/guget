@@ -255,7 +255,7 @@ func (m *App) applyTransitiveFix(f *transitiveFix) ui.Effect {
 	}
 	what := strings.Join(fixes, "; ")
 	left := f.refusals(m.projectDir)
-	w := ecoWrite{changes: f.writes(), moves: f.moves, touched: f.touched, restores: slices.ContainsFunc(f.touched, workspaceRestore)}
+	w := ecoWrite{changes: f.writes(), moves: f.moves, touched: f.touched, locked: f.locked, restores: slices.ContainsFunc(f.touched, workspaceRestore)}
 	w.eco = f.found[0].owner.project.Ecosystem
 	w.replaces = movesReplaced{eco: w.eco, names: append(names, f.name), manifests: f.manifests()}
 	if len(f.moves) > 0 {

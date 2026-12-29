@@ -501,7 +501,7 @@ func (m *App) applyEcoUpdate(up ecoUpdate, name, written string, follow bool) ui
 		if len(up.changeRefs) > 0 {
 			raises = raisesNote(up.changeRefs[0].project.adapter, up.changes, name)
 		}
-		w := ecoWrite{changes: up.writes(), moves: up.moves, restores: slices.ContainsFunc(touched, workspaceRestore), touched: touched, eco: id, replaces: replaces}
+		w := ecoWrite{changes: up.writes(), moves: up.moves, restores: slices.ContainsFunc(touched, workspaceRestore), touched: touched, locked: up.locked, eco: id, replaces: replaces}
 		if follow {
 			w.selects = name
 		}
@@ -596,6 +596,8 @@ type ecoWrite struct {
 	selects string
 	// touched are the projects whose manifests the change edits.
 	touched []*ecoProject
+	// locked are the lockfiles guget writes with them, which are not behind.
+	locked []string
 	// eco is the ecosystem of the package changed.
 	eco ecosystem.ID
 	// replaces are the waiting moves the change takes the place of.
@@ -667,6 +669,7 @@ func (m *App) writeEcoChanges(refused, start, name string, plan func(context.Con
 			eco:       w.eco,
 			files:     result.Changed,
 			touched:   w.touched,
+			locked:    w.locked,
 			replaces:  w.replaces,
 		}
 	}
@@ -783,7 +786,7 @@ func (m *App) removeEcoPackage(name string, refs []ecoRef) ui.Effect {
 		}
 		hint := ecoLockfileHint(plan.touched, plan.locked...)
 		refused, refusal, touched, lockLeft := plan.refused, plan.refusal, plan.touched, lockNotesAt(dir, plan.lockLeft, plan.lockLeftFiles)
-		return ecoWrite{changes: changes, restores: slices.ContainsFunc(touched, workspaceRestore), eco: refs[0].project.project.Ecosystem, touched: touched, summary: func(changed int) string {
+		return ecoWrite{changes: changes, restores: slices.ContainsFunc(touched, workspaceRestore), eco: refs[0].project.project.Ecosystem, touched: touched, locked: plan.locked, summary: func(changed int) string {
 			summary := mutationSummary("remove", name, "", changed, 0)
 			if changed > 0 {
 				if refused > 0 {
@@ -878,7 +881,7 @@ func (m *App) addEcoPackageKinds(name, version string, kinds []string, targets [
 		if section := movedTo(req.targets, req.kinds, changes, name); section != "" {
 			verb, written = "move", section
 		}
-		return ecoWrite{changes: changes, selects: name, restores: slices.ContainsFunc(touched, workspaceRestore), eco: targets[0].project.Ecosystem, touched: touched, summary: func(changed int) string {
+		return ecoWrite{changes: changes, selects: name, restores: slices.ContainsFunc(touched, workspaceRestore), eco: targets[0].project.Ecosystem, touched: touched, locked: plan.locked, summary: func(changed int) string {
 			summary := mutationSummary(verb, name, written, changed, 0)
 			if changed > 0 {
 				if raises != "" {

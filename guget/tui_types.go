@@ -164,6 +164,8 @@ type writeResultMsg struct {
 	// touched are the projects whose manifests the write edited, whose
 	// lockfiles it leaves behind.
 	touched []*ecoProject
+	// locked are the lockfiles the write wrote with them.
+	locked []string
 	// replaces are the waiting moves the change takes the place of, unless
 	// it was refused or its write failed.
 	replaces movesReplaced

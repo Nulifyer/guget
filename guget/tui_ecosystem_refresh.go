@@ -233,6 +233,7 @@ func (m *App) handleLockfilesRefreshed(msg lockfilesRefreshedMsg) ui.Effect {
 	// manifests and made the moves that waited for it.
 	for _, manifest := range msg.updated {
 		delete(m.eco.edited, manifest)
+		delete(m.eco.unrestored, manifest)
 	}
 	m.eco.moves = m.eco.moves.done(msg.updated)
 	problem := "lockfile update failed"

@@ -558,6 +558,7 @@ func (m *App) handleShownWritten(msg shownWrittenMsg) ui.Effect {
 		}
 	}
 	m.notePendingRestore(msg.restoreChanged)
+	m.noteEcoPendingRestore(msg.touched, msg.changed, msg.locked)
 	// Each update replaces the moves of its package that wait for r, in the
 	// projects it was saved in.
 	for i, it := range s.items {
