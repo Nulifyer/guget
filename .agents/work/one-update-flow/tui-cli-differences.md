@@ -38,7 +38,7 @@ How to read the tables:
 | 4 | `one` has `>=1.0.0 <1.1.0`, `two` has `^1.0.0`. Picking 2.0.0 with `v` refuses both. `update x --version 2.0.0` writes `two` and skips `one`, exit 0. | tui_ecosystem_manage.go:`applyEcoVersion` (`holdRefusal`). `planEcoUpdateCommand` (`skipPins`) | Run | Fixed, 5b62aa27 to d1814077 |
 | 5 | One of a package's sources fails. `u` asks "Update anyway?" with Cancel focused. `update` writes, warns and exits 7. | tui_ecosystem_actions.go:`updateEcoPackageAsked` (`unansweredOf`). cli_ecosystem_update.go:`planEcoUpdateCommand` (`unansweredWarning`) | Run | Fixed, 5b62aa27 to d1814077 |
 | 6 | `update x --version 9.9.9` writes `^9.9.9`, exit 0, though no registry has it. `v` lists published versions only. `add --version` refuses it. | tui_ecosystem_overlays.go:`ecoVersionPicker`. `planEcoUpdateCommand` | Run for the CLI, read for `v` | Small |
-| 7 | `web` has `x` in `dependencies` and `devDependencies`. `u` in that project updates the selected row's section. `update x --file web/package.json` updates both. | tui_ecosystem_manage.go:`ecoScopeRefs` over internal/model/model.go:`Build`. cli_ecosystem_ops.go:`ecoDeclarations` | Run | Medium |
+| 7 | `web` has `x` in `dependencies` and `devDependencies`. `u` in that project updates the selected row's section. `update x --file web/package.json` updates both. | tui_ecosystem_manage.go:`ecoScopeRefs` over internal/model/model.go:`Build`. cli_ecosystem_ops.go:`ecoDeclarations` | Run | Fixed, cd33df2b |
 
 Row 1 goes against 2026-12-28-single-update-asks, which says `update PACKAGE` asks when it crosses a pin. The CLI already has the parts, `confirmNeeded` and `--include-pinned`.
 
@@ -59,10 +59,10 @@ This confirms the known difference (b). `list --outdated` lists the indirect row
 | # | What a user sees | Code | Evidence | Size |
 | --- | --- | --- | --- | --- |
 | 9 | Two targets, and the adapter refuses one. The TUI adds to the other and says `1 not added: reason`. `add` writes nothing and exits 4. | tui_ecosystem_manage.go:`addEcoPackageKinds`. cli_ecosystem_manage.go:`planEcoAddCommand` (`plan.refused > 0`) | Read. My test could not build a refusing target | Small |
-| 10 | The version offered. Feed: 3.0.0-rc.1, 2.1.0 deprecated, 2.0.0 not usable here, 1.0.0. The picker starts on 1.0.0 under every update target. With no recommended version, `add` chooses 2.1.0 under `compatible-stable` and `stable`, and 3.0.0-rc.1 under `compatible`. | tui_ecosystem_overlays.go:`defaultCursor`. internal/model/versions.go:`ChooseAdd` | Run on the two functions, not on the commands | Small |
-| 11 | From All Projects, a chosen project's registries lack the version. `add` checks every target and exits 4. The TUI checks none of them, because the picker lists the versions of the project that found the package. | tui_ecosystem_manage.go:`chooseEcoTargets`, `addInPlaces`. cli_ecosystem_manage.go:`planEcoAddCommand` (`versionPublished`) | Read | Small |
-| 12 | One target lacks the chosen section. The TUI passes the section on, and the adapter refuses that target alone. `add --kind` exits 1 for all. | tui_ecosystem_manage.go:`addKinds`. ecosystem_manager.go:`addKind` | Read | Small |
-| 13 | A project declares `x` in `dependencies`. `add x --kind devDependencies` adds it there too. The TUI refuses, or disables that project in its list. | tui_section_search.go:`chooseEcoResult`, tui_ecosystem_manage.go:`chooseEcoTargets`. `planEcoAddCommand` | Read | Small |
+| 10 | The version offered. Feed: 3.0.0-rc.1, 2.1.0 deprecated, 2.0.0 not usable here, 1.0.0. The picker starts on 1.0.0 under every update target. With no recommended version, `add` chooses 2.1.0 under `compatible-stable` and `stable`, and 3.0.0-rc.1 under `compatible`. | tui_ecosystem_overlays.go:`defaultCursor`. internal/model/versions.go:`ChooseAdd` | Run on the two functions, not on the commands | Fixed, c9950b54 |
+| 11 | From All Projects, a chosen project's registries lack the version. `add` checks every target and exits 4. The TUI checks none of them, because the picker lists the versions of the project that found the package. | tui_ecosystem_manage.go:`chooseEcoTargets`, `addInPlaces`. cli_ecosystem_manage.go:`planEcoAddCommand` (`versionPublished`) | Read | Fixed, f3c449ff |
+| 12 | One target lacks the chosen section. The TUI passes the section on, and the adapter refuses that target alone. `add --kind` exits 1 for all. | tui_ecosystem_manage.go:`addKinds`. ecosystem_manager.go:`addKind` | Read | Fixed, 57666cc5 |
+| 13 | A project declares `x` in `dependencies`. `add x --kind devDependencies` adds it there too. The TUI refuses, or disables that project in its list. | tui_section_search.go:`chooseEcoResult`, tui_ecosystem_manage.go:`chooseEcoTargets`. `planEcoAddCommand` | Read | Owner decides; today `add --kind` moves the package between sections as the package manager does, or keeps both for peer with dev |
 
 Row 9 confirms the known difference (a) by reading only.
 
@@ -73,7 +73,7 @@ For row 11, the TUI needs the CLI's check. In row 10 neither side is right. The 
 | # | What a user sees | Code | Evidence | Size |
 | --- | --- | --- | --- | --- |
 | 14 | `one` and `two` have `x`, and an override in `one` refers to `$x`. `d` removes it from `two` and says `1 not removed: reason`. `remove x --all` writes nothing and exits 4. | tui_ecosystem_manage.go:`removeEcoPackage`. cli_ecosystem_manage.go:`planEcoRemoveCommand` | Run | Small |
-| 15 | `x` is in `dependencies` and `devDependencies` of one project. `d` removes the selected row's. `remove x --file web/package.json` removes both. | As row 7 | Run | Medium |
+| 15 | `x` is in `dependencies` and `devDependencies` of one project. `d` removes the selected row's. `remove x --file web/package.json` removes both. | As row 7 | Run | Fixed, cd33df2b |
 
 Row 14 confirms the known difference (a) for removal.
 
@@ -81,7 +81,7 @@ Row 14 confirms the known difference (a) for removal.
 
 | # | What a user sees | Code | Evidence | Size |
 | --- | --- | --- | --- | --- |
-| 16 | A library copied into `wwwroot/lib`. `u` offers to add it to `libman.json`. `update NAME` refuses it as read-only, and only `add NAME --file` adopts it. | tui_ecosystem_adopt.go:`adoptEco`. cli_ecosystem_update.go:`readOnlyRefusal` | Read for `update`. `TestUAdoptsACopiedLibraryAfterAQuestion` for `u` | Small |
+| 16 | A library copied into `wwwroot/lib`. `u` offers to add it to `libman.json`. `update NAME` refuses it as read-only, and only `add NAME --file` adopts it. | tui_ecosystem_adopt.go:`adoptEco`. cli_ecosystem_update.go:`readOnlyRefusal` | Read for `update`. `TestUAdoptsACopiedLibraryAfterAQuestion` for `u` | Fixed, 6db284f2 |
 | 17 | `u` asks before it writes. `add` writes at once, on a terminal too, and has no exit 4 or flag for the question. | tui_ecosystem_adopt.go:`handleAdoptPlanned`. cli_ecosystem_manage.go:`planEcoAdoptCommand` | `TestAddAdoptsACopiedLibrary`, and read | Small |
 | 18 | I found no visible difference. The TUI writes the adapter's changes as they are. The CLI sends them through `ecoChangePlan` and records the name for the next restore. | `applyAdoption`. `planEcoAdoptCommand`, `finishEcoEdit` | Read | Small |
 
