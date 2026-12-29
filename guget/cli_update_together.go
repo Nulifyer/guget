@@ -52,6 +52,7 @@ func (r *cliRuntime) updateTogether(ctx context.Context, inv *cliInvocation, doc
 			continue
 		}
 		ups[i] = p.up
+		ups[i].noRestore = !args.bools["restore"]
 	}
 
 	apply := func(ctx context.Context, plan edit.Plan) (edit.Result, error) {
@@ -170,7 +171,9 @@ func (r *cliRuntime) noteUpdated(doc *planDocument, p *outdatedPackage, up, kept
 	}
 	doc.Skipped += up.skipped + len(up.pins)
 	behind := slices.DeleteFunc(touched, func(p *ecoProject) bool { return lockedIn(p, batch.locked) })
-	doc.LockfilesBehind = mergeLockfilesBehind(doc.LockfilesBehind, lockfilesBehind(doc.Workspace, behind, projects, kept.moves, true))
+	rows := lockfilesBehind(doc.Workspace, behind, projects, kept.moves, true)
+	kept.noteKept(rows, projects)
+	doc.LockfilesBehind = mergeLockfilesBehind(doc.LockfilesBehind, rows)
 }
 
 // writtenRows are updateRows of up, one of the updates transactions wrote. An

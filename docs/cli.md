@@ -1745,8 +1745,10 @@ with a warning. The
 plan lists such a move with the operation `update lockfile` and the lockfile
 as its path. Guget writes the move into a lockfile it writes; in one it
 leaves to the package manager, the move is made only with `--restore`, as
-part of the project's restore, and without it changes nothing and the
-command exits 0. See [lockfiles follow a restore](#lockfiles-follow-a-restore).
+part of the project's restore. Without it nothing changes, the plan has no
+row for the move, and the command exits 0, or 4 when you named the version
+with `--version`. See
+[lockfiles follow a restore](#lockfiles-follow-a-restore).
 
 Every other `update` edits the manifest and the lockfile and runs no package
 manager, as the TUI's `u` does; see
@@ -1857,7 +1859,15 @@ or lower than the locked one, with the transitive packages the tool's own
 command moves with it: `npm install NAME@VERSION`, `cargo update -p NAME
 --precise VERSION`, or `uv lock --upgrade-package NAME==VERSION`. When the
 declared range already admits the version as written (`^7.3.0` for 7.3.0),
-only the lockfile changes, and the update is refused if Guget cannot write it.
+only the lockfile changes. If Guget cannot write it, nothing is written and the
+command exits 4, in every ecosystem:
+
+```text
+edit refused: serde "1.0.150" already allows 1.0.150, and Cargo.lock is left to restore: the resolution needs Cargo's backtracking; --restore asks cargo to move it
+```
+
+The last part is there when the package manager has a command for the move.
+With `--restore`, Guget then leaves the move to that command.
 
 `Cargo.lock` and `gradle.lockfile` keep the locked version when another
 package needs a newer one, because Cargo and Gradle do. The package then gets
@@ -1885,7 +1895,8 @@ when there are more than three.
 An update inside the declared range is a move in the lockfile alone. Guget
 writes it into a lockfile it writes. In one it leaves to the package
 manager, only the tool makes the move, so without `--restore` it writes
-nothing. A warning names the command that makes it:
+nothing and the plan has no row for it. After `--version` it is refused, as
+above. Otherwise a warning names the command that makes it:
 
 ```text
 serde 1.0.200 is inside the declared range, so only Cargo.lock moves; Guget runs the package manager only with --restore, so nothing changed for it. Make the move with: guget update serde --version 1.0.200 --file Cargo.toml --restore

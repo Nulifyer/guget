@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"fmt"
 	"os"
@@ -34,6 +35,10 @@ type ecoUpdate struct {
 	sharers []*ecoProject
 	// picked are the declarations the user picked a version for.
 	picked []ecoRef
+	// noRestore is set when no restore will make the moves guget leaves to
+	// the package manager: the CLI without --restore. A picked version that
+	// only such a move reaches is then refused, and moves have no rows.
+	noRestore bool
 	// with are the declarations of other packages among edited, which the
 	// update needs moved too.
 	with []ecoRef
@@ -421,12 +426,15 @@ func (up *ecoUpdate) makeChanges(ctx context.Context, files *filePlan) (err erro
 			up.changeRefs = append(up.changeRefs, ref)
 			up.changeVersions = append(up.changeVersions, up.versions[i])
 		}
-		if slices.Contains(up.picked, ref) {
+		picked := slices.Contains(up.picked, ref)
+		if picked {
 			for j := range update.Lock {
 				update.Lock[j].Picked = ref.project.project.Manifest
 			}
 		}
 		hasCommands := len(update.Commands) > 0 && len(update.Commands[0].Argv) > 0
+		// The picked version is in the lockfile or nowhere.
+		only := relocked || picked && !slices.ContainsFunc(update.Changes, altersFile) && (!hasCommands || up.noRestore)
 		if writer, ok := ref.project.adapter.(ecosystem.LockWriter); ok && len(update.Lock) > 0 && ref.project.project.Lockfile != "" && writer.WritesLock(ref.project.project.Lockfile) {
 			lockfile := ref.project.project.Lockfile
 			plan := lockAt[lockfile]
@@ -435,7 +443,7 @@ func (up *ecoUpdate) makeChanges(ctx context.Context, files *filePlan) (err erro
 				lockAt[lockfile] = plan
 				locks = append(locks, plan)
 			}
-			entry := lockEntry{ref: ref, version: up.versions[i], moves: update.Lock, only: relocked}
+			entry := lockEntry{ref: ref, version: up.versions[i], moves: update.Lock, only: only}
 			if hasCommands {
 				entry.commands = update.Commands
 			}
@@ -528,6 +536,43 @@ func (up *ecoUpdate) relock(ref ecoRef, version string) (update ecosystem.Update
 		return ecosystem.Update{}, false
 	}
 	return ecosystem.Update{Lock: []ecosystem.LockMove{{Name: d.Name, Version: version}}}, true
+}
+
+// altersFile reports whether change alters its file: an adapter also returns the
+// edit of a declaration that allows the version as written ("2.0.+").
+func altersFile(change edit.Change) bool {
+	return !change.ReadOnly && (change.Create || change.Delete || !bytes.Equal(change.Before, change.After))
+}
+
+// keeps reports whether changes[i] writes nothing because ref's declaration
+// already allows version as it is written.
+func (up *ecoUpdate) keeps(i int, ref ecoRef, version string) bool {
+	spec := ref.project.project.Dependencies[ref.index].EffectiveSpec
+	edited, ok := ref.project.adapter.Versioning().Rewrite(spec, version)
+	return !altersFile(up.changes[i]) && ok && edited == spec
+}
+
+// noteKept clears Edited on the rows of the projects whose files the update
+// only reads (keeps).
+func (up *ecoUpdate) noteKept(rows []lockfileBehindRow, projects []*ecoProject) {
+	var kept, edited []ecoRef
+	for i, ref := range up.changeRefs {
+		if up.keeps(i, ref, up.changeVersions[i]) {
+			kept = append(kept, ref)
+		} else {
+			edited = append(edited, ref)
+		}
+	}
+	if len(kept) == 0 {
+		return
+	}
+	written := touchedByUpdate(edited, projects, nil)
+	for _, p := range touchedByUpdate(kept, projects, nil) {
+		at := slices.IndexFunc(rows, func(row lockfileBehindRow) bool { return row.ProjectPath == p.project.Manifest })
+		if at >= 0 && !slices.Contains(written, p) {
+			rows[at].Edited = false
+		}
+	}
 }
 
 // jointKey is the same for the declarations one change writes together
@@ -655,8 +700,8 @@ type lockEntry struct {
 	version  string
 	moves    []ecosystem.LockMove
 	commands []ecosystem.Command
-	// only is set when the lockfile is all that moves (relock): one left to
-	// its tool would leave the update undone.
+	// only is set for a picked version that the lockfile alone can hold: one
+	// left to its tool would leave the update undone.
 	only bool
 	// via, when set, is the edited declaration whose file ref takes its
 	// version from: ref moves with it.
@@ -683,6 +728,9 @@ func (up *ecoUpdate) writeLocks(ctx context.Context, locks []*lockPlan) error {
 		if left != "" {
 			if at := slices.IndexFunc(entries, func(e lockEntry) bool { return e.only }); at >= 0 {
 				d := entries[at].ref.project.project.Dependencies[entries[at].ref.index]
+				if commands := entries[at].commands; len(commands) > 0 {
+					left += "; --restore asks " + commands[0].Argv[0] + " to move it"
+				}
 				return fmt.Errorf("%s %q already allows %s, and %s", d.Name, d.EffectiveSpec, entries[at].version, left)
 			}
 			for _, e := range entries {

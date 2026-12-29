@@ -466,7 +466,8 @@ Guget leaves `Cargo.lock` to the restore when:
 The status line then says why, as in `fuzz/Cargo.lock is left to restore:
 the workspace has a [patch] table`, and the lockfile stays behind until the
 restore above updates it. An update inside the requirement then waits for
-the restore: `r` in the TUI, or `--restore` on the same `guget update`.
+the restore: `r` in the TUI, or `--restore` on the same `guget update`,
+which without it refuses a `--version` that only `Cargo.lock` can hold.
 That restore runs the move first, one per crate:
 
 ```bash

@@ -213,6 +213,9 @@ func (m *App) fixChanges(f *transitiveFix) []fixChange {
 	var out []fixChange
 	paths := map[string]bool{}
 	for _, c := range f.changes {
+		if !f.makes(c) {
+			continue
+		}
 		line := fixChange{operation: strings.TrimPrefix(c.Operation, "fix: "), move: c.Package + " " + c.Version, path: m.relativePath(c.Path)}
 		if c.from != "" {
 			line.move = c.Package + " " + c.from + " → " + c.Version

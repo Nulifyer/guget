@@ -100,12 +100,12 @@ func TestUpdateWithoutPackageCoversOtherEcosystems(t *testing.T) {
 	t.Setenv("npm_config_registry", registry.URL+"/")
 	useFakeManagers(t, npmManager)
 	root := mixedWorkspace(t)
-	code, stdout, stderr := runHermetic(t, "update", "--all", "--ecosystem", "npm", "--project", root, "--dry-run", "--format", "json")
+	code, stdout, stderr := runHermetic(t, "update", "--all", "--ecosystem", "npm", "--project", root, "--dry-run", "--restore", "--format", "json")
 	document := decodePlan(t, stdout)
 	if got := planSummary(document); code != ExitSuccess || !strings.Contains(got, "package-lock.json update lockfile left-pad 1.3.0") {
 		t.Fatalf("code=%d plan=%s stderr=%s", code, got, stderr)
 	}
-	code, stdout, stderr = runHermetic(t, "update", "--file", "web/package.json", "--project", root, "--dry-run", "--format", "json")
+	code, stdout, stderr = runHermetic(t, "update", "--file", "web/package.json", "--project", root, "--dry-run", "--restore", "--format", "json")
 	if got := planSummary(decodePlan(t, stdout)); code != ExitSuccess || got != "package-lock.json update lockfile left-pad 1.3.0" {
 		t.Fatalf("--file: code=%d plan=%s stderr=%s", code, got, stderr)
 	}

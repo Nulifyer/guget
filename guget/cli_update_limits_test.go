@@ -152,7 +152,8 @@ func TestUpdateOfOnePackageThatNeedsAnotherFirst(t *testing.T) {
 }
 
 // A package declared on several lines of one file moves on all of them in
-// one run: the pins in the manifest, and the range in the lockfile.
+// one run: the pins in the manifest, and the range in the lockfile, by the
+// restore when guget does not write it.
 func TestUpdateWritesEveryLineOfAFile(t *testing.T) {
 	for _, args := range [][]string{{"idna"}, nil} {
 		root := flaskProject(t, "==8.0.4")
@@ -165,7 +166,7 @@ func TestUpdateWritesEveryLineOfAFile(t *testing.T) {
 		for _, row := range doc.Changes {
 			rows = append(rows, row.Operation+" "+row.Package+" "+row.Version)
 		}
-		if want := []string{"update version idna 3.7", "update lockfile idna 3.7"}; code != ExitSuccess || !slices.Equal(rows, want) || strings.Contains(stderr, "share a file") {
+		if want := []string{"update version idna 3.7"}; code != ExitSuccess || !slices.Equal(rows, want) || len(doc.LockfilesBehind) != 1 || len(doc.LockfilesBehind[0].PendingMoves) != 1 || strings.Contains(stderr, "share a file") {
 			t.Errorf("%v: code %d, changes %q: %s", args, code, rows, stderr)
 		}
 		data, err := os.ReadFile(manifest)

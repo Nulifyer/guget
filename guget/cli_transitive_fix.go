@@ -7,6 +7,7 @@ import (
 	"slices"
 
 	"github.com/nulifyer/guget/internal/ecosystem/nuget"
+	"github.com/nulifyer/guget/internal/edit"
 )
 
 // fixRow is one way update can move a transitive package, in the plan
@@ -71,9 +72,7 @@ func (r *cliRuntime) planTransitiveFixCommand(ctx context.Context, inv *cliInvoc
 	defer cancel()
 	f.plan(metaCtx, version)
 	doc.Fixes = f.fixes
-	for _, change := range f.changes {
-		doc.Changes = append(doc.Changes, change.PlanRow)
-	}
+	doc.Changes = append(doc.Changes, f.rows(args.bools["restore"])...)
 	if metadataTimedOut(ctx, metaCtx) {
 		return mutationPlan{}, metadataTimeout(inv, metaCtx)
 	}
@@ -103,6 +102,24 @@ func (r *cliRuntime) planTransitiveFixCommand(ctx context.Context, inv *cliInvoc
 	doc.Warnings = append(doc.Warnings, redactAll(warnings)...)
 	r.emitWarnings(warnings)
 	return plan, ExitSuccess
+}
+
+// rows are the plan rows of what the fix changes, with the moves that wait
+// for a restore when one follows.
+func (f *transitiveFix) rows(restore bool) []nuget.PlanRow {
+	var rows []nuget.PlanRow
+	for _, change := range f.changes {
+		if f.makes(change) && (restore || !change.waits) {
+			rows = append(rows, change.PlanRow)
+		}
+	}
+	return rows
+}
+
+// makes reports whether the fix makes change: false for a move in a lockfile
+// guget reads as holding it already.
+func (f *transitiveFix) makes(change transitiveChange) bool {
+	return !slices.Contains(f.locked, change.Path) || slices.ContainsFunc(f.locks, func(c edit.Change) bool { return c.Path == change.Path })
 }
 
 // transitiveCandidates are the projects update looks for an undeclared

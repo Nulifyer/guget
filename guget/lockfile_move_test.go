@@ -78,12 +78,12 @@ func recordedCalls(t *testing.T, calls string) []string {
 func TestCLIUpdateInRangeWaitsForRestore(t *testing.T) {
 	resetEcosystemsAfter(t)
 	root, calls := cargoMoveWorkspace(t, "record")
-	useCrateIndex(t, root, "serde", "1.0.190", "1.0.193", "1.0.200", "2.0.0")
+	useCrateIndex(t, root, "serde", "1.0.190", "1.0.193", "1.0.200")
 	manifest, lockfile := filepath.Join(root, "Cargo.toml"), filepath.Join(root, "Cargo.lock")
 	args := []string{"update", "serde", "--project", root, "--file", "Cargo.toml", "--format", "json"}
 
-	// The dry run lists the move and runs nothing.
-	code, stdout, stderr := runHermetic(t, append(args, "--version", "1.0.200", "--dry-run")...)
+	// The dry run of the move lists it and runs nothing.
+	code, stdout, stderr := runHermetic(t, append(args, "--restore", "--dry-run")...)
 	if code != ExitSuccess {
 		t.Fatalf("dry run: code %d: %s", code, stderr)
 	}
@@ -98,7 +98,7 @@ func TestCLIUpdateInRangeWaitsForRestore(t *testing.T) {
 
 	// Without --restore nothing runs and nothing is written; the document
 	// says what waits, and the command that makes it. It exits 0.
-	code, stdout, stderr = runHermetic(t, append(args, "--version", "1.0.200")...)
+	code, stdout, stderr = runHermetic(t, args...)
 	if code != ExitSuccess {
 		t.Fatalf("update: code %d: %s", code, stderr)
 	}
@@ -107,7 +107,7 @@ func TestCLIUpdateInRangeWaitsForRestore(t *testing.T) {
 	}
 	plan = decodePlan(t, stdout)
 	move := pendingMoveRow{Package: "serde", Version: "1.0.200", Command: "guget update serde --version 1.0.200 --file Cargo.toml --restore"}
-	if plan.Status != "unchanged" || len(plan.Changed) != 0 || len(plan.LockfilesBehind) != 1 || plan.LockfilesBehind[0].Edited ||
+	if plan.Status != "unchanged" || len(plan.Changes) != 0 || len(plan.Changed) != 0 || len(plan.LockfilesBehind) != 1 || plan.LockfilesBehind[0].Edited ||
 		plan.LockfilesBehind[0].Lockfile != lockfile || len(plan.LockfilesBehind[0].PendingMoves) != 1 || plan.LockfilesBehind[0].PendingMoves[0] != move {
 		t.Errorf("status %q, changed %q, lockfilesBehind %+v", plan.Status, plan.Changed, plan.LockfilesBehind)
 	}
@@ -138,6 +138,7 @@ func TestCLIUpdateInRangeWaitsForRestore(t *testing.T) {
 	}
 
 	// Past the requirement the manifest moves, and nothing runs.
+	useCrateIndex(t, root, "serde", "1.0.190", "1.0.193", "1.0.200", "2.0.0")
 	code, _, stderr = runHermetic(t, append(args, "--version", "2.0.0")...)
 	if code != ExitSuccess {
 		t.Fatalf("update past the requirement: code %d: %s", code, stderr)

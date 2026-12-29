@@ -74,16 +74,19 @@ func testUpdateVersionMakesNpmsOwnMoveInTheLockfile(t *testing.T) {
 	})
 	t.Setenv("npm_config_registry", srv.URL+"/")
 	root := npmLockedWorkspace(t, "broken", "left-pad")
-	plan := func(name, version string, want ExitCode) (string, string) {
+	plan := func(name, version string, want ExitCode, flags ...string) (string, string) {
 		t.Helper()
-		code, stdout, stderr := runHermetic(t, "update", name, "--project", root, "--file", "web/package.json", "--version", version, "--dry-run", "--format", "json")
+		code, stdout, stderr := runHermetic(t, append([]string{"update", name, "--project", root, "--file", "web/package.json", "--version", version, "--dry-run", "--format", "json"}, flags...)...)
 		if code != want {
 			t.Fatalf("%s %s: code %d: %s", name, version, code, stderr)
 		}
 		return planSummary(decodePlan(t, stdout)), stderr
 	}
 
-	if got, _ := plan("left-pad", "1.3.0", ExitSuccess); got != "package-lock.json update lockfile left-pad 1.3.0" {
+	if got, stderr := plan("left-pad", "1.3.0", ExitRefused); got != "" || !strings.Contains(stderr, "--restore asks npm to move it") {
+		t.Errorf("npm's pick without --restore: plan %q, stderr %s", got, stderr)
+	}
+	if got, _ := plan("left-pad", "1.3.0", ExitSuccess, "--restore"); got != "package-lock.json update lockfile left-pad 1.3.0" {
 		t.Errorf("npm's pick: plan %q", got)
 	}
 	// A manifest edit changes package.json alone.

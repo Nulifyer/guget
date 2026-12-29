@@ -198,7 +198,7 @@ func (r *cliRuntime) planEcoUpdateCommand(ctx context.Context, inv *cliInvocatio
 			return mutationPlan{}, ExitInterrupted
 		}
 	}
-	up.sharers = projects
+	up.sharers, up.noRestore = projects, !args.bools["restore"]
 	if err := up.makeChanges(ctx, &filePlan{}); err != nil {
 		code := ExitRefused
 		if errors.Is(err, ecosystem.ErrNoAnswer) {
@@ -237,6 +237,7 @@ func (r *cliRuntime) planEcoUpdateCommand(ctx context.Context, inv *cliInvocatio
 	warnings = append(warnings, up.held...)
 	warnings = append(warnings, lockNotesAt(doc.Workspace, up.lockLeft, up.lockLeftFiles)...)
 	plan, notes := r.ecoMutationPlan(doc, args, up.writes(), up.moves, touched, projects, up.locked, pending, partial)
+	up.noteKept(doc.LockfilesBehind, projects)
 	warnings = append(warnings, notes...)
 	doc.Warnings = append(doc.Warnings, redactAll(warnings)...)
 	r.emitWarnings(warnings)
@@ -434,6 +435,9 @@ func updateRows(up ecoUpdate, packageID string) []nuget.PlanRow {
 		dep := up.changeRefs[i].project.project.Dependencies[up.changeRefs[i].index]
 		refs, versions := up.writtenWith(up.changeRefs[i], up.changeVersions[i])
 		for k, ref := range refs {
+			if up.keeps(i, ref, versions[k]) {
+				continue
+			}
 			row := updateVersionRow(up, ref, versions[k], change.Path)
 			if slices.Contains(up.with, ref) {
 				row.RaisedBy = packageID
@@ -466,7 +470,8 @@ func updateRows(up ecoUpdate, packageID string) []nuget.PlanRow {
 	}
 	// A move inside the declared spec changes the lockfile alone; list it
 	// once per lockfile and version, as the lockfiles guget writes list
-	// what moves in them.
+	// what moves in them. One left to the package manager moves with
+	// --restore only.
 	moveRows := make(map[nuget.PlanRow]bool)
 	for i, ref := range up.lockRefs {
 		dep := ref.project.project.Dependencies[ref.index]
@@ -480,6 +485,9 @@ func updateRows(up ecoUpdate, packageID string) []nuget.PlanRow {
 		}
 	}
 	for i, ref := range up.moved {
+		if up.noRestore {
+			break
+		}
 		dep := ref.project.project.Dependencies[ref.index]
 		row := nuget.PlanRow{Operation: lockfileMoveOperation, Package: dep.Name, Version: up.movedVersions[i], Path: ref.project.project.Lockfile}
 		if !moveRows[row] {

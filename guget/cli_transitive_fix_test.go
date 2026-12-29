@@ -115,13 +115,17 @@ func TestTransitiveVulnerabilityListsPathsAndPlansALockfileMove(t *testing.T) {
 	if last := plan.Fixes[len(plan.Fixes)-1]; last.Kind != "override" || last.Chosen {
 		t.Errorf("last fix = %+v, want the override, not chosen", last)
 	}
-	if len(plan.Changes) != 1 || plan.Changes[0].Operation != lockMoveOperation || plan.Changes[0].Path != filepath.Join(root, "web", "package-lock.json") {
+	// Without --restore the move waits, and the plan says how to make it.
+	if len(plan.Changes) != 0 {
 		t.Errorf("changes = %+v", plan.Changes)
 	}
-	// Without --restore the move waits, and the plan says how to make it.
 	if behind := plan.LockfilesBehind; len(behind) != 1 || len(behind[0].PendingMoves) != 1 ||
 		behind[0].PendingMoves[0] != (pendingMoveRow{Package: "qs", Version: "6.13.0", Command: "guget update qs --version 6.13.0 --file web/package.json --restore"}) {
 		t.Errorf("lockfilesBehind = %+v", behind)
+	}
+	code, stdout, stderr = runHermetic(t, "update", "qs", "--project", root, "--all", "--dry-run", "--restore", "--format", "json")
+	if plan := decodePlan(t, stdout); code != ExitSuccess || len(plan.Changes) != 1 || plan.Changes[0].Operation != lockMoveOperation || plan.Changes[0].Path != filepath.Join(root, "web", "package-lock.json") {
+		t.Errorf("--restore: code %d, changes %+v: %s", code, plan.Changes, stderr)
 	}
 	// The table lists the plan, not only what changes.
 	code, stdout, _ = runHermetic(t, "update", "qs", "--project", root, "--all", "--dry-run", "--format", "table")
