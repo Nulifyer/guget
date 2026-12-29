@@ -154,7 +154,7 @@ func (r *cliRuntime) runMutation(ctx context.Context, verb string, inv *cliInvoc
 	if code != ExitSuccess {
 		return code
 	}
-	route, code := r.routeMutation(ctx, verb, inv, snapshot, doc.Workspace, scope)
+	route, code := r.routeMutation(ctx, verb, inv, doc, snapshot, scope)
 	if code != ExitSuccess {
 		return code
 	}
@@ -177,6 +177,7 @@ func (r *cliRuntime) runMutation(ctx context.Context, verb string, inv *cliInvoc
 	if code != ExitSuccess {
 		return code
 	}
+	plan.partial = plan.partial || route.unread
 	if plan.show == nil {
 		plan.show = newPathDisplay(snapshot).show
 		for i := range doc.Changes {

@@ -40,8 +40,10 @@ func (inv *cliInvocation) defaultScope() error {
 // registry's, or private to one. A .NET project file does, as it is never
 // there only for a repository's tools. When that does not leave one
 // manifest, it asks which, as the TUI does, or refuses and lists them when
-// nobody can answer.
-func (r *cliRuntime) addTargets(ctx context.Context, inv *cliInvocation, scope cliEcosystemScope, projects []*ecoProject, snapshot *workspaceSnapshot, workspace string) ([]string, ExitCode) {
+// nobody can answer. A manifest it cannot read, of unread, in the workspace
+// directory or with no other to choose, is the one meant, and fails add.
+func (r *cliRuntime) addTargets(ctx context.Context, inv *cliInvocation, doc *planDocument, scope cliEcosystemScope, projects []*ecoProject, snapshot *workspaceSnapshot, unread []unreadManifest, warnings []string) ([]string, ExitCode) {
+	workspace := doc.Workspace
 	manifests := addManifests(scope, projects, snapshot.ParsedProjects)
 	name := inv.args.positionals[0]
 	ecosystemOf := func(path string) ecosystem.ID {
@@ -60,11 +62,15 @@ func (r *cliRuntime) addTargets(ctx context.Context, inv *cliInvocation, scope c
 	if private {
 		only = ecosystem.NuGet
 	}
+	unread = thatTake(unread, only)
 	if fits := of(only); len(fits) > 0 {
 		manifests = fits
 	} else if len(scope.selected) == 0 && only != "" && (only != ecosystem.NPM || len(of(ecosystem.LibMan)) < len(manifests)) {
 		// The other registries cannot have it, and it may be private.
 		// LibMan's have npm's packages.
+		if len(unread) > 0 {
+			return nil, r.failUnread(inv, &doc.Warnings, warnings, unread[0].warning)
+		}
 		return nil, inv.fail(ExitRefused, "no %s project here takes %s", only, name)
 	}
 	all := mainManifests(manifests)
@@ -74,8 +80,14 @@ func (r *cliRuntime) addTargets(ctx context.Context, inv *cliInvocation, scope c
 		all = mainManifests(here)
 		mixed = slices.ContainsFunc(all, func(path string) bool { return ecosystemOf(path) != ecosystemOf(all[0]) })
 	}
+	if meant := unreadAt(unread, workspace); len(here) == 0 && len(meant) > 0 {
+		return nil, r.failUnread(inv, &doc.Warnings, warnings, meant[0].warning)
+	}
 	switch len(all) {
 	case 0:
+		if len(unread) > 0 {
+			return nil, r.failUnread(inv, &doc.Warnings, warnings, unread[0].warning)
+		}
 		return nil, inv.fail(ExitRefused, "no project here takes %s", name)
 	case 1:
 		return all, ExitSuccess
@@ -214,8 +226,9 @@ func mainManifests(manifests []string) []string {
 // project it names as guget shows it ("Api", "Api.csproj", "@acme/web"). A
 // folder can hold several projects; narrow then chooses among them. A name
 // that projects in different folders have is refused, listing them. A value
-// that stands for nothing stays as it is, for its command to refuse.
-func resolveFileTargets(inv *cliInvocation, scope cliEcosystemScope, projects []*ecoProject, dotnet []*msbuild.ParsedProject, workspace string, narrow func([]string) []string) ExitCode {
+// that stands for nothing stays as it is, for its command to refuse, but for
+// one that stands for a manifest of unread, which fails with why.
+func resolveFileTargets(inv *cliInvocation, scope cliEcosystemScope, projects []*ecoProject, dotnet []*msbuild.ParsedProject, workspace string, unread []unreadManifest, narrow func([]string) []string) ExitCode {
 	var out []string
 	for _, raw := range inv.args.values["file"] {
 		path := raw
@@ -223,8 +236,15 @@ func resolveFileTargets(inv *cliInvocation, scope cliEcosystemScope, projects []
 			path = filepath.Join(workspace, path)
 		}
 		found := []string{raw}
-		if info, err := os.Stat(path); err != nil || info.IsDir() {
-			manifests := manifestsNamed(raw, path, scope, projects, dotnet)
+		var manifests []string
+		info, err := os.Stat(path)
+		if err != nil || info.IsDir() {
+			manifests = manifestsNamed(raw, path, scope, projects, dotnet)
+		}
+		if meant := unreadAt(unread, path); len(meant) > 0 && len(narrow(manifests)) == 0 {
+			return inv.fail(ExitWorkspace, "%s", meant[0].warning)
+		}
+		if err != nil || info.IsDir() {
 			if slices.ContainsFunc(manifests, func(m string) bool { return !sameOwnerFile(filepath.Dir(m), filepath.Dir(manifests[0])) }) {
 				return inv.fail(ExitUsage, "%d projects are named %s; choose one by its path: %s", len(manifests), raw, shownPaths(workspace, manifests, 10))
 			}

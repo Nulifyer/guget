@@ -127,6 +127,7 @@ ecosystem, and as in the TUI. For a script written against v1.12.0, besides
 | `update` without `--restore` | No warning | `warnings` names the projects to restore and the `guget restore` command for them, or counts them when you name no package. The exit code is still 0 |
 | No source has the package or answers | Exit 3, `no source supplied metadata for A` | Exit 3, `no registry supplied metadata for A` and the reason |
 | One source fails and another answers | Writes the update and exits 0, with a warning | Writes the update and exits 7, with a warning |
+| A `package.json` or another ecosystem's manifest that Guget cannot read, for `update`, `add`, `remove`, and `restore` | Not looked at | The .NET projects are changed, a warning names the file, and the command exits 7. `--ecosystem nuget` leaves the file out |
 | `package` in a `changes` row | As you typed it | As the project spells it |
 
 ## Add and remove

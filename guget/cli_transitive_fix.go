@@ -86,6 +86,9 @@ func (r *cliRuntime) planTransitiveFixCommand(ctx context.Context, inv *cliInvoc
 	}
 	warnings = append(warnings, setNotes(found)...)
 	if len(found) == 0 {
+		if len(route.mayHave) > 0 {
+			return mutationPlan{}, r.failUnread(inv, &doc.Warnings, warnings, route.mayHave[0].warning)
+		}
 		r.emitWarnings(warnings)
 		doc.Warnings = append(doc.Warnings, redactAll(warnings)...)
 		return mutationPlan{}, inv.fail(ExitRefused, "%s is not declared by any project in the selected scope, nor in their resolved graphs", packageID)

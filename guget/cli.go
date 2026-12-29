@@ -144,7 +144,7 @@ func init() {
 			"  Cargo, Go\tcargo fetch and go mod download, after the lockfile update\n" +
 			"  LibMan\tlibman restore\n" +
 			"The table under \"In each ecosystem\" lists each ecosystem's commands in full."}},
-		Exits: []helpRow{{Term: "6", Text: "a restore failed"}},
+		Exits: []helpRow{{Term: "6", Text: "a restore failed"}, {Term: "7", Text: "a manifest could not be read; the other projects were restored"}},
 		Flags: joinFlags(workspaceFlags(), []cliFlagSpec{
 			flagEcosystem,
 			{Name: "file", Value: "PROJECT", Kind: valueFile, Repeatable: true, Description: "restore this project: its name, folder, or manifest, relative to --project"},
@@ -1424,10 +1424,7 @@ func (r *cliRuntime) runList(ctx context.Context, inv *cliInvocation) ExitCode {
 		// listing is incomplete, or fails when nothing else was read.
 		if unreadable := unreadableWarnings(ecoWarnings); len(unreadable) > 0 {
 			if len(snapshot.ParsedProjects) == 0 && len(ecoProjects) == 0 {
-				rest := slices.DeleteFunc(slices.Clone(warnings), func(w string) bool { return w == unreadable[0] })
-				doc.Warnings = redactAll(rest)
-				r.emitWarnings(rest)
-				return inv.fail(ExitWorkspace, "%s", unreadable[0])
+				return r.failUnread(inv, &doc.Warnings, warnings, unreadable[0])
 			}
 			partial = true
 		}
@@ -1626,18 +1623,6 @@ func unlockedNotes(root string, projects []*ecoProject, rows []cliPackageRow) []
 		notes = append(notes, fmt.Sprintf("%s: %s%s; vulnerabilities are those of the newest version the project allows. Restore it with: %s", ecoProjectName(p), where, nameList(names), restoreCommand(root, p.project.Manifest)))
 	}
 	return notes
-}
-
-// unreadableWarnings are the warnings about files an adapter could not
-// read (ecosystem.UnreadableWarning).
-func unreadableWarnings(warnings []string) []string {
-	var out []string
-	for _, warning := range warnings {
-		if _, _, ok := ecosystem.UnreadableFile(warning); ok {
-			out = append(out, warning)
-		}
-	}
-	return out
 }
 
 func redactAll(values []string) []string {
@@ -2174,6 +2159,7 @@ func (r *cliRuntime) runRestore(ctx context.Context, inv *cliInvocation) ExitCod
 	}
 	all := inv.args.bools["all"]
 	projects, loadWarnings := loadCLIEcoProjects(snapshot, scope, UpdateTargetCompatibleStable)
+	unread := unreadManifests(snapshot, projects, loadWarnings)
 	warnings := append(scope.turnedOff(), loadWarnings...)
 	restorable := func(manifests []string) []string {
 		return slices.DeleteFunc(slices.Clone(manifests), func(path string) bool {
@@ -2182,7 +2168,7 @@ func (r *cliRuntime) runRestore(ctx context.Context, inv *cliInvocation) ExitCod
 			})
 		})
 	}
-	if code := resolveFileTargets(inv, scope, projects, snapshot.ParsedProjects, doc.Workspace, restorable); code != ExitSuccess {
+	if code := resolveFileTargets(inv, scope, projects, snapshot.ParsedProjects, doc.Workspace, unread, restorable); code != ExitSuccess {
 		return code
 	}
 	matched, rest := ecoFileTargets(projects, doc.Workspace, inv.args.values["file"])
@@ -2213,6 +2199,9 @@ func (r *cliRuntime) runRestore(ctx context.Context, inv *cliInvocation) ExitCod
 	steps := planNuGetRestore(snapshot, targets, r.restoreChanged)
 	steps = append(steps, planEcoRestoreEdited(projects, ecoTargets, r.restoreChanged, nil, r.restoreMoves)...)
 	if len(steps) == 0 {
+		if all && len(unread) > 0 && r.restored == nil {
+			return r.failUnread(inv, &doc.Warnings, warnings, unread[0].warning)
+		}
 		return inv.fail(ExitRefused, "nothing to restore: this workspace has no project guget can restore")
 	}
 	doc.Warnings = redactAll(warnings)
@@ -2230,6 +2219,8 @@ func (r *cliRuntime) runRestore(ctx context.Context, inv *cliInvocation) ExitCod
 		inv.failure = restoreFailure(rows)
 		message := inv.failure
 		doc.Error = &message
+	} else if len(unread) > 0 && r.restored == nil {
+		code, doc.Status = ExitPartial, "partial"
 	}
 	columns := restoreColumns
 	for _, row := range rows {

@@ -106,7 +106,7 @@ func (r *cliRuntime) runGraph(ctx context.Context, inv *cliInvocation) ExitCode 
 	others, loadWarnings := loadCLIEcoProjects(snapshot, scope, UpdateTargetCompatibleStable)
 	projects = append(projects, others...)
 	warnings = append(warnings, loadWarnings...)
-	if code := resolveFileTargets(inv, scope, projects, snapshot.ParsedProjects, doc.Workspace, everyManifest); code != ExitSuccess {
+	if code := resolveFileTargets(inv, scope, projects, snapshot.ParsedProjects, doc.Workspace, unreadManifests(snapshot, projects, loadWarnings), everyManifest); code != ExitSuccess {
 		return code
 	}
 	projects, err := graphTargets(projects, doc.Workspace, inv.args.values["file"])

@@ -810,6 +810,12 @@ type mutationRoute struct {
 	// transitive are the projects update looks for the package in their
 	// resolved graphs, when no project in scope declares it.
 	transitive []*ecoProject
+	// unread is set when a manifest of the workspace could not be read, so
+	// that the result is partial.
+	unread bool
+	// mayHave are those that may have the package, when every project is in
+	// scope.
+	mayHave []unreadManifest
 }
 
 // centralEntries are the PackageVersion entries of packageID that no
@@ -871,12 +877,16 @@ func (r *cliRuntime) centralEntries(snapshot *workspaceSnapshot, workspace, pack
 // add goes to the ecosystem of its --file targets. update and remove go to
 // the one ecosystem that declares the package in scope, and are refused
 // when several do and --ecosystem does not choose.
-func (r *cliRuntime) routeMutation(ctx context.Context, verb string, inv *cliInvocation, snapshot *workspaceSnapshot, workspace string, scope cliEcosystemScope) (mutationRoute, ExitCode) {
-	args := inv.args
+func (r *cliRuntime) routeMutation(ctx context.Context, verb string, inv *cliInvocation, doc *planDocument, snapshot *workspaceSnapshot, scope cliEcosystemScope) (route mutationRoute, code ExitCode) {
+	args, workspace := inv.args, doc.Workspace
 	packageID := args.positionals[0]
 	projects, loadWarnings := loadCLIEcoProjects(snapshot, scope, cliUpdateTarget(args))
+	unread := unreadManifests(snapshot, projects, loadWarnings)
+	var mayHave []unreadManifest
+	defer func() { route.unread, route.mayHave = len(unread) > 0, mayHave }()
+	warnings := append(scope.turnedOff(), loadWarnings...)
 	if verb == "add" && len(args.values["file"]) == 0 {
-		chosen, code := r.addTargets(ctx, inv, scope, projects, snapshot, workspace)
+		chosen, code := r.addTargets(ctx, inv, doc, scope, projects, snapshot, unread, warnings)
 		if code != ExitSuccess {
 			return mutationRoute{}, code
 		}
@@ -899,7 +909,7 @@ func (r *cliRuntime) routeMutation(ctx context.Context, verb string, inv *cliInv
 		}
 		return those(manifests, declaring)
 	}
-	if code := resolveFileTargets(inv, scope, projects, snapshot.ParsedProjects, workspace, narrow); code != ExitSuccess {
+	if code := resolveFileTargets(inv, scope, projects, snapshot.ParsedProjects, workspace, unread, narrow); code != ExitSuccess {
 		return mutationRoute{}, code
 	}
 	files, all := args.values["file"], args.bools["all"]
@@ -909,9 +919,11 @@ func (r *cliRuntime) routeMutation(ctx context.Context, verb string, inv *cliInv
 			return mutationRoute{}, inv.fail(ExitUsage, "%s is not a project of its own; %s includes it, so pass --file %s", raw, filepath.Base(owner.project.Manifest), relOrAbs(workspace, owner.project.Manifest))
 		}
 	}
-	warnings := append(scope.turnedOff(), loadWarnings...)
 	if verb == "add" {
 		return r.routeAdd(inv, snapshot, workspace, projects, matched, rest, warnings)
+	}
+	if all {
+		mayHave = thatTake(unread, queryEcosystem(packageID))
 	}
 	// declarations are the package's in projects, in the --kind sections.
 	kinds := args.values["kind"]
@@ -968,6 +980,9 @@ func (r *cliRuntime) routeMutation(ctx context.Context, verb string, inv *cliInv
 		if len(inSections(refs, []string{kind})) > 0 {
 			continue
 		}
+		if len(anywhere) == 0 && len(mayHave) > 0 {
+			return mutationRoute{}, r.failUnread(inv, &doc.Warnings, warnings, mayHave[0].warning)
+		}
 		where := ""
 		if has := sectionsOf(anywhere); len(has) > 0 {
 			where = "; it is in " + strings.Join(has, ", ")
@@ -1004,6 +1019,9 @@ func (r *cliRuntime) routeMutation(ctx context.Context, verb string, inv *cliInv
 	}
 	if len(undeclared) > 0 {
 		return mutationRoute{}, inv.fail(ExitRefused, "%s is not declared in %s", packageID, undeclared[0])
+	}
+	if len(mayHave) > 0 {
+		return mutationRoute{}, r.failUnread(inv, &doc.Warnings, warnings, mayHave[0].warning)
 	}
 	return mutationRoute{}, inv.fail(ExitRefused, "%s is not declared by any project in the selected scope", packageID)
 }
