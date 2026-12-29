@@ -2,7 +2,6 @@ package main
 
 import (
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -56,9 +55,6 @@ func TestMutationPlanReportsOnlyActualChanges(t *testing.T) {
 }
 
 func TestInheritedReferenceScopePreservesCentralVersions(t *testing.T) {
-	if _, err := exec.LookPath("dotnet"); err != nil {
-		t.Skip("dotnet SDK required for imported ownership")
-	}
 	root := t.TempDir()
 	props := filepath.Join(root, "Shared.props")
 	mustWriteFile(t, props, `<Project><ItemGroup><PackageReference Include="Example" Version="1.0.0" /><PackageVersion Include="Keep" Version="2.0.0" /></ItemGroup></Project>`)

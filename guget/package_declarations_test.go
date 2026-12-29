@@ -2,7 +2,6 @@ package main
 
 import (
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -14,13 +13,6 @@ import (
 )
 
 const testCPMOn = `<PropertyGroup><ManagePackageVersionsCentrally>true</ManagePackageVersionsCentrally></PropertyGroup>`
-
-func requireDotnet(t *testing.T) {
-	t.Helper()
-	if _, err := exec.LookPath("dotnet"); err != nil {
-		t.Skip("dotnet SDK required for evaluated ownership")
-	}
-}
 
 // readFile reads path as guget's own readers do: a test that polls a file
 // while guget saves it must not fail on the save's rename (Windows).
@@ -113,7 +105,6 @@ func canonicalTestPath(t *testing.T, path string) string {
 }
 
 func TestUpdateEditsNestedCentralOverride(t *testing.T) {
-	requireDotnet(t)
 	_, parent, nested, path := nestedCentralWorkspace(t)
 	project, err := msbuild.ParseCsproj(path)
 	if err != nil {
