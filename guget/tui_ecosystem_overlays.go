@@ -153,6 +153,55 @@ func (s *ecoVersionPicker) rows() []int {
 	return rows
 }
 
+// legend explains the marks of the list in lines of width. Registries that say
+// which versions the project can use (NuGet's target frameworks) or list
+// advisories per version get the marks for them.
+func (s *ecoVersionPicker) legend(width int) []string {
+	parts := []string{styleGreen.Render("■") + " stable", styleYellow.Render("■") + " pre"}
+	compat := slices.ContainsFunc(s.info.Versions, func(v ecosystem.PublishedVersion) bool { return v.Compat != ecosystem.CompatUnknown })
+	if compat {
+		parts = []string{styleGreen.Render("■") + " compat", styleYellow.Render("■") + " pre", styleRed.Render("■") + " incompat"}
+	}
+	if compat || slices.ContainsFunc(s.info.Versions, func(v ecosystem.PublishedVersion) bool { return len(v.Advisories) > 0 }) {
+		parts = append(parts, styleRed.Render("▲")+" vuln")
+	}
+	if words := s.tildeWords(); len(words) > 0 {
+		parts = append(parts, styleYellow.Render("~")+" "+strings.Join(words, "/"))
+	}
+	lines := parts[:1]
+	for _, part := range parts[1:] {
+		if last := &lines[len(lines)-1]; style.Width(*last)+2+style.Width(part) <= width {
+			*last += "  " + part
+		} else {
+			lines = append(lines, part)
+		}
+	}
+	for i := range lines {
+		lines[i] = styleMuted.Render(lines[i])
+	}
+	return lines
+}
+
+// tildeWords are what ~ marks in the list, in the words of its ecosystem.
+func (s *ecoVersionPicker) tildeWords() []string {
+	deprecated, unlisted := "depr", "unlisted"
+	switch s.source.project.Ecosystem {
+	case ecosystem.Cargo, ecosystem.PyPI:
+		deprecated = "yanked"
+	case ecosystem.Go:
+		// go get passes over +incompatible versions of a module with others.
+		deprecated, unlisted = "retracted", "+incompat"
+	}
+	var words []string
+	if slices.ContainsFunc(s.info.Versions, func(v ecosystem.PublishedVersion) bool { return v.Deprecated != "" }) {
+		words = append(words, deprecated)
+	}
+	if slices.ContainsFunc(s.info.Versions, func(v ecosystem.PublishedVersion) bool { return v.Unlisted && v.Deprecated == "" }) {
+		words = append(words, unlisted)
+	}
+	return words
+}
+
 func (s *ecoVersionPicker) Render() string {
 	w := s.Width()
 	innerW := w - 6
@@ -180,7 +229,8 @@ func (s *ecoVersionPicker) Render() string {
 	}
 	rowStart := len(lines)
 	compact := s.app.overlayHeight() < 14
-	trailingLines := 4
+	legend := s.legend(innerW)
+	trailingLines := 3 + len(legend)
 	if compact {
 		trailingLines = 1
 	}
@@ -192,11 +242,7 @@ func (s *ecoVersionPicker) Render() string {
 	if e := s.row.eco; e != nil {
 		current = e.Current
 	}
-	// Registries that say which versions the project can use (NuGet's
-	// target frameworks) or list advisories per version get the marks for
-	// them.
 	knowsCompat := slices.ContainsFunc(versions, func(v ecosystem.PublishedVersion) bool { return v.Compat != ecosystem.CompatUnknown })
-	knowsAdvisories := slices.ContainsFunc(versions, func(v ecosystem.PublishedVersion) bool { return len(v.Advisories) > 0 })
 	withAgo := func(line string, published time.Time) string {
 		if ago := timeAgo(published); ago != "" {
 			agoRendered := styleSubtle.Render(ago)
@@ -271,18 +317,7 @@ func (s *ecoVersionPicker) Render() string {
 		})
 	}
 	if !compact {
-		lines = append(lines, "")
-		legend := styleGreen.Render("■") + " stable  " + styleYellow.Render("■") + " pre"
-		if knowsCompat {
-			legend = styleGreen.Render("■") + " compat  " + styleYellow.Render("■") + " pre  " + styleRed.Render("■") + " incompat"
-		}
-		if knowsCompat || knowsAdvisories {
-			legend += "  " + styleRed.Render("▲") + " vuln"
-		}
-		if slices.ContainsFunc(versions, func(v ecosystem.PublishedVersion) bool { return v.Deprecated != "" || v.Unlisted }) {
-			legend += "  " + styleYellow.Render("~") + " depr"
-		}
-		lines = append(lines, styleMuted.Render(legend), "")
+		lines = append(append(append(lines, ""), legend...), "")
 	}
 	action := "Apply"
 	if s.addMode {

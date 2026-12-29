@@ -39,3 +39,41 @@ func TestPickerMarksEachDeprecatedVersion(t *testing.T) {
 		}
 	}
 }
+
+// The legend names what ~ marks in the list, in the ecosystem's words, and a
+// long one takes a second line rather than going past the box.
+func TestPickerLegendSaysWhatTheTildeMarks(t *testing.T) {
+	initTheme("auto-dark", false)
+	m, _, _ := newActionTestApp(t, "")
+	m.selectPackageByName("A")
+	deprecated, unlisted := ecosystem.PublishedVersion{Version: "1.0.0", Deprecated: "old"}, ecosystem.PublishedVersion{Version: "1.5.0", Unlisted: true}
+	yanked := ecosystem.PublishedVersion{Version: "1.2.0", Unlisted: true, Deprecated: "yanked"}
+	newest := ecosystem.PublishedVersion{Version: "2.0.0", Compat: ecosystem.Compatible}
+	for _, tc := range []struct {
+		id     ecosystem.ID
+		marked []ecosystem.PublishedVersion
+		want   string
+	}{
+		{ecosystem.NuGet, []ecosystem.PublishedVersion{unlisted}, "~ unlisted"},
+		{ecosystem.NuGet, []ecosystem.PublishedVersion{unlisted, deprecated}, "~ depr/unlisted"},
+		{ecosystem.NPM, []ecosystem.PublishedVersion{deprecated}, "~ depr"},
+		{ecosystem.Go, []ecosystem.PublishedVersion{{Version: "v2.0.0+incompatible", Unlisted: true}}, "~ +incompat"},
+		{ecosystem.Go, []ecosystem.PublishedVersion{{Version: "v2.0.0+incompatible", Unlisted: true}, yanked}, "~ retracted/+incompat"},
+		{ecosystem.Cargo, []ecosystem.PublishedVersion{yanked}, "~ yanked"},
+		{ecosystem.PyPI, []ecosystem.PublishedVersion{yanked}, "~ yanked"},
+	} {
+		source := *m.selectedEco()
+		source.project.Ecosystem = tc.id
+		picker := newEcoVersionPicker(m, ecosystem.PackageInfo{Name: "A", Versions: append([]ecosystem.PublishedVersion{newest}, tc.marked...)}, &source)
+		frame := text.Strip(picker.Render())
+		legend := ""
+		for _, line := range strings.Split(frame, "\n") {
+			if at := strings.Index(line, tc.want); at >= 0 {
+				legend = strings.TrimRight(line[at:], " │")
+			}
+		}
+		if legend != tc.want {
+			t.Errorf("%s: legend %q, want %q:\n%s", tc.id, legend, tc.want, frame)
+		}
+	}
+}
