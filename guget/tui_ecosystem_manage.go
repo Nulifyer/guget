@@ -316,12 +316,24 @@ func registryWord(id ecosystem.ID) string {
 }
 
 // ecoScopeRefs are the declarations an update of row changes: the row's
-// own, or with scopeAll every declaration of the package in its ecosystem,
+// own and those of the project's other sections, so that the project keeps one
+// version, or with scopeAll every declaration of the package in its ecosystem,
 // matched by name as All Projects merges rows. The plan counts and leaves
 // out the read-only ones.
 func (m *App) ecoScopeRefs(e *ecoRow, scope actionScope) []ecoRef {
 	if scope != scopeAll {
-		return e.refs
+		if m.selectedEco() == nil || allReadOnly(e.refs) {
+			return e.refs
+		}
+		refs := slices.Clone(e.refs)
+		for _, ref := range ecoDeclarations([]*ecoProject{e.project()}, e.Dep.Name) {
+			// A declaration for another framework or platform has its own row in
+			// the same section, and its own target.
+			if ref.project.project.Dependencies[ref.index].Kind != e.Dep.Kind && !allReadOnly([]ecoRef{ref}) {
+				refs = append(refs, ref)
+			}
+		}
+		return refs
 	}
 	var refs []ecoRef
 	id := e.project().project.Ecosystem
@@ -365,7 +377,7 @@ func (m *App) applyEcoVersion(row packageRow, version string, scope actionScope)
 	if len(up.edited) == 0 {
 		return m.noticeStatus(up.nothingWritten(row.name, version))
 	}
-	again := queuedAction{key: "v", name: row.name, item: m.selectedItemKey(), ecosystem: e.project().project.Ecosystem, manifests: m.rowManifests(row, scope)}
+	again := queuedAction{key: "v", name: row.name, item: m.selectedItemKey(), ecosystem: e.project().project.Ecosystem, kind: e.Dep.Kind, manifests: m.rowManifests(row, scope)}
 	pressed := again
 	again.run = func(m *App) ui.Effect {
 		found, ok := m.queuedRow(pressed)

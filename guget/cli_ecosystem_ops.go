@@ -780,6 +780,28 @@ func ecoDeclarations(projects []*ecoProject, packageID string) []ecoRef {
 	return refs
 }
 
+// inSections are the refs in one of the sections kinds, or all without kinds.
+func inSections(refs []ecoRef, kinds []string) []ecoRef {
+	if len(kinds) == 0 {
+		return refs
+	}
+	return slices.DeleteFunc(slices.Clone(refs), func(ref ecoRef) bool {
+		own := ref.project.project.Dependencies[ref.index].Kind
+		return !slices.ContainsFunc(kinds, func(kind string) bool { return strings.EqualFold(kind, own) })
+	})
+}
+
+// sectionsOf are the sections refs are in, once each.
+func sectionsOf(refs []ecoRef) []string {
+	var out []string
+	for _, ref := range refs {
+		if kind := ref.project.project.Dependencies[ref.index].Kind; !slices.Contains(out, kind) {
+			out = append(out, kind)
+		}
+	}
+	return out
+}
+
 // ecosystemsOf lists the ecosystems of refs in section order.
 func ecosystemsOf(refs []ecoRef) []string {
 	var ids []string

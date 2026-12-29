@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -316,46 +317,77 @@ func shownPaths(workspace string, paths []string, most int) string {
 	return list
 }
 
-// confirmRemoval asks before remove PACKAGE, given no --file or --all,
-// removes it from several projects, as d does in the TUI. --all says yes in
-// advance; a dry run says what would be asked. Like confirmUpdate, it asks
-// only when someone can answer, and refuses otherwise.
+// confirmRemoval asks before remove PACKAGE removes it from several projects,
+// as d does in the TUI, given no --file or --all, or from several sections of
+// one, given no --kind or --all. --all says yes in advance; a dry run says
+// what would be asked. Like confirmUpdate, it asks only when someone can
+// answer, and refuses otherwise.
 func (r *cliRuntime) confirmRemoval(ctx context.Context, inv *cliInvocation, doc *planDocument, route mutationRoute) ExitCode {
-	if !inv.impliedAll {
+	if inv.args.bools["all"] && !inv.impliedAll {
 		return ExitSuccess
 	}
 	name := inv.args.positionals[0]
-	var files []string
-	take := func(path string) {
-		if path = relOrAbs(doc.Workspace, path); !slices.Contains(files, path) {
-			files = append(files, path)
-		}
-	}
+	byFile := map[string][]ecoRef{}
 	for _, ref := range route.refs {
 		if !ref.project.project.Imported {
-			take(ref.project.project.Manifest)
+			file := relOrAbs(doc.Workspace, ref.project.project.Manifest)
+			byFile[file] = append(byFile[file], ref)
 		}
 	}
-	if len(files) < 2 {
+	files := slices.Sorted(maps.Keys(byFile))
+	var lines []string
+	for _, file := range files {
+		// A declaration remove cannot take is not asked about.
+		sections := sectionsOf(slices.DeleteFunc(byFile[file], func(ref ecoRef) bool { return ecoRemoveRefusal([]ecoRef{ref}) != "" }))
+		if len(sections) < 2 {
+			lines = append(lines, file)
+			continue
+		}
+		lines = append(lines, file+": "+strings.Join(sections, ", "))
+		if len(inv.args.values["kind"]) == 0 {
+			doc.RemovesFromSections = append(doc.RemovesFromSections, sectionsRow{file, sections})
+		}
+	}
+	several := inv.impliedAll && len(files) > 1
+	if several {
+		doc.RemovesFrom = files
+	}
+	rows := doc.RemovesFromSections
+	if !several && len(rows) == 0 {
 		return ExitSuccess
 	}
-	slices.Sort(files)
-	doc.RemovesFrom = files
+	choose, comma := "--file", ", "
+	where := fmt.Sprintf("%s is in %d projects", name, len(files))
+	switch {
+	case len(files) == 1:
+		choose, lines = "--kind", rows[0].Sections
+		where = fmt.Sprintf("%s is in %d sections of %s", name, len(lines), files[0])
+	case len(rows) > 0:
+		choose, comma = "--file or --kind", "; "
+	}
+	how := "--all to remove it from all of them, or " + choose + " to choose"
+	if !inv.impliedAll {
+		how = "--kind for each one to remove it from"
+	}
+	shown := strings.Join(lines[:min(10, len(lines))], comma)
+	if len(lines) > 10 {
+		shown += fmt.Sprintf(" (+%d more)", len(lines)-10)
+	}
+	refusal := fmt.Sprintf("%s (%s); pass %s", where, shown, how)
 	if inv.args.bools["dry-run"] {
-		note := fmt.Sprintf("%s is in %d projects; pass --all to remove it from all of them, or --file to choose", name, len(files))
-		doc.Notes = append(doc.Notes, note)
-		fmt.Fprintln(r.stderr, "guget: "+note)
+		doc.Notes = append(doc.Notes, refusal)
+		fmt.Fprintln(r.stderr, "guget: "+refusal)
 		return ExitSuccess
 	}
 	if !r.canAsk(inv) {
-		return inv.fail(ExitRefused, "edit refused: %s is in %d projects (%s); pass --all to remove it from all of them, or --file to choose", name, len(files), shownPaths(doc.Workspace, files, 10))
+		return inv.fail(ExitRefused, "edit refused: %s", refusal)
 	}
-	fmt.Fprintf(r.stderr, "%s is in %d projects:\n", name, len(files))
-	for _, file := range files {
-		fmt.Fprintln(r.stderr, "  "+file)
+	fmt.Fprintln(r.stderr, where+":")
+	for _, line := range lines {
+		fmt.Fprintln(r.stderr, "  "+line)
 	}
-	fmt.Fprintf(r.stderr, "Remove it from all %d? [y/N] ", len(files))
-	return r.answered(ctx, inv, fmt.Sprintf("nothing changed: %s is in %d projects", name, len(files)))
+	fmt.Fprintf(r.stderr, "Remove it from all %d? [y/N] ", len(lines))
+	return r.answered(ctx, inv, "nothing changed: "+where)
 }
 
 // canAsk reports whether a question reaches someone: on a terminal, and not

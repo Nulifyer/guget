@@ -278,12 +278,14 @@ func mutationVerbSpec(verb string, order int) cliVerbSpec {
 		scope = append(scope, cliFlagSpec{Name: "all", Description: "every discovered project that references PACKAGE; without PACKAGE, every project (the default)"})
 		extra = append(extra, flagEcosystem, cliFlagSpec{Name: "include-pinned", Description: "also update exact pins, such as NuGet [x.y.z], Cargo =x.y.z, or Python ===x.y.z, and move pinned ranges, such as npm ~x.y.z or Python ~=x.y, past themselves"},
 			cliFlagSpec{Name: includeNeededFlag, Description: "also update the other packages the new version of PACKAGE needs newer, without asking"})
+		extra = append(extra, kindFlag("update PACKAGE in this section of the manifest only"))
 	case "remove":
 		spec.Summary = "remove a package"
 		spec.Description = "Remove PACKAGE from the project that declares it, in whichever ecosystem that is: the reference in a .NET project, or the declaration in another ecosystem's manifest. A shared central version, catalog entry, or version property that other declarations still use stays in place. When more than one ecosystem declares PACKAGE, choose one with --ecosystem."
-		spec.Exits = []helpRow{{Term: "4", Text: "the removal was refused: PACKAGE is declared in several projects and nobody could be asked, or in more than one ecosystem, or a declaration is inherited or vendored and cannot be removed by editing the target's own files"}}
-		spec.Topics = append(spec.Topics, helpTopic{"Several projects", "When several projects declare PACKAGE, remove lists them and asks once before removing it from all of them. It asks only on a terminal and never with --format json or jsonl: there it exits 4 and lists them in removesFrom. --all says yes in advance, and --file chooses. --dry-run lists them without asking."})
-		extra = append(extra, flagEcosystem)
+		spec.Exits = []helpRow{{Term: "4", Text: "the removal was refused: PACKAGE is declared in several projects, or in several sections of one, and nobody could be asked, or in more than one ecosystem, or a declaration is inherited or vendored and cannot be removed by editing the target's own files"}}
+		spec.Topics = append(spec.Topics, helpTopic{"Several projects", "When several projects declare PACKAGE, remove lists them and asks once before removing it from all of them. It asks only on a terminal and never with --format json or jsonl: there it exits 4 and lists them in removesFrom. --all says yes in advance, and --file chooses. --dry-run lists them without asking.\n" +
+			"A package in several sections of one project, such as dependencies and devDependencies, is asked about the same way and listed in removesFromSections; --kind chooses."})
+		extra = append(extra, flagEcosystem, kindFlag("remove PACKAGE from this section of the manifest only"))
 		scope[0].Description = "remove from this project: its name, folder, or manifest, relative to --project"
 		scope = append(scope, cliFlagSpec{Name: "all", Description: "every discovered project that references PACKAGE, without asking"})
 		selectors = nil
@@ -323,6 +325,11 @@ func versionSelectorFlags(verb string) []cliFlagSpec {
 	}
 }
 
+// kindFlag is --kind of update and remove, which does what.
+func kindFlag(what string) cliFlagSpec {
+	return cliFlagSpec{Name: "kind", Value: "KIND", Repeatable: true, Description: what + ", in the ecosystem's own words, as add takes it (devDependencies, dev-dependencies, testImplementation, ...); default: every section that has it"}
+}
+
 func validateMutation(verb string, inv *cliInvocation) error {
 	args := inv.args
 	if verb != "add" { // add has no --all: without --file it finds its one target
@@ -352,6 +359,9 @@ func validateMutation(verb string, inv *cliInvocation) error {
 	}
 	if len(args.positionals) == 0 && args.value("version", "") != "" {
 		return errors.New("--version needs a PACKAGE; without one, update moves every outdated package to its update target")
+	}
+	if verb == "update" && len(args.positionals) == 0 && len(args.values["kind"]) > 0 {
+		return errors.New("--kind needs a PACKAGE; without one, update moves every outdated package")
 	}
 	if args.bools[includeNeededFlag] {
 		if len(args.positionals) == 0 {

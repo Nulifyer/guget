@@ -29,6 +29,9 @@ type queuedAction struct {
 	// name the package; item the Projects panel item it was pressed in.
 	key, name, item string
 	ecosystem       ecosystem.ID
+	// kind is the section of the row it was pressed on. The rows of one
+	// project have one for each section.
+	kind string
 	// manifests are the projects the action changes: it waits while a
 	// command works on one of them (manifestConflict).
 	manifests []string
@@ -118,7 +121,7 @@ func refManifests(refs []ecoRef) []string {
 // on the same package waits only once.
 func (m *App) queueAction(a queuedAction) ui.Effect {
 	for _, queued := range m.actionQueue {
-		if queued.key == a.key && queued.name == a.name && queued.item == a.item {
+		if queued.key == a.key && queued.name == a.name && queued.item == a.item && (queued.kind == a.kind || a.key != "d" && a.key != "remove") {
 			return nil
 		}
 	}
@@ -250,7 +253,7 @@ func (m *App) queuedRow(a queuedAction) (packageRow, bool) {
 	}
 	for _, row := range rows {
 		if row.eco != nil && row.rule == nil && row.eco.project().project.Ecosystem == a.ecosystem &&
-			model.SamePackage(a.ecosystem, row.name, a.name) {
+			model.SamePackage(a.ecosystem, row.name, a.name) && (a.item == "" || row.eco.Dep.Kind == a.kind) {
 			return row, true
 		}
 	}
@@ -319,7 +322,7 @@ func (m *App) queueUpdate(row packageRow, scope actionScope) ui.Effect {
 // askedVersion are the pins a question asked when the key was pressed
 // covered, and the version it named.
 func (m *App) updateAction(row packageRow, key string, scope actionScope) (a queuedAction, asked *[]pinnedDecl, askedVersion *string) {
-	a = queuedAction{key: key, name: row.name, item: m.selectedItemKey(), ecosystem: row.eco.project().project.Ecosystem, manifests: m.rowManifests(row, scope)}
+	a = queuedAction{key: key, name: row.name, item: m.selectedItemKey(), ecosystem: row.eco.project().project.Ecosystem, kind: row.eco.Dep.Kind, manifests: m.rowManifests(row, scope)}
 	asked, askedVersion = new([]pinnedDecl), new(string)
 	pressed := a
 	a.run = func(m *App) ui.Effect {
@@ -346,7 +349,7 @@ func (m *App) updateAction(row packageRow, key string, scope actionScope) (a que
 // queueRemoveConfirm queues d on row: its confirmation opens once nothing
 // runs.
 func (m *App) queueRemoveConfirm(row packageRow) ui.Effect {
-	a := queuedAction{key: "d", name: row.name, item: m.selectedItemKey(), ecosystem: row.eco.project().project.Ecosystem, label: "remove " + row.name,
+	a := queuedAction{key: "d", name: row.name, item: m.selectedItemKey(), ecosystem: row.eco.project().project.Ecosystem, kind: row.eco.Dep.Kind, label: "remove " + row.name,
 		manifests: refManifests(m.ecoRemoveRefs(row.eco))}
 	a.run = func(m *App) ui.Effect {
 		found, ok := m.queuedRow(a)
@@ -368,7 +371,8 @@ func (m *App) queueRemove(name string, refs []ecoRef) ui.Effect {
 	if len(refs) == 0 {
 		return nil
 	}
-	a := queuedAction{key: "remove", name: name, item: m.selectedItemKey(), ecosystem: refs[0].project.project.Ecosystem, label: "remove " + name, manifests: refManifests(refs)}
+	first := refs[0].project.project
+	a := queuedAction{key: "remove", name: name, item: m.selectedItemKey(), ecosystem: first.Ecosystem, kind: first.Dependencies[refs[0].index].Kind, label: "remove " + name, manifests: refManifests(refs)}
 	a.run = func(m *App) ui.Effect {
 		found, ok := m.queuedRow(a)
 		if !ok {

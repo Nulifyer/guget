@@ -482,9 +482,9 @@ func (m *App) settleDetail(e *ecoRow, picked string) *ecoUpdate {
 	}
 	var up ecoUpdate
 	if picked != "" {
-		up = m.settlePick(e.judged(), e.refs, scopeSelected, picked).ecoUpdate
+		up = m.settlePick(e.judged(), m.ecoScopeRefs(e, scopeSelected), scopeSelected, picked).ecoUpdate
 	} else {
-		up = m.settleKey(e.judged(), e.refs, scopeSelected).ecoUpdate
+		up = m.settleKey(e.judged(), m.ecoScopeRefs(e, scopeSelected), scopeSelected).ecoUpdate
 	}
 	m.detailUpdates[picked] = &up
 	return &up

@@ -889,14 +889,22 @@ func (r *cliRuntime) routeMutation(ctx context.Context, verb string, inv *cliInv
 	if verb == "add" {
 		return r.routeAdd(inv, snapshot, workspace, projects, matched, rest, warnings)
 	}
+	// declarations are the package's in projects, in the --kind sections.
+	kinds := args.values["kind"]
+	var anywhere []ecoRef
+	declarations := func(projects []*ecoProject) []ecoRef {
+		found := ecoDeclarations(projects, packageID)
+		anywhere = append(anywhere, found...)
+		return inSections(found, kinds)
+	}
 	var refs []ecoRef
 	var undeclared []string
 	if all {
-		refs = ecoDeclarations(projects, packageID)
+		refs = declarations(projects)
 	} else {
 		for _, raw := range files {
 			if ps, ok := matched[raw]; ok {
-				found := ecoDeclarations(ps, packageID)
+				found := declarations(ps)
 				if len(found) == 0 {
 					undeclared = append(undeclared, raw)
 				}
@@ -907,7 +915,7 @@ func (r *cliRuntime) routeMutation(ctx context.Context, verb string, inv *cliInv
 	// nugetProjects are the .NET projects in scope.
 	var nugetProjects []*ecoProject
 	if scope.wants(ecosystem.NuGet) && (all || len(rest) > 0) {
-		if verb == "update" && len(refs) == 0 && len(rest) == len(files) {
+		if verb == "update" && len(refs) == 0 && len(kinds) == 0 && len(rest) == len(files) {
 			// A central version no project references is an entry of its file.
 			if entries, loaded := r.centralEntries(snapshot, workspace, packageID, args.value("version", ""), files, cliUpdateTarget(args)); len(entries) > 0 {
 				return mutationRoute{refs: entries, projects: loaded, explicitFiles: !all, warnings: warnings}, ExitSuccess
@@ -918,7 +926,7 @@ func (r *cliRuntime) routeMutation(ctx context.Context, verb string, inv *cliInv
 			return mutationRoute{}, inv.fail(ExitUsage, "%v", err)
 		}
 		for _, p := range targets {
-			found := ecoDeclarations([]*ecoProject{p}, packageID)
+			found := declarations([]*ecoProject{p})
 			if len(found) == 0 && !all {
 				undeclared = append(undeclared, relOrAbs(workspace, p.project.Manifest))
 			}
@@ -927,10 +935,20 @@ func (r *cliRuntime) routeMutation(ctx context.Context, verb string, inv *cliInv
 		if verb == "remove" && all {
 			// A reference projects get from a file they import is removed
 			// there, for all of them, as d does in All Projects.
-			refs = append(refs, ecoDeclarations(referenceFiles(loaded, refs), packageID)...)
+			refs = append(refs, declarations(referenceFiles(loaded, refs))...)
 		}
 		nugetProjects = targets
 		projects = append(slices.Clip(projects), loaded...)
+	}
+	for _, kind := range kinds {
+		if len(inSections(refs, []string{kind})) > 0 {
+			continue
+		}
+		where := ""
+		if has := sectionsOf(anywhere); len(has) > 0 {
+			where = "; it is in " + strings.Join(has, ", ")
+		}
+		return mutationRoute{}, inv.fail(ExitRefused, "%s is not declared in %s%s", packageID, kind, where)
 	}
 	ids := ecosystemsOf(refs)
 	if len(ids) > 1 {
@@ -946,7 +964,7 @@ func (r *cliRuntime) routeMutation(ctx context.Context, verb string, inv *cliInv
 		// update refuses a file that does not declare the package; remove
 		// leaves such a file alone.
 		if len(undeclared) > 0 && verb == "update" {
-			return mutationRoute{}, inv.fail(ExitRefused, "%s is not declared in %s", packageID, undeclared[0])
+			return mutationRoute{}, inv.fail(ExitRefused, "%s is not declared in %s", packageID, strings.Join(append(undeclared[:1], kinds...), ": "))
 		}
 		return mutationRoute{refs: refs, projects: projects, explicitFiles: !all, warnings: warnings}, ExitSuccess
 	}

@@ -30,6 +30,12 @@ import (
 //     package manager: the lockfiles stay behind and the moves wait, and
 //     the document's lockfilesBehind says so.
 
+// sectionsRow is a project and the sections that have the package.
+type sectionsRow struct {
+	Path     string   `json:"path"`
+	Sections []string `json:"sections"`
+}
+
 type planDocument struct {
 	cliDocHeader
 	Workspace string `json:"workspace"`
@@ -56,6 +62,10 @@ type planDocument struct {
 	// --all, takes it from when they are several: what it asks about, or
 	// what --all does. Left out otherwise.
 	RemovesFrom []string `json:"removesFrom,omitempty"`
+	// RemovesFromSections are the projects that have the package in several
+	// sections, which remove PACKAGE without --all and --kind asks about.
+	// Left out otherwise.
+	RemovesFromSections []sectionsRow `json:"removesFromSections,omitempty"`
 	// LockfilesBehind are the projects whose lockfiles the command left
 	// behind, with the moves inside declared specs that did not run.
 	LockfilesBehind []lockfileBehindRow `json:"lockfilesBehind"`

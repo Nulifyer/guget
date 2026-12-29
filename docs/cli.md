@@ -1161,9 +1161,7 @@ uses, or against the `--source` it names, before it writes:
 - A deprecated version, a retracted Go version, or an unlisted NuGet version is
   added with a warning.
 
-A package already declared in that section exits 4. With several targets, `add`
-writes the ones it can, names each target it left with the reason in `warnings`,
-and exits 7.
+A package already declared in that section exits 4.
 
 `add` edits the manifest and the lockfile and runs no package manager, as
 `update` and `remove` do; see
@@ -1206,6 +1204,13 @@ Remove it from all 2? [y/N]
 a terminal and never with `--format json` or `jsonl`: there it exits 4, writes
 nothing, and lists the projects in the document's `removesFrom`. A dry run
 lists them too and plans all of them.
+
+A package in several sections of one project, such as `dependencies` and
+`devDependencies`, is asked about the same way: `left-pad is in 2 sections of
+web/package.json`. `--kind` removes it from one section, as `d` on that
+section's row does in the TUI, and can be repeated. `--all` removes it from
+every section. The document lists the sections in `removesFromSections`, as
+`path` and `sections`.
 
 `remove` works on whichever ecosystem declares the package, as `update`
 does. When more than one ecosystem declares it, the command exits 4 until
@@ -1571,6 +1576,9 @@ guget update react --project ./src --dry-run --format json
 guget update serde --project ./src --file tool/Cargo.toml
 guget update left-pad --version 1.3.0 --project ./src --file web/package.json --restore
 ```
+
+A package in several sections of a manifest moves in all of them, each as its
+own range allows. `--kind devDependencies` updates that section only.
 
 | Flag | Writes | TUI key |
 | --- | --- | --- |
@@ -2009,7 +2017,7 @@ The rows sit under a key named for the command:
 | `graph` | `nodes` | `workspace`, `package`, `hops`, `warnings` |
 | `sources` | `sources` | `workspace`, `warnings` |
 | `search` | `results` | `workspace`, `query`, `warnings` |
-| `add`, `update`, `remove` | `changes` | `workspace`, `dryRun`, `updateTarget`, `skipped`, `changed`, `restore`, `rolledBack`, `conflicting`, `unrecovered`, `warnings`, `lockfilesBehind`, `notes` (when there is one), `alsoUpdates` (for [packages that must move too](#packages-that-must-move-too) and [pins](#exact-pins)), `removesFrom` (when a [removal](#remove-a-package) asks), `fixes` (for a [transitive fix](#fix-a-vulnerable-transitive-package)) |
+| `add`, `update`, `remove` | `changes` | `workspace`, `dryRun`, `updateTarget`, `skipped`, `changed`, `restore`, `rolledBack`, `conflicting`, `unrecovered`, `warnings`, `lockfilesBehind`, `notes` (when there is one), `alsoUpdates` (for [packages that must move too](#packages-that-must-move-too) and [pins](#exact-pins)), `removesFrom` and `removesFromSections` (when a [removal](#remove-a-package) asks), `fixes` (for a [transitive fix](#fix-a-vulnerable-transitive-package)) |
 | `restore` | `projects` | `workspace`, `warnings` |
 | `detect` | `projects` | `workspace`, `ecosystems`, `manifestNames`, `manifestPatterns`, `elapsedMs`, `warnings` |
 | `config show` | `settings` | `path`, `warnings` |

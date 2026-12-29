@@ -79,7 +79,7 @@ func (m *App) updateEcoPackage(row packageRow, scope actionScope) ui.Effect {
 // question was asked when the key was pressed (queueUpdate): it asks again
 // only when it would move a pin that question did not name.
 func (m *App) updateEcoPackageAsked(row packageRow, scope actionScope, asked []pinnedDecl) ui.Effect {
-	e := row.eco.judged()
+	e := m.updateStart(row.eco, scope)
 	refs := m.ecoScopeRefs(e, scope)
 	if allReadOnly(refs) {
 		if scope != scopeAll {
@@ -217,6 +217,21 @@ func (m *App) updateEcoPackageAsked(row packageRow, scope actionScope, asked []p
 	return update()
 }
 
+// updateStart is the row an update in scope starts from: e with its own
+// target, or, when it has none, the project's sections as one row, one of
+// which may have one.
+func (m *App) updateStart(e *ecoRow, scope actionScope) *ecoRow {
+	e = e.judged()
+	if e.Update != "" || e.PastHold != "" || scope == scopeAll {
+		return e
+	}
+	refs := m.ecoScopeRefs(e, scope)
+	if all := rowOf(refs); len(refs) > len(e.refs) && (all.Update != "" || all.PastHold != "") {
+		return &ecoRow{Row: all, refs: refs}
+	}
+	return e
+}
+
 // updateKey is the key that updates in scope.
 func updateKey(scope actionScope) string {
 	if scope == scopeAll {
@@ -277,7 +292,7 @@ func (up *ecoUpdate) written(version string) string {
 func (m *App) updatePinsQuestion(row packageRow, scope actionScope) (string, []pinnedDecl) {
 	e := row.eco
 	if e != nil {
-		e = e.judged()
+		e = m.updateStart(e, scope)
 	}
 	if e == nil || row.loading || row.err != nil || e.State == model.NoCommonVersion {
 		return "", nil
