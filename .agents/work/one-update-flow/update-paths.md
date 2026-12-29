@@ -88,7 +88,7 @@ Observed details that matter for a shared planner:
 
 ### 2.7 TUI transitive fix
 
-None. The TUI only shows the plan and prints the CLI command (tui_transitive.go:146-165). Command: `/usr/bin/grep -nE 'remediation\.' tui*.go`, tests left out: 6 lines, all display or type uses.
+Since 6355db0f `u` in `T` applies the fix: `fixSelected` (tui_transitive_fix.go) plans with the CLI's planner, `readTransitiveFix` and `plan` in transitive_fix.go, and `applyTransitiveFix` writes through `writeEcoChanges`. At 89149d40 the TUI only showed the plan and printed the CLI command.
 
 ### 2.8 CLI shared frame
 

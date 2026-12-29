@@ -37,7 +37,7 @@ How to read the tables:
 | 3 | `one` has `~1.0.4`, already the newest inside. `two` has `~1.0.0`. `u` on All Projects writes `~1.0.4` in `two`. `update a --file one/Cargo.toml --file two/Cargo.toml` exits 4 and writes nothing. | tui_ecosystem_actions.go:`updateEcoPackageAsked` decides for the row. `planEcoUpdateCommand` (`pick`) decides per declaration, then `pinRefusal` | Run | Fixed, 5b62aa27 to d1814077 |
 | 4 | `one` has `>=1.0.0 <1.1.0`, `two` has `^1.0.0`. Picking 2.0.0 with `v` refuses both. `update x --version 2.0.0` writes `two` and skips `one`, exit 0. | tui_ecosystem_manage.go:`applyEcoVersion` (`holdRefusal`). `planEcoUpdateCommand` (`skipPins`) | Run | Fixed, 5b62aa27 to d1814077 |
 | 5 | One of a package's sources fails. `u` asks "Update anyway?" with Cancel focused. `update` writes, warns and exits 7. | tui_ecosystem_actions.go:`updateEcoPackageAsked` (`unansweredOf`). cli_ecosystem_update.go:`planEcoUpdateCommand` (`unansweredWarning`) | Run | Fixed, 5b62aa27 to d1814077 |
-| 6 | `update x --version 9.9.9` writes `^9.9.9`, exit 0, though no registry has it. `v` lists published versions only. `add --version` refuses it. | tui_ecosystem_overlays.go:`ecoVersionPicker`. `planEcoUpdateCommand` | Run for the CLI, read for `v` | Small |
+| 6 | `update x --version 9.9.9` writes `^9.9.9`, exit 0, though no registry has it. `v` lists published versions only. `add --version` refuses it. | tui_ecosystem_overlays.go:`ecoVersionPicker`. `planEcoUpdateCommand` | Run for the CLI, read for `v` | Fixed, 386105de: `update --version` refuses it with exit 4 |
 | 7 | `web` has `x` in `dependencies` and `devDependencies`. `u` in that project updates the selected row's section. `update x --file web/package.json` updates both. | tui_ecosystem_manage.go:`ecoScopeRefs` over internal/model/model.go:`Build`. cli_ecosystem_ops.go:`ecoDeclarations` | Run | Fixed, cd33df2b |
 
 Row 1 goes against 2026-12-28-single-update-asks, which says `update PACKAGE` asks when it crosses a pin. The CLI already has the parts, `confirmNeeded` and `--include-pinned`.
@@ -62,7 +62,7 @@ This confirms the known difference (b). `list --outdated` lists the indirect row
 | 10 | The version offered. Feed: 3.0.0-rc.1, 2.1.0 deprecated, 2.0.0 not usable here, 1.0.0. The picker starts on 1.0.0 under every update target. With no recommended version, `add` chooses 2.1.0 under `compatible-stable` and `stable`, and 3.0.0-rc.1 under `compatible`. | tui_ecosystem_overlays.go:`defaultCursor`. internal/model/versions.go:`ChooseAdd` | Run on the two functions, not on the commands | Fixed, c9950b54 |
 | 11 | From All Projects, a chosen project's registries lack the version. `add` checks every target and exits 4. The TUI checks none of them, because the picker lists the versions of the project that found the package. | tui_ecosystem_manage.go:`chooseEcoTargets`, `addInPlaces`. cli_ecosystem_manage.go:`planEcoAddCommand` (`versionPublished`) | Read | Fixed, f3c449ff |
 | 12 | One target lacks the chosen section. The TUI passes the section on, and the adapter refuses that target alone. `add --kind` exits 1 for all. | tui_ecosystem_manage.go:`addKinds`. ecosystem_manager.go:`addKind` | Read | Fixed, 57666cc5 |
-| 13 | A project declares `x` in `dependencies`. `add x --kind devDependencies` adds it there too. The TUI refuses, or disables that project in its list. | tui_section_search.go:`chooseEcoResult`, tui_ecosystem_manage.go:`chooseEcoTargets`. `planEcoAddCommand` | Read | Owner decides; today `add --kind` moves the package between sections as the package manager does, or keeps both for peer with dev |
+| 13 | A project declares `x` in `dependencies`. `add x --kind devDependencies` adds it there too. The TUI refuses, or disables that project in its list. | tui_section_search.go:`chooseEcoResult`, tui_ecosystem_manage.go:`chooseEcoTargets`. `planEcoAddCommand` | Read | Fixed, 4b125db9: `/` moves it, as `add --kind` does |
 
 Row 9 confirms the known difference (a) by reading only.
 
@@ -99,7 +99,7 @@ Row 20 comes from state. The TUI remembers its unrestored edits, and a CLI run r
 
 | # | What a user sees | Code | Evidence | Size |
 | --- | --- | --- | --- | --- |
-| 22 | `update PACKAGE` applies the best usable fix. The TUI has no key for it. `T` shows the plan and a `guget update` command to run, for at most 20 packages. | tui_transitive.go:`transitiveFindingLines`, `fixCommand`, `ecoTransitivePlanLimit`. cli_transitive_fix.go:`planTransitiveFixCommand` | Read | Medium, in the TUI |
+| 22 | `update PACKAGE` applies the best usable fix. The TUI has no key for it. `T` shows the plan and a `guget update` command to run, for at most 20 packages. | tui_transitive.go:`transitiveFindingLines`, `fixCommand`, `ecoTransitivePlanLimit`. cli_transitive_fix.go:`planTransitiveFixCommand` | Read | Fixed, 6355db0f: `u` in `T` applies the fix through `readTransitiveFix` and `plan`, which the CLI uses; `t` has no cursor and no `u` |
 
 The comment on `fixCommand` is out of date. It says `update` without `--file` is refused.
 
@@ -126,7 +126,7 @@ Settings give both sides the same update target, `effectiveSettings` in `cliUpda
 
 | Only in the TUI | Only in the CLI |
 | --- | --- |
-| `t` declared dependencies, `n` release notes | Applying a transitive fix, row 22 |
+| `t` declared dependencies, `n` release notes | |
 | Choosing where a central version goes when adding | `--include-pinned` for `update` without a package |
 | A queue of changes, and lockfile moves kept until `r` | `--update-target` and `--ecosystem` for one run |
 | | A new Python section through `add --kind`, `list --include-transitive`, `detect`, `config`, `completion`, JSON and TSV |
