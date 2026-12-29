@@ -19,8 +19,8 @@ import (
 // planEcoUpdateCommand plans update for one ecosystem other than NuGet:
 // the TUI's u (no selector or --latest), or v with an explicit --version, for
 // route.refs. updateOne decides for both, and the adapter's UpdateVersion
-// plans the edits. What the TUI asks about, pins and other packages,
-// confirmNeeded asks too.
+// plans the edits. What the TUI asks about, pins, other packages and failed
+// sources, confirmUpdate asks too.
 //
 // An update without PACKAGE nests it only for a central version no project
 // references (centralEntries), with --version: the version is settled, so no
@@ -151,7 +151,7 @@ func (r *cliRuntime) planEcoUpdateCommand(ctx context.Context, inv *cliInvocatio
 	// As u and v: what the user has to agree to is asked about once. A pin
 	// that --include-pinned moves is a change like any other.
 	doc.AlsoUpdates = slices.DeleteFunc(alsoUpdateRows(up, nil), func(row alsoUpdateRow) bool { return row.own && args.bools["include-pinned"] })
-	if code := r.confirmNeeded(ctx, inv, doc, updateNamed(packageID, up.targets)); code != ExitSuccess {
+	if code := r.confirmUpdate(ctx, inv, doc, packageID, up.targets, one.failed); code != ExitSuccess {
 		return mutationPlan{}, code
 	}
 	if latest && len(up.edited) > 0 {

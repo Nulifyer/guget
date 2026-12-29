@@ -204,12 +204,12 @@ func (m *App) updateEcoPackageAsked(row packageRow, scope actionScope, asked []p
 			return m.applyEcoUpdate(up, row.name, written, false)
 		})
 	}
-	if sources := unansweredOf(up.edited); len(sources) > 0 && !up.asksOthers() {
+	if len(one.failed) > 0 && !up.asksOthers() {
 		// The target was chosen without these sources' versions.
 		m.confirmUpdate = newConfirmUpdate(m, row.name, written, nil, update)
 		m.confirmUpdate.key = key
-		m.confirmUpdate.title = unansweredHead(sources)
-		m.confirmUpdate.question = "Newer versions of " + row.name + " may be missing, and a restore may fail. Update anyway?"
+		m.confirmUpdate.title = unansweredHead(one.failed)
+		m.confirmUpdate.question = missingVersions(row.name)
 		m.confirmUpdate.button = "Update"
 		m.ctx.StatusLine = ""
 		return nil
@@ -356,7 +356,7 @@ func (m *App) confirmPinsAsked(name, version, key string, up ecoUpdate, asked []
 	}
 	m.confirmUpdate = newConfirmUpdate(m, name, version, m.askedPins(pins), update)
 	if sources := unansweredOf(up.edited); len(sources) > 0 && up.asksOthers() {
-		m.confirmUpdate.note = unansweredHead(sources) + "; newer versions may be missing"
+		m.confirmUpdate.note = missingVersionsNote(sources)
 	}
 	m.confirmUpdate.key = key
 	m.ctx.StatusLine = ""

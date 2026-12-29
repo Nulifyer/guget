@@ -9,9 +9,11 @@ import (
 
 // What update PACKAGE must be told yes to, it asks once on a terminal, as u
 // and v do, and only yes writes. Where nobody can answer it exits 4 with the
-// pins as data and the flag.
+// pins as data and the flag, except for a failed source: it writes, warns and
+// exits 7.
 func TestUpdateAsksWhatTheKeysAsk(t *testing.T) {
-	pinned := bulkCase{files: pinInOne, answers: twoMajors}
+	pinned, failed := bulkCase{files: pinInOne, answers: twoMajors}, bulkCase{files: cratesOf("1.0.0"), answers: oneSourceFails}
+	both := bulkCase{files: cratesOf("=1.0.0"), answers: oneSourceFails}
 	inTwo := bulkCase{files: cratesOf("=1.0.0", "=1.0.0"), answers: twoMajors}
 	bounded := bulkCase{files: boundedInOne, answers: twoMajors}
 	json := []string{"--format", "json"}
@@ -38,6 +40,14 @@ func TestUpdateAsksWhatTheKeysAsk(t *testing.T) {
 		{"pins, yes", inTwo, true, "y\n", nil, ExitSuccess, true, 1, []string{"=1.0.0 -> 2.0.0  two/Cargo.toml", "Move these 2 pins? [y/N]"}},
 		{"pins, no terminal", inTwo, false, "", nil, ExitRefused, false, 0, []string{`a is pinned at "=1.0.0" in `, `, "=1.0.0" in `, "to update them"}},
 		{"bounded range, a version named", bounded, true, "y\n", []string{"--version", "2.0.0", "--include-pinned"}, ExitRefused, false, 0, []string{"by hand"}},
+		{"failed source, yes", failed, true, "y\n", nil, ExitPartial, true, 1, []string{"corp.example", "Newer versions of a may be missing", "Update anyway? [y/N]"}},
+		{"failed source, no", failed, true, "n\n", nil, ExitRefused, false, 1, []string{"nothing changed"}},
+		{"failed source, enter", failed, true, "\n", nil, ExitRefused, false, 1, nil},
+		{"failed source, no terminal", failed, false, "", nil, ExitPartial, true, 0, []string{"metadata for a may be incomplete"}},
+		{"failed source, JSON on a terminal", failed, true, "n\n", json, ExitPartial, true, 0, []string{"metadata for a may be incomplete"}},
+		{"failed source, dry run", failed, true, "", []string{"--dry-run"}, ExitPartial, false, 0, nil},
+		{"failed source and pin, one question", both, true, "y\n", nil, ExitPartial, true, 1, []string{"a is pinned:", "newer versions may be missing"}},
+		{"failed source and pin, the flag", both, true, "n\n", []string{"--include-pinned"}, ExitRefused, false, 1, []string{"Update anyway? [y/N]"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			tc.serve(t)

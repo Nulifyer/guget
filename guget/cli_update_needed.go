@@ -94,15 +94,25 @@ var isTerminalReader = func(r io.Reader) bool {
 	return ok && xterm.IsTerminal(int(file.Fd()))
 }
 
-// confirmNeeded decides whether update PACKAGE, called what with its
-// version ("vitest 5.1.2"), may move doc.AlsoUpdates, as u's question does in
-// the TUI: PACKAGE's own pins, and other packages. --include-needed says yes
-// to the packages, and --include-pinned to pins. A dry run lists the packages,
+// confirmNeeded is confirmUpdate for a .NET package, called what with its
+// version ("vitest 5.1.2").
+func (r *cliRuntime) confirmNeeded(ctx context.Context, inv *cliInvocation, doc *planDocument, what string) ExitCode {
+	return r.confirmUpdate(ctx, inv, doc, what, nil, nil)
+}
+
+// confirmUpdate decides whether update PACKAGE, called name, may write
+// versions and move doc.AlsoUpdates, as u's question does in the TUI:
+// PACKAGE's own pins, and other packages. --include-needed says yes to the
+// packages, and --include-pinned to pins. A dry run lists the packages,
 // and is refused for a pin of PACKAGE, as the run is where nobody can answer.
 // Otherwise it asks once, when someone can answer: on a terminal, and not for
 // JSON output, which a program reads. When nobody can, it refuses, naming
 // every one and the flags, and never waits.
-func (r *cliRuntime) confirmNeeded(ctx context.Context, inv *cliInvocation, doc *planDocument, what string) ExitCode {
+//
+// A source that failed is named in that question, or has one of its own. When
+// nobody can answer it stops nothing: the update writes, warns and exits 7.
+func (r *cliRuntime) confirmUpdate(ctx context.Context, inv *cliInvocation, doc *planDocument, name string, versions []string, failed []ecosystem.SourceProblem) ExitCode {
+	what := updateNamed(name, versions)
 	args := inv.args
 	var pins, others []alsoUpdateRow
 	for _, row := range doc.AlsoUpdates {
@@ -120,7 +130,12 @@ func (r *cliRuntime) confirmNeeded(ctx context.Context, inv *cliInvocation, doc 
 		ask = append(ask, "--include-pinned")
 	}
 	if len(ask) == 0 {
-		return ExitSuccess
+		if len(failed) == 0 || args.bools["dry-run"] || !r.canAsk(inv) {
+			return ExitSuccess
+		}
+		head := logging.RedactCredentials(unansweredHead(failed))
+		fmt.Fprintf(r.stderr, "%s\n%s [y/N] ", head, missingVersions(name))
+		return r.answered(ctx, inv, "nothing changed: "+head)
 	}
 	them := func(n int) string { return map[bool]string{true: "it", false: "them"}[n == 1] }
 	// short says why there is a question, and long names every row too.
@@ -172,6 +187,9 @@ func (r *cliRuntime) confirmNeeded(ctx context.Context, inv *cliInvocation, doc 
 		r.listNeeded(doc.Workspace, what, others)
 	} else if question = "Move this pin?"; len(pins) > 1 {
 		question = fmt.Sprintf("Move these %d pins?", len(pins))
+	}
+	if len(failed) > 0 {
+		fmt.Fprintln(r.stderr, logging.RedactCredentials(missingVersionsNote(failed)))
 	}
 	fmt.Fprint(r.stderr, question+" [y/N] ")
 	return r.answered(ctx, inv, "nothing changed: "+why)

@@ -189,6 +189,10 @@ type singleUpdate struct {
 	ecoUpdate
 	// refusal is why it cannot be made whatever the user answers, or "".
 	refusal string
+	// failed are the sources that did not answer for what it moves, whose
+	// versions its choice lacks: the user has to agree to it, as to asks. A
+	// version picked was not chosen from them.
+	failed []ecosystem.SourceProblem
 }
 
 // updateOne decides an update of one package for the TUI and the CLI, which
@@ -198,7 +202,7 @@ func updateOne(projects []*ecoProject, req singleRequest, rel func(string) strin
 		settle := keyRequest(req.everyProject, goesPastHold(req.row))
 		settle.Options.SkipPins = req.leavesPins
 		one := singleUpdate{ecoUpdate: settleEcoPackage(projects, req.refs, settle)}
-		one.refusal = one.holdRefusal(rel)
+		one.refusal, one.failed = one.holdRefusal(rel), unansweredOf(one.edited)
 		return one
 	}
 	one := singleUpdate{ecoUpdate: settleEcoPackage(projects, req.refs, model.SettleRequest{Pick: exactPick(req.version),

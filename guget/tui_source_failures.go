@@ -44,6 +44,17 @@ func unansweredHead(sources []ecosystem.SourceProblem) string {
 	return strings.Join(names, ", ") + " " + verb
 }
 
+// missingVersions asks whether to update name without the versions of sources
+// that failed, under or after unansweredHead.
+func missingVersions(name string) string {
+	return "Newer versions of " + name + " may be missing, and a restore may fail. Update anyway?"
+}
+
+// missingVersionsNote says the same in a question about something else.
+func missingVersionsNote(sources []ecosystem.SourceProblem) string {
+	return unansweredHead(sources) + "; newer versions may be missing"
+}
+
 // unansweredNote is the status row for a package with nothing to update
 // to, when a source that failed may have a newer version.
 func unansweredNote(name string, sources []ecosystem.SourceProblem) string {
