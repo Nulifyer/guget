@@ -846,7 +846,9 @@ project. Otherwise it gets the newest version that works without that move.
 When there is none, or with `--update-target stable`, it is left unchanged in
 that project only, with a warning such as `Core (nuget) left unchanged in
 Locked.csproj: Update Cache first: [1.0.0] -> >=3.0.0 (Locked.csproj)`, and so
-are that project's packages that need its new version. A
+are that project's packages that need its new version. Projects that keep a
+package for one reason share a warning: `left unchanged in Locked.csproj and 3
+other projects: ...`. A
 [transitive pin](#nuget-transitive-pins) counts too, and moves in the same run. A package left unchanged in a project also stays in the
 projects it references, where moving it would leave that project below the
 version it gets through the reference (NU1605): `Db (nuget) left

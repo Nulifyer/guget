@@ -81,6 +81,7 @@ func settleEcoUpdate(s bulkSettlement, projects, targets []*ecoProject, listed [
 		what := fmt.Sprintf("%s (%s)", name, id)
 		files := map[string]bool{}
 		unread := ""
+		var stops []model.SettledMove
 		for _, move := range moves {
 			byRef[s.ref(move)] = move
 			if move.To != "" {
@@ -108,9 +109,12 @@ func settleEcoUpdate(s bulkSettlement, projects, targets []*ecoProject, listed [
 				}
 				unread = move.Unread
 			}
-			if text := s.stopText(move, "left unchanged"); text != "" && !slices.Contains(out.warnings, what+" "+text) {
-				out.warnings = append(out.warnings, what+" "+text)
+			if move.Unread == "" {
+				stops = append(stops, move)
 			}
+		}
+		for _, stop := range s.stopReasons(stops, "left unchanged") {
+			out.warnings = append(out.warnings, what+" "+stop.text)
 		}
 		if unread != "" {
 			out.warnings = append(out.warnings, fmt.Sprintf("%s: metadata may be incomplete: %s (%s)", id, logging.RedactCredentials(unread), name))
@@ -128,8 +132,10 @@ func settleEcoUpdate(s bulkSettlement, projects, targets []*ecoProject, listed [
 		out.notes = append(out.notes, linkedNotes(name, s.shared(moves), up.capped)...)
 		out.packages = append(out.packages, &outdatedPackage{ecosystem: id, name: name, up: up})
 	}
-	for _, move := range s.Outside {
-		out.warnings = append(out.warnings, fmt.Sprintf("%s (%s) %s", move.Ref.Dependency().Name, move.Ref.Project.Ecosystem, s.stopText(move, "left unchanged")))
+	for _, moves := range s.outside() {
+		for _, stop := range s.stopReasons(moves, "left unchanged") {
+			out.warnings = append(out.warnings, fmt.Sprintf("%s (%s) %s", stop.move.Ref.Dependency().Name, stop.move.Ref.Project.Ecosystem, stop.text))
+		}
 	}
 
 	out.warnings = append(out.warnings, s.passedNotes()...)

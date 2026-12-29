@@ -414,12 +414,7 @@ func outdatedLockfileWarnings(rows []lockfileBehindRow) []string {
 // which version was passed over and why.
 // moves are the rows the run moves, and held what holds each back.
 func ecoLimitNotes(listed, moves []ecoListed, held []*model.Blocker) []string {
-	// The projects of a workspace often share a limit: one line names them.
-	type note struct {
-		format   string // with the projects as its one argument
-		projects []string
-	}
-	var notes []*note
+	var stops limitedStops
 	for _, l := range listed {
 		if !l.row.EditSupported || l.model == nil || l.model.Offer.Capped == "" || len(l.model.Limits) == 0 {
 			continue
@@ -428,27 +423,19 @@ func ecoLimitNotes(listed, moves []ecoListed, held []*model.Blocker) []string {
 		if at >= 0 && held[at] != nil {
 			continue // the run says what holds it back
 		}
-		verbatim := func(s string) string { return strings.ReplaceAll(s, "%", "%%") }
-		what, reason := verbatim(l.row.Package+" ("+l.row.Ecosystem+")"), verbatim(blockerConflict(l.model.Limits[0]))
-		format := what + " left unchanged in %s: " + reason
+		stop := limitedStop{name: l.row.Package + " (" + l.row.Ecosystem + ")", by: l.model.Limits[0], project: l.row.Project, manifest: l.row.ProjectPath}
 		if at >= 0 && l.model.Update != "" {
-			format = what + " stops at " + verbatim(l.model.Update) + " in %s, not " + verbatim(l.model.Offer.Capped) + ": " + reason
+			stop.to, stop.own = l.model.Update, l.model.Offer.Capped
 		}
-		n := slices.IndexFunc(notes, func(n *note) bool { return n.format == format })
-		if n < 0 {
-			notes, n = append(notes, &note{format: format}), len(notes)
-		}
-		if !slices.Contains(notes[n].projects, l.row.Project) {
-			notes[n].projects = append(notes[n].projects, l.row.Project)
-		}
+		stops.add(stop)
 	}
-	out := make([]string, len(notes))
-	for i, n := range notes {
-		where := strings.Join(n.projects, ", ")
-		if len(n.projects) > 3 {
-			where = fmt.Sprintf("%d projects", len(n.projects))
+	out := make([]string, len(stops))
+	for i, stop := range stops {
+		where := stop.project + andOthers(len(stop.others))
+		if out[i] = stop.name + " left unchanged in " + where; stop.to != "" {
+			out[i] = fmt.Sprintf("%s stops at %s in %s, not %s", stop.name, stop.to, where, stop.own)
 		}
-		out[i] = fmt.Sprintf(n.format, where)
+		out[i] += ": " + blockerConflict(stop.by)
 	}
 	return out
 }

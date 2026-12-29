@@ -206,26 +206,45 @@ func leftBehind(name string, all, scope, edited []ecoRef, versions []string) (na
 	return names, ats
 }
 
-// capNotes word caps for the status and the log.
-func capNotes(caps []model.Cap, owners map[*model.Project]*ecoProject) []string {
-	var notes []string
+// capNotes word caps for the status and the log: one for each project, or with
+// group one for the projects a cap keeps alike, "M.csproj and 2 other projects
+// stay at 6.0.0: S6.csproj pins Npgsql to [6.0.0]".
+func capNotes(caps []model.Cap, owners map[*model.Project]*ecoProject, group bool) []string {
+	type note struct {
+		does     string // "stays at 6.0.0: ..."
+		projects []string
+	}
+	var notes []*note
 	for _, cap := range caps {
 		stays, by := owners[cap.Ref.Project], owners[cap.By.Project]
 		if stays == nil || by == nil {
 			continue
 		}
-		at := newEcoPackageRow(stays, cap.Ref.Dep).eco.At()
 		d := cap.By.Dependency()
 		why := stayReason(ecoProjectName(by), d.Name, d.EffectiveSpec, newEcoPackageRow(by, cap.By.Dep).eco.At(), d.Pinned || d.Held, !d.Edit.Supported)
-		note := stayNote(ecoProjectName(stays), at, why)
+		does := stayNote("", newEcoPackageRow(stays, cap.Ref.Dep).eco.At(), why)
 		if cap.To != "" {
-			note = stopNote(ecoProjectName(stays), cap.To, why)
+			does = stopNote("", cap.To, why)
 		}
-		if !slices.Contains(notes, note) {
-			notes = append(notes, note)
+		name := ecoProjectName(stays)
+		at := slices.IndexFunc(notes, func(n *note) bool { return n.does == does && (group || n.projects[0] == name) })
+		if at < 0 {
+			notes, at = append(notes, &note{does: does}), len(notes)
+		}
+		if !slices.Contains(notes[at].projects, name) {
+			notes[at].projects = append(notes[at].projects, name)
 		}
 	}
-	return notes
+	out := make([]string, len(notes))
+	for i, n := range notes {
+		others := len(n.projects) - 1
+		if others > 0 {
+			// Several projects stay and stop.
+			n.does = strings.Replace(strings.Replace(n.does, " stays ", " stay ", 1), " stops ", " stop ", 1)
+		}
+		out[i] = n.projects[0] + andOthers(others) + n.does
+	}
+	return out
 }
 
 // stayNote is "M.csproj stays at 6.0.0: S6.csproj pins Npgsql to

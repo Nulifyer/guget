@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/nulifyer/guget/internal/ecosystem"
+	"github.com/nulifyer/guget/internal/logging"
 	"github.com/nulifyer/guget/internal/model"
 )
 
@@ -64,7 +65,7 @@ func settleEcoPackage(projects []*ecoProject, refs []ecoRef, req model.SettleReq
 // single is the settlement of req, of one package, as its update.
 func (s bulkSettlement) single(projects []*ecoProject, refs []ecoRef, req model.SettleRequest) ecoUpdate {
 	up := s.update(s.Moves)
-	up.scope = ecoProjectsIn(refs)
+	up.scope, up.capped = ecoProjectsIn(refs), capNotes(capsOf(s.Moves), s.owners, false)
 	up.stop, up.waiting = s.Stop, s.Waiting
 	up.linked = slices.DeleteFunc(slices.Clone(s.Linked), func(v string) bool { return !slices.Contains(up.targets, v) })
 	for _, move := range s.Moves {
@@ -76,7 +77,7 @@ func (s bulkSettlement) single(projects []*ecoProject, refs []ecoRef, req model.
 		case move.Along || move.Why == model.WhyNeeds && move.To == "":
 			continue // said once, as stop
 		case move.Why != model.WhyUnanswered:
-			note = s.stopText(move, "stays")
+			note = s.stopText(move, "stays", 0)
 		case move.Unread != "":
 			up.unanswered = cmp.Or(up.unanswered, move.Unread)
 		default:
@@ -114,7 +115,7 @@ func (s bulkSettlement) single(projects []*ecoProject, refs []ecoRef, req model.
 		}
 	}
 	for _, need := range s.Passed {
-		up.passed = append(up.passed, passedNote(projects, need.Blocker))
+		up.passed = append(up.passed, passedNote(projects, need.Blocker, 0))
 	}
 	if req.Needs == model.IgnoreNeeds && len(withLinked(up.scope, projects)) == len(up.scope) {
 		return up // a picked version is only read for linked projects
@@ -265,12 +266,13 @@ func rowOf(refs []ecoRef) model.Row {
 }
 
 // passedNote says what a project linked to the ones updated has against the
-// update, which leaves it alone: "Auto 1.0.0 in L.csproj needs >=2.0.0".
-func passedNote(projects []*ecoProject, need model.Blocker) string {
+// update, which leaves it alone: "Auto 1.0.0 in L.csproj needs >=2.0.0". others
+// is how many more projects it is for.
+func passedNote(projects []*ecoProject, need model.Blocker, others int) string {
 	if need.Minimum == "" || need.Ceiling != "" {
-		return conflictIn(projects, need)
+		return conflictIn(projects, need) + andOthers(others)
 	}
-	return need.Name + " " + need.Requested + " in " + projectAmong(projects, need.Project) + " needs " + need.Minimum
+	return need.Name + " " + need.Requested + " in " + projectAmong(projects, need.Project) + andOthers(others) + " needs " + need.Minimum
 }
 
 // readOnlyNotes say what stays because Guget cannot edit it, once for each
@@ -306,12 +308,22 @@ func (s bulkSettlement) readOnlyNotes() []string {
 // passedNotes are the passedNotes of an update of many packages, each after
 // the package's name.
 func (s bulkSettlement) passedNotes() []string {
-	var notes []string
+	var needs []model.PassedNeed // the first of those that differ only in the project
+	others := map[int]int{}
 	for _, need := range s.Passed {
-		name := s.packages[need.Of][0].Ref.Dependency().Name
-		if note := name + ": " + passedNote(s.projects, need.Blocker); !slices.Contains(notes, note) {
-			notes = append(notes, note)
+		at := slices.IndexFunc(needs, func(n model.PassedNeed) bool {
+			n.Project = need.Project
+			return n == need
+		})
+		if at < 0 {
+			needs = append(needs, need)
+			continue
 		}
+		others[at]++
+	}
+	notes := make([]string, len(needs))
+	for i, need := range needs {
+		notes[i] = s.packages[need.Of][0].Ref.Dependency().Name + ": " + passedNote(s.projects, need.Blocker, others[i])
 	}
 	return notes
 }
@@ -341,12 +353,8 @@ func (s bulkSettlement) project(ref model.Ref) string { return ecoProjectName(s.
 // update is what moves, those of one package, write.
 func (s bulkSettlement) update(moves []model.SettledMove) ecoUpdate {
 	var up ecoUpdate
-	var caps []model.Cap
 	for _, move := range moves {
 		ref, dep := s.ref(move), move.Ref.Dependency()
-		if move.Cap != nil {
-			caps = append(caps, *move.Cap)
-		}
 		switch {
 		case move.Along:
 		case move.To != "":
@@ -369,18 +377,31 @@ func (s bulkSettlement) update(moves []model.SettledMove) ecoUpdate {
 			up.unchangedVersions = append(up.unchangedVersions, newEcoPackageRow(ref.project, ref.index).eco.At())
 		}
 	}
-	up.capped = capNotes(caps, s.owners)
+	up.capped = capNotes(capsOf(moves), s.owners, true)
 	return up
+}
+
+// capsOf are the caps of moves.
+func capsOf(moves []model.SettledMove) []model.Cap {
+	var caps []model.Cap
+	for _, move := range moves {
+		if move.Cap != nil {
+			caps = append(caps, *move.Cap)
+		}
+	}
+	return caps
 }
 
 // stopText says what keeps move below the version its project could take
 // alone, after the package's name: "stops at 1.1.0 in pom.xml, not 1.3.0: it
 // shares its version with b"; "" when nothing does, or when a count says it
 // (a pin, a hold, a read-only declaration) or a cap note does. stays is the
-// verb for one that does not move.
-func (s bulkSettlement) stopText(move model.SettledMove, stays string) string {
-	in := s.project(move.Ref)
+// verb for one that does not move, and others how many more projects it is for.
+func (s bulkSettlement) stopText(move model.SettledMove, stays string, others int) string {
+	in := s.project(move.Ref) + andOthers(others)
 	switch {
+	case move.Unread != "":
+		return stays + " in " + in + ": " + logging.RedactCredentials(move.Unread)
 	case move.By != nil && move.To != "":
 		return "stops at " + move.To + " in " + in + ", not " + move.Own + ": " + conflictIn(s.projects, *move.By)
 	case move.By != nil:
@@ -393,6 +414,80 @@ func (s bulkSettlement) stopText(move model.SettledMove, stays string) string {
 		return stays + " in " + in + ", not " + move.Own + ": it shares its version with " + s.project(move.With)
 	}
 	return stopsAt(move.To, in, move.Own, s.project(move.With))
+}
+
+// stopReason is a stopText of an update of many packages, and move the first
+// it is for.
+type stopReason struct {
+	text string
+	move model.SettledMove
+}
+
+// stopReasons are the stopTexts of moves, those of one package, one for each
+// reason: "stays in a.csproj and 3 other projects: Update Sub first: ...". A
+// reason in each project's own declarations is one reason.
+func (s bulkSettlement) stopReasons(moves []model.SettledMove, stays string) []stopReason {
+	type group struct {
+		first    model.SettledMove
+		projects map[*model.Project]bool
+	}
+	var groups []*group
+	for _, move := range moves {
+		if s.stopText(move, stays, 0) == "" {
+			continue
+		}
+		at := slices.IndexFunc(groups, func(g *group) bool {
+			f := g.first
+			return f.To == move.To && f.Own == move.Own && f.Unread == move.Unread && f.Why == move.Why && f.Package == move.Package &&
+				f.With.Project == move.With.Project && sameReason(f.By, f.Ref.Project.Manifest, move.By, move.Ref.Project.Manifest)
+		})
+		if at < 0 {
+			groups, at = append(groups, &group{move, map[*model.Project]bool{}}), len(groups)
+		}
+		groups[at].projects[move.Ref.Project] = true
+	}
+	notes := make([]stopReason, len(groups))
+	for i, g := range groups {
+		notes[i] = stopReason{s.stopText(g.first, stays, len(g.projects)-1), g.first}
+	}
+	return notes
+}
+
+// sameReason reports whether a, for the project of manifest inA, and b, for
+// that of inB, are one reason: the same, or alike in each project itself.
+func sameReason(a *model.Blocker, inA string, b *model.Blocker, inB string) bool {
+	if a == nil || b == nil {
+		return a == b
+	}
+	x, y := *a, *b
+	if x.Project == inA && y.Project == inB {
+		x.Project, y.Project = "", ""
+	}
+	return x == y
+}
+
+// outside are s.Outside by package.
+func (s bulkSettlement) outside() [][]model.SettledMove {
+	var out [][]model.SettledMove
+	at := map[string]int{}
+	for _, move := range s.Outside {
+		key := model.PackageKey(move.Ref.Project.Ecosystem, move.Ref.Dependency().Name)
+		i, seen := at[key]
+		if !seen {
+			i = len(out)
+			at[key], out = i, append(out, nil)
+		}
+		out[i] = append(out[i], move)
+	}
+	return out
+}
+
+// andOthers is " and 3 other projects" after a project's name, or "".
+func andOthers(n int) string {
+	if n == 0 {
+		return ""
+	}
+	return " and " + plural(n, "other project")
 }
 
 // writes reports whether an update edits one of moves.

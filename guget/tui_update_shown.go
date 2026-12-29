@@ -384,24 +384,20 @@ func (m *App) startShownUpdate(plan shownUpdatePlan) ui.Effect {
 	// say logs why moves stop or stay, and returns the first need one of them
 	// waits for.
 	say := func(moves []model.SettledMove) (first *model.Blocker) {
-		for _, move := range moves {
-			text := plan.settled.stopText(move, "stays")
-			if move.Unread != "" {
-				text = "stays in " + plan.settled.project(move.Ref) + ": " + logging.RedactCredentials(move.Unread)
-			}
-			if text == "" || move.Along {
-				continue
-			}
+		for _, stop := range plan.settled.stopReasons(moves, "stays") {
 			level := logging.LevelInfo
-			if move.By != nil && move.To == "" {
-				level, first = logging.LevelWarn, cmp.Or(first, move.By)
+			if stop.move.By != nil && stop.move.To == "" {
+				level, first = logging.LevelWarn, cmp.Or(first, stop.move.By)
 			}
-			action.Note(level, move.Ref.Dependency().Name+" "+text)
+			action.Note(level, stop.move.Ref.Dependency().Name+" "+stop.text)
 		}
 		return first
 	}
 	for i, moves := range plan.settled.packages {
 		if !slices.Contains(plan.of, i) {
+			for _, note := range capNotes(capsOf(moves), plan.settled.owners, true) {
+				action.Note(logging.LevelInfo, moves[0].Ref.Dependency().Name+": "+note)
+			}
 			say(moves)
 		}
 	}
@@ -420,8 +416,10 @@ func (m *App) startShownUpdate(plan shownUpdatePlan) ui.Effect {
 		}
 		s.items = append(s.items, shownItem{name: row.name, eco: row.eco.project().project.Ecosystem, up: up, all: m.ecoScopeRefs(row.eco, scopeAll), scope: row.eco.refs})
 	}
-	for _, move := range plan.settled.Outside {
-		action.Note(logging.LevelWarn, move.Ref.Dependency().Name+" "+plan.settled.stopText(move, "stays"))
+	for _, moves := range plan.settled.outside() {
+		for _, stop := range plan.settled.stopReasons(moves, "stays") {
+			action.Note(logging.LevelWarn, stop.move.Ref.Dependency().Name+" "+stop.text)
+		}
 	}
 	for _, it := range s.items {
 		names, _ := leftBehind(it.name, it.all, it.scope, it.up.edited, it.up.versions)
@@ -462,21 +460,45 @@ func (m *App) startShownUpdate(plan shownUpdatePlan) ui.Effect {
 
 // limitStops say where up stops below an update limit, as update --all
 // does: "Sub stops at 1.5.0 in T.csproj, not 2.0.0: Auto 1.0.0 allows
-// Sub < 2.0.0 only (T.csproj)".
+// Sub < 2.0.0 only (T.csproj)", once for the projects one limit stops alike.
 func limitStops(projects []*ecoProject, name string, up ecoUpdate) []string {
-	var notes []string
+	var stops limitedStops
 	for i, ref := range up.edited {
 		row := newEcoPackageRow(ref.project, ref.index).eco
 		passed, limits := row.Offer.Capped, row.Limits
 		if passed == "" || len(limits) == 0 || i >= len(up.versions) || !ecosystem.Newer(row.Versioning(), passed, up.versions[i]) {
 			continue
 		}
-		note := fmt.Sprintf("%s stops at %s in %s, not %s: %s", name, up.versions[i], ecoProjectName(ref.project), passed, conflictIn(projects, limits[0]))
-		if !slices.Contains(notes, note) {
-			notes = append(notes, note)
-		}
+		stops.add(limitedStop{to: up.versions[i], own: passed, by: limits[0], project: ecoProjectName(ref.project), manifest: ref.project.project.Manifest})
+	}
+	notes := make([]string, len(stops))
+	for i, stop := range stops {
+		notes[i] = fmt.Sprintf("%s stops at %s in %s, not %s: %s", name, stop.to, stop.project+andOthers(len(stop.others)), stop.own, conflictIn(projects, stop.by))
 	}
 	return notes
+}
+
+// limitedStop is a package that by keeps at to, or where it is, instead of
+// own, in a project and others.
+type limitedStop struct {
+	name, to, own     string
+	by                model.Blocker
+	project, manifest string
+	others            []string
+}
+
+type limitedStops []*limitedStop
+
+// add adds stop to those with its reason (sameReason), or as one of its own.
+func (stops *limitedStops) add(stop limitedStop) {
+	at := slices.IndexFunc(*stops, func(s *limitedStop) bool {
+		return s.name == stop.name && s.to == stop.to && s.own == stop.own && sameReason(&s.by, s.manifest, &stop.by, stop.manifest)
+	})
+	if at < 0 {
+		*stops = append(*stops, &stop)
+	} else if s := (*stops)[at]; s.manifest != stop.manifest && !slices.Contains(s.others, stop.manifest) {
+		s.others = append(s.others, stop.manifest)
+	}
 }
 
 // waitReason is why a move of a bulk update waits, after the package's

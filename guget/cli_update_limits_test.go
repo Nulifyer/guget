@@ -91,21 +91,21 @@ func TestUpdateLeavesWhatTheProjectCannotResolve(t *testing.T) {
 // declaration of it keeps back names the file that does.
 func TestLimitNotes(t *testing.T) {
 	listed := func(project, name string, limit model.Blocker) ecoListed {
-		return ecoListed{row: cliPackageRow{Ecosystem: "pypi", Package: name, Project: project, Direct: true, EditSupported: true},
+		return ecoListed{row: cliPackageRow{Ecosystem: "pypi", Package: name, Project: project, ProjectPath: "/w/" + project + "/pyproject.toml", Direct: true, EditSupported: true},
 			model: &model.Row{Offer: updates.Offer{Capped: "2.0"}, Limits: []model.Blocker{limit}}}
 	}
 	shared := model.Blocker{Name: "client", Requested: "4.0", Limit: "httpx <2", Project: "/w/lib/pyproject.toml"}
 	own := model.Blocker{Name: "ruff", Requested: "~=0.13.1", Limit: "ruff ~=0.13.1", Project: "/w/lib/pyproject.toml"}
 	rows := []ecoListed{listed("a", "httpx", shared), listed("b", "httpx", shared), listed("b", "httpx", shared), listed("a", "ruff", own)}
 	want := []string{
-		"httpx (pypi) left unchanged in a, b: client 4.0 allows httpx <2 only (pyproject.toml)",
+		"httpx (pypi) left unchanged in a and 1 other project: client 4.0 allows httpx <2 only (pyproject.toml)",
 		"ruff (pypi) left unchanged in a: " + filepath.Join("lib", "pyproject.toml") + " pins ruff to ~=0.13.1",
 	}
 	if got := ecoLimitNotes(rows, nil, nil); !slices.Equal(got, want) {
 		t.Errorf("notes = %q", got)
 	}
 	rows = append(rows, listed("c", "httpx", shared), listed("d", "httpx", shared))
-	if got := ecoLimitNotes(rows, nil, nil); len(got) != 2 || !strings.Contains(got[0], "in 4 projects:") {
+	if got := ecoLimitNotes(rows, nil, nil); len(got) != 2 || !strings.Contains(got[0], "in a and 3 other projects:") {
 		t.Errorf("notes = %q", got)
 	}
 }

@@ -425,9 +425,10 @@ the package goes to the newest version that works without it in that project.
 When there is none, or the policy is `stable`, it stays where it is in that
 project only, and so do that project's packages that need its new version. It
 also stays in the projects that project references, which restore would
-otherwise refuse (NU1605). The other projects still get it. The log names each
-package that stayed and the project, and the summary counts them: `2 kept in
-some projects: Core (needs Cache first)`. The result is what `guget update
+otherwise refuse (NU1605). The other projects still get it. The log has
+one line for each package and reason, with the first project and how many
+others: `Core stays in a.csproj and 3 other projects: ...`. The summary counts
+them: `2 kept in some projects: Core (needs Cache first)`. The result is what `guget update
 --all` writes.
 
 When another installed package allows only older versions of a package, such as

@@ -108,3 +108,67 @@ func TestBulkUpdateSaysWhyRowsAreReadOnly(t *testing.T) {
 		})
 	}
 }
+
+// A package several projects keep for one reason is said once, with the first
+// project and how many others.
+func TestBulkUpdateGroupsWhatProjectsHoldBack(t *testing.T) {
+	four := func(file string, content func(name string) string) map[string]string {
+		files := map[string]string{}
+		for _, name := range []string{"p1", "p2", "p3", "p4"} {
+			files[name+"/"+strings.ReplaceAll(file, "NAME", name)] = content(name)
+		}
+		return files
+	}
+	nuget := func(refs ...string) map[string]string {
+		return four("NAME.csproj", func(string) string { return netProject(refs...) })
+	}
+	needsSub := nuget("Auto", "1.0.0", "Sub", "[1.0.0]")
+	needsSub["p4/p4.csproj"] = netProject("Auto", "1.0.0", "Sub", "[1.1.0]")
+	linked := map[string]string{"app/app.csproj": linkedNeedsProject([]string{"p1", "p2", "p3"}, "A [1.5.0]")}
+	for _, name := range []string{"p1", "p2", "p3"} {
+		linked[name+"/"+name+".csproj"] = linkedNeedsProject(nil, "A 1.5.0")
+	}
+	// Something else moves, as Ctrl+U logs nothing of a run without a move.
+	moves := nugetPackage("Z", "1.0.0", "2.0.0")
+	needsSub["z/z.csproj"], linked["z/z.csproj"] = netProject("Z", "1.0.0"), netProject("Z", "1.0.0")
+	for _, tc := range []struct {
+		bulkCase
+		// about is in every line on it, and tui and cli are the lines.
+		about    string
+		tui, cli []string
+	}{
+		{bulkCase{name: "a package a pin keeps from what it needs", files: needsSub,
+			feeds: oneFeed(nugetPackage("Auto", "1.0.0", "2.0.0 Sub=[2.0.0,)"), nugetPackage("Sub", "1.0.0", "1.1.0", "2.0.0"), moves)},
+			"Update Sub first",
+			[]string{"Auto stays in p1.csproj and 2 other projects: Update Sub first: [1.0.0] -> >=2.0.0 (p1.csproj)", "Auto stays in p4.csproj: Update Sub first: [1.1.0] -> >=2.0.0 (p4.csproj)"},
+			[]string{"Auto (nuget) left unchanged in p1.csproj and 2 other projects: Update Sub first: [1.0.0] -> >=2.0.0 (p1.csproj)", "Auto (nuget) left unchanged in p4.csproj: Update Sub first: [1.1.0] -> >=2.0.0 (p4.csproj)"}},
+		{bulkCase{name: "the same for npm, whose manifests share a name", npm: peerDocs{"plugin": {{"1.0.0", ""}, {"2.0.0", `"host":"^2.0.0"`}}, "host": npmTwoMajors, "z": npmTwoMajors},
+			files: four("package.json", func(name string) string {
+				return packageJSON(name, `"dependencies":{"plugin":"^1.0.0","host":"~1.0.0","z":"^1.0.0"}`)
+			})}, "Update host first",
+			[]string{"plugin stays in p1 and 3 other projects: Update host first: ~1.0.0 -> ^2.0.0 in p1"},
+			[]string{"plugin (npm) left unchanged in p1 and 3 other projects: Update host first: ~1.0.0 -> ^2.0.0 in p1"}},
+		{bulkCase{name: "a lower version fits", files: nuget("Auto", "1.0.0", "Sub", "[1.0.0]"), feeds: autoNeedsSub}, "stops at 1.5.0 in",
+			[]string{"Auto stops at 1.5.0 in p1.csproj and 3 other projects, not 2.0.0: Update Sub first: [1.0.0] -> >=2.0.0 (p1.csproj)"},
+			[]string{"Auto (nuget) stops at 1.5.0 in p1.csproj and 3 other projects, not 2.0.0: Update Sub first: [1.0.0] -> >=2.0.0 (p1.csproj)"}},
+		{bulkCase{name: "a package another one caps", files: nuget("Auto", "1.0.0", "Sub", "1.0.0"),
+			feeds: oneFeed(nugetPackage("Auto", "1.0.0 Sub=[1.0.0,2.0.0)"), nugetPackage("Sub", "1.0.0", "1.5.0", "2.0.0"))}, "stops at 1.5.0",
+			[]string{"Sub stops at 1.5.0 in p1.csproj and 3 other projects, not 2.0.0: Auto 1.0.0 allows Sub < 2.0.0 only (p1.csproj)"},
+			[]string{"Sub (nuget) stops at 1.5.0 in p1.csproj and 3 other projects, not 2.0.0: Auto 1.0.0 allows Sub < 2.0.0 only (p1.csproj)"}},
+		{bulkCase{name: "projects a pinned one builds on", feeds: oneFeed(packageA, moves), files: linked}, "app.csproj pins A",
+			[]string{"A: p1.csproj and 2 other projects stay at 1.5.0: app.csproj pins A to [1.5.0]"},
+			[]string{"A: p1.csproj and 2 other projects stay at 1.5.0: app.csproj pins A to [1.5.0]"}},
+		{bulkCase{name: "linked projects that need a package", feeds: oneFeed(linkedNeedsFeed()...), file: "Lib/Lib.csproj", files: map[string]string{"Lib/Lib.csproj": linkedNeedsProject(nil, "Top 1.0.0"),
+			"a/a.csproj": linkedNeedsProject([]string{"Lib"}, "Base 1.0.0"), "b/b.csproj": linkedNeedsProject([]string{"Lib"}, "Base 1.0.0")}}, "needs >=2.0.0",
+			[]string{"Top: Base 1.0.0 in a.csproj and 1 other project needs >=2.0.0"},
+			[]string{"Top: Base 1.0.0 in a.csproj and 1 other project needs >=2.0.0"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			said := bothSay(t, tc.bulkCase)
+			// The status line and the entry's last line say the last case too.
+			lines := slices.DeleteFunc(strings.Split(said["Ctrl+U"], "\n"), func(line string) bool { return strings.Contains(line, "; r restores") })
+			saysOnce(t, "Ctrl+U", strings.Join(lines, "\n"), tc.about, tc.tui...)
+			saysOnce(t, "update", said["update"], tc.about, tc.cli...)
+		})
+	}
+}
