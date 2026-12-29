@@ -585,8 +585,8 @@ func (a *Adapter) assessAdvisories(ctx context.Context, projects []ecosystem.Pro
 			if (dep.Resolved == "") != unlocked {
 				continue
 			}
-			if info := a.registryFor(dep.Source); !info.cratesIO {
-				out[i][j].AdvisoryErr = "not checked: crate comes from " + info.label
+			if why := a.uncheckedReason(dep); why != "" {
+				out[i][j].AdvisoryErr = why
 				continue
 			}
 			v := cmp.Or(dep.Resolved, out[i][j].AdvisoryVersion)
