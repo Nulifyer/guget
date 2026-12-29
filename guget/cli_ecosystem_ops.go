@@ -189,8 +189,8 @@ func (r *cliRuntime) loadCLINuGetFiles(snapshot *workspaceSnapshot, policy Updat
 
 // nugetTargets are the .NET projects of the --file values files, or every one
 // with all, and with them all that loadCLINuGetFiles loads. A file they
-// import is no target: it is edited for every project that reads it, which
-// neither flag asks for.
+// import is no target: it is edited for every project that reads it. Only
+// remove --all asks for that (referenceFiles).
 func (r *cliRuntime) nugetTargets(snapshot *workspaceSnapshot, root string, files []string, all bool, policy UpdateTarget) (targets, loaded []*ecoProject, err error) {
 	wanted, err := mutationTargets(snapshot, root, files, all, "")
 	if err != nil {

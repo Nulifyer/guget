@@ -266,6 +266,18 @@ func updateLimitNotes(up ecoUpdate) []string {
 	return notes
 }
 
+// referenceFiles are the imported files of loaded that a PackageReference of
+// refs comes from. A GlobalPackageReference is left to its projects, whose
+// refusal names it: the file's own removal does not find it.
+func referenceFiles(loaded []*ecoProject, refs []ecoRef) []*ecoProject {
+	return slices.DeleteFunc(slices.Clone(loaded), func(p *ecoProject) bool {
+		return !p.project.Imported || !slices.ContainsFunc(refs, func(ref ecoRef) bool {
+			dep := ref.project.project.Dependencies[ref.index]
+			return dep.Kind != "GlobalPackageReference" && dep.ReferenceOwner != "" && samePath(dep.ReferenceOwner, p.project.Manifest)
+		})
+	})
+}
+
 // readOnlyRefusal is why packageID cannot be updated when none of refs can be
 // edited, or "".
 func readOnlyRefusal(packageID string, refs []ecoRef) string {
@@ -900,6 +912,11 @@ func (r *cliRuntime) routeMutation(ctx context.Context, verb string, inv *cliInv
 				undeclared = append(undeclared, relOrAbs(workspace, p.project.Manifest))
 			}
 			refs = append(refs, found...)
+		}
+		if verb == "remove" && all {
+			// A reference projects get from a file they import is removed
+			// there, for all of them, as d does in All Projects.
+			refs = append(refs, ecoDeclarations(referenceFiles(loaded, refs), packageID)...)
 		}
 		nugetProjects = targets
 		projects = append(slices.Clip(projects), loaded...)

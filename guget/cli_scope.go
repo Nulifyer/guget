@@ -318,7 +318,7 @@ func shownPaths(workspace string, paths []string, most int) string {
 
 // confirmRemoval asks before remove PACKAGE, given no --file or --all,
 // removes it from several projects, as d does in the TUI. --all says yes in
-// advance; a dry run says what would be asked. Like confirmNeeded, it asks
+// advance; a dry run says what would be asked. Like confirmUpdate, it asks
 // only when someone can answer, and refuses otherwise.
 func (r *cliRuntime) confirmRemoval(ctx context.Context, inv *cliInvocation, doc *planDocument, route mutationRoute) ExitCode {
 	if !inv.impliedAll {
@@ -332,7 +332,9 @@ func (r *cliRuntime) confirmRemoval(ctx context.Context, inv *cliInvocation, doc
 		}
 	}
 	for _, ref := range route.refs {
-		take(ref.project.project.Manifest)
+		if !ref.project.project.Imported {
+			take(ref.project.project.Manifest)
+		}
 	}
 	if len(files) < 2 {
 		return ExitSuccess
