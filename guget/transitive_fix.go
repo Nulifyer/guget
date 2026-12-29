@@ -418,8 +418,12 @@ func (f *transitiveFix) planFixes(ctx context.Context, version string, unfit map
 			if !slices.Contains(f.touched, plan.sets[i].owner) {
 				f.touched = append(f.touched, plan.sets[i].owner)
 			}
-			if len(step.Lock) > 0 && change.Path != "" {
+			if change.Path != "" {
 				row := changeRow(step, plan.lockfile)
+				if len(step.Lock) == 0 {
+					// The lockfile follows the override in the manifest.
+					row.Operation = lockfileMoveOperation
+				}
 				if !slices.ContainsFunc(f.changes, func(c transitiveChange) bool { return c.PlanRow == row.PlanRow }) {
 					f.changes = append(f.changes, row)
 				}

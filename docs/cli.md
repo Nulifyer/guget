@@ -1362,7 +1362,7 @@ Plan rows, in `changes`, have these fields:
 
 | Field | Meaning |
 | --- | --- |
-| `operation` | `add reference`, `add central version` (the version goes to a file for several projects: `Directory.Packages.props`, or a pnpm or Gradle catalog), `update version`, `update property` (the version is in an MSBuild or Maven property or a Gradle variable), `remove reference`, `skip (pinned)` (an exact pin that `update` without a package leaves), or `unchanged` (nothing newer). Other ecosystems have one row per file, `update lockfile` for each declared package, or vulnerable transitive package you asked to fix, that moves in a lockfile (the transitive packages that move with it are not listed), written by Guget or, for an update inside the declared range, by the package manager (see [lockfiles follow a restore](#lockfiles-follow-a-restore)), and `delete file` for each installed file a LibMan remove deletes. |
+| `operation` | `add reference`, `add central version` (the version goes to a file for several projects: `Directory.Packages.props`, or a pnpm or Gradle catalog), `update version`, `update property` (the version is in an MSBuild or Maven property or a Gradle variable), `remove reference`, `skip (pinned)` (an exact pin that `update` without a package leaves), or `unchanged` (nothing newer). Other ecosystems have one row per file, `update lockfile` for each declared package, or vulnerable transitive package you asked to fix, that moves in a lockfile, by itself or after an override (the transitive packages that move with it are not listed), written by Guget or, for an update inside the declared range, by the package manager (see [lockfiles follow a restore](#lockfiles-follow-a-restore)), and `delete file` for each installed file a LibMan remove deletes. |
 | `package` | Package ID. |
 | `version` | Version written, the current version for a skip or `unchanged`, or an empty string for a removal and for an added reference whose version is in the central file. |
 | `path` | File the operation edits: for `update lockfile`, the lockfile. |
@@ -1821,7 +1821,8 @@ installed version), `kind` (`lock-move`, `bump-parent`, or `override`),
 `chosen` (the fix applied), `refused` (why the package manager cannot make
 it, or `null`), and `note`. The table lists the same rows. An applied
 lockfile move is a change with the operation `fix: move in lockfile`, a parent
-update `fix: update parent`, and an override `fix: override`. Guget writes
+update `fix: update parent`, and an override `fix: override`, with an `update lockfile` row for the lockfile
+Guget writes after it. Guget writes
 the lockfile with any of them, as the tool's own move would, for
 `package-lock.json`, yarn 4's `yarn.lock`, `Cargo.lock`, `uv.lock`,
 `poetry.lock`, and `pdm.lock`. In any other lockfile, a move is made only with `--restore`, as
@@ -1899,9 +1900,10 @@ project's lockfile, as its package manager would after the edit; the
 Guget never creates a lockfile. Without `--restore` they run no package
 manager, as the TUI's edits run none. A written lockfile's plan rows are
 `update lockfile`, one for each lockfile and version of a declared package,
-also for `update` without a package. The transitive packages that move with
-them have no row, so `git diff` on the lockfile can show many more changes
-than the plan. A written lockfile is not in `lockfilesBehind`. A dry run
+also for `update` without a package, and one for a transitive package that a
+[fix](#fix-a-vulnerable-transitive-package) overrides. The transitive packages
+that move with them have no row, so `git diff` on the lockfile can show many
+more changes than the plan. A written lockfile is not in `lockfilesBehind`. A dry run
 writes and runs nothing.
 
 After `--version`, a lockfile Guget writes holds the version you name, higher
