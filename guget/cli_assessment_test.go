@@ -256,6 +256,11 @@ func TestUpdateLatestPicksEachProjectsTarget(t *testing.T) {
 	root, projects := latestWorkspace(t)
 	code, stdout, stderr := runHermetic(t, "update", "Example", "--all", "--project", root, "--format", "json")
 	document := decodePlan(t, stdout)
+	if code != ExitRefused || len(document.Changes) != 0 || len(document.AlsoUpdates) != 1 || document.AlsoUpdates[0].Path != projects["Pinned"] || !document.AlsoUpdates[0].Pinned || !strings.Contains(stderr, "--include-pinned") {
+		t.Fatalf("code=%d stdout=%s stderr=%s", code, stdout, stderr)
+	}
+	code, stdout, stderr = runHermetic(t, "update", "Example", "--all", "--include-pinned", "--project", root, "--format", "json")
+	document = decodePlan(t, stdout)
 	if code != ExitSuccess || document.Status != "changed" || document.UpdateTarget == nil || *document.UpdateTarget != "compatible-stable" {
 		t.Fatalf("code=%d stdout=%s stderr=%s", code, stdout, stderr)
 	}
@@ -263,13 +268,13 @@ func TestUpdateLatestPicksEachProjectsTarget(t *testing.T) {
 	for _, change := range document.Changes {
 		operations[filepath.Base(change.Path)] = change.Operation + " " + change.Version
 	}
-	want := map[string]string{"Behind.csproj": "update version 2.0.0", "Ahead.csproj": "unchanged 2.0.0", "Pinned.csproj": "skip (pinned) [1.0.0]"}
+	want := map[string]string{"Behind.csproj": "update version 2.0.0", "Ahead.csproj": "unchanged 2.0.0", "Pinned.csproj": "update version 2.0.0"}
 	for path, operation := range want {
 		if operations[path] != operation {
 			t.Fatalf("changes = %v, want %v", operations, want)
 		}
 	}
-	if projectVersion(t, projects["Behind"]) != "2.0.0" || projectVersion(t, projects["Pinned"]) != "[1.0.0]" {
+	if projectVersion(t, projects["Behind"]) != "2.0.0" || projectVersion(t, projects["Pinned"]) != "[2.0.0]" {
 		t.Fatal("files do not match the plan")
 	}
 }
@@ -323,7 +328,7 @@ func TestUpdateLatestSelectors(t *testing.T) {
 		root, projects := latestWorkspace(t)
 		mustWriteFile(t, projects["Behind"], `<Project><ItemGroup><PackageReference Include="Missing" Version="1.0.0" /></ItemGroup></Project>`)
 		code, _, stderr := runHermetic(t, "update", "Missing", "--file", projects["Behind"], "--project", root, "--latest")
-		if code != ExitSource || !strings.Contains(stderr, "no source supplied metadata") {
+		if code != ExitSource || !strings.Contains(stderr, "no registry supplied metadata for Missing") {
 			t.Fatalf("code=%d stderr=%s", code, stderr)
 		}
 	})

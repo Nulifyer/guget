@@ -232,7 +232,7 @@ func TestLinkedProjectsStayLinkedOnTheNextUpdate(t *testing.T) {
 // project does not move past the pinned version, since restore would
 // refuse that (NU1605), and the result says so. S6 pins Db to [1.0.0] and
 // references M, so M stays at 1.0.0 while S8, linked to M too, takes the
-// version M could share.
+// version M could share. update Db asks whether the exact pin should move.
 func TestPinCapsTheProjectsItReferences(t *testing.T) {
 	for _, pin := range []string{"[1.0.0]", "[1.0.0,2.0.0)", "1.0.*"} {
 		t.Run(pin, func(t *testing.T) { testPinCaps(t, pin) })
@@ -247,6 +247,12 @@ func testPinCaps(t *testing.T, pin string) {
 		t.Run(strings.Join(args, " "), func(t *testing.T) {
 			root := linkedCLIRoot(t, linkedFilesAt(at), linkedFeed())
 			code, stdout, stderr := runHermetic(t, append(args, "--project", root, "--format", "json")...)
+			if pin == "[1.0.0]" && len(args) == 3 {
+				if also := decodePlan(t, stdout).AlsoUpdates; code != ExitRefused || len(also) != 1 || also[0].Path != filepath.Join(root, "S6", "S6.csproj") {
+					t.Fatalf("code=%d\nstdout=%s\nstderr=%s", code, stdout, stderr)
+				}
+				return
+			}
 			if code != ExitSuccess {
 				t.Fatalf("code=%d\nstdout=%s\nstderr=%s", code, stdout, stderr)
 			}
@@ -346,9 +352,10 @@ func TestShareNoteNeedsTwoLinkedProjects(t *testing.T) {
 
 // A hold moved on purpose joins its linked projects as a pin does, and
 // keeps its form: S6 holds Db at 1.* and references M, so update --all
-// --include-pinned and update Db --all --include-pinned give S6 2.*, the
-// version M and S8 share, and a second run changes nothing. Without
-// --include-pinned the hold stays, and M stays below it. A bounded range
+// --include-pinned gives S6 2.*, the version M and S8 share, and a second run
+// changes nothing. Without --include-pinned the hold stays, and M stays below
+// it. So they do for update Db --include-pinned, which goes past a hold only
+// when nothing else of Db can move, as u does. A bounded range
 // cannot follow its group past its bound: it stays out, and M stays below
 // it.
 func TestMovedHoldTakesTheLinkedVersion(t *testing.T) {
@@ -357,7 +364,7 @@ func TestMovedHoldTakesTheLinkedVersion(t *testing.T) {
 		args       []string
 	}{
 		{"1.*", "M 2.0.0, S6 2.*, S8 2.0.0, T8 4.0.0", []string{"update", "--all", "--include-pinned"}},
-		{"1.*", "M 2.0.0, S6 2.*, S8 2.0.0, T8 4.0.0", []string{"update", "Db", "--all", "--include-pinned"}},
+		{"1.*", "M 1.0.0, S6 1.*, S8 2.0.0, T8 4.0.0", []string{"update", "Db", "--all", "--include-pinned"}},
 		{"1.*", "M 1.0.0, S6 1.*, S8 2.0.0, T8 4.0.0", []string{"update", "--all"}},
 		{"[1.0.0,2.0.0)", "M 1.0.0, S6 [1.0.0,2.0.0), S8 2.0.0, T8 4.0.0", []string{"update", "--all", "--include-pinned"}},
 	}

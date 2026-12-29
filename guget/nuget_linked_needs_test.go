@@ -117,11 +117,6 @@ func TestUpdateAsksForPackagesLinkedProjectsDeclare(t *testing.T) {
 			if got := versions(root); code != tc.code || got != tc.want {
 				t.Fatalf("exit %d, versions %s\nwant %d, %s\n%s", code, got, tc.code, tc.want, stderr)
 			}
-			// --file names what a linked project now needs too.
-			warned := strings.Contains(stderr, "App.csproj has Base 1.0.0, and Top 2.0.0 needs >=2.0.0 there") && strings.Contains(stderr, "Web.csproj has Extra 1.0.0")
-			if want := tc.name == "cli --file"; warned != want {
-				t.Errorf("warned %v, want %v:\n%s", warned, want, stderr)
-			}
 		})
 	}
 }

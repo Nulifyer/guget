@@ -11,8 +11,6 @@ import (
 
 	"github.com/nulifyer/guget/internal/ecosystem"
 	"github.com/nulifyer/guget/internal/ecosystem/nuget"
-	"github.com/nulifyer/guget/internal/ecosystem/nuget/msbuild"
-	"github.com/nulifyer/guget/internal/ecosystem/nuget/projectedit"
 	"github.com/nulifyer/guget/internal/edit"
 	"github.com/nulifyer/guget/internal/logging"
 	"github.com/nulifyer/guget/internal/remediation"
@@ -328,23 +326,6 @@ func transitiveCandidates(projects []*ecoProject, matched map[string][]*ecoProje
 	for _, raw := range files {
 		for _, p := range matched[raw] {
 			if !slices.Contains(out, p) {
-				out = append(out, p)
-			}
-		}
-	}
-	return out
-}
-
-// nugetTransitiveCandidates are the NuGet projects update looks for an
-// undeclared package in: every one with --all, or those --file named.
-func nugetTransitiveCandidates(projects []*ecoProject, files []*msbuild.ParsedProject, all bool) []*ecoProject {
-	if all {
-		return projects
-	}
-	var out []*ecoProject
-	for _, p := range projects {
-		for _, file := range files {
-			if projectedit.InputKey(file.FilePath) == projectedit.InputKey(p.project.Manifest) && !slices.Contains(out, p) {
 				out = append(out, p)
 			}
 		}

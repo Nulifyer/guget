@@ -3,6 +3,7 @@ package main
 import (
 	"cmp"
 	"context"
+	"errors"
 	"fmt"
 	"path/filepath"
 	"slices"
@@ -10,37 +11,34 @@ import (
 
 	"github.com/nulifyer/guget/internal/ecosystem"
 	"github.com/nulifyer/guget/internal/ecosystem/nuget"
-	"github.com/nulifyer/guget/internal/ecosystem/nuget/msbuild"
 	"github.com/nulifyer/guget/internal/edit"
 	"github.com/nulifyer/guget/internal/logging"
 	"github.com/nulifyer/guget/internal/model"
 )
 
-// planEcoUpdateCommand plans update for one ecosystem other than NuGet:
-// the TUI's u (no selector or --latest), or v with an explicit --version, for
-// route.refs. updateOne decides for both, and the adapter's UpdateVersion
+// planEcoUpdateCommand plans update PACKAGE for one ecosystem: the TUI's u
+// (no selector or --latest), or v with an explicit --version, for route.refs.
+// updateOne decides for both, and the adapter's UpdateVersion
 // plans the edits. What the TUI asks about, pins, other packages and failed
 // sources, confirmUpdate asks too.
 //
-// An update without PACKAGE nests it only for a central version no project
-// references (centralEntries), with --version: the version is settled, so no
-// other is chosen and nothing is asked here. The other ecosystems' packages go
-// to updateTogether.
+// An update without PACKAGE nests it for each NuGet package, with the versions
+// it settled (settledVersions): no other is chosen and nothing is asked here.
+// The other ecosystems' packages go to updateTogether.
 func (r *cliRuntime) planEcoUpdateCommand(ctx context.Context, inv *cliInvocation, doc *planDocument, route mutationRoute) (mutationPlan, ExitCode) {
 	args := inv.args
 	refs, projects, warnings := route.refs, route.projects, route.warnings
 	packageID := args.positionals[0]
 	version := args.value("version", "")
-	latest := version == ""
+	// latest: this command chooses the version, and no run it is part of did.
+	latest := version == "" && r.settledVersions == nil
 	name := refs[0].project.adapter.Info().DisplayName
 
 	if reason := readOnlyRefusal(packageID, refs); reason != "" {
 		return mutationPlan{}, inv.fail(ExitRefused, "%s", reason)
 	}
-	if version != "" {
-		if _, ok := refs[0].project.adapter.Versioning().Compare(version, version); !ok {
-			return mutationPlan{}, inv.fail(ExitUsage, "invalid --version %q: not a %s version", version, name)
-		}
+	if version != "" && !validAddVersion(refs[0].project, version) {
+		return mutationPlan{}, inv.fail(ExitUsage, "invalid --version %q: not a %s version", version, name)
 	}
 
 	partial := false
@@ -99,10 +97,18 @@ func (r *cliRuntime) planEcoUpdateCommand(ctx context.Context, inv *cliInvocatio
 			return mutationPlan{}, ExitInterrupted
 		}
 		warnings = append(warnings, unchecked...)
+		marks, ok := markedVersion(ctx, inv, refs, version)
+		if !ok {
+			return mutationPlan{}, ExitInterrupted
+		}
+		warnings = append(warnings, marks...)
 	}
 	request := singleRequest{refs: refs, version: version, everyProject: !route.explicitFiles, settled: r.keepHolds, leavesPins: r.keepHolds && !args.bools["include-pinned"]}
 	if latest {
 		request.row = rowOf(refs)
+	}
+	if r.settledVersions != nil {
+		request.pick = settledPick(r.settledVersions)
 	}
 	var one singleUpdate
 	settle := func() ecoUpdate {
@@ -169,6 +175,9 @@ func (r *cliRuntime) planEcoUpdateCommand(ctx context.Context, inv *cliInvocatio
 			warnings = append(warnings, packageID+": "+behind)
 		}
 	}
+	if latest {
+		warnings = append(warnings, updateLimitNotes(up)...)
+	}
 	if latest && !cliUpdateTarget(args).ChecksCompatibility() {
 		warnings = append(warnings, updateUnusableWarnings(up, refs, projects)...)
 	}
@@ -182,11 +191,16 @@ func (r *cliRuntime) planEcoUpdateCommand(ctx context.Context, inv *cliInvocatio
 	up.sharers = projects
 	up.deferLocks = r.deferLocks != nil
 	if err := up.makeChanges(ctx, &filePlan{}); err != nil {
-		return mutationPlan{}, inv.fail(ExitRefused, "edit refused: %v", err)
+		code := ExitRefused
+		if errors.Is(err, ecosystem.ErrNoAnswer) {
+			code = ExitSource
+		}
+		return mutationPlan{}, inv.fail(code, "edit refused: %v", err)
 	}
 	if r.deferLocks != nil {
 		// The run writes the lockfiles at the end.
-		r.deferLocks.planned(up.writes())
+		r.deferLocks.planned(slices.DeleteFunc(up.writes(), func(c edit.Change) bool { return c.ReadOnly }))
+		up.leaveDependents()
 	}
 	if note := readOnlyNote(up, packageID); note != "" {
 		warnings = append(warnings, note)
@@ -212,6 +226,12 @@ func (r *cliRuntime) planEcoUpdateCommand(ctx context.Context, inv *cliInvocatio
 	doc.Changes, doc.Skipped = append(doc.Changes, updateRows(up, packageID)...), up.skipped+len(up.pins)
 	pending := pendingChanges{}
 	touched := up.touched(projects, pending.add)
+	if r.collectMoves == nil {
+		for _, note := range linkedNotes(packageID, up.linked, up.capped) {
+			doc.Notes = append(doc.Notes, note)
+			fmt.Fprintln(r.stderr, "guget: "+note)
+		}
+	}
 	warnings = append(warnings, up.held...)
 	warnings = append(warnings, lockNotesAt(doc.Workspace, up.lockLeft, up.lockLeftFiles)...)
 	plan, notes := r.ecoMutationPlan(doc, args, up.writes(), up.moves, touched, projects, up.locked, pending, partial)
@@ -219,6 +239,31 @@ func (r *cliRuntime) planEcoUpdateCommand(ctx context.Context, inv *cliInvocatio
 	doc.Warnings = append(doc.Warnings, redactAll(warnings)...)
 	r.emitWarnings(warnings)
 	return plan, ExitSuccess
+}
+
+// updateLimitNotes are the ecoLimitNotes of up, an update of one package: what
+// keeps a declaration it moves below the version its project takes otherwise.
+func updateLimitNotes(up ecoUpdate) []string {
+	var moving []ecoListed
+	for i, ref := range up.edited {
+		if slices.Contains(up.with, ref) {
+			continue
+		}
+		for _, l := range ecoListRows([]*ecoProject{ref.project}, ref.project.project.Dependencies[ref.index].Name, true) {
+			if l.declared == ref && l.model != nil {
+				row := *l.model
+				row.Update = up.versions[i]
+				l.model = &row
+				moving = append(moving, l)
+			}
+		}
+	}
+	notes := ecoLimitNotes(moving, moving, make([]*model.Blocker, len(moving)))
+	for i, note := range notes {
+		// The command names the package: its ecosystem is no news.
+		notes[i] = strings.Replace(note, " ("+moving[0].row.Ecosystem+")", "", 1)
+	}
+	return notes
 }
 
 // readOnlyRefusal is why packageID cannot be updated when none of refs can be
@@ -399,7 +444,7 @@ func updateRows(up ecoUpdate, packageID string) []nuget.PlanRow {
 			rows = append(rows, row)
 		}
 	}
-	// Like NuGet's update, name each file left alone because nothing newer
+	// Name each file left alone because nothing newer
 	// qualifies, and each file whose exact pin --all passed over, once per
 	// file.
 	seen := make(map[string]bool)
@@ -427,9 +472,8 @@ func updateRows(up ecoUpdate, packageID string) []nuget.PlanRow {
 // --version could move in the lockfile alone, were the version the package
 // manager's own pick (ecosystem.ToolPicker): npm update, poetry update,
 // and pdm update take no version, so their adapters must know what the
-// tool would pick, as u knows it from the TUI's assessment. Nothing else
-// is assessed: no other plan depends on the registry, so --version asks
-// none for it. A registry that fails or does not answer in time leaves
+// tool would pick, as u knows it from the TUI's assessment. A registry that
+// fails or does not answer in time leaves
 // the manifest edit, which reaches the same version, with a warning. ok is
 // false when ctx ended.
 func assessToolPicks(ctx context.Context, inv *cliInvocation, packageID string, up ecoUpdate) (warnings []string, ok bool) {
@@ -706,12 +750,10 @@ func onlyNuGet(args cliArgs) bool {
 }
 
 // mutationRoute is where add, update, or remove works: targets (add) or
-// declarations of PACKAGE (update, remove), or for update NuGet's pipeline
-// (nugetFiles, the --file values it takes).
+// declarations of PACKAGE (update, remove).
 type mutationRoute struct {
-	nugetFiles *[]string
-	targets    []*ecoProject
-	refs       []ecoRef
+	targets []*ecoProject
+	refs    []ecoRef
 	// projects are every loaded project, for the lockfiles an edit leaves
 	// behind.
 	projects []*ecoProject
@@ -839,7 +881,15 @@ func (r *cliRuntime) routeMutation(ctx context.Context, verb string, inv *cliInv
 			}
 		}
 	}
-	if verb == "remove" && scope.wants(ecosystem.NuGet) && (all || len(rest) > 0) {
+	// nugetProjects are the .NET projects in scope.
+	var nugetProjects []*ecoProject
+	if scope.wants(ecosystem.NuGet) && (all || len(rest) > 0) {
+		if verb == "update" && len(refs) == 0 && len(rest) == len(files) {
+			// A central version no project references is an entry of its file.
+			if entries, loaded := r.centralEntries(snapshot, workspace, packageID, args.value("version", ""), files, cliUpdateTarget(args)); len(entries) > 0 {
+				return mutationRoute{refs: entries, projects: loaded, explicitFiles: !all, warnings: warnings}, ExitSuccess
+			}
+		}
 		targets, loaded, err := r.nugetTargets(snapshot, workspace, rest, all, cliUpdateTarget(args))
 		if err != nil {
 			return mutationRoute{}, inv.fail(ExitUsage, "%v", err)
@@ -851,39 +901,10 @@ func (r *cliRuntime) routeMutation(ctx context.Context, verb string, inv *cliInv
 			}
 			refs = append(refs, found...)
 		}
+		nugetProjects = targets
 		projects = append(slices.Clip(projects), loaded...)
 	}
-	if verb == "update" && len(refs) == 0 && scope.wants(ecosystem.NuGet) && (all || len(rest) == len(files)) {
-		// A central version no project references is an entry of its file.
-		if entries, loaded := r.centralEntries(snapshot, workspace, packageID, args.value("version", ""), files, cliUpdateTarget(args)); len(entries) > 0 {
-			return mutationRoute{refs: entries, projects: loaded, explicitFiles: !all, warnings: warnings}, ExitSuccess
-		}
-	}
-	nugetDeclares := false
-	if all {
-		for _, project := range snapshot.ParsedProjects {
-			nugetDeclares = nugetDeclares || referencesPackage(project, packageID)
-		}
-	}
-	// update with --file goes to NuGet's pipeline when a NuGet file
-	// declares the package; NuGet files that only get it transitively
-	// take the transitive fix below.
-	var nugetFileTargets []*msbuild.ParsedProject
-	nugetFilesDeclare := true
-	if verb == "update" && !all && len(rest) > 0 && scope.wants(ecosystem.NuGet) {
-		if targets, err := mutationTargets(snapshot, workspace, rest, false, packageID); err == nil {
-			nugetFileTargets = targets
-			nugetFilesDeclare = slices.ContainsFunc(targets, func(p *msbuild.ParsedProject) bool { return referencesPackage(p, packageID) })
-			if !nugetFilesDeclare {
-				undeclared = append(undeclared, rest...)
-			}
-		}
-	}
-	nuget := verb == "update" && scope.wants(ecosystem.NuGet) && (all && nugetDeclares || !all && len(rest) > 0 && nugetFilesDeclare)
 	ids := ecosystemsOf(refs)
-	if nuget {
-		ids = append([]string{string(ecosystem.NuGet)}, ids...)
-	}
 	if len(ids) > 1 {
 		return mutationRoute{}, inv.fail(ExitRefused, "%s is declared in more than one ecosystem here (%s); choose one with --ecosystem", packageID, strings.Join(ids, ", "))
 	}
@@ -893,7 +914,7 @@ func (r *cliRuntime) routeMutation(ctx context.Context, verb string, inv *cliInv
 		}
 		return mutationRoute{}, inv.fail(ExitUsage, "--file target is not a project of the selected ecosystems: %s", rest[0])
 	}
-	if len(ids) == 1 && (verb == "remove" || ids[0] != string(ecosystem.NuGet)) {
+	if len(ids) == 1 {
 		// update refuses a file that does not declare the package; remove
 		// leaves such a file alone.
 		if len(undeclared) > 0 && verb == "update" {
@@ -902,27 +923,17 @@ func (r *cliRuntime) routeMutation(ctx context.Context, verb string, inv *cliInv
 		return mutationRoute{refs: refs, projects: projects, explicitFiles: !all, warnings: warnings}, ExitSuccess
 	}
 	// update of a package no project in scope declares plans a fix for
-	// it where the projects resolve it transitively.
-	if verb == "update" && len(ids) == 0 && (all || len(rest) == 0 || !nugetFilesDeclare) {
-		candidates := transitiveCandidates(projects, matched, files, all)
-		loaded := projects
-		if scope.wants(ecosystem.NuGet) && (all || !nugetFilesDeclare) {
-			nugetProjects := r.loadCLINuGetProjects(snapshot, cliUpdateTarget(args))
-			candidates = append(candidates, nugetTransitiveCandidates(nugetProjects, nugetFileTargets, all)...)
-			loaded = append(slices.Clip(projects), nugetProjects...)
-		}
-		if len(candidates) > 0 {
-			return mutationRoute{transitive: candidates, projects: loaded, explicitFiles: !all, warnings: warnings}, ExitSuccess
+	// it where the projects resolve it transitively. A file they import has
+	// no graph of its own.
+	if verb == "update" {
+		others := slices.DeleteFunc(slices.Clone(projects), func(p *ecoProject) bool { return p.project.Ecosystem == ecosystem.NuGet })
+		if candidates := append(transitiveCandidates(others, matched, files, all), nugetProjects...); len(candidates) > 0 {
+			graphs := slices.DeleteFunc(slices.Clone(projects), func(p *ecoProject) bool { return p.project.Imported })
+			return mutationRoute{transitive: candidates, projects: graphs, explicitFiles: !all, warnings: warnings}, ExitSuccess
 		}
 	}
-	if len(ids) == 0 && (verb == "remove" || !scope.wants(ecosystem.NuGet) || len(snapshot.ParsedProjects) == 0) {
-		if len(undeclared) > 0 {
-			return mutationRoute{}, inv.fail(ExitRefused, "%s is not declared in %s", packageID, undeclared[0])
-		}
-		return mutationRoute{}, inv.fail(ExitRefused, "%s is not declared by any project in the selected scope", packageID)
+	if len(undeclared) > 0 {
+		return mutationRoute{}, inv.fail(ExitRefused, "%s is not declared in %s", packageID, undeclared[0])
 	}
-	if !ecosystemEnabled(ecosystem.NuGet) {
-		return mutationRoute{}, inv.fail(ExitRefused, "%s", nugetDisabledMessage())
-	}
-	return mutationRoute{nugetFiles: &rest}, ExitSuccess
+	return mutationRoute{}, inv.fail(ExitRefused, "%s is not declared by any project in the selected scope", packageID)
 }

@@ -1,5 +1,6 @@
 exit code: 0
 stderr:
+guget: warning: Guget changes project files only; restore Lib.csproj with --restore, or later with guget restore --file central/Lib/Lib.csproj
 stdout:
 {
   "schemaVersion": 1,
@@ -23,6 +24,8 @@ stdout:
   "rolledBack": [],
   "conflicting": [],
   "unrecovered": [],
-  "warnings": [],
+  "warnings": [
+    "Guget changes project files only; restore Lib.csproj with --restore, or later with guget restore --file central/Lib/Lib.csproj"
+  ],
   "lockfilesBehind": []
 }

@@ -2,7 +2,6 @@ package main
 
 import (
 	"cmp"
-	"fmt"
 	"path/filepath"
 	"slices"
 	"strconv"
@@ -572,46 +571,6 @@ func behindLinked(snapshot *workspaceSnapshot, metadata cliMetadata, packageID s
 	return left
 }
 
-// needsWarnings are the warnings of an update of packageID whose plan rows
-// are rows, for each other package restore needs at a newer version than
-// the update leaves it at: "Design 10.0.16 needs Relational >=10.0.16, and
-// Directory.Packages.props has 9.0.0; restore fails until it moves too".
-// The user named the package, so the update goes ahead.
-func needsWarnings(snapshot *workspaceSnapshot, metadata cliMetadata, packageID string, rows []nuget.PlanRow) []string {
-	if metadata.packages == nil {
-		return nil // --version: nothing was fetched
-	}
-	written := map[string]nugetversion.SemVer{}
-	for _, row := range rows {
-		if row.Operation == "update version" && strings.EqualFold(row.Package, packageID) {
-			written[nuget.OwnerKey(outputPathIdentity(row.Path))] = nugetversion.ParseSemVer(nugetversion.Versioning{}.Floor(row.Version))
-		}
-	}
-	var warnings []string
-	indirect := metadata.indirect()
-	for _, project := range snapshot.ParsedProjects {
-		to, ok := written[nuget.OwnerKey(outputPathIdentity(project.SourceFileForPackage(packageID)))]
-		info := metadata.forProject(packageID, project.FilePath).Info
-		if !ok || info == nil || !nuget.ReferencesPackage(project, packageID) {
-			continue
-		}
-		for _, version := range info.Versions {
-			if !version.SemVer.Equal(to) {
-				continue
-			}
-			for _, need := range nuget.MergeNeeds(nuget.Needs(project, packageID, version.DependencyGroups), indirect.Needs(project, packageID, to)) {
-				warning := fmt.Sprintf("%s %s needs %s %s, and %s has %s; restore fails until it moves too",
-					packageID, to.String(), need.Name, need.Minimum, filepath.Base(cmp.Or(need.Project, project.FilePath)), need.Requested)
-				if !slices.Contains(warnings, warning) {
-					warnings = append(warnings, warning)
-				}
-			}
-			break
-		}
-	}
-	return warnings
-}
-
 func sameOwnerFile(a, b string) bool {
 	return nuget.OwnerKey(filepath.Clean(a)) == nuget.OwnerKey(filepath.Clean(b))
 }
@@ -629,46 +588,4 @@ func linkedNotes(packageID string, linked, capped []string) []string {
 		notes = append(notes, packageID+": "+note)
 	}
 	return notes
-}
-
-// linkedNeedsWarnings are the warnings of update --file whose moves are
-// moves for each package a linked project needs newer than it has, so its
-// restore fails (NU1605), and that planned, the rows of the other packages
-// the update moves, leaves behind. The update goes ahead: --file is the
-// user's choice of projects.
-func linkedNeedsWarnings(snapshot *workspaceSnapshot, metadata cliMetadata, moves []nugetBulkMove, planned map[string][]nuget.PlanRow) []string {
-	var warnings []string
-	indirect := metadata.indirect()
-	graph := nuget.NewProjectGraph(snapshot.ParsedProjects, nil)
-	v := nugetversion.Versioning{}
-	// movesToo reports whether planned gives need's project what it needs.
-	movesToo := func(need nuget.Need) bool {
-		owner := need.Project
-		if i := slices.IndexFunc(snapshot.ParsedProjects, func(p *msbuild.ParsedProject) bool { return p.FilePath == need.Project }); i >= 0 {
-			owner = snapshot.ParsedProjects[i].SourceFileForPackage(need.Name)
-		}
-		for name, rows := range planned {
-			for _, row := range rows {
-				if c, ok := v.Compare(v.Floor(row.Version), v.Floor(need.Minimum)); ok && c >= 0 && strings.EqualFold(name, need.Name) && nuget.OwnerKey(outputPathIdentity(row.Path)) == nuget.OwnerKey(outputPathIdentity(owner)) {
-					return true
-				}
-			}
-		}
-		return false
-	}
-	for _, move := range moves {
-		for _, consumer := range move.consumers(snapshot.ParsedProjects) {
-			for _, need := range indirect.LinkedNeeds(graph, consumer, move.name, nugetversion.ParseSemVer(move.to)) {
-				if need.Minimum == "" || need.Limit != "" || movesToo(need) {
-					continue
-				}
-				warning := fmt.Sprintf("%s has %s %s, and %s %s needs %s there, or restore fails; without --file, the update includes it",
-					filepath.Base(need.Project), need.Name, need.Requested, move.name, move.to, need.Minimum)
-				if !slices.Contains(warnings, warning) {
-					warnings = append(warnings, warning)
-				}
-			}
-		}
-	}
-	return warnings
 }

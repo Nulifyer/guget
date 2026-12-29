@@ -193,7 +193,7 @@ func (r *cliRuntime) planEcoAddCommand(ctx context.Context, inv *cliInvocation, 
 		}
 	}
 	// The version must exist where each target installs from.
-	deprecated, unlisted := false, false
+	var marked versionMarks
 	for i, p := range targets {
 		info := infos[i]
 		if !versionPublished(info, p, version) {
@@ -217,20 +217,9 @@ func (r *cliRuntime) planEcoAddCommand(ctx context.Context, inv *cliInvocation, 
 			}
 			return mutationPlan{}, inv.fail(ExitRefused, "edit refused: %s %s is not published in %s%s", name, version, where, newest)
 		}
-		if listed := info; !unlisted {
-			listed.Versions = listedVersions(info)
-			if unlisted = !versionPublished(listed, p, version); unlisted {
-				warnings = append(warnings, fmt.Sprintf("%s %s is unlisted", name, version))
-			}
-		}
-		for _, published := range info.Versions {
-			if c, ok := p.adapter.Versioning().Compare(published.Version, version); !deprecated && (ok && c == 0 || published.Version == version) && published.Deprecated != "" {
-				warnings = append(warnings, fmt.Sprintf("%s %s is deprecated: %s", name, version, published.Deprecated))
-				deprecated = true
-				break
-			}
-		}
+		marked.add(info, p, name, version)
 	}
+	warnings = append(warnings, marked...)
 
 	for i, p := range targets {
 		if checker, ok := p.adapter.(ecosystem.AddChecker); ok {
@@ -263,6 +252,55 @@ func (r *cliRuntime) planEcoAddCommand(ctx context.Context, inv *cliInvocation, 
 	done := r.finishEcoEdit(inv, doc, plan, projects, warnings, pending)
 	done.partial = len(unanswered)+len(left) > 0
 	return done, ExitSuccess
+}
+
+// versionMarks are the warnings of a version the user named that its registry
+// marks: unlisted, or deprecated. It is written all the same.
+type versionMarks []string
+
+// add notes the marks info gives version, each once.
+func (marks *versionMarks) add(info ecosystem.PackageInfo, p *ecoProject, name, version string) {
+	mark := func(as, why string) {
+		text := name + " " + version + " is " + as
+		if !slices.ContainsFunc(*marks, func(seen string) bool { return strings.HasPrefix(seen, text) }) {
+			*marks = append(*marks, text+why)
+		}
+	}
+	listed := info
+	if listed.Versions = listedVersions(info); versionPublished(info, p, version) && !versionPublished(listed, p, version) {
+		mark("unlisted", "")
+	}
+	for _, published := range info.Versions {
+		if c, ok := p.adapter.Versioning().Compare(published.Version, version); (ok && c == 0 || published.Version == version) && published.Deprecated != "" {
+			mark("deprecated", ": "+published.Deprecated)
+			break
+		}
+	}
+}
+
+// markedVersion asks the registries of refs' projects how they mark version of
+// their package, which update --version writes whatever they say. One that
+// does not answer marks nothing. ok is false when ctx ended.
+func markedVersion(ctx context.Context, inv *cliInvocation, refs []ecoRef, version string) (marks versionMarks, ok bool) {
+	metaCtx, cancel := metadataContext(ctx, inv)
+	defer cancel()
+	var asked []string
+	for _, ref := range refs {
+		p, dep := ref.project, ref.project.project.Dependencies[ref.index]
+		pm, err := packageManagerOf(p.adapter)
+		if err != nil || !model.FromRegistry(dep) {
+			continue
+		}
+		key := registriesKey(p.project.Ecosystem, pm.Registries(p.project))
+		if slices.Contains(asked, key) {
+			continue
+		}
+		asked = append(asked, key)
+		if info, err := pm.Package(metaCtx, p.project, dep.Name); err == nil {
+			marks.add(info, p, dep.Name, version)
+		}
+	}
+	return marks, ctx.Err() == nil
 }
 
 // addLimits is what the packages the targets have already allow of a new one

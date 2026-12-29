@@ -202,8 +202,8 @@ func TestRemoveAsksBeforeSeveralProjects(t *testing.T) {
 // is a contradiction.
 func TestUpdateAndRestoreCoverEveryProject(t *testing.T) {
 	root, projects := latestWorkspace(t)
-	code, _, stderr := runHermetic(t, "update", "Example", "--project", root)
-	if code != ExitSuccess || projectVersion(t, projects["Behind"]) != "2.0.0" || projectVersion(t, projects["Pinned"]) != "[1.0.0]" {
+	code, _, stderr := runHermetic(t, "update", "Example", "--include-pinned", "--project", root)
+	if code != ExitSuccess || projectVersion(t, projects["Behind"]) != "2.0.0" || projectVersion(t, projects["Pinned"]) != "[2.0.0]" {
 		t.Errorf("update Example: code %d, %s: %s", code, projectVersion(t, projects["Behind"]), stderr)
 	}
 	root, projects = latestWorkspace(t)

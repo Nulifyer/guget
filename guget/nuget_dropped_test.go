@@ -389,12 +389,17 @@ func TestUnreadDependenciesAreReported(t *testing.T) {
 func TestUpdateSaysWhyAReferenceStays(t *testing.T) {
 	files := map[string]string{"app/app.csproj": droppedProject("net8.0", []string{"A 10.0.0", "C 10.0.0"})}
 	feed := []goldenFeedPackage{needsB, needsC, droppedC}
-	want := "A stays at 10.0.0 in app.csproj, not 11.0.0: it needs C >=11.0.0, kept at 10.0.0"
-	for _, argv := range [][]string{{"update", "--all", "--dry-run"}, {"update", "A", "--all", "--dry-run"}} {
+	for _, tc := range []struct {
+		argv []string
+		want string
+	}{
+		{[]string{"update", "--all", "--dry-run"}, "A stays at 10.0.0 in app.csproj, not 11.0.0: it needs C >=11.0.0, kept at 10.0.0"},
+		{[]string{"update", "A", "--all", "--dry-run"}, "app.csproj: nothing newer that fits C 10.0.0; --version 11.0.0 updates A anyway"},
+	} {
 		root := linkedCLIRoot(t, files, feed)
-		code, _, stderr := runHermetic(t, append(argv, "--project", root)...)
-		if code != ExitSuccess || !strings.Contains(stderr, want) {
-			t.Errorf("%v: exit %d:\n%s", argv, code, stderr)
+		code, _, stderr := runHermetic(t, append(tc.argv, "--project", root)...)
+		if code != ExitSuccess || !strings.Contains(stderr, tc.want) {
+			t.Errorf("%v: exit %d:\n%s", tc.argv, code, stderr)
 		}
 	}
 }

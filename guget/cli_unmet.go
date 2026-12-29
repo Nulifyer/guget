@@ -87,6 +87,9 @@ func unusableWarnings(refs []model.Ref, to, manifests []string) []string {
 			continue
 		}
 		notes.addUnusable(ref.Project.Adapter, ref.Project.Project, ref.Dependency().Name, to[i], a.Versions)
+		if row := model.NewRow([]model.Ref{ref}, ""); len(row.InstalledDropped) == 0 {
+			notes.addDropped(ref.Project.Adapter, ref.Project.Project, ref.Dependency().Name, to[i], a.Versions)
+		}
 	}
 	return notes.lines(manifests)
 }
@@ -100,7 +103,15 @@ func (notes *projectNotes) addUnusable(adapter ecosystem.Adapter, project ecosys
 	}
 	text := strings.TrimSuffix(versions[i].Reason, ".")
 	if text == "" {
-		text = version + " does not support " + cmp.Or(model.PlatformLabel(project), "the project's platform")
+		platforms := cmp.Or(model.PlatformLabel(project), "the project's platform")
+		if checker, ok := adapter.(ecosystem.UnusablePlatforms); ok {
+			unusable := checker.UnusableBy(project, versions[i])
+			if len(unusable) == 0 {
+				return // another project sharing the version cannot use it
+			}
+			platforms = joinAnd(unusable)
+		}
+		text = version + " does not support " + platforms
 	}
 	notes.add(name+" "+text, "", project.Manifest)
 }
@@ -122,9 +133,9 @@ func indexOfVersion(adapter ecosystem.Adapter, version string, versions []ecosys
 	})
 }
 
-// updateUnusableWarnings are the unusableWarnings of up, for every one of
-// refs, the declarations updated, that takes a version up writes: up edits
-// an entry they share once.
+// updateUnusableWarnings are the unusableWarnings of up, for every declaration
+// that takes a version up writes: one of refs, the declarations updated, or
+// another that moves along.
 func updateUnusableWarnings(up ecoUpdate, refs []ecoRef, projects []*ecoProject) []string {
 	models := map[*ecoProject]*model.Project{}
 	refOf := func(ref ecoRef) model.Ref {
@@ -141,6 +152,11 @@ func updateUnusableWarnings(up ecoUpdate, refs []ecoRef, projects []*ecoProject)
 			if ref != edited && model.SharesEntry(refOf(edited), refOf(ref)) {
 				takes, to = append(takes, refOf(ref)), append(to, up.versions[i])
 			}
+		}
+	}
+	for i, ref := range up.along {
+		if !slices.Contains(refs, ref) {
+			takes, to = append(takes, refOf(ref)), append(to, up.alongVersions[i])
 		}
 	}
 	return unusableWarnings(takes, to, ecoManifests(projects))

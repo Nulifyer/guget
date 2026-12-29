@@ -1,5 +1,7 @@
 exit code: 0
 stderr:
+guget: warning: could not read Broken.Pkg, Missing.Pkg to check what must move with Shared.Pkg
+guget: warning: Guget changes project files only; restore App.csproj, Web.csproj with --restore, or later with guget restore --file src/App/App.csproj --file src/Web/Web.csproj
 stdout:
 {
   "schemaVersion": 1,
@@ -29,6 +31,9 @@ stdout:
   "rolledBack": [],
   "conflicting": [],
   "unrecovered": [],
-  "warnings": [],
+  "warnings": [
+    "could not read Broken.Pkg, Missing.Pkg to check what must move with Shared.Pkg",
+    "Guget changes project files only; restore App.csproj, Web.csproj with --restore, or later with guget restore --file src/App/App.csproj --file src/Web/Web.csproj"
+  ],
   "lockfilesBehind": []
 }

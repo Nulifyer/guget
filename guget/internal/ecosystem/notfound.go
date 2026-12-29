@@ -11,11 +11,18 @@ var ErrPackageNotFound = errors.New("not found")
 // NuGet's when every source the project may use is a folder.
 var ErrNoSource = errors.New("no source to ask")
 
+// ErrNoAnswer matches an UpdateVersion error that says a source had to answer
+// for the version and did not.
+var ErrNoAnswer = errors.New("no answer from a source")
+
 // NotFound is an error with text that matches ErrPackageNotFound.
 func NotFound(text string) error { return &markedError{text, ErrPackageNotFound} }
 
 // NoSource is an error with text that matches ErrNoSource.
 func NoSource(text string) error { return &markedError{text, ErrNoSource} }
+
+// NoAnswer is an error with text that matches ErrNoAnswer.
+func NoAnswer(text string) error { return &markedError{text, ErrNoAnswer} }
 
 type markedError struct {
 	text string

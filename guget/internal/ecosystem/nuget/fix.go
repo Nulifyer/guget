@@ -260,6 +260,21 @@ func (a *Adapter) pinningConsumers(project *msbuild.ParsedProject, central strin
 	return consumers
 }
 
+// withUnlisted is metadata with its unlisted versions counted as listed, for a
+// version the user named.
+func withUnlisted(metadata feed.PackageMetadata) feed.PackageMetadata {
+	if metadata.Info == nil {
+		return metadata
+	}
+	info := *metadata.Info
+	info.Versions = slices.Clone(info.Versions)
+	for i := range info.Versions {
+		info.Versions[i].Unlisted = false
+	}
+	metadata.Info = &info
+	return metadata
+}
+
 // versionSourceProblem says why version of name must not be written for
 // consumers, or "": one of their NuGet sources does not list it. With
 // several consumers sharing owner, as for update of a shared version, a
@@ -278,13 +293,8 @@ func (a *Adapter) versionSourceProblem(ctx context.Context, consumers []*msbuild
 	metadataFor := func(consumer *msbuild.ParsedProject) feed.PackageMetadata {
 		scopes := sources.Mapping.ScopesForPaths(consumer.FilePath)
 		metadata := feed.IntersectScopedMetadata(scopes, a.scopedMetadata(ctx, services, sources.Mapping, name, scopes, nil))
-		if unlisted && metadata.Info != nil {
-			info := *metadata.Info
-			info.Versions = slices.Clone(info.Versions)
-			for i := range info.Versions {
-				info.Versions[i].Unlisted = false
-			}
-			metadata.Info = &info
+		if unlisted {
+			return withUnlisted(metadata)
 		}
 		return metadata
 	}

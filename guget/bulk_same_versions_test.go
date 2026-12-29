@@ -5,6 +5,7 @@ import (
 	"context"
 	"io/fs"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -136,8 +137,13 @@ func (tc bulkCase) serve(t *testing.T) {
 	})
 }
 
+// nugetVersion is a version written in an MSBuild file: of a package, or of a
+// property whose name ends in V.
+var nugetVersion = regexp.MustCompile(`(?:Include|Update)="([^"]+)" Version(?:Override)?="([^"$]+)"|<(\w*V)>([^<]+)<`)
+
 // declaredIn are the declarations of the workspace at root, sorted, as
-// "folder package spec".
+// "folder package spec". For .NET it is "file package spec", and the file's
+// properties.
 func declaredIn(t *testing.T, root string) []string {
 	t.Helper()
 	var files []string
@@ -149,9 +155,16 @@ func declaredIn(t *testing.T, root string) []string {
 	}); err != nil {
 		t.Fatal(err)
 	}
+	var out []string
+	for _, file := range files {
+		if ext := filepath.Ext(file); ext == ".csproj" || ext == ".props" {
+			for _, m := range nugetVersion.FindAllStringSubmatch(readFile(t, file), -1) {
+				out = append(out, filepath.Base(file)+" "+m[1]+m[3]+" "+m[2]+m[4])
+			}
+		}
+	}
 	adapters := cliEcosystemAdapters()
 	load := loadEcosystemProjects(root, adapters, files, nil, false)
-	var out []string
 	for i := range adapters {
 		for _, p := range load.projects[i] {
 			for _, d := range p.Dependencies {

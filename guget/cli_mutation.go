@@ -1,21 +1,15 @@
 package main
 
 import (
-	"cmp"
 	"context"
-	"errors"
 	"fmt"
-	"maps"
 	"path/filepath"
 	"slices"
 	"strings"
 
 	"github.com/nulifyer/guget/internal/ecosystem"
 	"github.com/nulifyer/guget/internal/ecosystem/nuget"
-	"github.com/nulifyer/guget/internal/ecosystem/nuget/feed"
 	"github.com/nulifyer/guget/internal/ecosystem/nuget/msbuild"
-	"github.com/nulifyer/guget/internal/ecosystem/nuget/projectedit"
-	nugetversion "github.com/nulifyer/guget/internal/ecosystem/nuget/version"
 	"github.com/nulifyer/guget/internal/edit"
 	"github.com/nulifyer/guget/internal/logging"
 	"github.com/nulifyer/guget/internal/timing"
@@ -26,17 +20,15 @@ import (
 //  1. routeMutation finds the ecosystem and the targets: --file projects for
 //     add, the declarations of PACKAGE for update and remove.
 //  2. A planner fills the plan document's rows and warnings and returns a
-//     mutationPlan. For ecosystems behind an adapter, update chooses each
-//     declaration's target with model.ChooseUpdate (and its pin rule) and
-//     asks the adapter's UpdateVersion for the edit or the lockfile-only
-//     move; add and remove ask the adapter's PackageManager.
+//     mutationPlan. update chooses each declaration's target as the TUI's
+//     keys do (updateOne) and asks the adapter's UpdateVersion for the edit
+//     or the lockfile-only move. add and remove ask the adapter's
+//     PackageManager.
 //  3. applyMutation writes the plan as one internal/edit transaction, and
 //     with --restore runs the restore, which brings the lockfiles along and
 //     makes the moves inside declared specs. Without --restore it runs no
 //     package manager: the lockfiles stay behind and the moves wait, and
 //     the document's lockfilesBehind says so.
-//
-// update PACKAGE still plans NuGet in its own branch (planNuGetMutation).
 
 type planDocument struct {
 	cliDocHeader
@@ -95,16 +87,14 @@ func planColumnsFor(rows []nuget.PlanRow) []cliColumn {
 // applyMutation writes it. The plan document already holds its rows and
 // warnings.
 type mutationPlan struct {
-	// edits is NuGet's transaction, built while planning because building
-	// it checks ownership. Other ecosystems' file changes are in changes
-	// and become a transaction when applied. Either may be empty.
-	edits   edit.Plan
+	// changes are the file changes, which become one transaction when
+	// applied. They may be empty.
 	changes []edit.Change
 	// moves are the updates inside declared specs, which only the
 	// lockfile takes (ecosystem.Update.Commands): --restore makes them as
 	// part of the restore; otherwise they wait, and nothing runs.
 	moves []pendingMove
-	// projects are every loaded project of the other ecosystems.
+	// projects are every loaded project.
 	projects []*ecoProject
 	// restore runs --restore once the write changed files or moves wait;
 	// changed are the paths written. It plans from the manifests as
@@ -162,8 +152,6 @@ func (r *cliRuntime) runMutation(ctx context.Context, verb string, inv *cliInvoc
 	}
 	var plan mutationPlan
 	switch {
-	case route.nugetFiles != nil:
-		plan, code = r.planNuGetMutation(ctx, inv, doc, snapshot, *route.nugetFiles)
 	case verb == "add":
 		plan, code = r.planEcoAddCommand(ctx, inv, doc, route)
 	case verb == "remove":
@@ -180,19 +168,6 @@ func (r *cliRuntime) runMutation(ctx context.Context, verb string, inv *cliInvoc
 		plan.show = r.pathDisplay(snapshot).show
 		for i := range doc.Changes {
 			doc.Changes[i].Path = plan.show(doc.Changes[i].Path)
-		}
-	}
-	if verb == "update" && r.collectMoves == nil {
-		skipped := 0
-		for _, row := range doc.Changes {
-			if row.Operation == nuget.PinnedSkipOperation {
-				skipped++
-			}
-		}
-		if skipped > 0 {
-			warning := fmt.Sprintf("%d pinned declaration(s) of %s left unchanged; pass --include-pinned to update them", skipped, args.positionals[0])
-			doc.Warnings = append(doc.Warnings, warning)
-			r.emitWarnings([]string{warning})
 		}
 	}
 	return r.applyMutation(ctx, inv, doc, verb, plan)
@@ -237,7 +212,7 @@ func (r *cliRuntime) applyMutation(ctx context.Context, inv *cliInvocation, doc 
 		return shown
 	}
 	applyResult := cliResult{Document: doc, Items: []*planDocument{doc}, Rows: &doc.Changes, Columns: planColumnsFor(doc.Changes)}
-	edits := plan.edits
+	var edits edit.Plan
 	if len(plan.changes) > 0 {
 		var err error
 		if edits, err = edit.NewPlan(plan.changes...); err != nil {
@@ -339,408 +314,9 @@ func (r *cliRuntime) noteFailedWrite(doc *planDocument, rolledBack, conflicting,
 	}
 }
 
-// planNuGetMutation plans update PACKAGE for .NET projects. It is the last
-// verb that plans NuGet through PlanPackageMutation over the workspace scan's
-// projects and not through nuget.Adapter: add and remove take the planners of
-// the other ecosystems.
-func (r *cliRuntime) planNuGetMutation(ctx context.Context, inv *cliInvocation, doc *planDocument, snapshot *workspaceSnapshot, nugetFiles []string) (mutationPlan, ExitCode) {
-	args := inv.args
-	packageID := args.positionals[0]
-	// latest: update chooses each declaration's version from the package
-	// metadata (the update target).
-	latest := args.value("version", "") == ""
-	if version := args.value("version", ""); version != "" {
-		if err := projectedit.ValidateVersion(version); err != nil {
-			return mutationPlan{}, inv.fail(ExitUsage, "invalid --version: %v", err)
-		}
-	}
-	targets, err := mutationTargets(snapshot, doc.Workspace, nugetFiles, args.bools["all"], packageID)
-	if err != nil {
-		return mutationPlan{}, inv.fail(ExitUsage, "%v", err)
-	}
-	// An update the user names no version for, and every update of an
-	// update without PACKAGE, never moves a declaration down.
-	options := nuget.MutationOptions{Context: ctx, NoDowngrade: latest || r.keepHolds}
-	if !args.bools["include-pinned"] {
-		options.SkipLocked = args.bools["all"]
-		options.RefuseLocked = !args.bools["all"]
-	}
-	partialMetadata := false
-	// A version written to a file other projects take it from too must be
-	// available from the sources of each of them, not only the targets.
-	owners := nuget.SharedOwnersFor(snapshot.SourceMapping, snapshot.ParsedProjects, targets, packageID)
-	explicitVersion := args.value("version", "")
-	checkShared := !latest && len(owners) > 0
-	var metadata cliMetadata
-	if latest || checkShared {
-		metaCtx, cancel := metadataContext(ctx, inv)
-		request := metadataRequest{ID: packageID}
-		for _, target := range targets {
-			request.Projects = append(request.Projects, target.FilePath)
-		}
-		for _, owner := range owners {
-			for _, path := range owner.ConsumerPaths() {
-				if !slices.Contains(request.Projects, path) {
-					request.Projects = append(request.Projects, path)
-				}
-			}
-		}
-		metadata = r.fetchCLIMetadata(metaCtx, snapshot, []metadataRequest{request})
-		if latest {
-			// The installed packages that may cap the update.
-			users := slices.Clone(targets)
-			for _, owner := range owners {
-				users = append(users, owner.Consumers...)
-			}
-			metadata = r.withLimits(metaCtx, snapshot, users, []string{packageID}, metadata)
-			metadata = r.withCompanions(metaCtx, snapshot, metadata, cliUpdateTarget(args), func(metadata cliMetadata) []companionMove {
-				return plannedCompanionMoves(snapshot, metadata, targets, []string{packageID}, cliUpdateTarget(args), args.bools["include-pinned"])
-			})
-		}
-		timedOut := metadataTimedOut(ctx, metaCtx)
-		cancel()
-		if ctx.Err() != nil {
-			return mutationPlan{}, ExitInterrupted
-		}
-		if timedOut {
-			return mutationPlan{}, metadataTimeout(inv, metaCtx)
-		}
-		doc.Warnings = redactAll(metadata.warnings)
-		r.emitWarnings(metadata.warnings)
-	}
-	if checkShared {
-		for _, owner := range owners {
-			problem, missing := nuget.SharedOwnerVersionProblem(owner, packageID, explicitVersion, func(project *msbuild.ParsedProject) feed.PackageMetadata {
-				return metadata.forProject(packageID, project.FilePath)
-			})
-			switch {
-			case problem == "":
-			case missing:
-				return mutationPlan{}, inv.fail(ExitSource, "%s", problem)
-			default:
-				return mutationPlan{}, inv.fail(ExitRefused, "edit refused: %s", problem)
-			}
-		}
-	}
-	var sharedWarnings []string
-	if latest {
-		policy := cliUpdateTarget(args)
-		doc.UpdateTarget = stringPtr(string(policy))
-		// Each project updates from what its own NuGet configuration allows,
-		// as restore and dotnet package update resolve each project alone.
-		infos := make(map[*msbuild.ParsedProject]*feed.PackageInfo, len(targets))
-		for _, target := range targets {
-			info := metadata.forProject(packageID, target.FilePath).Info
-			if info == nil && referencesPackage(target, packageID) {
-				if len(targets) == 1 {
-					return mutationPlan{}, inv.fail(ExitSource, "no source supplied metadata for %s", packageID)
-				}
-				return mutationPlan{}, inv.fail(ExitSource, "no source that %s may use supplied metadata for %s", target.FileName, packageID)
-			}
-			infos[target] = info
-		}
-		partialMetadata = metadata.incomplete
-		var own versionSelector = latestVersionSelector(snapshot, metadata, func(project *msbuild.ParsedProject) *feed.PackageInfo {
-			if info, ok := infos[project]; ok {
-				return info
-			}
-			return metadata.forProject(packageID, project.FilePath).Info
-		}, policy, args.bools["include-pinned"])
-		// Projects linked by ProjectReference share one version.
-		var linked, capped []string
-		if r.definitionVersions == nil {
-			own, linked, capped = linkedVersions(snapshot, metadata, targets, packageID, policy, !args.bools["include-pinned"], own)
-		}
-		for _, note := range linkedNotes(packageID, linked, capped) {
-			doc.Notes = append(doc.Notes, note)
-			fmt.Fprintln(r.stderr, "guget: "+note)
-		}
-		shared := make(map[string]nuget.SharedOwner, len(owners))
-		for _, owner := range owners {
-			shared[nuget.PackageOwner(owner.Consumers[0], packageID)] = owner
-		}
-		warn := func(format string, args ...any) {
-			if warning := fmt.Sprintf(format, args...); !slices.Contains(sharedWarnings, warning) {
-				sharedWarnings = append(sharedWarnings, warning)
-			}
-		}
-		// A shared owner gets the target of the versions every project taking
-		// its version from it can use; otherwise it is left unchanged.
-		options.SelectVersion = func(project *msbuild.ParsedProject, installed msbuild.PackageReference) (string, bool) {
-			owner, isShared := shared[nuget.PackageOwner(project, packageID)]
-			if !isShared {
-				return own(project, installed)
-			}
-			name := filepath.Base(owner.Path)
-			combined := feed.IntersectScopedMetadata(owner.Scopes, metadata.packages[strings.ToLower(packageID)])
-			if combined.Info == nil {
-				var unknown []string
-				for _, consumer := range owner.Consumers {
-					if !nuget.MetadataAnswered(metadata.forProject(packageID, consumer.FilePath)) {
-						unknown = append(unknown, consumer.FileName)
-					}
-				}
-				if len(unknown) > 0 {
-					partialMetadata = true
-					warn("%s in %s left unchanged: %s takes its version from there too, and no source supplied its metadata", packageID, name, strings.Join(unknown, ", "))
-				} else {
-					warn("%s in %s left unchanged: no version is available from the NuGet sources of every project sharing it (%s)", packageID, name, owner.ConsumerNames())
-				}
-				return "", false
-			}
-			version, ok := latestVersionSelector(snapshot, metadata, func(*msbuild.ParsedProject) *feed.PackageInfo { return combined.Info }, policy, args.bools["include-pinned"])(project, installed)
-			if !ok {
-				if _, newer := own(project, installed); newer {
-					warn("%s in %s left unchanged: no newer version is available from the NuGet sources of every project sharing it (%s)", packageID, name, owner.ConsumerNames())
-				}
-			}
-			return version, ok
-		}
-		if planned := r.definitionVersions; planned != nil {
-			// The run settled each definition's version: write those.
-			options.SelectVersion = func(project *msbuild.ParsedProject, installed msbuild.PackageReference) (string, bool) {
-				version := plannedVersionFor(planned, project, packageID)
-				return version, version != ""
-			}
-		}
-	}
-	if latest && r.definitionVersions == nil && r.collectMoves == nil {
-		// What a hold passes over, as the other ecosystems' update says.
-		choose := options.SelectVersion
-		pinsMove := args.bools["include-pinned"]
-		assess := packageAssessor(snapshot, metadata, func(project *msbuild.ParsedProject) *feed.PackageInfo {
-			return metadata.forProject(packageID, project.FilePath).Info
-		}, cliUpdateTarget(args))
-		options.SelectVersion = func(project *msbuild.ParsedProject, installed msbuild.PackageReference) (string, bool) {
-			version, ok := choose(project, installed)
-			if installed.Locked || !nugetversion.Held(installed.Requested) || ok && !pinsMove {
-				return version, ok
-			}
-			past := assess(project, installed).Unheld
-			if past == nil {
-				return version, ok
-			}
-			to := past.SemVer.String()
-			if !pinsMove {
-				// Nothing newer is inside the hold: the version is past
-				// it, which the plan skips with --all and refuses with
-				// --file.
-				return to, true
-			}
-			if _, rewritable := (nugetversion.Versioning{}).Rewrite(installed.Requested, to); !rewritable {
-				warning := fmt.Sprintf("%s stays inside %s, a range Guget cannot rewrite; edit %s by hand to go to %s", packageID, installed.Requested, filepath.Base(nuget.PackageOwner(project, packageID)), to)
-				if !slices.Contains(sharedWarnings, warning) {
-					sharedWarnings = append(sharedWarnings, warning)
-				}
-			}
-			return version, ok
-		}
-	}
-	// The moves the plan writes, for the notes of the ones a limit stops.
-	var written, stays []nugetBulkMove
-	if latest && options.SelectVersion != nil {
-		selectVersion := options.SelectVersion
-		owners := make(map[string]*msbuild.ParsedProject, len(snapshot.ParsedProjects))
-		for _, project := range snapshot.ParsedProjects {
-			owners[nuget.OwnerKey(filepath.Clean(project.FilePath))] = project
-		}
-		options.SelectVersion = func(project *msbuild.ParsedProject, installed msbuild.PackageReference) (string, bool) {
-			version, ok := selectVersion(project, installed)
-			if owner := owners[nuget.OwnerKey(filepath.Clean(project.FilePath))]; ok && owner != nil && nugetversion.ParseSemVer(version).IsNewerThan(installed.Version) {
-				move := nugetBulkMove{project: owner, view: project, name: installed.Name, to: version}
-				if project != owner {
-					// One definition of a file that defines the package
-					// once per group of frameworks.
-					for tf := range project.TargetFrameworks {
-						move.frameworks = append(move.frameworks, tf.String())
-					}
-				}
-				written = append(written, move)
-			} else if owner != nil && project == owner {
-				stays = append(stays, nugetBulkMove{project: owner, view: project, name: installed.Name, to: installed.Version.String()})
-			}
-			return version, ok
-		}
-	}
-	plan, rows, skipped, err := nuget.PlanPackageMutation("update", packageID, explicitVersion, mutationTargetsFor(targets), options)
-	if err != nil {
-		var pinned nuget.PinnedPackageError
-		switch {
-		case ctx.Err() != nil:
-			return mutationPlan{}, ExitInterrupted
-		case errors.As(err, &pinned):
-			return mutationPlan{}, inv.fail(ExitRefused, "edit refused: %v; pass --include-pinned to update it", err)
-		default:
-			return mutationPlan{}, inv.fail(ExitRefused, "edit refused: %v", err)
-		}
-	}
-	// neededRows are the rows of the other packages the update moves too.
-	needsKnown := false
-	neededRows := map[string][]nuget.PlanRow{}
-	if latest && r.collectMoves == nil && r.definitionVersions == nil {
-		// What the versions about to be written need in turn.
-		code, known := ExitSuccess, len(metadata.warnings)
-		if metadata, code = r.readIndirect(ctx, inv, snapshot, metadata, writtenMoves(written, rows), true); code != ExitSuccess {
-			return mutationPlan{}, code
-		}
-		if notes := metadata.warnings[known:]; len(notes) > 0 {
-			doc.Warnings = append(doc.Warnings, redactAll(notes)...)
-			r.emitWarnings(notes)
-		}
-		partialMetadata = partialMetadata || metadata.incomplete
-	}
-	if latest && r.collectMoves == nil && r.definitionVersions == nil {
-		needed, known, code := r.planNuGetNeeded(ctx, inv, snapshot, metadata, packageID, writtenMoves(written, rows))
-		if code != ExitSuccess {
-			return mutationPlan{}, code
-		}
-		needsKnown = known
-		if len(needed.rows) > 0 {
-			var versions []string
-			for _, move := range writtenMoves(written, rows) {
-				versions = append(versions, move.to)
-			}
-			doc.AlsoUpdates = needed.rows
-			if code := r.confirmNeeded(ctx, inv, doc, updateNamed(packageID, versions)); code != ExitSuccess {
-				return mutationPlan{}, code
-			}
-			merged, conflicts := edit.Merge(append(plan.Changes(), needed.changes...))
-			if len(conflicts) > 0 {
-				return mutationPlan{}, inv.fail(ExitRefused, "edit refused: %s and a package it needs share a version Guget cannot write together", packageID)
-			}
-			if plan, err = edit.NewPlan(merged...); err != nil {
-				return mutationPlan{}, inv.fail(ExitRefused, "edit refused: %v", err)
-			}
-			neededRows = needed.planRows
-		}
-	}
-	if len(sharedWarnings) > 0 {
-		doc.Warnings = append(doc.Warnings, redactAll(sharedWarnings)...)
-		r.emitWarnings(sharedWarnings)
-	}
-	if !args.bools["all"] && r.collectMoves == nil {
-		// update --file moves the projects named, as asked, and warns
-		// about the ones linked to them it leaves lower.
-		if warning := behindLinkedWarning(snapshot, metadata, packageID, rows); warning != "" {
-			doc.Warnings = append(doc.Warnings, redactAll([]string{warning})...)
-			r.emitWarnings([]string{warning})
-		}
-		if latest {
-			// The same for what a linked project needs newer.
-			if needs := linkedNeedsWarnings(snapshot, metadata, writtenMoves(written, rows), neededRows); len(needs) > 0 {
-				doc.Warnings = append(doc.Warnings, redactAll(needs)...)
-				r.emitWarnings(needs)
-			}
-		}
-	}
-	if r.collectMoves == nil && !needsKnown {
-		if needs := needsWarnings(snapshot, metadata, packageID, rows); len(needs) > 0 {
-			doc.Warnings = append(doc.Warnings, redactAll(needs)...)
-			r.emitWarnings(needs)
-		}
-	}
-	if latest && r.collectMoves == nil && !cliUpdateTarget(args).ChecksCompatibility() {
-		if notes := nugetUnusableWarnings(snapshot.ParsedProjects, metadata, writtenMoves(written, rows)); len(notes) > 0 {
-			doc.Warnings = append(doc.Warnings, redactAll(notes)...)
-			r.emitWarnings(notes)
-		}
-	}
-	if r.collectMoves == nil && len(written)+len(stays) > 0 {
-		// A move that stops below a limit says what it passed over, as
-		// update without PACKAGE does for its moves (it says so for its
-		// nested updates itself).
-		if notes := cappedMoveNotes(snapshot, metadata, cliUpdateTarget(args), written, stays); len(notes) > 0 {
-			doc.Warnings = append(doc.Warnings, redactAll(notes)...)
-			r.emitWarnings(notes)
-		}
-	}
-	if !args.bools["restore"] {
-		// Without --restore the lock files of the projects the write
-		// touches stay behind, as other ecosystems' lockfiles do.
-		behind := nugetLockfilesBehind(doc.Workspace, snapshot.ParsedProjects, rows, packageID)
-		for _, name := range slices.Sorted(maps.Keys(neededRows)) {
-			behind = mergeLockfilesBehind(behind, nugetLockfilesBehind(doc.Workspace, snapshot.ParsedProjects, neededRows[name], name))
-		}
-		if r.deferLocks != nil {
-			// An update without PACKAGE writes them once at the end.
-			r.deferLocks.planned(plan.Changes())
-		}
-		// guget writes the lock files it can itself, as restore would.
-		var locks []edit.Change
-		var kept []lockfileBehindRow
-		var left []string
-		var err error
-		if r.deferLocks != nil {
-			kept = behind
-		} else {
-			locks, kept, left, err = writeNuGetLockfiles(ctx, snapshot, plan.Changes(), behind)
-		}
-		if err != nil {
-			return mutationPlan{}, ExitInterrupted
-		}
-		if len(locks) > 0 {
-			if plan, err = plan.With(locks...); err != nil {
-				return mutationPlan{}, inv.fail(ExitRefused, "edit refused: %v", err)
-			}
-		}
-		doc.LockfilesBehind = kept
-		if len(left) > 0 {
-			// An update without PACKAGE's nested runs say it too: the
-			// summary at the end counts the lockfiles, not why.
-			doc.Warnings = append(doc.Warnings, redactAll(left)...)
-			r.emitWarnings(left)
-		}
-		if r.collectMoves == nil {
-			if warnings := lockfileWarnings(doc.Workspace, doc.LockfilesBehind, nil, true); len(warnings) > 0 {
-				doc.Warnings = append(doc.Warnings, warnings...)
-				r.emitWarnings(warnings)
-			}
-		}
-	}
-	for _, name := range slices.Sorted(maps.Keys(neededRows)) {
-		rows = append(rows, neededRows[name]...)
-	}
-	paths := r.pathDisplay(snapshot)
-	for i := range rows {
-		rows[i].Path = paths.show(rows[i].Path)
-	}
-	doc.Changes, doc.Skipped = rows, skipped
-	interactive := args.bools["interactive"]
-	return mutationPlan{
-		edits:   plan,
-		show:    paths.show,
-		partial: partialMetadata,
-		restore: func(ctx context.Context, changed []string) ([]restoreRow, ExitCode) {
-			return r.runRestorePlan(ctx, planNuGetRestore(snapshot, targets, changed), interactive)
-		},
-	}, ExitSuccess
-}
-
-// writtenMoves are the moves of written whose file rows says the plan
-// writes: a pin the plan skips is none.
-func writtenMoves(written []nugetBulkMove, rows []nuget.PlanRow) []nugetBulkMove {
-	files := map[string]bool{}
-	for _, row := range rows {
-		if row.Operation == "update version" || row.Operation == "update property" {
-			files[nuget.OwnerKey(outputPathIdentity(row.Path))] = true
-		}
-	}
-	return slices.DeleteFunc(slices.Clone(written), func(move nugetBulkMove) bool {
-		return !files[nuget.OwnerKey(outputPathIdentity(cmp.Or(move.view, move.project).SourceFileForPackage(move.name)))]
-	})
-}
-
 // referencesPackage reports whether the project declares packageID.
 func referencesPackage(project *msbuild.ParsedProject, packageID string) bool {
 	return nuget.ReferencesPackage(project, packageID)
-}
-
-func mutationTargetsFor(projects []*msbuild.ParsedProject) []nuget.MutationTarget {
-	targets := make([]nuget.MutationTarget, 0, len(projects))
-	for _, project := range projects {
-		targets = append(targets, nuget.MutationTarget{Project: project})
-	}
-	return targets
 }
 
 // mutationTargets resolves --file paths to discovered projects. With --all it

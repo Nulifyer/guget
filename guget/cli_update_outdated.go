@@ -69,12 +69,8 @@ type outdatedPackage struct {
 	// (settleNuGetBulk): the update names the others with --file, even
 	// under --all.
 	narrowed bool
-	// versions are, for a NuGet package, the version planned for each
-	// file: a narrowed update writes these, so it writes what was settled.
-	versions map[string]string
-	// definitions are the versions planned for each definition of a file
-	// that defines the package once per group of frameworks: a narrowed
-	// update writes each its own, never one version over all of them.
+	// definitions are, for a NuGet package, the version settled for each
+	// declaration, which its update writes.
 	definitions []plannedDefinition
 	// up is, for another ecosystem's package, what settleEcoUpdate settled.
 	up ecoUpdate
@@ -288,9 +284,7 @@ func (r *cliRuntime) runUpdateOutdated(ctx context.Context, inv *cliInvocation, 
 	pastHold := map[string]versionSelector{}
 	assessors := map[string]func(*msbuild.ParsedProject, msbuild.PackageReference) PackageAssessment{}
 	bounded := 0
-	// What each package's update says about linked projects, for the
-	// packages the run writes file by file: the others' nested updates
-	// say it themselves.
+	// What the run says about each package's linked projects.
 	linkNotes := map[string][]string{}
 	// unanswered are the packages left alone because a source failed for
 	// them, so a newer version may be missing: as Ctrl+U skips them.
@@ -446,21 +440,14 @@ func (r *cliRuntime) runUpdateOutdated(ctx context.Context, inv *cliInvocation, 
 			// Its own update, of the central file alone, and always to the
 			// settled version: planEcoUpdateCommand relies on it.
 			packages = append(packages, &outdatedPackage{ecosystem: string(ecosystem.NuGet), name: move.name, files: []string{move.project.FilePath},
-				narrowed: true, versions: map[string]string{move.project.FilePath: move.to}})
+				narrowed: true, definitions: []plannedDefinition{{file: move.project.FilePath, version: move.to}}})
 			continue
 		}
 		if move.held == nil {
 			add(string(ecosystem.NuGet), move.name, move.project.FilePath)
 			p := byKey[string(ecosystem.NuGet)+"\x00"+strings.ToLower(move.name)]
 			p.narrowed = narrowed[strings.ToLower(move.name)]
-			if move.frameworks != nil {
-				p.definitions = append(p.definitions, plannedDefinition{file: move.project.FilePath, name: move.name, frameworks: move.frameworks, version: move.to})
-				continue
-			}
-			if p.versions == nil {
-				p.versions = map[string]string{}
-			}
-			p.versions[move.project.FilePath] = move.to
+			p.definitions = append(p.definitions, plannedDefinition{file: move.project.FilePath, frameworks: move.frameworks, version: move.to})
 		}
 	}
 	listed := ecoListRows(ecoTargets, "", true)
@@ -503,21 +490,14 @@ func (r *cliRuntime) runUpdateOutdated(ctx context.Context, inv *cliInvocation, 
 		}
 	}
 
-	if metadata.limits != nil {
-		if reader := newCapReader(snapshot, metadata); reader != nil {
-			metadata.limits.ceilings = reader.ceilings
-		}
-		r.limitMetadata = metadata.limits
-		defer func() { r.limitMetadata = nil }()
-	}
 	common := passFlags(args, "project", includeIgnoredFlag, "interactive", "timeout")
 	selector := passFlags(args, "latest", "latest-compatible", "update-target", "include-pinned", "dry-run")
 	updated, failed := 0, 0
 	firstFailure, firstCode := "", ExitSuccess
 	edited := map[string]bool{}
-	// run is one nested update; it adds what the update did to doc.
-	pinnedFlags := passFlags(args, "include-pinned", "dry-run")
-	runOnce := func(p *outdatedPackage, version string, files ...string) (ExitCode, string) {
+	// run is one nested update, of files or with none of every project; it
+	// adds what the update did to doc.
+	run := func(p *outdatedPackage, files ...string) (ExitCode, string) {
 		argv := []string{p.name, "--ecosystem", p.ecosystem}
 		if len(files) == 0 {
 			argv = append(argv, "--all")
@@ -525,12 +505,9 @@ func (r *cliRuntime) runUpdateOutdated(ctx context.Context, inv *cliInvocation, 
 		for _, file := range files {
 			argv = append(argv, "--file", file)
 		}
-		if version != "" {
-			argv = append(append(argv, "--version", version), pinnedFlags...)
-		} else {
-			argv = append(argv, selector...)
-		}
-		argv = append(argv, common...)
+		argv = append(append(argv, selector...), common...)
+		r.settledVersions = p.definitions
+		defer func() { r.settledVersions = nil }()
 		sub := &planDocument{}
 		code, failure := r.nestedRun(ctx, "update", argv, sub)
 		if deferred != nil {
@@ -552,50 +529,6 @@ func (r *cliRuntime) runUpdateOutdated(ctx context.Context, inv *cliInvocation, 
 			edited[p.ecosystem] = true
 		}
 		doc.LockfilesBehind = mergeLockfilesBehind(doc.LockfilesBehind, sub.LockfilesBehind)
-		return code, failure
-	}
-	// run updates files, or with none every project; files with planned
-	// versions get them, one update per version.
-	run := func(p *outdatedPackage, files ...string) (ExitCode, string) {
-		if len(files) == 0 || p.versions == nil && p.definitions == nil {
-			return runOnce(p, "", files...)
-		}
-		var order []string
-		byVersion := map[string][]string{}
-		var defined []string
-		for _, file := range files {
-			if slices.ContainsFunc(p.definitions, func(d plannedDefinition) bool { return d.file == file }) {
-				defined = append(defined, file)
-				continue
-			}
-			version := p.versions[file]
-			if _, seen := byVersion[version]; !seen {
-				order = append(order, version)
-			}
-			byVersion[version] = append(byVersion[version], file)
-		}
-		code, failure := ExitSuccess, ""
-		runs := make([]func() (ExitCode, string), 0, len(order)+1)
-		for _, version := range order {
-			runs = append(runs, func() (ExitCode, string) { return runOnce(p, version, byVersion[version]...) })
-		}
-		if len(defined) > 0 {
-			// Each definition gets its own settled version.
-			runs = append(runs, func() (ExitCode, string) {
-				r.definitionVersions = p.definitions
-				defer func() { r.definitionVersions = nil }()
-				return runOnce(p, "", defined...)
-			})
-		}
-		for _, each := range runs {
-			c, f := each()
-			if c != ExitSuccess && (code == ExitSuccess || code == ExitPartial) {
-				code, failure = c, f
-			}
-			if c == ExitWrite || c == ExitTimeout || c == ExitInterrupted {
-				break
-			}
-		}
 		return code, failure
 	}
 	// writeLocks writes the lockfiles the finished updates deferred, once.
@@ -667,34 +600,12 @@ func (r *cliRuntime) runUpdateOutdated(ctx context.Context, inv *cliInvocation, 
 		var files []string
 		if !all || p.narrowed {
 			files = p.files
-			for _, note := range linkNotes[strings.ToLower(p.name)] {
-				doc.Notes = append(doc.Notes, note)
-				fmt.Fprintln(r.stderr, "guget: "+note)
-			}
+		}
+		for _, note := range linkNotes[strings.ToLower(p.name)] {
+			doc.Notes = append(doc.Notes, note)
+			fmt.Fprintln(r.stderr, "guget: "+note)
 		}
 		code, failure := run(p, files...)
-		if code == ExitRefused && (len(files) == 0 || len(files) > 1) && strings.Contains(failure, "is read-only") {
-			// One project's reference is read-only: update the others, as
-			// Ctrl+U does, each on its own.
-			moved := false
-			for _, file := range p.files {
-				code, failure := run(p, file)
-				switch code {
-				case ExitSuccess, ExitPartial:
-					moved = true
-					partial = partial || code == ExitPartial
-					continue
-				case ExitWrite, ExitTimeout, ExitInterrupted:
-					return stop(code, failure)
-				}
-				warning := fmt.Sprintf("%s (%s) left unchanged in %s: %s", p.name, p.ecosystem, relOrAbs(doc.Workspace, file), failure)
-				doc.Warnings = append(doc.Warnings, logging.RedactCredentials(warning))
-			}
-			if moved {
-				updated++
-				continue
-			}
-		}
 		switch code {
 		case ExitSuccess:
 			updated++
@@ -1152,31 +1063,27 @@ func ecoLimitNotes(listed, moves []ecoListed, held []*model.Blocker) []string {
 	return out
 }
 
-// plannedDefinition is the version an update without PACKAGE settled for
-// one definition of a package in a file that defines it once per group of
-// target frameworks (nuget.DeclarationViews).
+// plannedDefinition is the version an update without PACKAGE settled for a
+// package in file, or for the definition of it that frameworks read when the
+// file has one per group of target frameworks (nuget.DeclarationViews).
 type plannedDefinition struct {
-	file, name string
-	// frameworks are the definition's frameworks, sorted.
+	file       string
 	frameworks []string
 	version    string
 }
 
-// plannedVersionFor is the version planned holds for the definition of
-// packageID that project, as the planner limits it to one definition's
-// frameworks, reads; empty when there is none.
-func plannedVersionFor(planned []plannedDefinition, project *msbuild.ParsedProject, packageID string) string {
-	var frameworks []string
-	for tf := range project.TargetFrameworks {
-		frameworks = append(frameworks, tf.String())
-	}
-	key := frameworkKey(frameworks)
-	for _, p := range planned {
-		if strings.EqualFold(p.name, packageID) && sameOwnerFile(p.file, project.FilePath) && frameworkKey(p.frameworks) == key {
-			return p.version
+// settledPick is what a nested update writes: the version settled holds for
+// each declaration, and nothing where it has none.
+func settledPick(settled []plannedDefinition) model.UpdatePick {
+	return func(row model.Row) (string, bool) {
+		ref := row.Refs[0]
+		for _, p := range settled {
+			if sameOwnerFile(p.file, ref.Project.Manifest) && readBy(ref.Dependency(), p.frameworks) {
+				return versionUnlessAt(row, p.version), false
+			}
 		}
+		return "", false
 	}
-	return ""
 }
 
 // frameworkKey compares framework lists as sets of frameworks.

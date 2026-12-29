@@ -425,12 +425,10 @@ type cliRuntime struct {
 	// (lockfileRefresh.noticeOf); every document of the command lists them
 	// in its warnings (addRunWarnings). Nested runs share it.
 	restoreNotices *[]string
-	// definitionVersions, set for one nested run of an update without
-	// PACKAGE, are the versions it settled for each definition of the
-	// package in a file that defines it more than once (one per target
-	// framework): the nested update writes each its own, and leaves a
-	// definition it has none for where it is.
-	definitionVersions []plannedDefinition
+	// settledVersions, set for one nested run of an update without PACKAGE,
+	// are the versions it settled for the package's declarations: the nested
+	// update writes those, and leaves a declaration it has none for.
+	settledVersions []plannedDefinition
 	// limitMetadata, set for an update without PACKAGE's nested runs, is
 	// the run's metadata of every package that may cap an update
 	// (capReader), so the nested updates need not fetch it again.

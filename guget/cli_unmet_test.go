@@ -39,14 +39,14 @@ func TestStablePolicyWarnsWhatAFrameworkCannotUse(t *testing.T) {
 		want  []string
 	}{
 		{"every package", app("net8.0", "New 1.0.0", "C"), []string{"--update-target", "stable"}, []string{strings.ReplaceAll(newOn8, "%s", "app"), "C 11.0.0 has no net8.0 build (app.csproj)"}},
-		{"one package", app("net8.0", "New 1.0.0"), []string{"New", "--update-target", "stable"}, []string{strings.ReplaceAll(newOn8, "%s", "app")}},
+		{"one package", app("net8.0", "New 1.0.0"), []string{"New", "--update-target", "stable"}, []string{"New 2.0.0 does not support net8.0 (app.csproj)"}},
 		{"the stable policy", app("net8.0", "New 1.0.0"), []string{"--update-target", "stable"}, []string{strings.ReplaceAll(newOn8, "%s", "app")}},
 		{"one of two frameworks", app("net8.0;net10.0", "New 1.0.0"), []string{"--update-target", "stable"}, []string{strings.ReplaceAll(newOn8, "%s", "app")}},
 		{"frameworks that can", app("net10.0", "New 1.0.0", "C"), []string{"--update-target", "stable"}, nil},
 		{"on a dropped version already", app("net8.0", "C 11.0.0"), []string{"--update-target", "stable"}, nil},
 		{"the compatible policy", app("net8.0", "New 1.0.0", "C"), nil, nil},
 		{"a shared version", central, []string{"--update-target", "stable"}, []string{strings.ReplaceAll(newOn8, "%s", "old")}},
-		{"one project of a shared version", central, []string{"New", "--update-target", "stable", "--file", "now"}, []string{strings.ReplaceAll(newOn8, "%s", "old")}},
+		{"one project of a shared version", central, []string{"New", "--update-target", "stable", "--file", "now"}, []string{"New 2.0.0 does not support net8.0 (old.csproj)"}},
 		{"a reference for one framework", map[string]string{"app/app.csproj": conditional}, []string{"New", "--update-target", "stable"}, nil},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

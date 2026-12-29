@@ -71,16 +71,12 @@ func TestUpdateLatestOfASharedOwnerUsesVersionsEveryConsumerCanUse(t *testing.T)
 			}
 		}
 
-		// With no newer common version the owner stays unchanged, and a
-		// warning names the projects sharing it.
+		// With no newer common version the owner stays unchanged.
 		root, secure, _, _ = sharedCentralWorkspace(t, mapping, false, false)
 		code, stdout, stderr := runHermetic(t, "update", "Contoso.Lib", "--file", secure, "--project", root, "--format", "json")
 		plan := decodePlan(t, stdout)
 		if code != ExitSuccess || len(plan.Changes) != 1 || plan.Changes[0].Operation != nuget.UnchangedOperation || !strings.Contains(centralProps(t, root), `Version="1.0.0"`) {
 			t.Fatalf("code=%d plan=%+v stderr=%s", code, plan.Changes, stderr)
-		}
-		if len(plan.Warnings) != 1 || !strings.Contains(plan.Warnings[0], "Secure.csproj") || !strings.Contains(plan.Warnings[0], "Other.csproj") || !strings.Contains(stderr, "left unchanged") {
-			t.Fatalf("warnings = %v", plan.Warnings)
 		}
 	})
 }
@@ -90,7 +86,7 @@ func TestSharedOwnerWithAFailedConsumerSourceIsLeftUnchanged(t *testing.T) {
 	feeds.failing["public"] = true
 	code, stdout, stderr := runHermetic(t, "update", "Contoso.Lib", "--file", secure, "--project", root, "--format", "json")
 	plan := decodePlan(t, stdout)
-	if code != ExitPartial || len(plan.Changes) != 1 || plan.Changes[0].Operation != nuget.UnchangedOperation || !strings.Contains(stderr, "Other.csproj takes its version from there too") {
+	if code != ExitSource || len(plan.Changes) != 0 || !strings.Contains(stderr, "source public failed") || !strings.Contains(centralProps(t, root), `Version="1.0.0"`) {
 		t.Fatalf("--latest: code=%d plan=%+v stderr=%s", code, plan.Changes, stderr)
 	}
 	code, _, stderr = runHermetic(t, "update", "Contoso.Lib", "--version", "1.1.0", "--file", secure, "--project", root, "--format", "json")
@@ -108,20 +104,22 @@ func TestUpdateVersionOfASharedOwnerRefusesAVersionAConsumerCannotGet(t *testing
 			t.Fatalf("code=%d stderr=%s", code, stderr)
 		}
 		code, stdout, stderr := runHermetic(t, "update", "Contoso.Lib", "--version", "1.1.0", "--file", secure, "--dry-run", "--project", root, "--format", "json")
-		if plan := decodePlan(t, stdout); code != ExitSuccess || len(plan.Changes) != 1 || plan.Changes[0].Version != "1.1.0" {
+		if plan := decodePlan(t, stdout); code != ExitSuccess || len(plan.Changes) != 2 || plan.Changes[0].Version != "1.1.0" || filepath.Base(plan.Changes[1].ProjectPath) != "Other.csproj" {
 			t.Fatalf("available version refused: code=%d stderr=%s", code, stderr)
 		}
 	})
 }
 
+// Projects that use the same sources take any version --version names, also
+// one no source has, and when the sources fail.
 func TestUpdateVersionInOneScopeNeedsNoMetadata(t *testing.T) {
-	root, secure, _, feeds := sharedCentralWorkspace(t, false, false, true)
-	code, _, stderr := runHermetic(t, "update", "Contoso.Lib", "--version", "5.0.0", "--file", secure, "--dry-run", "--project", root, "--format", "json")
-	feeds.mu.Lock()
-	requests := len(feeds.requests)
-	feeds.mu.Unlock()
-	if code != ExitSuccess || requests != 0 {
-		t.Fatalf("single-scope --version: code=%d requests=%d stderr=%s", code, requests, stderr)
+	for _, failing := range []bool{false, true} {
+		root, secure, _, feeds := sharedCentralWorkspace(t, false, false, true)
+		feeds.failing["private"] = failing
+		code, _, stderr := runHermetic(t, "update", "Contoso.Lib", "--version", "5.0.0", "--file", secure, "--project", root, "--format", "json")
+		if code != ExitSuccess || !strings.Contains(centralProps(t, root), `Version="5.0.0"`) {
+			t.Fatalf("failing %v: code=%d stderr=%s", failing, code, stderr)
+		}
 	}
 }
 

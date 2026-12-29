@@ -7,17 +7,12 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"path/filepath"
 	"slices"
 	"strings"
 
 	xterm "golang.org/x/term"
 
 	"github.com/nulifyer/guget/internal/ecosystem"
-	"github.com/nulifyer/guget/internal/ecosystem/nuget"
-	"github.com/nulifyer/guget/internal/ecosystem/nuget/projectedit"
-	nugetversion "github.com/nulifyer/guget/internal/ecosystem/nuget/version"
-	"github.com/nulifyer/guget/internal/edit"
 	"github.com/nulifyer/guget/internal/logging"
 	"github.com/nulifyer/guget/internal/model"
 )
@@ -94,18 +89,13 @@ var isTerminalReader = func(r io.Reader) bool {
 	return ok && xterm.IsTerminal(int(file.Fd()))
 }
 
-// confirmNeeded is confirmUpdate for a .NET package, called what with its
-// version ("vitest 5.1.2").
-func (r *cliRuntime) confirmNeeded(ctx context.Context, inv *cliInvocation, doc *planDocument, what string) ExitCode {
-	return r.confirmUpdate(ctx, inv, doc, what, nil, nil)
-}
-
 // confirmUpdate decides whether update PACKAGE, called name, may write
 // versions and move doc.AlsoUpdates, as u's question does in the TUI:
 // PACKAGE's own pins, and other packages. --include-needed says yes to the
-// packages, and --include-pinned to pins; a dry run lists both. Otherwise it asks once, when someone can answer: on a terminal, and not for
-// JSON output, which a program reads. When nobody can, it refuses, naming
-// every one and the flags, and never waits.
+// packages, and --include-pinned to pins; a dry run lists both. Otherwise it
+// asks once, when someone can answer: on a terminal, and not for JSON output,
+// which a program reads. When nobody can, it refuses, naming every one and the
+// flags, and never waits.
 //
 // A source that failed is named in that question, or has one of its own. When
 // nobody can answer it stops nothing: the update writes, warns and exits 7.
@@ -280,8 +270,9 @@ func neededRefusal(inv *cliInvocation, projects []*ecoProject, name string, stop
 
 // neededScope are the projects whose declarations an update of refs may
 // have to move too: theirs, those that take a version from a file they
-// share, such as a catalog, and those a pin is for. It is nil for an ecosystem whose adapter knows
-// no such needs.
+// share, such as a catalog, those a pin is for, and those that restore with
+// theirs (ecosystem.LinkedBlockers). It is nil for an ecosystem whose adapter
+// knows no such needs.
 func neededScope(refs []ecoRef, projects []*ecoProject) []*ecoProject {
 	out := slices.DeleteFunc(ecoProjectsIn(refs), func(p *ecoProject) bool {
 		_, ok := p.adapter.(ecosystem.UpdateBlockers)
@@ -299,12 +290,39 @@ func neededScope(refs []ecoRef, projects []*ecoProject) []*ecoProject {
 			}
 		}
 	}
+	out = withLinked(out, projects)
 	for _, p := range projects {
 		if len(shared) == 0 || slices.Contains(out, p) || !slices.ContainsFunc(out, func(q *ecoProject) bool { return q.adapter == p.adapter }) {
 			continue
 		}
 		if pinned[p.project.Manifest] || slices.ContainsFunc(p.project.Dependencies, func(dep ecosystem.Dependency) bool { return shared[dep.VersionOwner] }) {
 			out = append(out, p)
+		}
+	}
+	return out
+}
+
+// withLinked is of with every project one of them restores with: those it
+// references, those that reference it, and what those reference, where the
+// adapter's projects do (ecosystem.LinkedBlockers).
+func withLinked(of, projects []*ecoProject) []*ecoProject {
+	out := slices.Clone(of)
+	reach := func(p *ecoProject) {
+		for _, other := range projects {
+			if (other == p || other.adapter == p.adapter && resolvesWith(p, other.project.Manifest, true)) && !slices.Contains(out, other) {
+				out = append(out, other)
+			}
+		}
+	}
+	for _, target := range of {
+		if _, ok := target.adapter.(ecosystem.LinkedBlockers); !ok {
+			continue
+		}
+		reach(target)
+		for _, p := range projects {
+			if p.adapter == target.adapter && resolvesWith(p, target.project.Manifest, true) {
+				reach(p)
+			}
 		}
 	}
 	return out
@@ -332,118 +350,6 @@ func uncheckedWarning(projects []*ecoProject, name string) string {
 	return fmt.Sprintf("could not read %s to check what must move with %s", list, name)
 }
 
-// nugetNeeded is what an update of packageID, planned as written, must
-// move too in .NET projects.
-type nugetNeeded struct {
-	rows []alsoUpdateRow
-	// changes are the edits of those declarations, and planRows their
-	// rows by package.
-	changes  []edit.Change
-	planRows map[string][]nuget.PlanRow
-}
-
-// planNuGetNeeded works out, through the NuGet adapter as the TUI does,
-// every other declaration the moves in written need moved. known is false
-// when it cannot tell, and the update only warns (needsWarnings). It
-// contacts sources only when a move needs something newer.
-func (r *cliRuntime) planNuGetNeeded(ctx context.Context, inv *cliInvocation, snapshot *workspaceSnapshot, metadata cliMetadata, packageID string, written []nugetBulkMove) (needed nugetNeeded, known bool, code ExitCode) {
-	if !nugetMoveNeeds(snapshot, metadata, written, inv.args.bools["all"]) {
-		return nugetNeeded{}, true, ExitSuccess
-	}
-	projects := r.loadCLINuGetFiles(snapshot, cliUpdateTarget(inv.args))
-	byFile := make(map[string]*ecoProject, len(projects))
-	for _, p := range projects {
-		byFile[nuget.OwnerKey(filepath.Clean(p.project.Manifest))] = p
-	}
-	var up ecoUpdate
-	for _, move := range written {
-		p := byFile[nuget.OwnerKey(filepath.Clean(move.project.FilePath))]
-		if p == nil {
-			return nugetNeeded{}, false, ExitSuccess
-		}
-		found := false
-		for i, dep := range p.project.Dependencies {
-			ref := ecoRef{p, i}
-			if !strings.EqualFold(dep.Name, packageID) || !readBy(dep, move.frameworks) || slices.Contains(up.edited, ref) {
-				continue
-			}
-			up.edited, up.versions = append(up.edited, ref), append(up.versions, move.to)
-			found = true
-		}
-		if !found {
-			return nugetNeeded{}, false, ExitSuccess
-		}
-	}
-	metaCtx, cancel := metadataContext(ctx, inv)
-	assessCLIEcoProjects(metaCtx, projects, nil)
-	if adapter, ok := projects[0].adapter.(*nuget.Adapter); ok && metadata.limits != nil {
-		adapter.UseDependencies(metadata.limits.packages)
-	}
-	up.everyProject = inv.args.bools["all"]
-	all, stop, waiting := withNeeded(up, projects)
-	// The versions the others move to may need more in turn, through
-	// packages not read yet.
-	prereleases := cliUpdateTarget(inv.args).AlwaysPrerelease()
-	reader, _ := projects[0].adapter.(ecosystem.UpdateReader)
-	for reader != nil && stop == nil && waiting == "" && metaCtx.Err() == nil {
-		moves := plannedMoves(all)
-		if !reader.Unread(moves, prereleases) {
-			break
-		}
-		failures := reader.ReadForUpdate(metaCtx, moves, prereleases)
-		all, stop, waiting = withNeeded(up, projects)
-		if len(failures) > 0 {
-			break // the same would fail again; what is known goes ahead
-		}
-	}
-	timedOut := metadataTimedOut(ctx, metaCtx)
-	cancel()
-	if ctx.Err() != nil {
-		return nugetNeeded{}, false, ExitInterrupted
-	}
-	if timedOut {
-		return nugetNeeded{}, false, metadataTimeout(inv, metaCtx, ecoWaiting(projects)...)
-	}
-	if stop != nil || waiting != "" {
-		return nugetNeeded{}, false, neededRefusal(inv, projects, packageID, stop, waiting)
-	}
-	if len(all.with) == 0 {
-		return nugetNeeded{}, true, ExitSuccess
-	}
-	if refusal := all.holdRefusal(func(path string) string { return path }); refusal != "" {
-		return nugetNeeded{}, false, inv.fail(ExitRefused, "edit refused: %s", refusal)
-	}
-	needed.rows = alsoUpdateRows(all, r.pathDisplay(snapshot).show)
-	// The command's own plan writes packageID; these are the others.
-	others := ecoUpdate{deferLocks: true, sharers: projects}
-	for i, ref := range all.edited {
-		if slices.Contains(all.with, ref) {
-			others.edited, others.versions = append(others.edited, ref), append(others.versions, all.versions[i])
-		}
-	}
-	if err := others.makeChanges(ctx, &filePlan{}); err != nil {
-		return nugetNeeded{}, false, inv.fail(ExitRefused, "edit refused: %v", err)
-	}
-	needed.changes = others.writes()
-	needed.planRows = map[string][]nuget.PlanRow{}
-	for i, change := range others.changes {
-		if change.ReadOnly {
-			continue
-		}
-		path, err := projectedit.CanonicalPath(change.Path)
-		if err != nil {
-			return nugetNeeded{}, false, inv.fail(ExitRefused, "edit refused: %v", err)
-		}
-		ref := others.changeRefs[i]
-		name := ref.project.project.Dependencies[ref.index].Name
-		row := nuget.PlanRow{Operation: "update version", Package: name, Version: others.changeVersions[i], Path: path, RaisedBy: packageID}
-		if !slices.Contains(needed.planRows[name], row) {
-			needed.planRows[name] = append(needed.planRows[name], row)
-		}
-	}
-	return needed, true, ExitSuccess
-}
-
 // readNeeded reads, with reader, what the update settle gives needs through
 // packages nothing declares, and lets it settle again until nothing more is
 // to read. It returns the packages no source supplied.
@@ -469,44 +375,6 @@ func plannedMoves(up ecoUpdate) []ecosystem.PlannedMove {
 		moves[i] = ecosystem.PlannedMove{Project: ref.project.project, Dep: ref.index, To: up.versions[i], EveryProject: up.everyProject}
 	}
 	return moves
-}
-
-// nugetMoveNeeds reports whether the version of any move in written asks
-// for a newer version of another package than its projects have, itself or
-// through packages no project declares, or is past what an installed package
-// allows until that one moves too. With everyProject the packages of the
-// other projects that restore with them count as well.
-func nugetMoveNeeds(snapshot *workspaceSnapshot, metadata cliMetadata, written []nugetBulkMove, everyProject bool) bool {
-	indirect := metadata.indirect()
-	graph := nuget.NewProjectGraph(snapshot.ParsedProjects, nil)
-	caps := newCapReader(snapshot, metadata)
-	for _, move := range written {
-		want := nugetversion.ParseSemVer(move.to)
-		for _, consumer := range move.consumers(snapshot.ParsedProjects) {
-			if caps != nil && slices.ContainsFunc(graph.Limits(consumer, move.name, want, caps.infoFor), func(limit nuget.Need) bool {
-				// One no version lifts (no Minimum) has nothing to move.
-				return limit.Minimum != "" && (everyProject || sameOwnerFile(limit.Project, consumer.FilePath))
-			}) {
-				return true
-			}
-			if everyProject && len(indirect.LinkedNeeds(graph, consumer, move.name, want)) > 0 {
-				return true
-			}
-			info := metadata.forProject(move.name, consumer.FilePath).Info
-			if info == nil {
-				continue
-			}
-			for _, version := range info.Versions {
-				if version.SemVer.Equal(want) {
-					if len(nuget.Needs(consumer, move.name, version.DependencyGroups)) > 0 || len(indirect.Needs(consumer, move.name, want)) > 0 {
-						return true
-					}
-					break
-				}
-			}
-		}
-	}
-	return false
 }
 
 // readBy reports whether dep is the definition frameworks read: the one a

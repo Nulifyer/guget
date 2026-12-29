@@ -841,22 +841,22 @@ func (a *Adapter) UpdateVersion(ctx context.Context, pending []edit.Change, proj
 		return ecosystem.Update{}, err
 	}
 	d := project.Dependencies[dep]
-	if problem := a.sharedOwnerProblem(ctx, project, d.Name, version); problem != "" {
-		return ecosystem.Update{}, errors.New(problem)
+	if err := a.sharedOwnerProblem(ctx, project, d.Name, version); err != nil {
+		return ecosystem.Update{}, err
 	}
 	return ecosystem.Update{Changes: append(changes, a.guards(project, d.Name)...), Lock: a.lockMoves(project, dep, version)}, nil
 }
 
 // sharedOwnerProblem refuses version when a file the update writes is
 // shared by projects of different source scopes and one of them cannot get
-// version from its sources.
-func (a *Adapter) sharedOwnerProblem(ctx context.Context, project ecosystem.Project, packageID, version string) string {
+// version from its sources, with ecosystem.ErrNoAnswer when that is not known.
+func (a *Adapter) sharedOwnerProblem(ctx context.Context, project ecosystem.Project, packageID, version string) error {
 	a.mu.Lock()
 	p := a.parsed[project.Manifest]
 	workspace, sources, err := a.workspace, a.sources, a.sourcesErr
 	a.mu.Unlock()
 	if p == nil || err != nil {
-		return ""
+		return nil
 	}
 	targets := []*msbuild.ParsedProject{p}
 	if project.Imported {
@@ -873,25 +873,32 @@ func (a *Adapter) sharedOwnerProblem(ctx context.Context, project ecosystem.Proj
 				paths[i] = consumer.FilePath
 			}
 			if len(pinned) > 1 && len(sources.Mapping.ScopesForPaths(paths...)) > 1 {
-				return a.versionSourceProblem(ctx, pinned, project.Manifest, packageID, version, false)
+				if problem := a.versionSourceProblem(ctx, pinned, project.Manifest, packageID, version, true); problem != "" {
+					return errors.New(problem)
+				}
+				return nil
 			}
 		}
 	}
 	owners := SharedOwnersFor(sources.Mapping, workspace, targets, packageID)
 	if len(owners) == 0 {
-		return ""
+		return nil
 	}
 	services := a.servicesFor(sources.Sources)
 	for _, owner := range owners {
-		problem, _ := SharedOwnerVersionProblem(owner, packageID, version, func(consumer *msbuild.ParsedProject) feed.PackageMetadata {
+		problem, missing := SharedOwnerVersionProblem(owner, packageID, version, func(consumer *msbuild.ParsedProject) feed.PackageMetadata {
 			scopes := sources.Mapping.ScopesForPaths(consumer.FilePath)
-			return feed.IntersectScopedMetadata(scopes, a.scopedMetadata(ctx, services, sources.Mapping, packageID, scopes, nil))
+			// Nothing chooses an unlisted version: the user named it.
+			return withUnlisted(feed.IntersectScopedMetadata(scopes, a.scopedMetadata(ctx, services, sources.Mapping, packageID, scopes, nil)))
 		})
+		if missing {
+			return ecosystem.NoAnswer(problem)
+		}
 		if problem != "" {
-			return problem
+			return errors.New(problem)
 		}
 	}
-	return ""
+	return nil
 }
 
 // guards are edit guards for every input the last Load read for the
@@ -1117,8 +1124,8 @@ func (a *Adapter) UpdateVersions(ctx context.Context, pending []edit.Change, pro
 		}
 	}
 	for _, version := range versions {
-		if problem := a.sharedOwnerProblem(ctx, project, name, version); problem != "" {
-			return ecosystem.Update{}, errors.New(problem)
+		if err := a.sharedOwnerProblem(ctx, project, name, version); err != nil {
+			return ecosystem.Update{}, err
 		}
 	}
 	var lock []ecosystem.LockMove

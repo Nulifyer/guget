@@ -1,6 +1,8 @@
 exit code: 0
 stderr:
-guget: warning: 1 pinned declaration(s) of Pinned.Pkg left unchanged; pass --include-pinned to update them
+guget: Pinned.Pkg is pinned at "[1.0.0]" in <root>/src/App/App.csproj; pass --include-pinned to update it
+guget: warning: could not read Broken.Pkg, Missing.Pkg to check what must move with Pinned.Pkg
+guget: warning: Guget changes project files only; restore App.csproj with --restore, or later with guget restore --file src/App/App.csproj
 stdout:
 {
   "schemaVersion": 1,
@@ -12,20 +14,33 @@ stdout:
   "updateTarget": "compatible-stable",
   "changes": [
     {
-      "operation": "skip (pinned)",
+      "operation": "update version",
       "package": "Pinned.Pkg",
-      "version": "[1.0.0]",
+      "version": "2.0.0",
       "path": "<root>/src/App/App.csproj"
     }
   ],
-  "skipped": 1,
+  "skipped": 0,
   "changed": [],
   "restore": "not-requested",
   "rolledBack": [],
   "conflicting": [],
   "unrecovered": [],
   "warnings": [
-    "1 pinned declaration(s) of Pinned.Pkg left unchanged; pass --include-pinned to update them"
+    "could not read Broken.Pkg, Missing.Pkg to check what must move with Pinned.Pkg",
+    "Guget changes project files only; restore App.csproj with --restore, or later with guget restore --file src/App/App.csproj"
+  ],
+  "notes": [
+    "Pinned.Pkg is pinned at \"[1.0.0]\" in <root>/src/App/App.csproj; pass --include-pinned to update it"
+  ],
+  "alsoUpdates": [
+    {
+      "package": "Pinned.Pkg",
+      "from": "1.0.0",
+      "to": "2.0.0",
+      "pinned": true,
+      "path": "<root>/src/App/App.csproj"
+    }
   ],
   "lockfilesBehind": []
 }

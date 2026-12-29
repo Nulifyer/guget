@@ -390,10 +390,10 @@ func TestCLINuGetHoldWithNothingNewerInside(t *testing.T) {
 		t.Fatalf("update --all: code %d, plan %s: %s", code, got, stderr)
 	}
 	code, stdout, stderr = runHermetic(t, "update", "A", "--all", "--latest", "--project", root, "--dry-run", "--format", "json")
-	if got := planSummary(decodePlan(t, stdout)); code != ExitSuccess || got != "App.csproj skip (pinned) A 1.*" || !strings.Contains(stderr, "--include-pinned") {
+	if got := planSummary(decodePlan(t, stdout)); code != ExitSuccess || got != "App.csproj update version A 2.0.0" || !strings.Contains(stderr, "--include-pinned") {
 		t.Errorf("update A --all: code %d, plan %s: %s", code, got, stderr)
 	}
-	if code, _, stderr = runHermetic(t, "update", "A", "--file", "App.csproj", "--latest", "--project", root, "--dry-run", "--format", "json"); code != ExitRefused || !strings.Contains(stderr, "--include-pinned") {
+	if code, _, stderr = runHermetic(t, "update", "A", "--file", "App.csproj", "--latest", "--project", root, "--format", "json"); code != ExitRefused || !strings.Contains(stderr, "--include-pinned") {
 		t.Errorf("update A --file: code %d: %s", code, stderr)
 	}
 	for _, args := range [][]string{{"update", "--all"}, {"update", "A", "--file", "App.csproj"}} {
@@ -418,9 +418,18 @@ func TestCLINuGetBoundedRangeSaysWhatItPassesOver(t *testing.T) {
 	mustWriteFile(t, filepath.Join(root, "NuGet.Config"), `<configuration><packageSources><clear/><add key="local" value="`+feed.indexURL()+`"/></packageSources></configuration>`)
 	for _, args := range [][]string{{"update", "A", "--all"}, {"update", "--all"}} {
 		code, stdout, stderr := runHermetic(t, append(args, "--include-pinned", "--project", root, "--dry-run", "--format", "json")...)
-		if got := planSummary(decodePlan(t, stdout)); code != ExitSuccess || got != "App.csproj update version A [1.5.0,2.0.0)" || !strings.Contains(stderr, "cannot rewrite") {
+		if got := planSummary(decodePlan(t, stdout)); code != ExitSuccess || got != "App.csproj update version A 1.5.0" {
 			t.Errorf("%v: code %d, plan %s: %s", args, code, got, stderr)
 		}
+		// The run says what it passes over. One package moves as far as its
+		// range goes, as u does.
+		if len(args) == 2 && !strings.Contains(stderr, "cannot rewrite") {
+			t.Errorf("%v: %s", args, stderr)
+		}
+	}
+	code, _, stderr := runHermetic(t, "update", "A", "--all", "--include-pinned", "--project", root)
+	if got := readFile(t, filepath.Join(root, "App.csproj")); code != ExitSuccess || !strings.Contains(got, `Version="[1.5.0,2.0.0)"`) {
+		t.Errorf("code %d: %s\n%s", code, stderr, got)
 	}
 }
 
@@ -435,8 +444,8 @@ func TestNuGetPrereleaseFloatIsAHold(t *testing.T) {
 	mustWriteFile(t, path, `<Project><PropertyGroup><TargetFramework>net8.0</TargetFramework></PropertyGroup><ItemGroup><PackageReference Include="A" Version="1.0.*-*"/></ItemGroup></Project>`)
 	mustWriteFile(t, filepath.Join(root, "NuGet.Config"), `<configuration><packageSources><clear/><add key="local" value="`+feed.indexURL()+`"/></packageSources></configuration>`)
 	code, stdout, stderr := runHermetic(t, "update", "A", "--all", "--project", root, "--dry-run", "--format", "json")
-	if got := planSummary(decodePlan(t, stdout)); code != ExitSuccess || strings.Contains(got, "update version") {
-		t.Fatalf("update A --all: code %d, plan %s: %s", code, got, stderr)
+	if got := decodePlan(t, stdout).AlsoUpdates; code != ExitSuccess || len(got) != 1 || !got[0].Pinned {
+		t.Fatalf("update A --all: code %d, asks for %+v: %s", code, got, stderr)
 	}
 	// list exits 7 here: the test has no dotnet to evaluate the project.
 	if _, stdout, stderr = runHermetic(t, "list", "--project", root, "--format", "json"); !strings.Contains(stdout, `"held": true`) {

@@ -46,12 +46,14 @@ var toCurrent = shapeEdit{"Directory.Packages.props", shapeCentralVersion, `Incl
 
 // updateShape is a workspace whose App.csproj uses package A at 1.x, and
 // what guget update A --all writes there: the edits, and the plan's rows
-// as "operation path [property] [shared]" when they are checked.
+// as "operation path [property] [shared]" when they are checked. flag is one
+// more the update needs.
 type updateShape struct {
 	name  string
 	files map[string]string
 	edits []shapeEdit
 	rows  []string
+	flag  string
 }
 
 // updateShapes are the shapes that used to need MSBuild evaluation.
@@ -78,10 +80,10 @@ var updateShapes = []updateShape{
 	{name: "overrides switched by a property",
 		files: shapeCentralFiles(`<PropertyGroup><CentralPackageVersionOverrideEnabled>$(AllowOverrides)</CentralPackageVersionOverrideEnabled></PropertyGroup><ItemGroup><PackageReference Include="A" VersionOverride="1.0.0"/></ItemGroup>`),
 		edits: []shapeEdit{{"App.csproj", `VersionOverride="1.0.0"`, `VersionOverride="2.0.0"`}}},
+	// Which version the project has cannot be said, so nothing is outdated.
 	{name: "version from a property defined under a condition",
 		files: map[string]string{"App.csproj": shapeProject(`<PropertyGroup Condition="'$(Configuration)' == 'Release'"><V>1.0.0</V></PropertyGroup><ItemGroup><PackageReference Include="A" Version="$(V)"/></ItemGroup>`)},
-		edits: []shapeEdit{{"App.csproj", `<V>1.0.0</V>`, `<V>2.0.0</V>`}},
-		rows:  []string{"update property App.csproj V"}},
+		rows:  []string{"unchanged App.csproj"}},
 	{name: "reference under a condition on a conditional property",
 		files: map[string]string{"App.csproj": shapeProject(`<PropertyGroup Condition="'$(Configuration)' == 'Release'"><UseA>true</UseA></PropertyGroup><ItemGroup><PackageReference Include="A" Version="1.0.0" Condition="'$(UseA)' == 'true'"/></ItemGroup>`)},
 		edits: []shapeEdit{{"App.csproj", `Version="1.0.0"`, `Version="2.0.0"`}}},
@@ -237,10 +239,10 @@ var updateShapes = []updateShape{
 
 	// Properties: the definition is edited, and the plan names the
 	// packages that share it.
-	{name: "version from a property",
+	{name: "version from a property", flag: "--include-needed",
 		files: map[string]string{"App.csproj": shapeProject(`<PropertyGroup><V>1.0.0</V></PropertyGroup><ItemGroup><PackageReference Include="A" Version="$(V)"/><PackageReference Include="C" Version="$(V)"/><PackageReference Include="B" Version="$(V)"/></ItemGroup>`)},
 		edits: []shapeEdit{{"App.csproj", `<V>1.0.0</V>`, `<V>2.0.0</V>`}},
-		rows:  []string{"update property App.csproj V B, C"}},
+		rows:  []string{"update property App.csproj V B, C", "update property App.csproj V A, C", "update property App.csproj V A, B"}},
 	{name: "version from a property in Directory.Build.props",
 		files: map[string]string{"App.csproj": shapeProject(`<ItemGroup><PackageReference Include="A" Version="$(AVersion)"/></ItemGroup>`),
 			"Directory.Build.props": `<Project><PropertyGroup><AVersion>1.0.0</AVersion></PropertyGroup></Project>`},
@@ -259,7 +261,11 @@ func TestUpdateWithoutDotnetEditsWhereTheVersionIsWritten(t *testing.T) {
 	for _, test := range updateShapes {
 		t.Run(test.name, func(t *testing.T) {
 			root, before := writeShapeWorkspace(t, test.files)
-			code, stdout, stderr := runShapeUpdate(t, root, "--format", "json")
+			flags := []string{"--format", "json"}
+			if test.flag != "" {
+				flags = append(flags, test.flag)
+			}
+			code, stdout, stderr := runShapeUpdate(t, root, flags...)
 			if code != ExitSuccess {
 				t.Fatalf("code=%d stderr=%s", code, stderr)
 			}
@@ -342,7 +348,7 @@ func TestUpdateWithoutDotnetRefusesAVersionNoFileWrites(t *testing.T) {
 		{"property that decides the build", `<ItemGroup><PackageReference Include="A" Version="$(TargetFramework)"/></ItemGroup>`,
 			`$(TargetFramework) also decides how the project builds`},
 		{"version metadata under a false condition", `<ItemGroup><PackageReference Include="A"><Version Condition="false">1.0.0</Version></PackageReference></ItemGroup>`,
-			`A has no version written in App.csproj or the files it imports`},
+			`no version is written for A in App.csproj or the files it imports`},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			root, before := writeShapeWorkspace(t, map[string]string{"App.csproj": shapeProject(test.body)})

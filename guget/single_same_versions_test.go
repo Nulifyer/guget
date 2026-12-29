@@ -2,7 +2,9 @@ package main
 
 import (
 	"fmt"
+	"maps"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -456,10 +458,112 @@ func (tc singleCase) check(who string, got singleOutcome) []string {
 	return wrong
 }
 
+// nugetSource is where nugetCases put the URL of a feed: "FEED:" and its name.
+var nugetSource = regexp.MustCompile(`FEED:\w+`)
+
+const (
+	nugetConfig = `<configuration><packageSources><clear/><add key="feed" value="FEED:feed" allowInsecureConnections="true"/></packageSources></configuration>`
+	// mappedConfig gives a project A from the first feed it names alone.
+	mappedConfig = `<configuration><packageSources><clear/><add key="feed" value="FEED:feed" allowInsecureConnections="true"/><add key="old" value="FEED:old" allowInsecureConnections="true"/></packageSources>` +
+		`<packageSourceMapping><packageSource key="%s"><package pattern="A"/></packageSource><packageSource key="%s"><package pattern="B"/></packageSource></packageSourceMapping></configuration>`
+	nugetCentral = `<Project>` + testCPMOn + `<ItemGroup><PackageVersion Include="A" Version="1.0.0"/></ItemGroup></Project>`
+)
+
+// nugetCases are for .NET. The feed has A and B at 1.0.0, 1.5.0 and 2.0.0, and
+// the feed "old" has no 2.0.0.
+var nugetCases = []singleCase{
+	{pkg: "A", all: true, bulkCase: bulkCase{name: "PackageReference",
+		files: map[string]string{"one/one.csproj": netProject("A", "1.0.0"), "two/two.csproj": netProject("A", "1.5.0")},
+		moves: []string{"one.csproj A 2.0.0", "two.csproj A 2.0.0"}}},
+	{pkg: "A", bulkCase: bulkCase{name: "PackageReference of one project", file: "one/one.csproj",
+		files: map[string]string{"one/one.csproj": netProject("A", "1.0.0"), "two/two.csproj": netProject("A", "1.5.0")},
+		moves: []string{"one.csproj A 2.0.0"}}},
+	{pkg: "A", version: "1.5.0", bulkCase: bulkCase{name: "v in one project", file: "one/one.csproj",
+		files: map[string]string{"one/one.csproj": netProject("A", "1.0.0")},
+		moves: []string{"one.csproj A 1.5.0"}}},
+	{pkg: "A", all: true, bulkCase: bulkCase{name: "central version",
+		files: map[string]string{"Directory.Packages.props": nugetCentral, "one/one.csproj": shapeProject(shapeCentralReference), "two/two.csproj": shapeProject(shapeCentralReference)},
+		moves: []string{"Directory.Packages.props A 2.0.0"}}},
+	{pkg: "A", asks: []string{"B 2.0.0"}, bulkCase: bulkCase{name: "version from a property two packages share", file: "one/one.csproj",
+		files: map[string]string{"Directory.Build.props": `<Project><PropertyGroup><V>1.0.0</V></PropertyGroup></Project>`,
+			"one/one.csproj": shapeProject(`<ItemGroup><PackageReference Include="A" Version="$(V)"/><PackageReference Include="B" Version="$(V)"/></ItemGroup>`)},
+		moves: []string{"Directory.Build.props V 2.0.0"}}},
+	{pkg: "A", bulkCase: bulkCase{name: "reference in an imported file", file: "one/one.csproj",
+		files: map[string]string{"Shared.props": `<Project>` + shapeReference + `</Project>`,
+			"one/one.csproj": shapeProject(`<Import Project="../Shared.props"/>`), "two/two.csproj": shapeProject(`<Import Project="../Shared.props"/>`)},
+		moves: []string{"Shared.props A 2.0.0"}}},
+	{pkg: "A", bulkCase: bulkCase{name: "VersionOverride", file: "one/one.csproj",
+		files: map[string]string{"Directory.Packages.props": nugetCentral, "two/two.csproj": shapeProject(shapeCentralReference),
+			"one/one.csproj": shapeProject(`<ItemGroup><PackageReference Include="A" VersionOverride="1.0.0"/></ItemGroup>`)},
+		moves: []string{"one.csproj A 2.0.0"}}},
+	{pkg: "A", pinned: true, bulkCase: bulkCase{name: "exact pin", file: "one/one.csproj",
+		files: map[string]string{"one/one.csproj": netProject("A", "[1.0.0]")},
+		moves: []string{"one.csproj A [2.0.0]"}}},
+	{pkg: "A", all: true, pinned: true, bulkCase: bulkCase{name: "exact pin beside a plain version",
+		files: map[string]string{"one/one.csproj": netProject("A", "[1.0.0]"), "two/two.csproj": netProject("A", "1.0.0")},
+		moves: []string{"one.csproj A [2.0.0]", "two.csproj A 2.0.0"}}},
+	{pkg: "A", pinned: true, bulkCase: bulkCase{name: "float", file: "one/one.csproj",
+		files: map[string]string{"one/one.csproj": netProject("A", "1.*")},
+		moves: []string{"one.csproj A 2.*"}}},
+	{pkg: "A", bulkCase: bulkCase{name: "bounded range with a version inside", file: "one/one.csproj",
+		files: map[string]string{"one/one.csproj": netProject("A", "[1.0.0,2.0.0)")},
+		moves: []string{"one.csproj A [1.5.0,2.0.0)"}}},
+	{pkg: "A", all: true, bulkCase: bulkCase{name: "linked projects", files: linkedPair,
+		moves: []string{"app.csproj A 2.0.0", "lib.csproj A 2.0.0"}}},
+	{pkg: "A", says: "app.csproj", bulkCase: bulkCase{name: "one of the linked projects", file: "lib/lib.csproj", files: linkedPair,
+		moves: []string{"lib.csproj A 2.0.0"}}},
+	{pkg: "A", all: true, bulkCase: bulkCase{name: "sources mapped to other versions",
+		files: map[string]string{"one/NuGet.Config": fmt.Sprintf(mappedConfig, "feed", "old"), "two/NuGet.Config": fmt.Sprintf(mappedConfig, "old", "feed"),
+			"one/one.csproj": netProject("A", "1.0.0"), "two/two.csproj": netProject("A", "1.0.0")},
+		moves: []string{"one.csproj A 2.0.0", "two.csproj A 1.5.0"}}},
+	{pkg: "A", all: true, bulkCase: bulkCase{name: "a central version for sources mapped to other versions",
+		files: map[string]string{"one/NuGet.Config": fmt.Sprintf(mappedConfig, "feed", "old"), "two/NuGet.Config": fmt.Sprintf(mappedConfig, "old", "feed"),
+			"Directory.Packages.props": nugetCentral, "one/one.csproj": shapeProject(shapeCentralReference), "two/two.csproj": shapeProject(shapeCentralReference)},
+		moves: []string{"Directory.Packages.props A 1.5.0"}}},
+}
+
+var linkedPair = map[string]string{
+	"lib/lib.csproj": netProject("A", "1.0.0"),
+	"app/app.csproj": shapeProject(`<ItemGroup><ProjectReference Include="../lib/lib.csproj"/><PackageReference Include="A" Version="1.0.0"/></ItemGroup>`),
+}
+
+// serveNuGet starts tc's feeds and writes their URLs into its NuGet.Config
+// files.
+func (tc *singleCase) serveNuGet(t *testing.T) {
+	feeds := newTestFeeds(t)
+	for _, id := range []string{"A", "B"} {
+		for _, version := range []string{"1.0.0", "1.5.0", "2.0.0"} {
+			feeds.add("feed", id, testLeaf{Version: version})
+			if version != "2.0.0" {
+				feeds.add("old", id, testLeaf{Version: version})
+			}
+		}
+	}
+	files := map[string]string{"NuGet.Config": nugetConfig}
+	maps.Copy(files, tc.files)
+	for name, content := range files {
+		files[name] = nugetSource.ReplaceAllStringFunc(content, func(at string) string { return feeds.url(strings.TrimPrefix(at, "FEED:")) })
+	}
+	tc.files = files
+}
+
+func TestSingleNuGetUpdatesWriteTheSameVersions(t *testing.T) {
+	testSingleCases(t, nugetCases, (*singleCase).serveNuGet)
+}
+
 func TestSingleUpdatesWriteTheSameVersions(t *testing.T) {
-	for _, tc := range singleCases {
+	testSingleCases(t, singleCases, nil)
+}
+
+// testSingleCases runs cases through the key and the command. feeds, when set,
+// starts what a case reads besides the other ecosystems' registries.
+func testSingleCases(t *testing.T, cases []singleCase, feeds func(*singleCase, *testing.T)) {
+	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			tc.serve(t)
+			if feeds != nil {
+				feeds(&tc, t)
+			}
 			pressed, commanded := tc.pressed(t), tc.commanded(t)
 			wrong := append(tc.check("the key", pressed), tc.check("the command", commanded)...)
 			if len(wrong) > 0 {
@@ -471,16 +575,11 @@ func TestSingleUpdatesWriteTheSameVersions(t *testing.T) {
 
 // u gives packages that share a version definition the newest version all of
 // them have, after a question that names the others; with none it writes
-// nothing and says which package is in the way. update PACKAGE does the same
-// outside NuGet, whose command settles on its own until it goes through the
-// adapter.
+// nothing and says which package is in the way. update PACKAGE does the same.
 func TestSingleUpdateGivesPackagesSharingAVersionOneTheyAllHave(t *testing.T) {
 	for _, path := range []string{"u", "update"} {
 		t.Run(path, func(t *testing.T) {
 			for _, tc := range sharedVersionCases {
-				if path == "update" && tc.nuget {
-					continue
-				}
 				for _, v := range sharedVersionRuns {
 					t.Run(tc.name+"/"+v.name, func(t *testing.T) {
 						root := tc.write(t, v.b...)
@@ -565,16 +664,15 @@ func TestUInOneProjectWarnsOfALinkedProjectsLimit(t *testing.T) {
 	}
 }
 
-// The NuGet command passes the same limit without a word: it settles on its
-// own (cli_linked.go), which this test records until it goes through the
-// adapter.
-func TestNuGetUpdateFilePassesALinkedProjectsLimitUnwarned(t *testing.T) {
+// update PACKAGE --file moves the project it names past the same limit, and
+// says so.
+func TestNuGetUpdateFileWarnsOfALinkedProjectsLimit(t *testing.T) {
 	for _, layout := range []string{"T1", "T2"} {
 		t.Run(layout, func(t *testing.T) {
 			root := linkedCLIRoot(t, limitRefFiles(layout), limitFeed(true, true))
 			sub := map[string]string{"T1": "T", "T2": "L"}[layout]
 			_, _, stderr := runHermetic(t, "update", "Sub", "--project", root, "--file", filepath.Join(root, sub, sub+".csproj"))
-			if got := limitRefVersionsIn(t, root); !strings.Contains(got, sub+" Sub 2.0.0") || strings.Contains(stderr, "Auto") {
+			if got := limitRefVersionsIn(t, root); !strings.Contains(got, sub+" Sub 2.0.0") || !strings.Contains(stderr, "Auto 1.0.0 in "+map[string]string{"T1": "L", "T2": "T"}[layout]+".csproj needs >=2.0.0") {
 				t.Errorf("now %s; %s", got, stderr)
 			}
 		})

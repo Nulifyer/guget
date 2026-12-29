@@ -14,7 +14,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/nulifyer/guget/internal/ecosystem/nuget"
 	nugetconfig "github.com/nulifyer/guget/internal/ecosystem/nuget/config"
 	"github.com/nulifyer/guget/internal/ecosystem/nuget/feed"
 )
@@ -618,37 +617,33 @@ func TestCLINeverPrintsSourceCredentials(t *testing.T) {
 	}
 }
 
-func TestUpdateSkipsAndRefusesExactPins(t *testing.T) {
+func TestUpdateAsksForExactPins(t *testing.T) {
 	setup := func(t *testing.T) (string, string, string) {
 		root := t.TempDir()
 		pinned := writeCLIProject(t, root, "Pinned", `<Project><ItemGroup><PackageReference Include="Example" Version="[1.0.0]" /></ItemGroup></Project>`)
 		floating := writeCLIProject(t, root, "Floating", `<Project><ItemGroup><PackageReference Include="Example" Version="1.0.0" /></ItemGroup></Project>`)
 		return root, pinned, floating
 	}
-	t.Run("bulk skips pins", func(t *testing.T) {
+	t.Run("asks for pins", func(t *testing.T) {
 		root, pinned, floating := setup(t)
-		code, stdout, stderr := runHermetic(t, "update", "Example", "--all", "--version", "2.0.0", "--project", root, "--format", "json")
-		var document planDocument
-		if err := json.Unmarshal([]byte(stdout), &document); err != nil || code != ExitSuccess {
-			t.Fatalf("code=%d stdout=%s stderr=%s", code, stdout, stderr)
-		}
-		if document.Skipped != 1 || len(document.Changes) != 2 {
-			t.Fatalf("document=%+v", document)
-		}
-		var skip *nuget.PlanRow
-		for i := range document.Changes {
-			if document.Changes[i].Operation == nuget.PinnedSkipOperation {
-				skip = &document.Changes[i]
+		argv := []string{"update", "Example", "--all", "--version", "2.0.0", "--project", root, "--format", "json"}
+		for _, dry := range []bool{false, true} {
+			args, want := argv, ExitRefused
+			if dry {
+				args, want = append(slices.Clone(argv), "--dry-run"), ExitSuccess
+			}
+			code, stdout, stderr := runHermetic(t, args...)
+			document := decodePlan(t, stdout)
+			if code != want || len(document.AlsoUpdates) != 1 || document.AlsoUpdates[0].Path != pinned || !document.AlsoUpdates[0].Pinned || !strings.Contains(stderr, "--include-pinned") {
+				t.Fatalf("dry run %v: code=%d document=%+v stderr=%s", dry, code, document, stderr)
+			}
+			if projectVersion(t, pinned) != "[1.0.0]" || projectVersion(t, floating) != "1.0.0" {
+				t.Fatal("wrote before the answer")
 			}
 		}
-		if skip == nil || skip.Path != pinned || skip.Version != "[1.0.0]" {
-			t.Fatalf("changes=%+v", document.Changes)
-		}
-		if data, _ := os.ReadFile(pinned); !strings.Contains(string(data), "[1.0.0]") {
-			t.Fatal("bulk update changed a pin")
-		}
-		if data, _ := os.ReadFile(floating); !strings.Contains(string(data), `Version="2.0.0"`) {
-			t.Fatal("bulk update skipped an unpinned project")
+		code, _, stderr := runHermetic(t, append(argv, "--include-pinned")...)
+		if code != ExitSuccess || projectVersion(t, pinned) != "[2.0.0]" || projectVersion(t, floating) != "2.0.0" {
+			t.Fatalf("code=%d pinned %s, floating %s: %s", code, projectVersion(t, pinned), projectVersion(t, floating), stderr)
 		}
 	})
 	t.Run("explicit pin refused", func(t *testing.T) {

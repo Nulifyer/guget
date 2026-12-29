@@ -15,8 +15,8 @@ import (
 	"github.com/nulifyer/guget/internal/timing"
 )
 
-// ecoUpdate is a planned version change of one package's declarations in an
-// ecosystem other than NuGet. The TUI's u, U, and v, and the CLI's
+// ecoUpdate is a planned version change of one package's declarations in one
+// ecosystem. The TUI's u, U, and v, and the CLI's
 // update, plan it the same way: model.Settle picks each declaration's
 // version from the rows (settleEcoPackage), then makeChanges asks the
 // adapter.
@@ -249,40 +249,6 @@ func stayReason(project, name, spec, at string, pinned, readOnly bool) string {
 		return project + "'s " + name + " is read-only at " + at
 	}
 	return project + " stays at " + at
-}
-
-// withNeeded is up with every declaration of another package that it needs
-// moved too, each to its own version (model.Together), so one question
-// names them all and one transaction writes them. stop is the need that
-// nothing meets, and waiting a package needed that is still loading.
-func withNeeded(up ecoUpdate, projects []*ecoProject) (all ecoUpdate, stop *model.Blocker, waiting string) {
-	ws := &model.Workspace{}
-	owners := make(map[*model.Project]*ecoProject, len(projects))
-	byProject := make(map[*ecoProject]*model.Project, len(projects))
-	for _, p := range projects {
-		mp := p.modelProject()
-		ws.Projects = append(ws.Projects, mp)
-		owners[mp], byProject[p] = p, mp
-	}
-	refs := make([]model.Ref, 0, len(up.edited))
-	for _, ref := range up.edited {
-		mp := byProject[ref.project]
-		if mp == nil {
-			return up, nil, ""
-		}
-		refs = append(refs, model.Ref{Project: mp, Dep: ref.index})
-	}
-	moves, stop, waiting := model.Together(ws, refs, up.versions, "", up.everyProject)
-	if stop != nil || len(moves) == 0 {
-		return up, stop, waiting
-	}
-	up.edited, up.versions = slices.Clone(up.edited), slices.Clone(up.versions)
-	for _, move := range moves {
-		ref := ecoRef{owners[move.Ref.Project], move.Ref.Dep}
-		up.edited, up.versions = append(up.edited, ref), append(up.versions, move.To)
-		up.with = append(up.with, ref)
-	}
-	return up, nil, ""
 }
 
 // withNames are the packages the update moves along, each once.
@@ -751,6 +717,18 @@ func lockedIn(p *ecoProject, locked []string) bool {
 // each file, with every edit of it, and the lockfiles.
 func (up *ecoUpdate) writes() []edit.Change {
 	return append(slices.Clone(up.files.pending), up.locks...)
+}
+
+// leaveDependents counts the dependents whose lockfiles the update left to the
+// caller (deferLocks) as left to restore.
+func (up *ecoUpdate) leaveDependents() {
+	for _, plan := range up.lockPlans {
+		for _, e := range plan.entries {
+			if e.ref.index < 0 && !slices.Contains(up.lockLeftDependents, e.ref.project) {
+				up.lockLeftDependents = append(up.lockLeftDependents, e.ref.project)
+			}
+		}
+	}
 }
 
 // touched are the projects whose lockfiles the update changes

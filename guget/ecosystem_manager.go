@@ -396,8 +396,8 @@ func packageJudged(ctx context.Context, p *ecoProject, source, name, kind string
 	return info, nil
 }
 
-// validAddVersion reports whether p can be given version, or a range where
-// its ecosystem takes one (ecosystem.AddChecker).
+// validAddVersion reports whether add and update --version can give p version,
+// or a range where its ecosystem takes one (ecosystem.AddChecker).
 func validAddVersion(p *ecoProject, version string) bool {
 	if adder, ok := p.adapter.(ecosystem.AddChecker); ok {
 		return adder.ValidSpec(version)
