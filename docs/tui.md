@@ -495,7 +495,9 @@ stops at the newest version that limit allows, as `u` does, and the log says
 so: `NSubstitute stops at 5.3.0 in Tests.csproj, not 6.2.0:
 AutoFixture.AutoNSubstitute 4.18.1 allows NSubstitute < 6.0.0 only
 (Tests.csproj)`. When the limit allows nothing newer, the package stays and the
-question counts it as `capped by another package`.
+question counts it as `capped by another package`. A package whose newer
+version needs a dependency that no source has in a version it accepts counts as
+`needs a dependency no source has`.
 
 When nothing can move, no question opens. The status line counts what was
 skipped, as in `Nothing shown to update to the update target; skipped: 1 needs

@@ -14,12 +14,15 @@ type skippedCounts struct {
 	// count them, also of a package that moves elsewhere.
 	pinned, readOnly int
 	// The rest are packages none of whose declarations moves. loading are
-	// those whose data has not arrived; waiting those whose every move needs
+	// those whose data has not arrived; waiting those with a move that needs
 	// another package first, which the run does not move far enough
 	// (model.Settle).
 	loading, waiting int
-	// limited are those whose every move another installed package caps with a
-	// limit no version of it lifts (Blocker.Limit).
+	// lacking are those kept by a dependency that no source has in a version
+	// they need (Blocker.Lack), and that no other package's move would help.
+	lacking int
+	// limited are those that another installed package allows nothing newer of,
+	// with a limit no version of it lifts (Blocker.Limit, Offer.Capped).
 	limited int
 	// unanswered are the outdated ones left alone because one of their
 	// sources did not answer: the target was chosen without its versions.
@@ -31,14 +34,16 @@ type skippedCounts struct {
 
 // total is how many the counts name together.
 func (c skippedCounts) total() int {
-	return c.pinned + c.readOnly + c.unanswered + c.waiting + c.limited + c.shared + c.loading
+	return c.pinned + c.readOnly + c.unanswered + c.waiting + c.lacking + c.limited + c.shared + c.loading
 }
 
 // skippedText is "3 pinned, 2 read-only", or "".
 func (c skippedCounts) skippedText() string {
-	needs := "need"
-	if c.waiting == 1 {
-		needs = "needs"
+	need := func(n int) string {
+		if n == 1 {
+			return "needs"
+		}
+		return "need"
 	}
 	var parts []string
 	for _, part := range []struct {
@@ -48,7 +53,8 @@ func (c skippedCounts) skippedText() string {
 		{c.pinned, "pinned"},
 		{c.readOnly, "read-only"},
 		{c.unanswered, "not fully checked"},
-		{c.waiting, needs + " another package first"},
+		{c.waiting, need(c.waiting) + " another package first"},
+		{c.lacking, need(c.lacking) + " a dependency no source has"},
 		{c.limited, "capped by another package"},
 		{c.shared, "sharing a version with no newer one in common"},
 		{c.loading, "still loading"},

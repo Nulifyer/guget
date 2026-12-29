@@ -119,12 +119,20 @@ func (m *App) planShownUpdate() shownUpdatePlan {
 // already at its target is not counted, nor one that only pins, holds and
 // read-only declarations keep, which are counted one by one.
 func (p *shownUpdatePlan) skip(moves []model.SettledMove) {
-	waits, limited, shared := false, true, true
+	var waits, lacks, limited, shared bool
+	outdated := false
 	for _, move := range moves {
-		if need := move.By; need != nil {
+		outdated = outdated || move.Own != ""
+		switch need := move.By; {
+		case need == nil:
+		case need.Minimum == "" && need.Limit != "":
+			limited = true
+		case need.Lack != "":
+			lacks = true
+		case need.Shares:
+			shared = true
+		default:
 			waits = true
-			limited = limited && need.Minimum == "" && need.Limit != ""
-			shared = shared && need.Shares
 		}
 	}
 	switch {
@@ -132,12 +140,16 @@ func (p *shownUpdatePlan) skip(moves []model.SettledMove) {
 		p.loading++
 	case anyStays(moves, model.WhyUnanswered):
 		p.unanswered++
-	case waits && limited:
-		p.limited++
-	case waits && !shared:
+	case waits:
 		p.waiting++
-	case waits, anyStays(moves, model.WhyEntry):
+	case lacks:
+		p.lacking++
+	case limited:
+		p.limited++
+	case shared, anyStays(moves, model.WhyEntry):
 		p.shared++
+	case !outdated && len(p.settled.limitNotes(moves)) > 0:
+		p.limited++ // at the newest version the limit allows
 	}
 }
 

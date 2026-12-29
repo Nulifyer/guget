@@ -94,3 +94,32 @@ func TestAReadOnlyRowShowsThatItStays(t *testing.T) {
 		}
 	})(t)
 }
+
+// What Ctrl+U counts as skipped has a true label, for each reason update
+// warns of.
+func TestSkippedCountsNameLimitsAndMissingDependencies(t *testing.T) {
+	for _, c := range []struct {
+		tc            bulkCase
+		skipped, says string
+	}{
+		{bulkCase{name: "a limit", files: hostInWeb, npm: peerDocs{"host": {{"1.0.0", ""}, {"2.0.0", ""}}, "plugin": hostCapped["plugin"]}},
+			"1 capped by another package", "allows host ^1.0.0 only"},
+		{bulkCase{name: "a dependency's upper limit", files: map[string]string{"one/one.csproj": netProject("Sub", "1.0.0", "Auto", "1.0.0")},
+			feeds: oneFeed(nugetPackage("Sub", "1.0.0", "2.0.0"), nugetPackage("Auto", "1.0.0 Sub=[1.0.0,2.0.0)"))},
+			"1 capped by another package", "Auto 1.0.0 allows Sub < 2.0.0 only"},
+		{bulkCase{name: "a dependency no source has", files: map[string]string{"one/one.csproj": netProject("X", "1.0.0")},
+			feeds: oneFeed(nugetPackage("X", "1.0.0", "2.0.0 Gone=[1.0.0,)"))},
+			"1 needs a dependency no source has", "Gone"},
+	} {
+		t.Run(c.tc.name, func(t *testing.T) {
+			c.tc.serve(t)
+			moves, said := c.tc.ctrlUMoves(t)
+			if status, _, _ := strings.Cut(said, "\n"); len(moves) > 0 || !strings.HasSuffix(status, "skipped: "+c.skipped) {
+				t.Errorf("ctrl+u moved %q and says %q, want %q", moves, status, c.skipped)
+			}
+			if moves, said := c.tc.updateMoves(t); len(moves) > 0 || !strings.Contains(said, c.says) {
+				t.Errorf("update moved %q and says %q, want %q", moves, said, c.says)
+			}
+		})
+	}
+}

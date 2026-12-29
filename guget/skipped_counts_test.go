@@ -54,10 +54,10 @@ func TestSkippedCountsAgree(t *testing.T) {
 
 // The parts come in one order, and total adds up every one.
 func TestSkippedText(t *testing.T) {
-	c := skippedCounts{pinned: 1, readOnly: 2, unanswered: 3, waiting: 4, limited: 5, shared: 6, loading: 7}
-	const want = "1 pinned, 2 read-only, 3 not fully checked, 4 need another package first, 5 capped by another package, " +
+	c := skippedCounts{pinned: 1, readOnly: 2, unanswered: 3, waiting: 4, lacking: 1, limited: 5, shared: 6, loading: 7}
+	const want = "1 pinned, 2 read-only, 3 not fully checked, 4 need another package first, 1 needs a dependency no source has, 5 capped by another package, " +
 		"6 sharing a version with no newer one in common, 7 still loading"
-	if got := c.skippedText(); got != want || c.total() != 28 {
+	if got := c.skippedText(); got != want || c.total() != 29 {
 		t.Errorf("%q, total %d", got, c.total())
 	}
 }
