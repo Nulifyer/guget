@@ -1,7 +1,6 @@
 package nuget
 
 import (
-	"cmp"
 	"context"
 	"errors"
 	"slices"
@@ -176,6 +175,14 @@ func (a *Adapter) ReadForUpdate(ctx context.Context, moves []ecosystem.PlannedMo
 func (a *Adapter) readDependencies(ctx context.Context, unread func() []dependencyRequest) []ecosystem.ReadFailure {
 	tried := map[string]bool{}
 	var failures []ecosystem.ReadFailure
+	fail := func(name string, err error) {
+		if !slices.ContainsFunc(failures, func(f ecosystem.ReadFailure) bool { return f.Name == name }) {
+			failures = append(failures, ecosystem.ReadFailure{Name: name, Err: err})
+		}
+	}
+	// partial are the packages of which some source may have more versions:
+	// a failure only when unread still names them.
+	partial := map[string]error{}
 	for ctx.Err() == nil {
 		a.mu.Lock()
 		sources := a.sources
@@ -185,6 +192,9 @@ func (a *Adapter) readDependencies(ctx context.Context, unread func() []dependen
 			request.scopes = slices.DeleteFunc(request.scopes, func(scope int) bool {
 				return tried[metadataKey(sources.Mapping, request.id, scope)]
 			})
+			if err := partial[request.id]; err != nil {
+				fail(request.name, err)
+			}
 			if len(request.scopes) > 0 {
 				requests = append(requests, request)
 			}
@@ -218,13 +228,17 @@ func (a *Adapter) readDependencies(ctx context.Context, unread func() []dependen
 				key := metadataKey(sources.Mapping, request.id, scope)
 				tried[key] = true
 				metadata := fetched[i][scope]
-				if metadata.Info != nil {
-					a.dependenciesAsked[key] = true
+				err := unanswered(sources, request.id, scope, metadata)
+				if metadata.Info != nil || err == nil {
 					a.dependencies[key] = metadata
-					continue
 				}
-				if !slices.ContainsFunc(failures, func(f ecosystem.ReadFailure) bool { return f.Name == request.name }) {
-					failures = append(failures, ecosystem.ReadFailure{Name: request.name, Err: cmp.Or(metadata.Err, errNoSourceAnswered)})
+				switch {
+				case err == nil:
+					a.dependenciesAsked[key] = true
+				case metadata.Info != nil:
+					partial[request.id] = err
+				default:
+					fail(request.name, err)
 				}
 			}
 		}

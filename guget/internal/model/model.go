@@ -110,6 +110,9 @@ type Blocker struct {
 	// Ceiling is the version u stops Name at, when Minimum is above it
 	// (ecosystem.Blocker.Ceiling): updating Name first with u cannot help.
 	Ceiling string
+	// Lack is what the sources have of Name, which Project does not reference,
+	// when that does not meet Minimum (ecosystem.Blocker.Lack).
+	Lack string
 	// Project is the manifest of the project whose declaration must move.
 	Project string
 	// Stays reports a project that builds against the one moving and
@@ -554,7 +557,7 @@ func limitsOf(refs []Ref, version string) []Blocker {
 // the update reaches by that project's manifest. Projects sharing a
 // version entry may report the same declaration; callers keep one.
 func blockerOf(c Ref, b ecosystem.Blocker) (Blocker, bool) {
-	out := Blocker{Requested: b.Requested, Minimum: b.Minimum, Limit: b.Limit, Ceiling: b.Ceiling, Project: c.Project.Manifest}
+	out := Blocker{Requested: b.Requested, Minimum: b.Minimum, Limit: b.Limit, Ceiling: b.Ceiling, Lack: b.Lack, Project: c.Project.Manifest}
 	switch {
 	case b.Project != "" && b.Name != "":
 		out.Name, out.Project = b.Name, b.Project

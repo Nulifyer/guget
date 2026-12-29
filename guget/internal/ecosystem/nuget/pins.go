@@ -91,7 +91,7 @@ func (a *Adapter) pinBlockers(project ecosystem.Project, d ecosystem.Dependency,
 			i, seen := at[key]
 			if !seen {
 				at[key] = len(out)
-				out = append(out, ecosystem.Blocker{Dep: -1, Project: need.Project, Name: need.Name, Requested: need.Requested, Minimum: need.Minimum})
+				out = append(out, ecosystem.Blocker{Dep: -1, Project: need.Project, Name: need.Name, Requested: need.Requested, Minimum: need.Minimum, Lack: need.Lack})
 			} else if needMinimum(need).IsNewerThan(needMinimum(Need{Minimum: out[i].Minimum})) {
 				out[i].Minimum = need.Minimum
 			}

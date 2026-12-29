@@ -666,7 +666,7 @@ func blockersFor(workspace []*msbuild.ParsedProject, project ecosystem.Project, 
 	for _, need := range needs {
 		if need.Project != "" {
 			// A central pin: no declaration of project's.
-			out = append(out, ecosystem.Blocker{Dep: -1, Project: PinnedIn(workspace, need), Name: need.Name, Requested: need.Requested, Minimum: need.Minimum})
+			out = append(out, ecosystem.Blocker{Dep: -1, Project: PinnedIn(workspace, need), Name: need.Name, Requested: need.Requested, Minimum: need.Minimum, Lack: need.Lack})
 			continue
 		}
 		at := slices.IndexFunc(project.Dependencies, func(d ecosystem.Dependency) bool {
@@ -691,6 +691,9 @@ type Need struct {
 	// Ceiling is the version the compatible update targets stop Name at,
 	// when Minimum is above it (Ceilings.Limits).
 	Ceiling string
+	// Lack is set for a dependency Project does not reference and no version meets:
+	// what the sources have instead (Indirect.Needs).
+	Lack string
 	// Project is the file of the project whose reference it is, for
 	// Limits and ProjectGraph.Limits. For Needs it is empty for a
 	// reference of the project's own, and the central file for a

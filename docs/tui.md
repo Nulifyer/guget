@@ -145,12 +145,15 @@ Package details load after the list opens and can change its order. Until you
 select a row, the selection stays on the top row. After that it follows the
 package you selected.
 
-Before `u`, `U`, or `Ctrl+U` writes a NuGet package, the footer can show
+Before `u`, `U`, `v`, or `Ctrl+U` writes a NuGet package, the footer can show
 `checking dependencies of Polly...` while Guget reads what the new version
 needs. Those dependencies are not read before you press the key, so the version
 written can be older than the one in the Available column, and the status line
 or the log names the package that held it back.
-When a source cannot supply one of those packages, the update goes ahead
+A version that needs a package no source has, or a version of it none has, is
+not written: `Contoso.Web needs Contoso.Core >=2.0.0, newest is 1.9.0
+(App.csproj)`. `v` writes it all the same and warns with that reason.
+When a source does not answer for one of those packages, the update goes ahead
 without it: the status line starts with `▲` and says `needs not checked:
 Polly.Core`, the log says why, and restore may fail with NU1605. The next
 press reads it again.

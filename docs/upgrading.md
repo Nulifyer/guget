@@ -152,7 +152,7 @@ as before. For a script written against v1.12.0:
 | A central version shared by projects with different sources | Each project's row has the newest version its own sources list, in `latestStable` too | The newest version the sources of all of them list |
 | A package with one version per target framework | One `updateTarget` that has to suit every framework, or `null` | Each framework's row has its own |
 | A project restored at a newer version than its file asks for | `null` | The version `update` writes to the file |
-| A new version that needs a package version no source has | The new version | The newest version that can be restored, or `null` |
+| A new version that needs a package, or a version of one, that no source has | The new version | The newest version that can be restored, or `null` |
 | A version an MSBuild expression computes, in a project that is not restored | The newest version | `null` |
 | A target framework Guget cannot read | The newest version | `null` |
 | A source's vulnerability data cannot be read | `vulnerable` is `false` | `vulnerable` is `null` when no other source reports an advisory. `advisoryError` has the reason, and `--vulnerable` counts these packages in a warning |

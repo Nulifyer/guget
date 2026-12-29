@@ -251,7 +251,7 @@ func updateNamed(name string, versions []string) string {
 // versions are not known.
 func neededRefusal(inv *cliInvocation, projects []*ecoProject, name string, stop *model.Blocker, waiting string) ExitCode {
 	needed := waiting
-	if stop != nil {
+	if stop != nil && stop.Lack == "" {
 		needed = stop.Name
 	}
 	for _, p := range projects {
@@ -265,7 +265,7 @@ func neededRefusal(inv *cliInvocation, projects []*ecoProject, name string, stop
 	if stop == nil {
 		return inv.fail(ExitSource, "%s needs a newer %s, and no registry supplied its metadata; or pass --version to write the version anyway", name, waiting)
 	}
-	return inv.fail(ExitRefused, "edit refused: %s; or pass --version to write the version anyway", conflictIn(projects, *stop))
+	return inv.fail(ExitRefused, "edit refused: %s; or pass --version to write the version anyway", stopConflict(projects, name, *stop))
 }
 
 // neededScope are the projects whose declarations an update of refs may

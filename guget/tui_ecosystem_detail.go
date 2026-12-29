@@ -591,6 +591,10 @@ func (m *App) detailBlockers(e *ecoRow, w int) []string {
 			rows = append(rows, detailRow{cells: []string{styleText.Render(b.Name), styleSubtle.Render(b.Requested + " allows " + b.Limit)}})
 			continue
 		}
+		if b.Lack != "" {
+			rows = append(rows, detailRow{cells: []string{styleText.Render(b.Name), styleYellow.Render(b.Minimum) + styleSubtle.Render(", "+b.Lack)}})
+			continue
+		}
 		rows = append(rows, detailRow{cells: []string{styleText.Render(b.Name), styleSubtle.Render(b.Requested+" → ") + styleYellow.Render(b.Minimum)}})
 	}
 	flush()

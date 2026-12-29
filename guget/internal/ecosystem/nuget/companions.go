@@ -121,6 +121,8 @@ func (r *reach) skip(id string) {
 type minimum struct {
 	id string // lower-cased
 	at nugetversion.SemVer
+	// ranges are the ranges of the groups that may apply.
+	ranges []string
 }
 
 type minimumsKey struct {
@@ -558,6 +560,7 @@ func (c *packageReader) minimumsOf(groups []feed.DependencyGroup, target framewo
 	if len(applying) > 0 {
 		for _, dependency := range applying[0].Dependencies {
 			var lowest nugetversion.SemVer
+			var ranges []string
 			all := true
 			for i, group := range applying {
 				at, _, ok := dependencyGroupMinimum(group, dependency.ID)
@@ -568,10 +571,12 @@ func (c *packageReader) minimumsOf(groups []feed.DependencyGroup, target framewo
 				if i == 0 || lowest.IsNewerThan(at) {
 					lowest = at
 				}
+				named := slices.IndexFunc(group.Dependencies, func(d feed.PackageDependency) bool { return strings.EqualFold(d.ID, dependency.ID) })
+				ranges = append(ranges, group.Dependencies[named].Range)
 			}
 			if all {
 				id := strings.ToLower(dependency.ID)
-				out = append(out, minimum{id, lowest})
+				out = append(out, minimum{id, lowest, ranges})
 				if _, known := c.names[id]; !known {
 					c.names[id] = dependency.ID
 				}

@@ -29,10 +29,11 @@ type tooNew struct {
 // project, and so does an entry with a user, in scope or not, whose source
 // failed. With IgnoreNeeds the versions picked are only checked against the
 // declarations in scope. An update of some projects also says what the others
-// need for it (Settlement.Passed).
+// need for it (Settlement.Passed), and one of versions picked what no source
+// has for them.
 func Settle(ws *Workspace, req SettleRequest) Settlement {
 	s := settleLower(ws, req)
-	if !req.EveryProject && req.Needs != AddNeeded {
+	if req.Needs == IgnoreNeeds || !req.EveryProject && req.Needs != AddNeeded {
 		s.passLinked(ws, req)
 	}
 	return s
@@ -53,7 +54,11 @@ func (s *Settlement) passLinked(ws *Workspace, req SettleRequest) {
 		}
 	}
 	for i, moves := range of {
-		s.Passed = append(s.Passed, t.passedBy(moves, all, i)...)
+		for _, need := range t.passedBy(moves, all, i) {
+			if need.Lack != "" || !req.EveryProject {
+				s.Passed = append(s.Passed, need)
+			}
+		}
 	}
 	if req.Needs == IgnoreNeeds {
 		s.Reads = all

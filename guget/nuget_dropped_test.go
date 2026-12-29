@@ -141,7 +141,8 @@ func TestUpdatePassesOverDroppedVersions(t *testing.T) {
 		{"a cycle nothing holds", one("net10.0", "X", "Y", "C"), []goldenFeedPackage{feedLine("X", "Y"), feedLine("Y", "X", "C"), droppedC}, "app: C 11.0.0, X 11.0.0, Y 11.0.0"},
 		{"through a package no project declares", one("net8.0", "A", "C"), []goldenFeedPackage{needsB, needsC, droppedC}, "app: A 10.0.0, C 10.0.0"},
 		{"through two of them", one("net8.0", "Z", "C"), []goldenFeedPackage{feedLine("Z", "A"), needsB, needsC, droppedC}, "app: C 10.0.0, Z 10.0.0"},
-		{"through one that cannot be read", one("net8.0", "A", "C"), []goldenFeedPackage{needsB, droppedC}, "app: A 11.0.0, C 10.0.0"},
+		{"through one that cannot be read", one("net8.0", "A", "C"), []goldenFeedPackage{needsB, {id: "B", fail: "broken"}, droppedC}, "app: A 11.0.0, C 10.0.0"},
+		{"through one no source has", one("net8.0", "A", "C"), []goldenFeedPackage{needsB, droppedC}, "app: A 9.0.0, C 10.0.0"},
 		{"beside an upper bound", one("net8.0", "U 1.0.0", "B", "C"), []goldenFeedPackage{capsB, past, droppedC}, "app: B 10.0.0, C 10.0.0, U 1.0.0"},
 		{"an upper bound alone", one("net10.0", "U 1.0.0", "B", "C"), []goldenFeedPackage{capsB, past, droppedC}, "app: B 11.0.0, C 11.0.0, U 1.0.0"},
 		{"in a library", map[string]string{

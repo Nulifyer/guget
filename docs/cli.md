@@ -385,7 +385,7 @@ These fields are `null`, or `[]` for arrays, until metadata is fetched:
 | --- | --- |
 | `updateTarget` | Version `update PACKAGE` would write under the update target, or `null` when it would write nothing. It takes the other packages and projects [into account](#other-ecosystems), so projects [linked by `ProjectReference`](#let-guget-choose-the-version) get the version they share. A read-only row has the version it could take. |
 | `updateTargetCompatibility` | `compatible`, `fallback` (usable through AssetTargetFallback, restore warns NU1701), `dropped` (usable, but the package [stopped building for the project's .NET](settings.md#versions-without-a-build-for-your-net); only under `stable`, or when the project is already on such a version), `incompatible` (only under `stable`), `unknown` (Guget does not know the project's target framework, so it cannot check; only under `stable`), or `null` without an update target. Other ecosystems fill it when the registry says which platform the version needs, and leave it `null` when it does not. |
-| `updateTargetLimit` | Why `updateTarget` is older than `latestStable`, or why there is none while `latestStable` is newer: `platform` (the newer versions need a newer `platform`, or have no build for the project's .NET), `unchecked` (their platform was not checked, or a source failed for a package or project that has a say in the version), `hold` (a [pinned range](#pinned-ranges) keeps the update inside it), `dependency` (another installed package allows only older versions, or the newer versions need a package that the update target keeps back, or a package or project that shares the version, or a linked project, cannot take them), `constraints` (a pip constraints file rules them out), or `range` (Go stays on the module's major version). `null` when nothing holds the update back. Under the `stable` update target it is `null` too, except for `dependency` and `unchecked`. |
+| `updateTargetLimit` | Why `updateTarget` is older than `latestStable`, or why there is none while `latestStable` is newer: `platform` (the newer versions need a newer `platform`, or have no build for the project's .NET), `unchecked` (their platform was not checked, or a source failed for a package or project that has a say in the version), `hold` (a [pinned range](#pinned-ranges) keeps the update inside it), `dependency` (another installed package allows only older versions, or the newer versions need a package that the update target keeps back or that no source has, or a package or project that shares the version, or a linked project, cannot take them), `constraints` (a pip constraints file rules them out), or `range` (Go stays on the module's major version). `null` when nothing holds the update back. Under the `stable` update target it is `null` too, except for `dependency` and `unchecked`. |
 | `latestStable` | Newest listed stable version, ignoring frameworks. |
 | `latestVersion` | Newest listed version, including prereleases. |
 | `vulnerable` | `true` when the row's version has known vulnerabilities. Informational advisories do not count. |
@@ -679,12 +679,23 @@ Any answer but `y` writes nothing and exits 4. Without a terminal, and with
 
 When the update target passes over a version because it needs a package that
 is kept back, `update` and `add` read the dependencies of the versions they
-are about to write. When a source cannot supply one of them, the command
+are about to write. When a source does not answer for one of them, the command
 writes without that check, warns `could not read Polly.Core to check what the
 versions to write need: …; restore may fail (NU1605)`, and exits 7. A
 reference that a limit keeps from moving at all says so too when you update
 without a package: `Polly (nuget) left unchanged in App.csproj: it needs
 Polly.Core >=8.6.0, kept at 8.5.0 (App.csproj)`.
+
+When every source answered and none has a package the new version needs, or no
+version in the range it asks for, restore would fail. `update` then writes the
+newest version that does without, and names what is missing: `Contoso.Web
+(nuget) stops at 1.5.0 in App.csproj, not 2.0.0: needs Contoso.Core >=2.0.0,
+newest is 1.9.0 (App.csproj)`. When there is no such version, the package stays,
+and `update PACKAGE` exits 4: `edit refused: Contoso.Web needs Contoso.Core
+>=2.0.0, which no source has (App.csproj)`. A folder source can have packages
+Guget does not read, so with one the check counts as not done, with the
+`could not read` warning. `--version` writes the version you name, exits 0, and
+warns with the same reason.
 
 ### Packages that must move too
 

@@ -1068,6 +1068,10 @@ type Blocker struct {
 	// Ceiling is set when u stops the declaration at a version below
 	// Minimum (CompanionLimiter): it is that version.
 	Ceiling string
+	// Lack is set when Name is a package the project does not reference, of
+	// which no source has what Minimum asks: "which no source has", or "newest is
+	// 2.0.0". Nothing the run moves clears it.
+	Lack string
 }
 
 // Refresher is an adapter that keeps registry sessions between loads, such

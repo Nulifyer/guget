@@ -157,7 +157,7 @@ func (m *App) updateEcoPackageAsked(row packageRow, scope actionScope, asked []p
 	case up.waiting != "":
 		return m.noticeStatus(row.name + " needs " + up.waiting + ", which is still loading")
 	case up.stop != nil:
-		return m.errorStatus(conflictIn(m.eco.projects, *up.stop))
+		return m.errorStatus(stopConflict(m.eco.projects, row.name, *up.stop))
 	}
 	if reason := m.manifestConflict(refManifests(slices.Concat(refs, up.with, up.along))); reason != "" {
 		// A restore, or a command that may rewrite the manifests, works

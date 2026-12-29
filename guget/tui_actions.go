@@ -63,10 +63,15 @@ func (m *App) pressUpdate(scope actionScope, repeat bool) ui.Effect {
 // keeps back (Blocker.Ceiling), it is "it needs B >=2.0.0, kept at 1.0.0
 // (App.csproj)": updating B first with u would not help. For a package
 // taking its version from the definition B uses (Blocker.Shares), it is "it
-// shares its version with B, and no newer version fits both".
+// shares its version with B, and no newer version fits both". For a package no
+// source has (Blocker.Lack), it is "needs B >=2.0.0, which no source has
+// (App.csproj)", or "newest is 1.0.0"; stopConflict names what needs it.
 func blockerConflict(b model.Blocker) string {
 	if b.Shares {
 		return "it shares its version with " + b.Name + ", and no newer version fits both"
+	}
+	if b.Lack != "" {
+		return fmt.Sprintf("needs %s %s, %s (%s)", b.Name, b.Minimum, b.Lack, filepath.Base(b.Project))
 	}
 	if b.Stays {
 		return fmt.Sprintf("%s references it and stays at %s %s", filepath.Base(b.Project), b.Name, b.Requested)
@@ -100,6 +105,15 @@ func conflictIn(projects []*ecoProject, b model.Blocker) string {
 		return head + " in " + in
 	}
 	return text
+}
+
+// stopConflict is conflictIn for a line that does not name the package that
+// would move, name, elsewhere.
+func stopConflict(projects []*ecoProject, name string, b model.Blocker) string {
+	if b.Lack != "" {
+		return name + " " + conflictIn(projects, b)
+	}
+	return conflictIn(projects, b)
 }
 
 // projectAmong is how a reason names the project of manifest: by the file

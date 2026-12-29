@@ -161,7 +161,8 @@ type Settlement struct {
 	Reads []Move
 
 	// Passed are the limits and needs of projects linked to the ones the
-	// update changes, which it leaves alone and does not meet.
+	// update changes, which it leaves alone and does not meet, and with
+	// IgnoreNeeds the dependencies no source has (Blocker.Lack).
 	Passed []PassedNeed
 
 	// The rest is for an update that does not hold moves back (Needs).

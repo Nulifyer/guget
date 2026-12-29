@@ -120,9 +120,6 @@ func (s bulkSettlement) single(projects []*ecoProject, refs []ecoRef, req model.
 	for _, need := range s.Passed {
 		up.passed = append(up.passed, passedNote(projects, need.Blocker, 0))
 	}
-	if req.Needs == model.IgnoreNeeds && len(withLinked(up.scope, projects)) == len(up.scope) {
-		return up // a picked version is only read for linked projects
-	}
 	for _, read := range s.Reads {
 		up.reads = append(up.reads, s.ref(model.SettledMove{Ref: read.Ref}))
 		up.readVersions = append(up.readVersions, read.To)
@@ -272,7 +269,7 @@ func rowOf(refs []ecoRef) model.Row {
 // update, which leaves it alone: "Auto 1.0.0 in L.csproj needs >=2.0.0". others
 // is how many more projects it is for.
 func passedNote(projects []*ecoProject, need model.Blocker, others int) string {
-	if need.Minimum == "" || need.Ceiling != "" {
+	if need.Minimum == "" || need.Ceiling != "" || need.Lack != "" {
 		return conflictIn(projects, need) + andOthers(others)
 	}
 	return need.Name + " " + need.Requested + " in " + projectAmong(projects, need.Project) + andOthers(others) + " needs " + need.Minimum

@@ -2,6 +2,7 @@ package nuget
 
 import (
 	"cmp"
+	"fmt"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -26,6 +27,11 @@ import (
 type Indirect struct {
 	mu sync.Mutex
 	packageReader
+	// answered reports that every source a project may take a package from
+	// answered for it, so what they lack is on none; and provided that its
+	// restore gets a dependency without a package.
+	answered func(*msbuild.ParsedProject, string) bool
+	provided func(*msbuild.ParsedProject, framework.TargetFramework, minimum) bool
 	// declared are what each project declares, and walks the updates
 	// followed: the projects of a shared version entry, and those that
 	// build against them, ask for the same ones.
@@ -44,7 +50,8 @@ type walkKey struct {
 // NewIndirect reads packages with infoFor, which gives a package's metadata
 // from a project's own sources, or nil when it is not known.
 func NewIndirect(infoFor func(*msbuild.ParsedProject, string) *feed.PackageInfo) *Indirect {
-	return &Indirect{packageReader: newPackageReader(infoFor), declared: map[*msbuild.ParsedProject]map[string]declared{}, walks: map[walkKey]*indirectWalk{}}
+	never := func(*msbuild.ParsedProject, string) bool { return false }
+	return &Indirect{packageReader: newPackageReader(infoFor), answered: never, provided: func(*msbuild.ParsedProject, framework.TargetFramework, minimum) bool { return false }, declared: map[*msbuild.ParsedProject]map[string]declared{}, walks: map[walkKey]*indirectWalk{}}
 }
 
 // Name is id, a lower-cased ID Unread gives, as the dependency groups that
@@ -57,7 +64,8 @@ func (x *Indirect) Name(id string) string {
 
 // Needs are the references of p, and its central pins, that moving
 // packageID to to needs newer, as the package function Needs gives them,
-// directly or through packages whose metadata is known.
+// directly or through packages whose metadata is known, and before them the
+// dependencies no version meets (Need.Lack).
 func (x *Indirect) Needs(p *msbuild.ParsedProject, packageID string, to nugetversion.SemVer) []Need {
 	x.mu.Lock()
 	defer x.mu.Unlock()
@@ -93,7 +101,11 @@ func (x *Indirect) LinkedNeeds(g *ProjectGraph, p *msbuild.ParsedProject, packag
 			continue
 		}
 		if root != p {
+			own := x.follow(p, p, packageID, to)
 			for _, need := range w.tooOld() {
+				if need.Lack != "" && slices.ContainsFunc(own.lacks, func(n Need) bool { return n.Name == need.Name }) {
+					continue // p's own restore lacks it
+				}
 				if need.Project == "" {
 					add(root.FilePath, need)
 				} else {
@@ -131,7 +143,7 @@ func (x *Indirect) LinkedUnread(g *ProjectGraph, p *msbuild.ParsedProject, packa
 			q := g.byKey[OwnerKey(filepath.Clean(path))]
 			return q != nil && !sameFile(q.FilePath, p.FilePath) && q != root && len(g.boundsOf(q)) > 0
 		})
-		if !bounded && (root == p || !w.declaresOther(packageID)) {
+		if !bounded && root == p {
 			continue
 		}
 		for _, id := range w.found.unread {
@@ -188,12 +200,13 @@ func (g *ProjectGraph) boundsOf(p *msbuild.ParsedProject) []upperBound {
 	return out
 }
 
-// tooOld are the declared packages the update needs newer.
+// tooOld are the dependencies no version meets, and the declared packages
+// the update needs newer.
 func (w *indirectWalk) tooOld() []Need {
 	if w == nil {
 		return nil
 	}
-	var out []Need
+	out := slices.Clone(w.lacks)
 	for _, m := range w.found.needs {
 		have := w.declared[m.id]
 		if have.known && m.at.IsNewerThan(have.at) {
@@ -204,35 +217,22 @@ func (w *indirectWalk) tooOld() []Need {
 }
 
 // Unread are the packages whose metadata is not known and that Needs would
-// read, by lower-cased ID. There are none when p declares nothing else, which
-// Needs could name. That the others are at their newest versions, or move there
-// in the same run, is no reason to skip the read: a package can need a version
-// no source has.
+// read, by lower-cased ID. That p declares nothing else, or the others at their
+// newest versions, is no reason to skip the read: a package can need one, or a
+// version of one, that no source has.
 func (x *Indirect) Unread(p *msbuild.ParsedProject, packageID string, to nugetversion.SemVer) []string {
 	x.mu.Lock()
 	defer x.mu.Unlock()
 	w := x.follow(p, p, packageID, to)
-	if w == nil || !w.declaresOther(packageID) {
+	if w == nil {
 		return nil
 	}
 	return w.found.unread
 }
 
-// declaresOther reports whether the restore of w declares a package besides
-// packageID at a known version.
-func (w *indirectWalk) declaresOther(packageID string) bool {
-	self := strings.ToLower(packageID)
-	for id, have := range w.declared {
-		if id != self && have.known {
-			return true
-		}
-	}
-	return false
-}
-
 // indirectWalk is one update followed through one project's restore.
 type indirectWalk struct {
-	reader   *packageReader
+	reader   *Indirect
 	project  *msbuild.ParsedProject
 	declared map[string]declared
 	seen     map[indirectStep]bool
@@ -240,6 +240,8 @@ type indirectWalk struct {
 	// raised are the packages the update asks for newer than before,
 	// declared or not, each at the highest version asked for.
 	raised reach
+	// lacks are the dependencies no source has a version for.
+	lacks []Need
 }
 
 // indirectStep is a package that moves from the version at index was, or -1
@@ -276,7 +278,7 @@ func (x *Indirect) follow(root, p *msbuild.ParsedProject, packageID string, to n
 	if w := x.walks[key]; w != nil {
 		return w
 	}
-	w := &indirectWalk{reader: &x.packageReader, project: root, declared: x.declaredBy(root), seen: map[indirectStep]bool{}}
+	w := &indirectWalk{reader: x, project: root, declared: x.declaredBy(root), seen: map[indirectStep]bool{}}
 	for _, target := range sortedFrameworks(root) {
 		w.step(indirectStep{target, self, at, was}, info)
 	}
@@ -349,8 +351,14 @@ func (w *indirectWalk) step(s indirectStep, info *feed.PackageInfo) {
 			dependency.at = have.at
 		}
 		next := w.reader.info(w.project, dependency.id)
-		if next == nil {
-			w.found.skip(dependency.id)
+		if next == nil || !isDeclared && !dependency.inRange(next) {
+			switch {
+			case w.reader.provided(w.project, s.target, dependency):
+			case w.reader.answered(w.project, dependency.id):
+				w.lack(dependency, next)
+			default:
+				w.found.skip(dependency.id)
+			}
 			continue
 		}
 		at, was := lowestFrom(next, dependency.at), -1
@@ -361,6 +369,44 @@ func (w *indirectWalk) step(s indirectStep, info *feed.PackageInfo) {
 			w.step(indirectStep{s.target, dependency.id, at, was}, next)
 		}
 	}
+}
+
+// lack notes that no source has a version of m, whose metadata is info, or nil
+// when none has the package.
+func (w *indirectWalk) lack(m minimum, info *feed.PackageInfo) {
+	need := Need{Name: w.reader.names[m.id], Minimum: ">=" + m.at.String(), Lack: "which no source has", Project: w.project.FilePath}
+	if r, ok := nugetversion.ParseVersionRange(m.ranges[0]); ok && r.HasMin {
+		if !r.IncludeMin {
+			need.Minimum = need.Minimum[:1] + m.at.String()
+		}
+		if r.HasMax {
+			need.Minimum += map[bool]string{true: " <=", false: " <"}[r.IncludeMax] + r.Max.String()
+		}
+	}
+	if info != nil && len(info.Versions) > 0 {
+		newest := info.Versions[0].SemVer
+		if at := slices.IndexFunc(info.Versions, func(v feed.PackageVersion) bool { return !v.SemVer.IsPreRelease() }); at >= 0 && !m.at.IsPreRelease() {
+			newest = info.Versions[at].SemVer
+		}
+		need.Lack = "newest is " + newest.String()
+	}
+	if !slices.ContainsFunc(w.lacks, func(n Need) bool { return n.Name == need.Name }) {
+		w.lacks = append(w.lacks, need)
+	}
+}
+
+// inRange reports whether restore finds a version of info for m, going by the
+// range of any group that may apply.
+func (m minimum) inRange(info *feed.PackageInfo) bool {
+	versions := make([]nugetversion.SemVer, len(info.Versions))
+	for i, v := range info.Versions {
+		versions[i] = v.SemVer
+	}
+	return slices.ContainsFunc(m.ranges, func(expression string) bool {
+		r, ok := nugetversion.ParseVersionRange(expression)
+		_, found := r.FindBestMatch(versions)
+		return !ok || found
+	})
 }
 
 // MergeNeeds is needs with more, each package once, at the higher minimum.
@@ -380,7 +426,8 @@ func MergeNeeds(needs, more []Need) []Need {
 }
 
 func needMinimum(need Need) nugetversion.SemVer {
-	return nugetversion.ParseSemVer(strings.TrimLeft(need.Minimum, ">="))
+	lower, _, _ := strings.Cut(strings.TrimLeft(need.Minimum, ">="), " ")
+	return nugetversion.ParseSemVer(lower)
 }
 
 // indirectNeeds is Indirect.Needs over the metadata already read,
@@ -431,7 +478,7 @@ func (a *Adapter) LinkedBlockers(project ecosystem.Project, dep int, to ecosyste
 	}
 	var out []ecosystem.Blocker
 	for _, need := range needs {
-		out = append(out, ecosystem.Blocker{Dep: -1, Project: need.Project, Name: need.Name, Requested: need.Requested, Minimum: need.Minimum})
+		out = append(out, ecosystem.Blocker{Dep: -1, Project: need.Project, Name: need.Name, Requested: need.Requested, Minimum: need.Minimum, Lack: need.Lack})
 	}
 	return out
 }
@@ -439,9 +486,44 @@ func (a *Adapter) LinkedBlockers(project ecosystem.Project, dep int, to ecosyste
 // indirectLocked is memo.indirect. The caller holds limitMu.
 func (a *Adapter) indirectLocked(memo *limitMemo, sources nugetconfig.Workspace) *Indirect {
 	if memo.indirect == nil {
-		memo.indirect = NewIndirect(a.cachedInfo(sources))
+		x, graph := NewIndirect(a.cachedInfo(sources)), memo.graph
+		x.answered = func(p *msbuild.ParsedProject, id string) bool {
+			return !slices.ContainsFunc(sources.Mapping.ScopesForPaths(p.FilePath), func(index int) bool {
+				metadata, ok := a.cachedMetadata(sources.Mapping, id, []int{index})
+				return !ok || unanswered(sources, id, index, metadata) != nil
+			})
+		}
+		x.provided = func(root *msbuild.ParsedProject, target framework.TargetFramework, m minimum) bool {
+			if slices.ContainsFunc(graph.references[root.FilePath], func(path string) bool {
+				name := filepath.Base(path)
+				return strings.EqualFold(strings.TrimSuffix(name, filepath.Ext(name)), m.id)
+			}) {
+				return true // restore takes the project of that name
+			}
+			if !target.IsNetCoreApp(10) {
+				return false
+			}
+			limit, pruned := nearestPrune(target, pruneFrameworks)[m.id]
+			return pruned && !m.at.IsNewerThan(limit)
+		}
+		memo.indirect = x
 	}
 	return memo.indirect
+}
+
+// unanswered is why metadata, the answer of the sources scope index may take
+// package id from, does not show what they lack, or nil when it does.
+func unanswered(sources nugetconfig.Workspace, id string, index int, metadata feed.PackageMetadata) error {
+	if !MetadataAnswered(metadata) {
+		return cmp.Or(metadata.Err, errNoSourceAnswered)
+	}
+	if len(metadata.Failures) > 0 {
+		return fmt.Errorf("source %s failed: %w", metadata.Failures[0].Source, metadata.Failures[0].Err)
+	}
+	if folders := (scope{sources: sources, scopes: []int{index}}).unread(id); len(folders) > 0 {
+		return fmt.Errorf("source %s is a folder, which Guget does not read", folders[0])
+	}
+	return nil
 }
 
 // unreadIndirect adds to out the packages to read for what moves need
