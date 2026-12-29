@@ -718,8 +718,9 @@ app that references the library declares, the question lists the app's
 `Newtonsoft.Json` too. With `--file`, Guget moves the named projects only, so
 restoring the app can fail (NU1605). A warning, also in the JSON `warnings`,
 names what each linked project needs:
-`Top: Base 1.0.0 in App.csproj needs >=2.0.0`. Leave out `--file` to update the
-app too.
+`Top: Base 1.0.0 in App.csproj needs >=2.0.0`. `--version` with `--file`, and
+`update --file` without a package, say it too. Leave out `--file` to update the
+app as well.
 
 Guget asks only when stdin and stderr are a terminal, and never with
 `--format json` or `jsonl`. A script, a pipeline, or an agent gets exit 4 at

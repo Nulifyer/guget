@@ -28,8 +28,40 @@ type tooNew struct {
 // past a pin or a hold. A package a source did not answer for stays in every
 // project, and so does an entry with a user, in scope or not, whose source
 // failed. With IgnoreNeeds the versions picked are only checked against the
-// declarations in scope.
+// declarations in scope. An update of some projects also says what the others
+// need for it (Settlement.Passed).
 func Settle(ws *Workspace, req SettleRequest) Settlement {
+	s := settleLower(ws, req)
+	if !req.EveryProject && req.Needs != AddNeeded {
+		s.passLinked(ws, req)
+	}
+	return s
+}
+
+// passLinked sets s.Passed for an update that does not add what it needs.
+func (s *Settlement) passLinked(ws *Workspace, req SettleRequest) {
+	t := &coupling{ws: ws, sharers: newSharers(ws), definitions: true}
+	var all []Move
+	of := make([][]Move, len(req.Packages))
+	for _, m := range s.Moves {
+		if m.To != "" && !m.Along {
+			move := Move{m.Ref, m.To}
+			all = append(all, move)
+			if _, ok := m.Ref.Project.Adapter.(ecosystem.LinkedBlockers); ok {
+				of[m.Of] = append(of[m.Of], move)
+			}
+		}
+	}
+	for i, moves := range of {
+		s.Passed = append(s.Passed, t.passedBy(moves, all, i)...)
+	}
+	if req.Needs == IgnoreNeeds {
+		s.Reads = all
+	}
+}
+
+// settleLower is Settle without what linked projects need.
+func settleLower(ws *Workspace, req SettleRequest) Settlement {
 	rows := rowMemo{}
 	first := settleOnce(ws, req, rows)
 	s, left := first, newLeftOut(ws)

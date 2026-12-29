@@ -454,6 +454,35 @@ func (a restoresWith) LinkedBlockers(p ecosystem.Project, at int, to ecosystem.P
 	return a.linkedNeeds.Blockers(p, at, to)
 }
 
+// An update of some projects says what the others need for it and moves all the
+// same; one of every project holds the move back.
+func TestSettlePassesWhatALinkedProjectNeeds(t *testing.T) {
+	adapter := restoresWith{linkedNeeds{pastSpec(nugetAdapter)}}
+	one := settleProject(adapter, "one", offer("b", "1.0.0", "2.0.0", "1.0.0"), offer("a", "1.0.0", "2.0.0", "1.0.0"))
+	two := settleProject(adapter, "two", offer("host", "1.0.0", "1.0.0"))
+	projects := []*model.Project{one, two}
+	picked := func(model.Row) (string, bool) { return "2.0.0", false }
+	for _, tc := range []struct {
+		name         string
+		req          model.SettleRequest
+		move, passed string
+	}{
+		{"one project", model.SettleRequest{}, "one a 2.0.0", "1 host >=2.0.0"},
+		{"one project, a version picked", model.SettleRequest{Pick: picked, Needs: model.IgnoreNeeds}, "one a 2.0.0", "1 host >=2.0.0"},
+		{"every project", model.SettleRequest{EveryProject: true}, "one a stays (needs host)", ""},
+		{"every project, a version picked", model.SettleRequest{Pick: picked, Needs: model.IgnoreNeeds, EveryProject: true}, "one a 2.0.0", ""},
+	} {
+		got, s := settled(t, tc.req, projects, one)
+		var passed []string
+		for _, p := range s.Passed {
+			passed = append(passed, fmt.Sprint(p.Of, " ", p.Name, " ", p.Minimum))
+		}
+		if !slices.Contains(got, tc.move) || strings.Join(passed, ", ") != tc.passed {
+			t.Errorf("%s: moves %q, passed %q; want %q, %q", tc.name, got, passed, tc.move, tc.passed)
+		}
+	}
+}
+
 // A package moves to the newest version for which its project, or every user of
 // its entry, has what it needs, and never past a hold to get there.
 func TestSettleLowersToWhatEveryUserCanTake(t *testing.T) {

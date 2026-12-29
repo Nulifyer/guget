@@ -364,6 +364,19 @@ func (m *App) applyEcoVersion(row packageRow, version string, scope actionScope)
 	if len(up.edited) == 0 {
 		return m.noticeStatus(up.nothingWritten(row.name, version))
 	}
+	again := queuedAction{key: "v", name: row.name, item: m.selectedItemKey(), ecosystem: e.project().project.Ecosystem, manifests: m.rowManifests(row, scope)}
+	pressed := again
+	again.run = func(m *App) ui.Effect {
+		found, ok := m.queuedRow(pressed)
+		if !ok {
+			return m.queuedGone(pressed)
+		}
+		return m.applyEcoVersion(found, version, scope)
+	}
+	if effect, ok := m.readForUpdate(up.toRead(), again); ok {
+		return effect
+	}
+	up.unread = m.takeUnreadNote()
 	if scope != scopeAll {
 		up.behind = behindNote(row.name, "U updates", m.ecoScopeRefs(e, scopeAll), refs, up.edited, up.versions)
 	}

@@ -373,7 +373,8 @@ dependency graph. `v` writes its version without this check.
 With All Projects selected, and with `U`, this also counts what .NET projects
 linked by `ProjectReference` declare. An update of one selected project
 leaves the linked projects alone. The status line warns when one of them needs
-a change: `Auto 1.0.0 in L.csproj needs >=2.0.0`.
+a change, after `v` too: `Auto 1.0.0 in L.csproj needs >=2.0.0`. `Ctrl+U` on one
+project logs one line for each such need, after the package's name.
 
 A requested version marked `pin` is an explicit exact-version pin such as
 `[13.0.1]`. This is separate from a dependency requirement. All Projects shows

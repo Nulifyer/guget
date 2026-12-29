@@ -130,6 +130,26 @@ func (r *cliRuntime) planEcoUpdateCommand(ctx context.Context, inv *cliInvocatio
 			warnings = append(warnings, unreadNeedWarning(failure.Name, failure.Err))
 		}
 	}
+	if !latest && len(up.reads) > 0 {
+		// What linked projects need is only said: a version named is written
+		// whether or not it could be read.
+		readCtx, cancel := metadataContext(ctx, inv)
+		failures := readNeeded(readCtx, cliUpdateTarget(args).AlwaysPrerelease(), func() ecoUpdate {
+			up = settle()
+			return up.toRead()[0]
+		})
+		timedOut := metadataTimedOut(ctx, readCtx)
+		cancel()
+		if ctx.Err() != nil {
+			return mutationPlan{}, ExitInterrupted
+		}
+		if timedOut {
+			warnings = append(warnings, "could not check what linked projects need: the sources took too long")
+		}
+		for _, failure := range failures {
+			warnings = append(warnings, unreadNeedWarning(failure.Name, failure.Err))
+		}
+	}
 	switch {
 	case up.unanswered != "":
 		others := ""

@@ -49,7 +49,8 @@ func linkedNeedsProject(references []string, refs ...string) string {
 // so what it declares itself counts: restore refuses one older than the
 // update needs (NU1605), or one it allows no newer (NU1608). In All
 // Projects, and with --all, the one question names those as well. An update
-// of one project leaves the others alone.
+// of one project, by any key or command, leaves the others alone and says what
+// they need.
 func TestUpdateAsksForPackagesLinkedProjectsDeclare(t *testing.T) {
 	// App builds against Lib through Mid; Far builds against neither.
 	files := map[string]string{
@@ -75,19 +76,28 @@ func TestUpdateAsksForPackagesLinkedProjectsDeclare(t *testing.T) {
 	)
 	for _, tc := range []struct {
 		name, project, asked, want string
+		press                      func(m *App) ui.Effect
 	}{
-		{"All Projects", "", "Base 1.0.0 → 2.0.0, Extra 1.0.0 → 2.0.0", all},
-		{"one project", "Lib.csproj", "", alone},
+		{"All Projects", "", "Base 1.0.0 → 2.0.0, Extra 1.0.0 → 2.0.0", all, keyU},
+		{"one project", "Lib.csproj", "", alone, keyU},
+		{"v on one project", "Lib.csproj", "", alone, pickTwo},
+		{"v on All Projects", "", "", alone, pickTwo},
+		{"Ctrl+U on one project", "Lib.csproj", "", alone, keyCtrlU},
+		{"Ctrl+U on All Projects", "", "", strings.Replace(all, "Far: Base 1", "Far: Base 2", 1), keyCtrlU},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			m, _, root := newActionTestAppFiles(t, files, linkedNeedsFeed())
+			m, messages, root := newActionTestAppFiles(t, files, linkedNeedsFeed())
 			m.selectProjectByKey("")
 			if tc.project != "" {
 				selectProjectFile(t, m, filepath.Join(root, "Lib", tc.project))
 			}
 			m.rebuildPackageRows()
 			m.selectPackageByName("Top")
-			executeActionCmd(t, m, m.HandleEvent(ui.KeyPress(ui.Key{Code: 'u', Text: "u"})))
+			executeActionCmd(t, m, tc.press(m))
+			if m.confirmShown.active {
+				executeActionCmd(t, m, m.HandleEvent(ui.KeyPress(ui.Key{Code: 'y', Text: "y"})))
+				finishActionReload(t, m, messages)
+			}
 			if asked := askedNeeded(m); asked != tc.asked {
 				t.Fatalf("asks %q, want %q, status %q", asked, tc.asked, m.ctx.StatusLine)
 			}
@@ -101,9 +111,13 @@ func TestUpdateAsksForPackagesLinkedProjectsDeclare(t *testing.T) {
 				t.Fatalf("versions %s, want %s, status %q", got, tc.want, m.ctx.StatusLine)
 			}
 			// An update of one project says what the ones built against it need.
+			said := m.ctx.StatusLine
+			if strings.HasPrefix(tc.name, "Ctrl+U") {
+				said = m.logPlainText()
+			}
 			for _, note := range []string{appNeeds, webNeeds} {
-				if said := strings.Contains(m.ctx.StatusLine, note); said != (tc.project != "") {
-					t.Errorf("said %q: %v, status %q", note, said, m.ctx.StatusLine)
+				if got := strings.Count(said, note); got != map[bool]int{true: 1}[tc.project != ""] {
+					t.Errorf("said %q %d times, status %q\n%s", note, got, m.ctx.StatusLine, said)
 				}
 			}
 		})
@@ -118,6 +132,8 @@ func TestUpdateAsksForPackagesLinkedProjectsDeclare(t *testing.T) {
 		{"cli --include-needed", all, []string{"update", "Top", "--all", "--include-needed"}, ExitSuccess},
 		{"cli --file", alone, []string{"update", "Top", "--file", "Lib/Lib.csproj"}, ExitSuccess},
 		{"cli bulk --file", alone, []string{"update", "--file", "Lib/Lib.csproj"}, ExitSuccess},
+		{"cli --version --file", alone, []string{"update", "Top", "--version", "2.0.0", "--file", "Lib/Lib.csproj"}, ExitSuccess},
+		{"cli --version", alone, []string{"update", "Top", "--version", "2.0.0", "--all"}, ExitSuccess},
 		{"cli bulk", strings.Replace(all, "Far: Base 1", "Far: Base 2", 1), []string{"update", "--all"}, ExitSuccess},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -128,10 +144,42 @@ func TestUpdateAsksForPackagesLinkedProjectsDeclare(t *testing.T) {
 			}
 			// --file names what a linked project now needs too.
 			warned := strings.Contains(stderr, "Top: "+appNeeds) && strings.Contains(stderr, "Top: "+webNeeds)
-			if want := tc.name == "cli --file"; warned != want {
+			if want := strings.HasSuffix(tc.name, "--file"); warned != want {
 				t.Errorf("warned %v, want %v:\n%s", warned, want, stderr)
 			}
 		})
+	}
+}
+
+func keyU(m *App) ui.Effect {
+	return m.HandleEvent(ui.KeyPress(ui.Key{Code: 'u', Text: "u"}))
+}
+
+func keyCtrlU(m *App) ui.Effect {
+	return m.HandleEvent(ui.KeyPress(ui.Key{Code: 'u', Mod: ui.ModCtrl}))
+}
+
+// pickTwo is v and version 2.0.0.
+func pickTwo(m *App) ui.Effect {
+	return m.applyEcoVersion(selectedRow(m), "2.0.0", scopeSelected)
+}
+
+// A picked version that needs another package of its own project newer is
+// written without a word of that, as before.
+func TestAPickedVersionSaysNothingOfItsOwnProjectsNeed(t *testing.T) {
+	files := map[string]string{"Lib/Lib.csproj": linkedNeedsProject(nil, "Top 1.0.0", "Base 1.0.0")}
+	m, _, root := newActionTestAppFiles(t, files, linkedNeedsFeed())
+	selectProjectFile(t, m, filepath.Join(root, "Lib", "Lib.csproj"))
+	m.rebuildPackageRows()
+	m.selectPackageByName("Top")
+	executeActionCmd(t, m, pickTwo(m))
+	if got := versionsIn(t, filepath.Join(root, "Lib", "Lib.csproj")); got != "Top 2.0.0, Base 1.0.0" || strings.Contains(m.ctx.StatusLine, "Base") {
+		t.Errorf("v: %s, status %q", got, m.ctx.StatusLine)
+	}
+	root = linkedCLIRoot(t, files, linkedNeedsFeed())
+	code, _, stderr := runHermetic(t, "update", "Top", "--version", "2.0.0", "--file", "Lib/Lib.csproj", "--project", root)
+	if code != ExitSuccess || strings.Contains(stderr, "Base") {
+		t.Errorf("--version: exit %d: %s", code, stderr)
 	}
 }
 

@@ -241,7 +241,7 @@ func (m *App) pressUpdateShown() ui.Effect {
 		return m.noticeStatus(shownUpdateKey + ": wait for the running change to finish, then press it again")
 	}
 	plan := m.planShownUpdate()
-	reads := plan.settled.toRead(m.updatesEveryProject(scopeSelected))
+	reads := plan.settled.toRead()
 	again := queuedAction{key: shownUpdateKey, name: shownUpdateKey, item: m.selectedItemKey(), run: func(m *App) ui.Effect { return m.pressUpdateShown() }}
 	if effect, ok := m.readForUpdate([]ecoUpdate{reads}, again); ok {
 		return effect
@@ -289,7 +289,9 @@ type shownUpdate struct {
 	// linked are the projects outside the run that stay lower than one it
 	// moves and that they are linked to by project references: restore may
 	// refuse them.
-	linked                    []string
+	linked []string
+	// passed are what other linked projects need newer for the run's moves.
+	passed                    []string
 	pinned, readOnly, loading int
 	unanswered                int
 	unread                    string
@@ -425,6 +427,10 @@ func (m *App) startShownUpdate(plan shownUpdatePlan) ui.Effect {
 	}
 	if len(s.linked) > 0 {
 		action.Note(logging.LevelWarn, "linked projects stay lower: "+strings.Join(s.linked, ", "))
+	}
+	s.passed = plan.settled.passedNotes()
+	for _, note := range s.passed {
+		action.Note(logging.LevelWarn, note)
 	}
 	if len(s.items) == 0 {
 		return nil // settleShown ends the run
@@ -702,6 +708,13 @@ func (m *App) shownSummary(s *shownUpdate) (fit, full string, isErr bool) {
 	default:
 		behind = append(behind, fmt.Sprintf("%d linked projects stay lower", len(s.linked)))
 	}
+	switch len(s.passed) {
+	case 0:
+	case 1:
+		behind = append(behind, s.passed[0])
+	default:
+		behind = append(behind, fmt.Sprintf("linked projects need %d updates", len(s.passed)))
+	}
 	parts = append(parts, behind...)
 	if len(s.failed) > 0 {
 		parts = append(parts, fmt.Sprintf("%d failed: %s", problemCount(s.failed), problemsText(s.failed)))
@@ -735,7 +748,7 @@ func (m *App) shownSummary(s *shownUpdate) (fit, full string, isErr bool) {
 	switch {
 	case len(s.failed) > 0:
 		glyph, isErr = "✗ ", true
-	case len(s.refused) > 0 || len(s.heldBack) > 0 || len(s.linked) > 0 || s.unanswered > 0 || s.unread != "" && updated > 0:
+	case len(s.refused) > 0 || len(s.heldBack) > 0 || len(s.linked)+len(s.passed) > 0 || s.unanswered > 0 || s.unread != "" && updated > 0:
 		// Something was left, or written without a check: not a plain ✓.
 		glyph = "▲ "
 	}

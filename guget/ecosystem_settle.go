@@ -64,7 +64,7 @@ func settleEcoPackage(projects []*ecoProject, refs []ecoRef, req model.SettleReq
 // single is the settlement of req, of one package, as its update.
 func (s bulkSettlement) single(projects []*ecoProject, refs []ecoRef, req model.SettleRequest) ecoUpdate {
 	up := s.update(s.Moves)
-	up.readsLinked, up.scope = req.EveryProject || req.Needs == model.AddNeeded, ecoProjectsIn(refs)
+	up.scope = ecoProjectsIn(refs)
 	up.stop, up.waiting = s.Stop, s.Waiting
 	up.linked = slices.DeleteFunc(slices.Clone(s.Linked), func(v string) bool { return !slices.Contains(up.targets, v) })
 	for _, move := range s.Moves {
@@ -114,7 +114,10 @@ func (s bulkSettlement) single(projects []*ecoProject, refs []ecoRef, req model.
 		}
 	}
 	for _, need := range s.Passed {
-		up.passed = append(up.passed, passedNote(projects, need))
+		up.passed = append(up.passed, passedNote(projects, need.Blocker))
+	}
+	if req.Needs == model.IgnoreNeeds && len(withLinked(up.scope, projects)) == len(up.scope) {
+		return up // a picked version is only read for linked projects
 	}
 	for _, read := range s.Reads {
 		up.reads = append(up.reads, s.ref(model.SettledMove{Ref: read.Ref}))
@@ -268,6 +271,19 @@ func passedNote(projects []*ecoProject, need model.Blocker) string {
 		return conflictIn(projects, need)
 	}
 	return need.Name + " " + need.Requested + " in " + projectAmong(projects, need.Project) + " needs " + need.Minimum
+}
+
+// passedNotes are the passedNotes of an update of many packages, each after
+// the package's name.
+func (s bulkSettlement) passedNotes() []string {
+	var notes []string
+	for _, need := range s.Passed {
+		name := s.packages[need.Of][0].Ref.Dependency().Name
+		if note := name + ": " + passedNote(s.projects, need.Blocker); !slices.Contains(notes, note) {
+			notes = append(notes, note)
+		}
+	}
+	return notes
 }
 
 // exactPick is what v and update --version write: version.

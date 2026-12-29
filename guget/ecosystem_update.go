@@ -28,10 +28,6 @@ type ecoUpdate struct {
 	// version from too (a shared Directory.Packages.props). Nil writes
 	// the edited projects' lockfiles only.
 	sharers []*ecoProject
-	// readsLinked is set when the update reads what it needs of the projects
-	// linked to those it edits: to move it in All Projects or with --all, or
-	// to say it (passed).
-	readsLinked bool
 	// with are the declarations of other packages among edited, which the
 	// update needs moved too.
 	with []ecoRef

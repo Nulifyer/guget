@@ -46,7 +46,7 @@ func settleOutdated(ctx context.Context, projects, targets []*ecoProject, all, i
 	_, packages := updatePackages(rows)
 	unread = readNeeded(ctx, policy.AlwaysPrerelease(), func() ecoUpdate {
 		s = settleEcoPackages(projects, packages, includePinned, all)
-		return s.toRead(all)
+		return s.toRead()
 	})
 	return s, unread
 }
@@ -134,6 +134,7 @@ func settleEcoUpdate(s bulkSettlement, projects, targets []*ecoProject, listed [
 		out.warnings = append(out.warnings, fmt.Sprintf("%s (%s) %s", move.Ref.Dependency().Name, move.Ref.Project.Ecosystem, s.stopText(move, "left unchanged")))
 	}
 
+	out.warnings = append(out.warnings, s.passedNotes()...)
 	if !all {
 		out.warnings = append(out.warnings, behindBulkWarnings(projects, out.packages)...)
 	}

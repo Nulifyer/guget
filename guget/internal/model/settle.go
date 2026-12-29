@@ -159,6 +159,10 @@ type Settlement struct {
 	// (ecosystem.UpdateReader): the caller reads it and settles again.
 	Reads []Move
 
+	// Passed are the limits and needs of projects linked to the ones the
+	// update changes, which it leaves alone and does not meet.
+	Passed []PassedNeed
+
 	// The rest is for an update that does not hold moves back (Needs).
 
 	// Also are the declarations the update moves besides those in scope: the
@@ -168,13 +172,17 @@ type Settlement struct {
 	// versions have not arrived; nothing moves then.
 	Stop    *Blocker
 	Waiting string
-	// Passed are the limits and needs of projects linked to the ones the
-	// update changes, which it leaves alone and does not meet.
-	Passed []Blocker
 	// Linked are the versions linked projects share (UpdateChoice.Linked).
 	Linked []string
 
 	tooNew []tooNew
+}
+
+// PassedNeed is what the moves of Packages[Of] need of a project the update
+// leaves alone.
+type PassedNeed struct {
+	Of int
+	Blocker
 }
 
 // settleOnce is Settle with each entry at its newest version or where it is;
@@ -414,7 +422,7 @@ func (s *Settlement) addNeeded(ws *Workspace, sharers *sharers, writes []int, sh
 		}
 		return
 	}
-	s.Passed = t.passedBy(all)
+	s.Passed = t.passedBy(all, all, 0)
 	for _, move := range all[len(asked):] {
 		row := NewRow([]Ref{move.Ref}, "")
 		s.Also = append(s.Also, SettledMove{Ref: move.Ref, Role: RoleNeeded, Of: -1, At: CurrentVersion(move.Ref), Own: cmp.Or(row.UpdateTo(), row.PastHold), To: move.To})
