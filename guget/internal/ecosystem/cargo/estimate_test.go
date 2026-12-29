@@ -45,7 +45,8 @@ func TestEstimateMatchesCargo(t *testing.T) {
 			})
 		}
 		check("no-lockfile", false, sc.files, nil, lock0)
-		if err == nil && len(sc.edits) > 0 {
+		// An estimate does not know the version picked.
+		if err == nil && len(sc.edits) > 0 && sc.precise == nil {
 			files := maps.Clone(sc.files)
 			maps.Copy(files, sc.edits)
 			check("outdated", true, files, lock0, lock1)

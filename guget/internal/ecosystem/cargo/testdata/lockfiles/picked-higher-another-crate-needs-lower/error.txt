@@ -1,0 +1,12 @@
+    Updating `fake` index
+error: failed to select a version for `log`.
+    ... required by package `app v0.1.0 (/work)`
+versions that meet the requirements `^0.4.20` are: 0.4.35, 0.4.20
+
+all possible versions conflict with previously selected packages
+
+  previously selected package `log v0.4.17`
+    ... which satisfies dependency `log = "=0.4.17"` of package `lib v1.0.0`
+    ... which satisfies dependency `lib = "^1"` of package `app v0.1.0 (/work)`
+
+failed to select a version for `log` which could resolve this conflict

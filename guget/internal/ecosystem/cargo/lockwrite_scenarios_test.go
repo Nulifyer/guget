@@ -26,7 +26,11 @@ type lockScenario struct {
 	edits map[string]string
 	moves []ecosystem.LockMove
 	cargo []string
-	env   []string
+	// precise is the command for a version picked, run after cargo, and
+	// held the note guget gives when Cargo refuses it.
+	precise []string
+	held    string
+	env     []string
 	// restoreEnv is set for the recorded cargo alone: the restore guget
 	// leaves to Cargo runs with it (restoreEnv), guget's process does not.
 	restoreEnv []string
@@ -50,6 +54,10 @@ func refresh(name, version string) []ecosystem.LockMove {
 
 func pin(name, version string) []ecosystem.LockMove {
 	return []ecosystem.LockMove{{Name: name, Version: version}}
+}
+
+func picked(name, version string) []ecosystem.LockMove {
+	return []ecosystem.LockMove{{Name: name, Version: version, Picked: "Cargo.toml"}}
 }
 
 func precise(spec, version string) []string {
@@ -113,6 +121,9 @@ func replayScenario(t *testing.T, sc lockScenario) {
 	}
 	if err != nil || !ok {
 		t.Fatalf("WriteLock = ok %v, why %q, err %v", ok, why, err)
+	}
+	if got := strings.Join(held, "\n"); sc.precise != nil && got != sc.held {
+		t.Errorf("held %q, want %q", got, sc.held)
 	}
 	got := unplace(lock0)
 	if change.Path != "" {

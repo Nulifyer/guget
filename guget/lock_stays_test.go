@@ -156,6 +156,8 @@ func useCrateIndex(t *testing.T, root, name string, versions ...string) {
 				v, yanked := strings.CutSuffix(v, "!")
 				fmt.Fprintf(w, `{"name":%q,"vers":%q,"deps":[],"cksum":"%064d","features":{},"yanked":%t}`+"\n", name, v, 0, yanked)
 			}
+		case "/index/" + sparsePath("lib"):
+			fmt.Fprintf(w, `{"name":"lib","vers":"1.0.0","deps":[{"name":"log","req":"^0.4.20","features":[],"optional":false,"default_features":true,"target":null,"kind":"normal"}],"cksum":"%064d","features":{},"yanked":false}`+"\n", 0)
 		default:
 			http.NotFound(w, r)
 		}
@@ -174,6 +176,16 @@ func logProject(t *testing.T) (root, lockfile string) {
 	useCrateIndex(t, root, "log", "0.4.17", "0.4.20", "0.4.35")
 	mustWriteFile(t, filepath.Join(root, "Cargo.toml"), "[package]\nname = \"app\"\nversion = \"0.1.0\"\nedition = \"2021\"\n\n[dependencies]\nlog = \"0.4.20\"\n")
 	mustWriteFile(t, lockfile, cargoTestLock(cargoTestPkg("app", "0.1.0", "log"), cargoTestRegistryPkg("log", "0.4.35")))
+	return root, lockfile
+}
+
+// needsLog adds to logProject the crate lib 1.0.0, which needs log ^0.4.20.
+func needsLog(t *testing.T) (root, lockfile string) {
+	t.Helper()
+	root, lockfile = logProject(t)
+	manifest := filepath.Join(root, "Cargo.toml")
+	mustWriteFile(t, manifest, readFile(t, manifest)+"lib = \"1\"\n")
+	mustWriteFile(t, lockfile, cargoTestLock(cargoTestPkg("app", "0.1.0", "lib", "log"), cargoTestRegistryPkg("lib", "1.0.0")+"dependencies = [\n \"log\",\n]\n", cargoTestRegistryPkg("log", "0.4.35")))
 	return root, lockfile
 }
 
@@ -208,7 +220,8 @@ func TestUpdateToALowerVersionSaysWhatTheLockHolds(t *testing.T) {
 		// past the range, uv lock keeps it.
 		{"uv in range", "idna", "3.7", idna("uv", ">=3.6", "3.22", "3.6", "3.7", "3.22"), "3.7 uv.lock", "", "version = \"3.7\""},
 		{"uv past the range", "idna", "3.7", idna("uv", ">=3.8", "3.22", "3.7", "3.8", "3.22"), "", "idna stays at 3.22 in uv.lock: >=3.7 admits it", "version = \"3.22\""},
-		{"cargo", "log", "0.4.17", logProject, "", "log stays at 0.4.35 in Cargo.lock: 0.4.17 admits it", "version = \"0.4.35\""},
+		{"cargo", "log", "0.4.17", logProject, "0.4.17 Cargo.lock", "", "version = \"0.4.17\""},
+		{"cargo, needed by another", "log", "0.4.17", needsLog, "", "log stays at 0.4.35 in Cargo.lock: lib needs ^0.4.20", "version = \"0.4.35\""},
 		{"npm", "semver", "7.3.0", semver("package-lock.json"), "7.3.0 package-lock.json", "", "semver-7.3.0.tgz"},
 		{"npm-shrinkwrap", "semver", "7.3.0", semver("npm-shrinkwrap.json"), "7.3.0 npm-shrinkwrap.json", "", "semver-7.3.0.tgz"},
 		{"npm, needed by another", "semver", "7.3.0", needsSemver, "7.3.0 package-lock.json", "", "node_modules/lib/node_modules/semver\""},

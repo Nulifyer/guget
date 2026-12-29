@@ -437,11 +437,13 @@ their versions; crates nothing needs any more are dropped. An update inside
 the requirement is `cargo update -p serde@1.0.193 --precise 1.0.200`, and
 changes only `Cargo.lock`. Cargo's cache waits for `r`.
 
-A version you pick below the requirement moves only the requirement when it
-still admits the locked version, as `cargo update --workspace` leaves it.
-With `log = "0.4.20"` locked at 0.4.35, `guget update log --version 0.4.17`
-warns `log stays at 0.4.35 in Cargo.lock: 0.4.17 admits it`. To lower the
-lock too, run `cargo update -p log --precise 0.4.17` after it.
+A version you pick with `v` or `--version` is also the version `Cargo.lock`
+takes, lower or higher than the one it holds. With `log = "0.4.20"` locked at
+0.4.35, `guget update log --version 0.4.17` writes `log = "0.4.17"` and locks
+0.4.17, as `cargo update -p log --precise 0.4.17` does after the edit. Cargo
+refuses that when another crate needs a newer version. `Cargo.lock` then keeps
+the version it has, and a warning names the crate:
+`log stays at 0.4.35 in Cargo.lock: env_logger needs ^0.4.21`.
 
 An edit of a crate that another workspace depends on by path, such as the
 crate a `fuzz/` workspace tests, writes that workspace's `Cargo.lock` too,

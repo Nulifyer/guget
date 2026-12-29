@@ -80,6 +80,17 @@ func recordLockScenario(t *testing.T, sc lockScenario) {
 		args = []string{"update", "--workspace"}
 	}
 	out, cerr := runCargo(t, project, sc.lockDir, home, append(slices.Clone(sc.env), sc.restoreEnv...), args...)
+	var perr error
+	if cerr == nil && sc.precise != nil {
+		// A version picked: the edit's own resolution, then the pick. One
+		// Cargo refuses leaves the lockfile the first command wrote.
+		if out, perr = runCargo(t, project, sc.lockDir, home, sc.env, sc.precise...); perr != nil {
+			t.Logf("cargo %s failed:\n%s", strings.Join(sc.precise, " "), out)
+		}
+		if (perr != nil) != (sc.held != "") {
+			t.Errorf("cargo's refusal is %v, the scenario's held is %q", perr, sc.held)
+		}
+	}
 	dir := filepath.Join("testdata", "lockfiles", sc.name)
 	os.RemoveAll(dir)
 	if err := os.MkdirAll(dir, 0o755); err != nil {

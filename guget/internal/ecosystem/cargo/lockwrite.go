@@ -23,7 +23,8 @@ func (a *Adapter) WritesLock(lockfile string) bool { return filepath.Base(lockfi
 
 // WriteLock writes an existing Cargo.lock after changes, with moves made
 // as cargo update -p name@locked --precise version makes them (a Refresh
-// move) and as Cargo's next build resolves an edited manifest (a pin).
+// move) and as Cargo's next build resolves an edited manifest (a pin),
+// followed by that same command for a version the user picked.
 // It never creates one: a lockfile that is not there is left to Cargo.
 func (a *Adapter) WriteLock(ctx context.Context, lockfile string, changes []edit.Change, moves []ecosystem.LockMove) (edit.Change, []string, bool, string, error) {
 	if !a.WritesLock(lockfile) {
@@ -71,7 +72,8 @@ func (a *Adapter) WriteLock(ctx context.Context, lockfile string, changes []edit
 // moves. Each Refresh move is one cargo update -p name@locked --precise
 // version, run in order on the lockfile the previous one left; without
 // one, it is Cargo's own resolution of the edited manifests, which keeps
-// every locked version it can (cargo update --workspace).
+// every locked version it can (cargo update --workspace), and then cargo
+// update --precise for each version the user picked.
 func (a *Adapter) writeCargoLock(ctx context.Context, lockfile string, read readFunc, moves []ecosystem.LockMove) ([]byte, []string, error) {
 	lockData, err := read(lockfile)
 	if err != nil {
@@ -105,11 +107,75 @@ func (a *Adapter) writeCargoLock(ctx context.Context, lockfile string, read read
 			return nil, nil, err
 		}
 	}
+	var stays []string
+	for _, m := range moves {
+		if m.Refresh || m.Picked == "" {
+			continue
+		}
+		next, err := w.precise(ctx, prev, m.Name, m.Version)
+		if errors.Is(err, errBacktrack) {
+			// Cargo refuses a version another requirement leaves out.
+			if note := w.heldBy(prev, m); note != "" {
+				stays = append(stays, note)
+				continue
+			}
+		}
+		if err != nil {
+			return nil, nil, err
+		}
+		prev = next
+	}
 	out, err := w.encode(doc, lockData, prev)
 	if err != nil {
 		return nil, nil, err
 	}
-	return out, w.held(prev, moves), nil
+	return out, append(stays, w.held(prev, moves)...), nil
+}
+
+// heldBy says which requirement keeps the crate m names at the version prev
+// locks and leaves m's out, or "" when none does.
+func (w *lockWriter) heldBy(prev *lockPrev, m ecosystem.LockMove) string {
+	to, _, err := splitBuild(m.Version)
+	if err != nil {
+		return ""
+	}
+	for _, p := range prev.pkgs {
+		for _, d := range p.deps {
+			if d.name != m.Name || d.member != nil {
+				continue
+			}
+			for _, r := range w.requirementsOn(p, d) {
+				if r.req.matches(d.v) && !r.req.matches(to) {
+					return fmt.Sprintf("%s stays at %s in Cargo.lock: %s needs %s", m.Name, d.version, p.name, r.reqText)
+				}
+			}
+		}
+	}
+	return ""
+}
+
+// requirementsOn are p's own requirements on the crate d is.
+func (w *lockWriter) requirementsOn(p, d *prevPkg) []*resolveDep {
+	var out []*resolveDep
+	if p.member != nil {
+		for _, dep := range p.member.deps {
+			if dep.pkgName == d.name && dep.source == d.source && !dep.any {
+				out = append(out, dep)
+			}
+		}
+		return out
+	}
+	for _, iv := range w.files[fileKey(p.source, p.name)] {
+		if iv.raw != p.version {
+			continue
+		}
+		for _, dep := range iv.deps {
+			if req, err := parseReq(dep.Req); err == nil && cmp.Or(dep.Package, dep.Name) == d.name && dep.Kind != "dev" {
+				out = append(out, &resolveDep{pkgName: d.name, reqText: dep.Req, req: req})
+			}
+		}
+	}
+	return out
 }
 
 // lockWriter holds what one write needs: the workspace's members as
