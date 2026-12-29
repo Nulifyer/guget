@@ -128,3 +128,40 @@ func TestUpdateOfAnImportedFileAsksAboutItsProperty(t *testing.T) {
 		})
 	}
 }
+
+// An entry no project references counts for an update only when the update
+// writes the definition it takes its version from: it then moves too, is
+// asked about, and keeps the version to one it has, as any other package on
+// the definition does.
+func TestUnreferencedEntryCountsOnlyOnTheDefinitionWritten(t *testing.T) {
+	const net8, net9 = ` Condition="'$(TargetFramework)' == 'net8.0'"`, ` Condition="'$(TargetFramework)' == 'net9.0'"`
+	packages := []goldenFeedPackage{
+		{id: "A", versions: []goldenFeedVersion{{version: "1.0.0"}, {version: "1.5.0"}, {version: "2.0.0"}}},
+		{id: "B", versions: []goldenFeedVersion{{version: "1.0.0"}, {version: "1.5.0"}}},
+	}
+	for _, tc := range []struct {
+		name, properties, unused, to string
+		asks                         []string
+	}{
+		{"the same definition", `<V>1.0.0</V>`, `Version="$(V)"`, "1.5.0", []string{"B 1.5.0 Directory.Packages.props"}},
+		{"another property", `<V>1.0.0</V><W>1.0.0</W>`, `Version="$(W)"`, "2.0.0", nil},
+		{"another definition of the property", `<V` + net8 + `>1.0.0</V><V` + net9 + `>1.0.0</V>`, `Version="$(V)"` + net9, "2.0.0", nil},
+		{"a version of its own", `<V>1.0.0</V>`, `Version="1.0.0"`, "2.0.0", nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			central := `<Project><PropertyGroup><ManagePackageVersionsCentrally>true</ManagePackageVersionsCentrally>` + tc.properties + `</PropertyGroup><ItemGroup><PackageVersion Include="A" Version="$(V)"/><PackageVersion Include="B" ` + tc.unused + `/></ItemGroup></Project>`
+			m, messages, root := newActionTestAppFiles(t, map[string]string{
+				"Directory.Packages.props": central, "One.csproj": bothFrameworks + `<ItemGroup><PackageReference Include="A"/></ItemGroup></Project>`,
+			}, packages)
+			selectProjectFile(t, m, filepath.Join(root, "One.csproj"))
+			m.selectPackageByName("A")
+			updateWithoutSDK(t, m, messages, 'u', tc.asks...)
+			if len(tc.asks) == 0 && strings.Contains(m.ctx.StatusLine, "also sets") {
+				t.Errorf("status %q names another package", m.ctx.StatusLine)
+			}
+			if got, want := readFile(t, filepath.Join(root, "Directory.Packages.props")), strings.Replace(central, "1.0.0", tc.to, 1); got != want {
+				t.Errorf("Directory.Packages.props:\n%s\nwant\n%s", got, want)
+			}
+		})
+	}
+}
