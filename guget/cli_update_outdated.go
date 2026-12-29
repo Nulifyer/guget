@@ -196,9 +196,10 @@ func (r *cliRuntime) runUpdateOutdated(ctx context.Context, inv *cliInvocation, 
 
 	failed := 0
 	firstFailure, firstCode := "", ExitSuccess
+	var done togetherResult
 	// noteBehind is one summary of what the run leaves behind.
 	noteBehind := func() {
-		notes := outdatedLockfileWarnings(doc.LockfilesBehind)
+		notes := outdatedLockfileWarnings(doc.LockfilesBehind, done.dotnet)
 		for _, note := range notes {
 			doc.Warnings = append(doc.Warnings, logging.RedactCredentials(note))
 		}
@@ -221,7 +222,8 @@ func (r *cliRuntime) runUpdateOutdated(ctx context.Context, inv *cliInvocation, 
 			firstFailure, firstCode = warning, code
 		}
 	}
-	done, code, failure := r.updateTogether(ctx, inv, doc, packages, projects, newPathDisplay(snapshot).show, fail)
+	var failure string
+	done, code, failure = r.updateTogether(ctx, inv, doc, packages, projects, newPathDisplay(snapshot).show, fail)
 	if code != ExitSuccess {
 		return stop(code, failure)
 	}
@@ -365,10 +367,11 @@ func mergeLockfilesBehind(all, rows []lockfileBehindRow) []lockfileBehindRow {
 }
 
 // outdatedLockfileWarnings sum up what an update without PACKAGE left
-// behind: how many lockfiles, and the moves inside declared specs, which
-// only the same command with --restore makes.
-func outdatedLockfileWarnings(rows []lockfileBehindRow) []string {
-	if len(rows) == 0 {
+// behind: how many lockfiles, dotnet more .NET projects to restore, and the
+// moves inside declared specs, which only the same command with --restore
+// makes.
+func outdatedLockfileWarnings(rows []lockfileBehindRow, dotnet int) []string {
+	if len(rows)+dotnet == 0 {
 		return nil
 	}
 	var moves []string
@@ -400,6 +403,9 @@ func outdatedLockfileWarnings(rows []lockfileBehindRow) []string {
 	}
 	if without > 0 {
 		waits = append(waits, plural(without, "project")+" without a lockfile"+number(without, " needs", " need")+" a restore")
+	}
+	if dotnet > 0 {
+		waits = append(waits, plural(dotnet, ".NET project")+number(dotnet, " needs", " need")+" a restore")
 	}
 	notes := []string{fmt.Sprintf("Guget runs no package manager: %s; pass --restore, or run guget restore later", strings.Join(waits, " and "))}
 	if len(moves) > 0 {

@@ -603,12 +603,11 @@ func (r *cliRuntime) ecoMutationPlan(doc *planDocument, args cliArgs, changes []
 	return plan, warnings
 }
 
-// workspaceRestoreHint says which .NET projects an edit leaves to restore,
+// workspaceRestoreSteps restore the .NET projects an edit leaves to restore,
 // those it touched and those reading a file it wrote, such as a central
-// Directory.Packages.props, and how to restore them. It is "" when the
-// edit touched no .NET project, or only those whose lock files behind
-// names already.
-func workspaceRestoreHint(workspace string, changes []edit.Change, touched, projects []*ecoProject, pending pendingChanges, behind []lockfileBehindRow) string {
+// Directory.Packages.props, but for those whose lock files behind names
+// already.
+func workspaceRestoreSteps(changes []edit.Change, touched, projects []*ecoProject, pending pendingChanges, behind []lockfileBehindRow) []cliRestoreStep {
 	var targets []*ecoProject
 	for _, p := range touched {
 		if workspaceRestore(p) {
@@ -616,7 +615,7 @@ func workspaceRestoreHint(workspace string, changes []edit.Change, touched, proj
 		}
 	}
 	if len(targets) == 0 || len(changes) == 0 {
-		return ""
+		return nil
 	}
 	var written []string
 	for _, c := range changes {
@@ -624,11 +623,17 @@ func workspaceRestoreHint(workspace string, changes []edit.Change, touched, proj
 			written = append(written, c.Path)
 		}
 	}
-	steps := slices.DeleteFunc(planEcoRestoreEdited(projects, targets, written, pending, nil), func(step cliRestoreStep) bool {
+	return slices.DeleteFunc(planEcoRestoreEdited(projects, targets, written, pending, nil), func(step cliRestoreStep) bool {
 		return !slices.ContainsFunc(step.Manifests, func(manifest string) bool {
 			return !slices.ContainsFunc(behind, func(row lockfileBehindRow) bool { return samePath(row.ProjectPath, manifest) })
 		})
 	})
+}
+
+// workspaceRestoreHint says which .NET projects an edit leaves to restore
+// (workspaceRestoreSteps), and how to restore them, or is "".
+func workspaceRestoreHint(workspace string, changes []edit.Change, touched, projects []*ecoProject, pending pendingChanges, behind []lockfileBehindRow) string {
+	steps := workspaceRestoreSteps(changes, touched, projects, pending, behind)
 	if len(steps) == 0 {
 		return ""
 	}

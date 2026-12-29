@@ -1801,7 +1801,8 @@ Guget runs no package manager: 2 lockfiles are behind and 1 project without a lo
 3 updates inside the declared range move only the lockfile and did not change: a 1.2, b 3.4, c 5.6; run the command again with --restore to make them
 ```
 
-The second line appears only when moves wait. With `--restore`, it restores
+The first line counts the .NET projects to restore too, as in `2 .NET projects
+need a restore`. The second line appears only when moves wait. With `--restore`, it restores
 once at the end and makes the moves.
 
 The JSON document's `lockfilesBehind` lists the lockfiles the command leaves

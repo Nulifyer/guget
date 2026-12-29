@@ -14,12 +14,14 @@ import (
 )
 
 // togetherResult is what updateTogether did: how many packages it updated,
-// the ecosystems it edited, and the moves inside declared specs that wait for
-// a restore.
+// the ecosystems it edited, the moves inside declared specs that wait for a
+// restore, and how many .NET projects need one besides those whose lockfiles
+// are behind.
 type togetherResult struct {
 	updated int
 	edited  []string
 	moves   pendingMoves
+	dotnet  int
 }
 
 // updateTogether writes update without PACKAGE: it plans every package once,
@@ -118,7 +120,11 @@ func (r *cliRuntime) updateTogether(ctx context.Context, inv *cliInvocation, doc
 	}), projects)
 
 	code, failure := ExitSuccess, ""
+	var written []edit.Change
 	for _, t := range batch.transactions {
+		if t.err == nil {
+			written = append(written, t.changes...)
+		}
 		for _, path := range t.result.Changed {
 			if !slices.Contains(t.result.RolledBack, path) {
 				doc.Changed = append(doc.Changed, show(path))
@@ -132,6 +138,7 @@ func (r *cliRuntime) updateTogether(ctx context.Context, inv *cliInvocation, doc
 			}
 		}
 	}
+	done.dotnet = len(workspaceRestoreSteps(written, batch.touched, projects, nil, doc.LockfilesBehind))
 	for i := range doc.Changes {
 		doc.Changes[i].Path = show(doc.Changes[i].Path)
 	}

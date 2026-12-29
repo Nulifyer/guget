@@ -293,3 +293,56 @@ func TestUpdateWithNothingUsableSaysWhatMovesIt(t *testing.T) {
 		}
 	}
 }
+
+// update without PACKAGE says that the .NET projects it edits need a restore,
+// as update PACKAGE does, in its one summary: a project with a lock file Guget
+// wrote too, and one that only reads a file it wrote. With --restore, or with
+// nothing edited, it says nothing.
+func TestUpdateWithoutPackageSaysDotnetProjectsNeedARestore(t *testing.T) {
+	const one = "Guget runs no package manager: 1 .NET project needs a restore; pass --restore, or run guget restore later"
+	reference := shapeProject(shapeCentralReference)
+	for _, tc := range []struct {
+		name  string
+		files map[string]string
+		args  []string
+		want  string
+	}{
+		{"one project", map[string]string{"App/App.csproj": netProject("A", "1.0.0"), "Current/Current.csproj": netProject("A", "2.0.0")}, nil, one},
+		{"a dry run", map[string]string{"App/App.csproj": netProject("A", "1.0.0")}, []string{"--dry-run"}, one},
+		{"a shared file, one project named", map[string]string{"Directory.Packages.props": shapeCentral, "App/App.csproj": reference, "Lib/Lib.csproj": reference},
+			[]string{"--file", "App/App.csproj"}, "2 .NET projects need a restore"},
+		{"nothing newer", map[string]string{"App/App.csproj": netProject("A", "2.0.0")}, nil, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			root := linkedCLIRoot(t, tc.files, actionTestPackages())
+			code, stdout, stderr := runHermetic(t, append([]string{"update", "--project", root, "--format", "json"}, tc.args...)...)
+			doc := decodePlan(t, stdout)
+			if code != ExitSuccess {
+				t.Fatalf("exit %d: %s", code, stderr)
+			}
+			if tc.want == "" && len(doc.Warnings) > 0 || tc.want != "" && (len(doc.Warnings) != 1 || !strings.Contains(doc.Warnings[0], tc.want) || strings.Count(stderr, tc.want) != 1) {
+				t.Errorf("warnings %q, want one with %q\n%s", doc.Warnings, tc.want, stderr)
+			}
+		})
+	}
+}
+
+// The summary counts a .NET project once: as a lockfile behind, or as a
+// project to restore.
+func TestOutdatedLockfileWarningsCountsDotnetProjects(t *testing.T) {
+	behind := []lockfileBehindRow{{Lockfile: "/w/uv.lock"}, {}}
+	for _, tc := range []struct {
+		rows   []lockfileBehindRow
+		dotnet int
+		want   string
+	}{
+		{nil, 0, ""},
+		{nil, 2, "Guget runs no package manager: 2 .NET projects need a restore;"},
+		{behind, 0, "manager: 1 lockfile is behind and 1 project without a lockfile needs a restore;"},
+		{behind[:1], 1, "manager: 1 lockfile is behind and 1 .NET project needs a restore;"},
+	} {
+		if got := strings.Join(outdatedLockfileWarnings(tc.rows, tc.dotnet), "\n"); (got == "") != (tc.want == "") || !strings.Contains(got, tc.want) {
+			t.Errorf("%d rows, %d .NET projects: %q, want %q", len(tc.rows), tc.dotnet, got, tc.want)
+		}
+	}
+}
