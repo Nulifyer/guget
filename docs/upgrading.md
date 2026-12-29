@@ -107,6 +107,7 @@ ecosystem, and as in the TUI. For a script written against v1.12.0:
 | `add --version` with a version no source has, or a range none is in | Written without asking the sources | Exit 4, nothing written |
 | `add --version` with an unlisted version | Written | Written, with a warning that the version is unlisted |
 | `add --version` when no source answers or none has the package | Written without asking the sources | Exit 3, nothing written |
+| `add --version` to several projects, where the sources of one do not have the version | Written to all of them, except when they share a central file | Exit 4, nothing written |
 | `add --version` when a source is a folder and no other source has the version | Written | Written, with a warning that Guget cannot look in the folder |
 | `add` to a project that has the package, itself or from an imported file | Exit 0 and no change | Exit 4, `App.csproj already references A` |
 | `add` to several projects, where one has the package or shares another central version of it | Exit 0 when one has the package, exit 4 with nothing written for the central version | Adds it to the others, names each project it left in `warnings`, and exits 7 |
