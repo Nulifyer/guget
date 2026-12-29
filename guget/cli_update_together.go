@@ -95,9 +95,6 @@ func (r *cliRuntime) updateTogether(ctx context.Context, inv *cliInvocation, doc
 		}
 		if !failed || batch.saved(i) {
 			r.noteUpdated(doc, p, ups[i], batch.kept[i], batch, projects, args.bools["restore"])
-			if note := readOnlyNote(ups[i], p.name); note != "" {
-				warnings[i] = append(warnings[i], note)
-			}
 			done.updated++
 			if !slices.Contains(done.edited, p.ecosystem) && batch.saved(i) {
 				done.edited = append(done.edited, p.ecosystem)

@@ -831,7 +831,9 @@ update target. `--ecosystem` limits the run to some ecosystems. Exact pins are
 skipped with a warning unless you
 pass `--include-pinned`, a [pinned range](#pinned-ranges) moves only inside
 itself and is skipped and counted when nothing newer is inside it, and
-read-only declarations are skipped with a warning. A package that a source
+read-only declarations are skipped, with one warning for each reason that names
+their packages: `6 outdated read-only declaration(s) of a, b, c and 2 more left
+unchanged: ...`. A package that a source
 failed for is left unchanged, as with the TUI's `Ctrl+U`, because a newer
 version may be missing: the other packages still update, a warning names the
 skipped ones, and the command exits 7. It stays in every project of the run,

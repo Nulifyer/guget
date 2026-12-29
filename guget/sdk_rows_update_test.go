@@ -27,7 +27,7 @@ func TestUpdateAllCountsSDKAddedReferencesReadOnly(t *testing.T) {
 	if code != ExitSuccess {
 		t.Fatalf("code=%d\nstdout=%s\nstderr=%s", code, stdout, stderr)
 	}
-	if strings.Contains(stderr, "edit refused") || !strings.Contains(stderr, "1 outdated read-only declaration(s) left unchanged") {
+	if strings.Contains(stderr, "edit refused") || !strings.Contains(stderr, "1 outdated read-only declaration(s) of Test.Framework left unchanged: ") {
 		t.Fatalf("stderr=%s", stderr)
 	}
 	if app := readFile(t, filepath.Join(root, "App", "App.csproj")); !strings.Contains(app, `Include="Own" Version="2.0.0"`) {

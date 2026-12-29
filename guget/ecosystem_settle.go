@@ -273,6 +273,36 @@ func passedNote(projects []*ecoProject, need model.Blocker) string {
 	return need.Name + " " + need.Requested + " in " + projectAmong(projects, need.Project) + " needs " + need.Minimum
 }
 
+// readOnlyNotes say what stays because Guget cannot edit it, once for each
+// reason: "2 outdated read-only declaration(s) of A, B left unchanged: ...".
+func (s bulkSettlement) readOnlyNotes() []string {
+	type group struct {
+		reason string
+		count  int
+		names  []string
+	}
+	var groups []*group
+	for _, move := range s.Moves {
+		if move.Why != model.WhyReadOnly || move.Own == "" {
+			continue
+		}
+		d := move.Ref.Dependency()
+		reason := cmp.Or(strings.TrimSuffix(d.Edit.Reason, "."), "Guget cannot edit their version")
+		at := slices.IndexFunc(groups, func(g *group) bool { return g.reason == reason })
+		if at < 0 {
+			groups, at = append(groups, &group{reason: reason}), len(groups)
+		}
+		if groups[at].count++; !slices.Contains(groups[at].names, d.Name) {
+			groups[at].names = append(groups[at].names, d.Name)
+		}
+	}
+	notes := make([]string, len(groups))
+	for i, g := range groups {
+		notes[i] = fmt.Sprintf("%d outdated read-only declaration(s) of %s left unchanged: %s", g.count, namesText(g.names), g.reason)
+	}
+	return notes
+}
+
 // passedNotes are the passedNotes of an update of many packages, each after
 // the package's name.
 func (s bulkSettlement) passedNotes() []string {

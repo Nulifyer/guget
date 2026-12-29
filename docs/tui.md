@@ -407,7 +407,8 @@ Skipped: 3 pinned, 2 read-only
 ```
 
 Press `y`, or move to `Update` with the arrow keys or `Tab` and press `Enter`.
-Exact pins and read-only rows are skipped, and a pinned range moves only inside
+Exact pins and read-only rows are skipped, and the log gives the reason for each
+read-only one. A pinned range moves only inside
 itself and counts as pinned when nothing newer is inside it: a pin moves only
 with `u`, `U`, or `v`, which ask first. A package still loading is skipped too,
 and so is one that [a source did not answer

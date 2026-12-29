@@ -248,6 +248,9 @@ func (m *App) pressUpdateShown() ui.Effect {
 	}
 	plan.unread = m.takeUnreadNote()
 	if len(plan.rows) == 0 {
+		for _, note := range plan.settled.readOnlyNotes() {
+			logging.Info("%s", note)
+		}
 		text := "Nothing shown to update to the update target"
 		if skipped := plan.skippedText(); skipped != "" {
 			text += "; skipped: " + skipped
@@ -374,6 +377,9 @@ func (m *App) startShownUpdate(plan shownUpdatePlan) ui.Effect {
 	m.shown = s
 	if skipped := plan.skippedText(); skipped != "" {
 		action.Note(logging.LevelInfo, "skipped: "+skipped)
+	}
+	for _, note := range plan.settled.readOnlyNotes() {
+		action.Note(logging.LevelInfo, note)
 	}
 	// say logs why moves stop or stay, and returns the first need one of them
 	// waits for.

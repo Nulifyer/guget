@@ -17,10 +17,10 @@ type ecoSettled struct {
 	warnings []string
 	// notes are the linkedNotes of the packages.
 	notes []string
-	// pinned, held, and readOnly count the outdated declarations left alone
-	// for that, and unanswered are the packages a source failed for.
-	pinned, held, readOnly int
-	unanswered             []string
+	// pinned and held count the outdated declarations left alone for that, and
+	// unanswered are the packages a source failed for.
+	pinned, held int
+	unanswered   []string
 	// bound counts the declarations --include-pinned leaves inside their
 	// range (model.SettledMove.Bound), those of boundIn.
 	bound   int
@@ -96,8 +96,6 @@ func settleEcoUpdate(s bulkSettlement, projects, targets []*ecoProject, listed [
 				}
 			}
 			switch move.Why {
-			case model.WhyReadOnly:
-				out.readOnly++
 			case model.WhyPinned:
 				out.pinned++
 			case model.WhyHeld:
