@@ -93,10 +93,22 @@ func blockerConflict(b model.Blocker) string {
 // conflictIn is blockerConflict for the workspace of projects: where several
 // of them have a manifest of the name it ends in, such as package.json, it
 // names the project instead, "plugin ^1.0.0 allows host ^1.0.0 only in b", or
-// the manifest's folder too when they share that name as well.
+// the manifest's path in the workspace when they share that name as well.
 func conflictIn(projects []*ecoProject, b model.Blocker) string {
 	text := blockerConflict(b)
 	file := filepath.Base(b.Project)
+	if !b.Shares && b.Lack == "" {
+		short := filepath.Join(filepath.Base(filepath.Dir(b.Project)), file)
+		switch {
+		case b.Stays:
+			return projectAmong(projects, b.Project) + strings.TrimPrefix(text, file)
+		case b.OwnPin() && slices.ContainsFunc(projects, func(p *ecoProject) bool {
+			m := p.project.Manifest
+			return m != b.Project && strings.HasSuffix(m, string(filepath.Separator)+short)
+		}):
+			return pathAmong(projects, b.Project) + strings.TrimPrefix(text, short)
+		}
+	}
 	head, ok := strings.CutSuffix(text, " ("+file+")")
 	if !ok {
 		return text
@@ -136,7 +148,25 @@ func projectAmong(projects []*ecoProject, manifest string) string {
 	case len(files) < 2 || name == "":
 		return file
 	case names[name] > 1:
-		return filepath.Join(filepath.Base(filepath.Dir(manifest)), file)
+		return pathAmong(projects, manifest)
+	}
+	return name
+}
+
+// pathAmong is manifest's path in the workspace of projects.
+func pathAmong(projects []*ecoProject, manifest string) string {
+	return relOrAbs(commonDir(append(ecoManifests(projects), manifest)), manifest)
+}
+
+// projectNameAmong is ecoProjectName, or p's path in the workspace of projects
+// where another of them has that name.
+func projectNameAmong(projects []*ecoProject, p *ecoProject) string {
+	return nameAmong(projects, ecoProjectName(p), p.project.Manifest)
+}
+
+func nameAmong(projects []*ecoProject, name, manifest string) string {
+	if slices.ContainsFunc(projects, func(p *ecoProject) bool { return p.project.Manifest != manifest && ecoProjectName(p) == name }) {
+		return pathAmong(projects, manifest)
 	}
 	return name
 }

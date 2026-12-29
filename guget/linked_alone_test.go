@@ -13,17 +13,17 @@ import (
 
 // u in one project's view moves that project only, as the user chose, and
 // the status warns about the projects linked to it by ProjectReference
-// that it leaves lower. The log says which of them restore may refuse.
+// that it leaves lower. The log names them in one line, and says when restore may refuse it.
 func TestUpdateInOneProjectWarnsAboutLinkedProjects(t *testing.T) {
 	for _, c := range []struct {
 		project, want, status, log string
 	}{
 		{"M", "M 2.0.0, S6 1.0.0, S8 1.0.0, T8 1.0.0",
 			"S6.csproj and S8.csproj are linked and stay at 1.0.0; U updates them too",
-			"S6.csproj builds against a project updated alone and stays at Db 1.0.0; restore may refuse it"},
+			"Db: linked to a project updated alone and left at 1.0.0: S6.csproj, S8.csproj; restore may refuse a downgrade"},
 		{"S8", "M 1.0.0, S6 1.0.0, S8 4.0.0, T8 1.0.0",
 			"M.csproj is linked and stays at 1.0.0; U updates it too",
-			"M.csproj is linked to a project updated alone and stays at Db 1.0.0"},
+			"Db: linked to a project updated alone and left at 1.0.0: M.csproj"},
 		{"T8", "M 1.0.0, S6 1.0.0, S8 1.0.0, T8 4.0.0", "", ""},
 	} {
 		t.Run(c.project, func(t *testing.T) {

@@ -918,13 +918,13 @@ func TestAnEntryWithAnUnreadUserStays(t *testing.T) {
 }
 
 // A reason names the manifest alone when one project has it, else the project,
-// and the folder too when the projects have one name.
+// and its path in the workspace when the projects have one name.
 func TestReasonNamesTheProjectWhenSeveralHaveItsManifest(t *testing.T) {
 	need := model.Blocker{Name: "plugin", Requested: "^1.0.0", Limit: "host ^1.0.0", Project: filepath.Join("w", "b", "package.json")}
 	for _, tc := range []struct{ name, other, want string }{
 		{"b", "", "(package.json)"},
 		{"b", "a", "in b"},
-		{"app", "app", "in " + filepath.Join("b", "package.json")},
+		{"app", "app", "in " + "b/package.json"},
 	} {
 		projects := []*ecoProject{{project: ecosystem.Project{Name: tc.name, Manifest: need.Project}}}
 		if tc.other != "" {

@@ -431,7 +431,7 @@ func (m *App) applyEcoVersion(row packageRow, version string, scope actionScope)
 		return m.noticeStatus(up.nothingWritten(row.name, version))
 	}
 	if scope != scopeAll {
-		up.behind = behindNote(row.name, "U in the version picker updates", m.ecoScopeRefs(e, scopeAll), refs, up.edited, up.versions, true)
+		up.behind = behindNote(m.eco.projects, row.name, "U in the version picker updates", m.ecoScopeRefs(e, scopeAll), refs, up.edited, up.versions, true)
 	}
 	return m.confirmPins(row.name, version, "v", up, func() ui.Effect {
 		// The history names the pick, not the key that applied it.

@@ -425,7 +425,7 @@ func outdatedLockfileWarnings(rows []lockfileBehindRow, dotnet int) []string {
 // keeps below the version the update target would take (model.Row.Limits),
 // which version was passed over and why.
 // moves are the rows the run moves, and held what holds each back.
-func ecoLimitNotes(listed, moves []ecoListed, held []*model.Blocker) []string {
+func ecoLimitNotes(projects []*ecoProject, listed, moves []ecoListed, held []*model.Blocker) []string {
 	var stops limitedStops
 	for _, l := range listed {
 		if !l.row.EditSupported || l.model == nil || l.model.Offer.Capped == "" || len(l.model.Limits) == 0 {
@@ -435,7 +435,7 @@ func ecoLimitNotes(listed, moves []ecoListed, held []*model.Blocker) []string {
 		if at >= 0 && held[at] != nil {
 			continue // the run says what holds it back
 		}
-		stop := limitedStop{name: l.row.Package + " (" + l.row.Ecosystem + ")", by: l.model.Limits[0], project: l.row.Project, manifest: l.row.ProjectPath}
+		stop := limitedStop{name: l.row.Package + " (" + l.row.Ecosystem + ")", by: l.model.Limits[0], project: nameAmong(projects, l.row.Project, l.row.ProjectPath), manifest: l.row.ProjectPath}
 		if at >= 0 && l.model.Update != "" {
 			stop.to, stop.own = l.model.Update, l.model.Offer.Capped
 		}
@@ -447,7 +447,7 @@ func ecoLimitNotes(listed, moves []ecoListed, held []*model.Blocker) []string {
 		if out[i] = stop.name + " left unchanged in " + where; stop.to != "" {
 			out[i] = fmt.Sprintf("%s stops at %s in %s, not %s", stop.name, stop.to, where, stop.own)
 		}
-		out[i] += ": " + blockerConflict(stop.by)
+		out[i] += ": " + conflictIn(projects, stop.by)
 	}
 	return out
 }

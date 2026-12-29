@@ -107,11 +107,11 @@ func TestPickedVersionWarnsAboutLinkedProjects(t *testing.T) {
 		{"the one built against", "app/app.csproj",
 			"lib.csproj is linked and stays at 2.0.0; U in the version picker updates it too",
 			"A: lib.csproj is linked and stays at 2.0.0; update A --version 1.5.0 --all updates it too",
-			"builds against lib.csproj, which stays at A 2.0.0; restore may refuse it as a downgrade"},
+			"left at 2.0.0: lib.csproj; restore may refuse a downgrade"},
 		{"the one that builds against it", "lib/lib.csproj",
 			"app.csproj is linked and stays at 2.0.0; U in the version picker updates it too",
 			"A: app.csproj is linked and stays at 2.0.0; update A --version 1.5.0 --all updates it too",
-			"app.csproj is linked to a project updated alone and stays at A 2.0.0"},
+			"left at 2.0.0: app.csproj"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			one := singleCase{pkg: "A", version: "1.5.0", bulkCase: bulkCase{file: tc.file, files: linkedAt("2.0.0", "2.0.0")}}

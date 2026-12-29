@@ -163,7 +163,7 @@ func settleEcoUpdate(s bulkSettlement, projects, targets []*ecoProject, listed [
 		limited[i].model = &row
 		moving, held = append(moving, limited[i]), append(held, move.By)
 	}
-	out.warnings = append(out.warnings, ecoLimitNotes(limited, moving, held)...)
+	out.warnings = append(out.warnings, ecoLimitNotes(projects, limited, moving, held)...)
 	if stable {
 		out.warnings = append(out.warnings, unusableWarnings(movedRefs, movedTo, ecoManifests(projects))...)
 	}
@@ -192,7 +192,7 @@ func behindBulkWarnings(projects []*ecoProject, packages []*outdatedPackage) []s
 		same := func(id ecosystem.ID, dep ecosystem.Dependency) bool {
 			return string(id) == p.ecosystem && samePackage(id, dep.Name, p.name)
 		}
-		who, ats := leftBehind(p.name, declarationsOf(projects, same), p.up.edited, p.up.edited, p.up.versions, false)
+		who, ats := leftBehind(projects, p.name, declarationsOf(projects, same), p.up.edited, p.up.edited, p.up.versions, false)
 		if len(who) == 0 {
 			continue
 		}

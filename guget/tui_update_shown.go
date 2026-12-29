@@ -367,7 +367,7 @@ func (m *App) startShownUpdate(plan shownUpdatePlan) ui.Effect {
 		s.items = append(s.items, shownItem{name: row.name, eco: row.eco.project().project.Ecosystem, up: up, all: m.ecoScopeRefs(row.eco, scopeAll), scope: row.eco.refs})
 	}
 	for _, it := range s.items {
-		names, _ := leftBehind(it.name, it.all, it.scope, it.up.edited, it.up.versions, false)
+		names, _ := leftBehind(m.eco.projects, it.name, it.all, it.scope, it.up.edited, it.up.versions, false)
 		for _, name := range names {
 			if !slices.Contains(s.linked, name) {
 				s.linked = append(s.linked, name)
@@ -414,7 +414,7 @@ func limitStops(projects []*ecoProject, name string, up ecoUpdate) []string {
 		if passed == "" || len(limits) == 0 || i >= len(up.versions) || !ecosystem.Newer(row.Versioning(), passed, up.versions[i]) {
 			continue
 		}
-		stops.add(limitedStop{to: up.versions[i], own: passed, by: limits[0], project: ecoProjectName(ref.project), manifest: ref.project.project.Manifest})
+		stops.add(limitedStop{to: up.versions[i], own: passed, by: limits[0], project: projectNameAmong(projects, ref.project), manifest: ref.project.project.Manifest})
 	}
 	notes := make([]string, len(stops))
 	for i, stop := range stops {

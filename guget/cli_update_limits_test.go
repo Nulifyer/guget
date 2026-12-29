@@ -101,11 +101,11 @@ func TestLimitNotes(t *testing.T) {
 		"httpx (pypi) left unchanged in a and 1 other project: client 4.0 allows httpx <2 only (pyproject.toml)",
 		"ruff (pypi) left unchanged in a: " + filepath.Join("lib", "pyproject.toml") + " pins ruff to ~=0.13.1",
 	}
-	if got := ecoLimitNotes(rows, nil, nil); !slices.Equal(got, want) {
+	if got := ecoLimitNotes(nil, rows, nil, nil); !slices.Equal(got, want) {
 		t.Errorf("notes = %q", got)
 	}
 	rows = append(rows, listed("c", "httpx", shared), listed("d", "httpx", shared))
-	if got := ecoLimitNotes(rows, nil, nil); len(got) != 2 || !strings.Contains(got[0], "in a and 3 other projects:") {
+	if got := ecoLimitNotes(nil, rows, nil, nil); len(got) != 2 || !strings.Contains(got[0], "in a and 3 other projects:") {
 		t.Errorf("notes = %q", got)
 	}
 }

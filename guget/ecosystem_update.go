@@ -147,13 +147,13 @@ type ecoUpdate struct {
 // outside scope, in projects linked to theirs by project references,
 // lower: "S6.csproj and S8.csproj are linked and stay at 1.0.0; U updates
 // them too". The update goes ahead: moving one project is the user's
-// choice. It logs each such declaration, and which ones restore may refuse
-// as a downgrade. "" when there are none.
+// choice. It logs them, and that restore may refuse a
+// downgrade. "" when there are none.
 //
 // moves is how to update them too: "U updates". With picked, versions are the
 // one the user named, and the projects left higher are named too.
-func behindNote(name, moves string, all, scope, edited []ecoRef, versions []string, picked bool) string {
-	names, ats := leftBehind(name, all, scope, edited, versions, picked)
+func behindNote(projects []*ecoProject, name, moves string, all, scope, edited []ecoRef, versions []string, picked bool) string {
+	names, ats := leftBehind(projects, name, all, scope, edited, versions, picked)
 	if len(names) == 0 {
 		return ""
 	}
@@ -178,8 +178,8 @@ func behindText(names, ats []string, where, moves string) string {
 }
 
 // leftBehind are the projects behindNote names and the version each stays
-// at, and logs them.
-func leftBehind(name string, all, scope, edited []ecoRef, versions []string, picked bool) (names, ats []string) {
+// at, and logs them in one line.
+func leftBehind(projects []*ecoProject, name string, all, scope, edited []ecoRef, versions []string, picked bool) (names, ats []string) {
 	mall, owners := modelRefs(all)
 	index := make(map[ecoRef]int, len(all))
 	for i, r := range all {
@@ -205,6 +205,7 @@ func leftBehind(name string, all, scope, edited []ecoRef, versions []string, pic
 	for _, r := range medited {
 		written[r.Dependency().VersionOwner] = true
 	}
+	refused := ""
 	for _, b := range model.LeftBehind(mall, medited, mversions, picked) {
 		if owner := b.Ref.Dependency().VersionOwner; owner != "" && written[owner] {
 			continue
@@ -212,16 +213,17 @@ func leftBehind(name string, all, scope, edited []ecoRef, versions []string, pic
 		if inScope[b.Ref] {
 			continue // the update's own caps say why it stays
 		}
-		project := ecoProjectName(owners[b.Ref.Project])
-		names = append(names, project)
-		ats = append(ats, b.At)
-		if b.Referenced {
-			logging.Warn("a project updated alone builds against %s, which stays at %s %s; restore may refuse it as a downgrade until both have one version", project, name, b.At)
-		} else if b.References {
-			logging.Warn("%s builds against a project updated alone and stays at %s %s; restore may refuse it as a downgrade until it moves too", project, name, b.At)
-		} else {
-			logging.Warn("%s is linked to a project updated alone and stays at %s %s", project, name, b.At)
+		project := projectNameAmong(projects, owners[b.Ref.Project])
+		if i := slices.Index(names, project); i < 0 || ats[i] != b.At {
+			names, ats = append(names, project), append(ats, b.At)
 		}
+		if b.Referenced || b.References {
+			refused = "; restore may refuse a downgrade until they have one version"
+		}
+	}
+	if len(names) > 0 {
+		at := strings.Join(slices.Compact(slices.Sorted(slices.Values(ats))), ", ")
+		logging.Warn("%s: linked to a project updated alone and left at %s: %s%s", name, at, namesText(names), refused)
 	}
 	return names, ats
 }
@@ -229,7 +231,7 @@ func leftBehind(name string, all, scope, edited []ecoRef, versions []string, pic
 // capNotes word caps for the status and the log: one for each project, or with
 // group one for the projects a cap keeps alike, "M.csproj and 2 other projects
 // stay at 6.0.0: S6.csproj pins Npgsql to [6.0.0]".
-func capNotes(caps []model.Cap, owners map[*model.Project]*ecoProject, group bool) []string {
+func capNotes(projects []*ecoProject, caps []model.Cap, owners map[*model.Project]*ecoProject, group bool) []string {
 	type note struct {
 		does     string // "stays at 6.0.0: ..."
 		projects []string
@@ -241,12 +243,12 @@ func capNotes(caps []model.Cap, owners map[*model.Project]*ecoProject, group boo
 			continue
 		}
 		d := cap.By.Dependency()
-		why := stayReason(ecoProjectName(by), d.Name, d.EffectiveSpec, newEcoPackageRow(by, cap.By.Dep).eco.At(), d.Pinned || d.Held, !d.Edit.Supported)
+		why := stayReason(projectNameAmong(projects, by), d.Name, d.EffectiveSpec, newEcoPackageRow(by, cap.By.Dep).eco.At(), d.Pinned || d.Held, !d.Edit.Supported)
 		does := stayNote("", newEcoPackageRow(stays, cap.Ref.Dep).eco.At(), why)
 		if cap.To != "" {
 			does = stopNote("", cap.To, why)
 		}
-		name := ecoProjectName(stays)
+		name := projectNameAmong(projects, stays)
 		at := slices.IndexFunc(notes, func(n *note) bool { return n.does == does && (group || n.projects[0] == name) })
 		if at < 0 {
 			notes, at = append(notes, &note{does: does}), len(notes)

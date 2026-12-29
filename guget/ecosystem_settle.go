@@ -134,7 +134,7 @@ func settleKeyed(projects []*ecoProject, refs []ecoRef, req model.SettleRequest,
 // single is the settlement of req, of one package, as its update.
 func (s bulkSettlement) single(projects []*ecoProject, refs []ecoRef, req model.SettleRequest) ecoUpdate {
 	up := s.update(s.Moves)
-	up.scope, up.capped = ecoProjectsIn(refs), capNotes(capsOf(s.Moves), s.owners, false)
+	up.scope, up.capped = ecoProjectsIn(refs), capNotes(s.projects, capsOf(s.Moves), s.owners, false)
 	up.stop, up.waiting = s.Stop, s.Waiting
 	up.linked = slices.DeleteFunc(slices.Clone(s.Linked), func(v string) bool { return !slices.Contains(up.targets, v) })
 	var sourceless []model.SettledMove
@@ -455,7 +455,9 @@ func (s bulkSettlement) of(moves []model.SettledMove) []model.Ref {
 }
 
 // project is the name of ref's project.
-func (s bulkSettlement) project(ref model.Ref) string { return ecoProjectName(s.owners[ref.Project]) }
+func (s bulkSettlement) project(ref model.Ref) string {
+	return projectNameAmong(s.projects, s.owners[ref.Project])
+}
 
 // update is what moves, those of one package, write.
 func (s bulkSettlement) update(moves []model.SettledMove) ecoUpdate {
@@ -484,7 +486,7 @@ func (s bulkSettlement) update(moves []model.SettledMove) ecoUpdate {
 			up.unchangedVersions = append(up.unchangedVersions, newEcoPackageRow(ref.project, ref.index).eco.At())
 		}
 	}
-	up.capped = capNotes(capsOf(moves), s.owners, true)
+	up.capped = capNotes(s.projects, capsOf(moves), s.owners, true)
 	return up
 }
 
@@ -591,7 +593,7 @@ func (s bulkSettlement) stayNotes() []leveledNote {
 		if writes(moves) {
 			continue
 		}
-		for _, note := range capNotes(capsOf(moves), s.owners, true) {
+		for _, note := range capNotes(s.projects, capsOf(moves), s.owners, true) {
 			notes = append(notes, leveledNote{logging.LevelInfo, moves[0].Ref.Dependency().Name + ": " + note})
 		}
 		notes = append(notes, s.stopNotes(moves)...)

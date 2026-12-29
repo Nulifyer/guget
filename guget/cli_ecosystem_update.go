@@ -173,12 +173,12 @@ func (r *cliRuntime) planEcoUpdateCommand(ctx context.Context, inv *cliInvocatio
 		if version != "" {
 			again += " --version " + version
 		}
-		if behind := behindNote(packageID, again+" --all updates", declarationsOf(projects, same), refs, up.edited, up.versions, version != ""); behind != "" {
+		if behind := behindNote(projects, packageID, again+" --all updates", declarationsOf(projects, same), refs, up.edited, up.versions, version != ""); behind != "" {
 			warnings = append(warnings, packageID+": "+behind)
 		}
 	}
 	if latest {
-		warnings = append(warnings, updateLimitNotes(up)...)
+		warnings = append(warnings, updateLimitNotes(projects, up)...)
 	}
 	if latest && !cliUpdateTarget(args).ChecksCompatibility() {
 		warnings = append(warnings, updateUnusableWarnings(up, refs, projects)...)
@@ -249,7 +249,7 @@ func (r *cliRuntime) planEcoUpdateCommand(ctx context.Context, inv *cliInvocatio
 
 // updateLimitNotes are the ecoLimitNotes of up, an update of one package: what
 // keeps a declaration it moves below the version its project takes otherwise.
-func updateLimitNotes(up ecoUpdate) []string {
+func updateLimitNotes(projects []*ecoProject, up ecoUpdate) []string {
 	var moving []ecoListed
 	for i, ref := range up.edited {
 		if slices.Contains(up.with, ref) {
@@ -264,7 +264,7 @@ func updateLimitNotes(up ecoUpdate) []string {
 			}
 		}
 	}
-	notes := ecoLimitNotes(moving, moving, make([]*model.Blocker, len(moving)))
+	notes := ecoLimitNotes(projects, moving, moving, make([]*model.Blocker, len(moving)))
 	for i, note := range notes {
 		// The command names the package: its ecosystem is no news.
 		notes[i] = strings.Replace(note, " ("+moving[0].row.Ecosystem+")", "", 1)
