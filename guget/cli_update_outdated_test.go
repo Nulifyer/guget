@@ -93,6 +93,11 @@ func TestUpdateWithoutPackageUpdatesEveryOutdatedPackage(t *testing.T) {
 func TestUpdateWithoutPackageCoversOtherEcosystems(t *testing.T) {
 	t.Setenv("HOME", t.TempDir())
 	resetEcosystemsAfter(t)
+	registry, _ := npmRegistry(t, map[string]string{
+		"left-pad": `{"name":"left-pad","dist-tags":{"latest":"1.3.0"},"versions":{"1.0.0":{},"1.3.0":{}}}`,
+		"shared":   `{"name":"shared","dist-tags":{"latest":"1.0.0"},"versions":{"1.0.0":{}}}`,
+	})
+	t.Setenv("npm_config_registry", registry.URL+"/")
 	useFakeManagers(t, npmManager)
 	root := mixedWorkspace(t)
 	code, stdout, stderr := runHermetic(t, "update", "--all", "--ecosystem", "npm", "--project", root, "--dry-run", "--format", "json")

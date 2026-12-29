@@ -3,7 +3,10 @@
 package main
 
 import (
+	"context"
 	"fmt"
+	"net"
+	"net/http"
 	"os"
 	"path/filepath"
 	"testing"
@@ -24,7 +27,23 @@ func TestMain(m *testing.M) {
 	os.Exit(runIsolated(m))
 }
 
+// refusePublicHosts makes a request to any host but this machine fail before
+// it leaves: every registry and advisory source of a unit test is a fake on
+// localhost. Each HTTP client clones or uses http.DefaultTransport.
+func refusePublicHosts() {
+	transport := http.DefaultTransport.(*http.Transport)
+	dial := transport.DialContext
+	transport.DialContext = func(ctx context.Context, network, addr string) (net.Conn, error) {
+		host, _, _ := net.SplitHostPort(addr)
+		if ip := net.ParseIP(host); host != "localhost" && !ip.IsLoopback() {
+			return nil, fmt.Errorf("unit tests reach localhost only, not %s", addr)
+		}
+		return dial(ctx, network, addr)
+	}
+}
+
 func runIsolated(m *testing.M) int {
+	refusePublicHosts()
 	// A test binary a test runs again (a helper process, which may end in
 	// os.Exit) inherits the isolated environment: it makes no folder of its
 	// own, which nothing would remove.
