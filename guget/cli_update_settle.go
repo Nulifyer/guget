@@ -21,6 +21,10 @@ type ecoSettled struct {
 	// for that, and unanswered are the packages a source failed for.
 	pinned, held, readOnly int
 	unanswered             []string
+	// bound counts the declarations --include-pinned leaves inside their
+	// range (model.SettledMove.Bound), those of boundIn.
+	bound   int
+	boundIn []string
 	// partial is set when a source failed for a package beside a shared
 	// entry (model.SettledMove.Unread).
 	partial bool
@@ -86,13 +90,20 @@ func settleEcoUpdate(s bulkSettlement, projects, targets []*ecoProject, listed [
 			if move.Own == "" {
 				continue
 			}
+			if move.Bound {
+				if out.bound++; !slices.Contains(out.boundIn, name) {
+					out.boundIn = append(out.boundIn, name)
+				}
+			}
 			switch move.Why {
 			case model.WhyReadOnly:
 				out.readOnly++
 			case model.WhyPinned:
 				out.pinned++
 			case model.WhyHeld:
-				out.held++
+				if !move.Bound {
+					out.held++
+				}
 			case model.WhyUnanswered:
 				if !slices.Contains(out.unanswered, name) {
 					out.unanswered = append(out.unanswered, name)

@@ -403,3 +403,12 @@ func entryUsers(projects, covered []*ecoProject) (users []*ecoProject, keep func
 		return shares(id, dep) || weighs[id] && dep.Role != ecosystem.RoleIndirect
 	}
 }
+
+// namesText is "A, B, C and 4 more": the first three of names, and how many
+// are left.
+func namesText(names []string) string {
+	if len(names) <= 3 {
+		return strings.Join(names, ", ")
+	}
+	return fmt.Sprintf("%s and %d more", strings.Join(names[:3], ", "), len(names)-3)
+}

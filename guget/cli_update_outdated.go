@@ -171,6 +171,9 @@ func (r *cliRuntime) runUpdateOutdated(ctx context.Context, inv *cliInvocation, 
 	if n := outdated.held; n > 0 {
 		notes = append(notes, fmt.Sprintf("%d outdated pinned range(s) left unchanged: nothing newer is inside them; pass --include-pinned to update them", n))
 	}
+	if n := outdated.bound; n > 0 {
+		notes = append(notes, fmt.Sprintf("%d pinned range(s) kept: Guget cannot rewrite the range of %s; edit by hand to go past it", n, namesText(outdated.boundIn)))
+	}
 	if n := outdated.readOnly; n > 0 {
 		notes = append(notes, fmt.Sprintf("%d outdated read-only declaration(s) left unchanged: Guget cannot edit their version", n))
 	}

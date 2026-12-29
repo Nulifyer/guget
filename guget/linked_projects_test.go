@@ -356,7 +356,8 @@ func TestShareNoteNeedsTwoLinkedProjects(t *testing.T) {
 // changes nothing. Without --include-pinned the hold stays, and M stays below
 // it. So they do for update Db --include-pinned, which goes past a hold only
 // when nothing else of Db can move, as u does. A bounded range
-// has no form past its bound, so an update of every package refuses Db.
+// cannot follow its group past its bound: it stays out, and M stays below
+// it.
 func TestMovedHoldTakesTheLinkedVersion(t *testing.T) {
 	cases := []struct {
 		hold, want string
@@ -365,19 +366,13 @@ func TestMovedHoldTakesTheLinkedVersion(t *testing.T) {
 		{"1.*", "M 2.0.0, S6 2.*, S8 2.0.0, T8 4.0.0", []string{"update", "--all", "--include-pinned"}},
 		{"1.*", "M 1.0.0, S6 1.*, S8 2.0.0, T8 4.0.0", []string{"update", "Db", "--all", "--include-pinned"}},
 		{"1.*", "M 1.0.0, S6 1.*, S8 2.0.0, T8 4.0.0", []string{"update", "--all"}},
-		{"[1.0.0,2.0.0)", "", []string{"update", "--all", "--include-pinned"}},
+		{"[1.0.0,2.0.0)", "M 1.0.0, S6 [1.0.0,2.0.0), S8 2.0.0, T8 4.0.0", []string{"update", "--all", "--include-pinned"}},
 	}
 	for _, tc := range cases {
 		t.Run(tc.hold+" "+strings.Join(tc.args, " "), func(t *testing.T) {
 			root := linkedCLIRoot(t, linkedFilesAt(map[string]string{"S6": tc.hold}), linkedFeed())
 			for run := 1; run <= 2; run++ {
 				code, stdout, stderr := runHermetic(t, append(tc.args, "--project", root, "--format", "json")...)
-				if tc.want == "" {
-					if code != ExitRefused || !strings.Contains(stderr, "a range Guget cannot rewrite") {
-						t.Fatalf("run %d: code=%d\nstderr=%s", run, code, stderr)
-					}
-					continue
-				}
 				if code != ExitSuccess {
 					t.Fatalf("run %d: code=%d\nstdout=%s\nstderr=%s", run, code, stdout, stderr)
 				}

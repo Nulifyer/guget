@@ -300,6 +300,15 @@ func (r *Row) UpdatePastHolds() string {
 	return r.UpdateTo()
 }
 
+// BoundHold reports whether the version past r's hold (UpdatePastHolds) cannot
+// be written: the hold, a range with an upper bound, has no form that follows.
+func (r *Row) BoundHold() bool {
+	return slices.ContainsFunc(r.Refs, func(ref Ref) bool {
+		crosses, spec := HoldCrossing(ref.Dependency(), r.Versioning(), r.UpdatePastHolds())
+		return crosses && spec == ""
+	})
+}
+
 // VulnerabilityCount counts the advisories that are vulnerabilities,
 // leaving out informational ones such as an unmaintained crate.
 func VulnerabilityCount(advisories []ecosystem.Advisory) int {

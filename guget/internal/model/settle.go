@@ -15,8 +15,9 @@ import (
 type SettleRequest struct {
 	// Packages are the declarations in scope, those of one package together.
 	Packages [][]Ref
-	// IncludePinned moves exact pins too, and takes holds past themselves.
-	// It is for a request without a Pick.
+	// IncludePinned moves exact pins too, and takes holds past themselves
+	// where they have a form that follows (Row.BoundHold): the others stay
+	// inside. It is for a request without a Pick.
 	IncludePinned bool
 	// EveryProject is set for an update of all projects
 	// (ecosystem.LinkedBlockers). Without it the update changes the projects
@@ -123,6 +124,9 @@ type SettledMove struct {
 	// update writes for its package, rather than of a definition it writes
 	// for another one.
 	SameEntry bool
+	// Bound is set with IncludePinned for a declaration kept inside its hold,
+	// whether or not it moves there, as the hold has no form to go past it.
+	Bound bool
 	// Lacks is set for a sharer whose source does not list To (IgnoreNeeds).
 	Lacks bool
 }
@@ -180,7 +184,7 @@ func settleOnce(ws *Workspace, req SettleRequest, rows rowMemo) Settlement {
 	if pick == nil {
 		opts = UpdateOptions{SkipPins: !req.IncludePinned}
 		pick = func(r Row) (string, bool) {
-			if req.IncludePinned {
+			if req.IncludePinned && !r.BoundHold() {
 				return r.UpdatePastHolds(), r.State == Loading
 			}
 			return r.UpdateTo(), r.State == Loading
@@ -205,10 +209,12 @@ func settleOnce(ws *Workspace, req SettleRequest, rows rowMemo) Settlement {
 		for _, ref := range refs {
 			row := rows.of(ref, "")
 			own, loading := pick(row)
-			if own == "" {
-				own = row.PastHold
+			bound := req.IncludePinned && ref.Dependency().Edit.Supported && row.BoundHold()
+			m := SettledMove{Ref: ref, Of: of, At: row.Current, Own: cmp.Or(own, row.PastHold), Bound: bound}
+			if bound && own == "" {
+				m.Why = WhyHeld
 			}
-			s.Moves = append(s.Moves, SettledMove{Ref: ref, Of: of, At: row.Current, Own: own})
+			s.Moves = append(s.Moves, m)
 			switch {
 			case req.Needs == HoldBack && loading:
 				state = WhyLoading
@@ -275,6 +281,8 @@ func settleOnce(ws *Workspace, req SettleRequest, rows rowMemo) Settlement {
 				if m.Why, m.Cap = WhyHeld, nil; d.Pinned {
 					m.Why = WhyPinned
 				}
+				continue
+			case m.Why == WhyHeld:
 				continue
 			case !slices.Contains(c.Unchanged, m.Ref):
 				writer := slices.IndexFunc(refs, func(w Ref) bool {

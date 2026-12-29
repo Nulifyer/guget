@@ -593,9 +593,7 @@ referenced project that would end newer than one referencing it stays
 pass `--include-pinned`; it then joins the group and keeps its form, so
 `[1.0.0]` becomes `[2.0.0]` and `1.*` becomes `2.*`. A range with an upper
 bound that the group's version is past, such as `[1.0,2.0)` with the group at
-2.0.0, cannot keep its form there and stays out. `update` without a package
-refuses the whole package instead, as [pinned ranges](#pinned-ranges)
-describes. A pin or range that stays
+2.0.0, cannot keep its form there and stays out. A pin or range that stays
 out keeps the projects it references from moving past it, and a note says
 so: `Db: M.csproj stays at 1.0.0: S6.csproj pins Db to 1.*`. A project it
 caps still moves up to its version when it can use that version:
@@ -958,9 +956,13 @@ bound moves instead: `[1.0.0,2.0.0)` becomes `[1.5.0,2.0.0)`.
 
 A version past the range, from `--version` or because nothing newer is
 inside it, is a choice made on purpose. `update` without a package skips the
-range and counts it. With `--include-pinned` it goes past the range too, and
-refuses the whole package when the range has an upper bound. `update PACKAGE` treats it as [an exact pin](#exact-pins)
-and asks or exits 4. `--version` inside the range is allowed.
+range and counts it. With `--include-pinned` it goes past the range too, except
+where Guget cannot rewrite the range because it has an upper bound: that one
+moves inside itself, the package's other projects still update, and a warning
+says so: `1 pinned range(s) kept: Guget cannot rewrite the range of Polly; edit
+by hand to go past it`. `update PACKAGE` treats a version past the range as
+[an exact pin](#exact-pins) and asks or exits 4. `--version` inside the range is
+allowed.
 
 `update PACKAGE` goes past a range only when no project in scope
 has anything newer to move to, also with `--include-pinned`. While one has, the
@@ -972,7 +974,7 @@ form: `~5.4.2` becomes `~7.0.2`, `18.x` becomes `19.x`, `~=1.4` becomes
 `~=2.1`, and `1.2.*` becomes `2.1.*`. A range with an explicit upper bound,
 such as `>=3.0.0 <3.3.0`, `>=1.2,<2`, or `[1.0,2.0)`, has no form to move:
 going past it is refused, and the message says to edit the range by hand.
-That refuses the whole update: `--version 2.0.0` writes no project
+In `update PACKAGE` that refuses the whole update: `--version 2.0.0` writes no project
 when one of them has `>=1.0.0 <1.1.0`.
 
 ## Choose project scope

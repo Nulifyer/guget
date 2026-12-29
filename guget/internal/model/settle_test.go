@@ -132,6 +132,9 @@ func moveLines(s model.Settlement) []string {
 func TestSettle(t *testing.T) {
 	pinned := func(d *ecosystem.Dependency) { d.Pinned = true }
 	held := func(d *ecosystem.Dependency) { d.Held, d.Spec, d.EffectiveSpec = true, "~"+d.Resolved, "~"+d.Resolved }
+	bounded := func(d *ecosystem.Dependency) {
+		d.Held, d.Spec, d.EffectiveSpec = true, "[1.0.0,2.0.0)", "[1.0.0,2.0.0)"
+	}
 	readOnly := func(d *ecosystem.Dependency) { d.Edit = ecosystem.EditSupport{Reason: "a script sets it"} }
 	npmAdapter, cargoAdapter := pastSpec(npmAdapter), pastSpec(cargoAdapter)
 	const catalog, property, root = "/w/catalog", "/w/pom.xml", "/w/root/manifest"
@@ -167,6 +170,10 @@ func TestSettle(t *testing.T) {
 		{name: "pins too", pins: true, projects: []*model.Project{settleProject(npmAdapter, "one",
 			offer("a", "1.0.0", "2.0.0", "1.0.0").with(pinned), offer("b", "1.0.0", "2.0.0", "1.0.0").with(held), offer("c", "1.0.0", "2.0.0", "1.0.5", "1.0.0").with(held))},
 			want: []string{"one a 2.0.0", "one b 2.0.0", "one c 2.0.0"}},
+		{name: "pins too, a hold with no form past it", pins: true, projects: []*model.Project{
+			settleProject(nugetAdapter, "one", offer("a", "1.0.0", "2.0.0", "1.0.5", "1.0.0").with(bounded), offer("b", "1.0.0", "2.0.0", "1.0.0").with(bounded)),
+			settleProject(nugetAdapter, "two", offer("a", "1.0.0", "2.0.0", "1.0.5", "1.0.0"), offer("b", "1.0.0", "2.0.0", "1.0.0"))},
+			want: []string{"one a 1.0.5", "one b stays (held)", "two a 2.0.0", "two b 2.0.0"}},
 		{name: "read-only in one project", projects: []*model.Project{
 			settleProject(npmAdapter, "one", offer("a", "1.0.0", "2.0.0", "1.0.0").with(readOnly)), settleProject(npmAdapter, "two", offer("a", "1.0.0", "2.0.0", "1.0.0"))},
 			want: []string{"one a stays (read-only)", "two a 2.0.0"}},

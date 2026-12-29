@@ -43,7 +43,7 @@ func Settle(ws *Workspace, req SettleRequest) Settlement {
 	}
 	for i := range s.Moves {
 		m, was := &s.Moves[i], first.Moves[i]
-		m.Own = was.Own
+		m.Own, m.Bound = was.Own, was.Bound
 		at := slices.IndexFunc(past, func(p tooNew) bool {
 			return p.ref == m.Ref || SamePackage(m.Ref.Project.Ecosystem, p.ref.Dependency().Name, m.Ref.Dependency().Name) && SharesEntry(p.ref, m.Ref)
 		})
