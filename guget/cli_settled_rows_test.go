@@ -23,8 +23,8 @@ func listedAs(t *testing.T, root string, args ...string) []cliPackageRow {
 	return doc.Packages
 }
 
-// rowOf is the one row of name in rows, as "target limit latestStable".
-func rowOf(t *testing.T, rows []cliPackageRow, name string) string {
+// listedRow is the one row of name in rows, as "target limit latestStable".
+func listedRow(t *testing.T, rows []cliPackageRow, name string) string {
 	t.Helper()
 	var found []string
 	for _, row := range rows {
@@ -46,7 +46,7 @@ func TestListTargetsTheLowerVersionUpdateWrites(t *testing.T) {
 	root := tc.write(t)
 	const want = "1.5.0 dependency 2.0.0"
 	for _, args := range [][]string{{"list", "--metadata"}, {"list", "--outdated"}} {
-		if got := rowOf(t, listedAs(t, root, args...), "host"); got != want {
+		if got := listedRow(t, listedAs(t, root, args...), "host"); got != want {
 			t.Errorf("%q: got %q, want %q", args, got, want)
 		}
 	}
@@ -61,11 +61,11 @@ func TestListHasNoTargetWhenNothingFits(t *testing.T) {
 	tc := bulkCase{files: hostInWeb, npm: peerDocs{"host": {{"1.0.0", ""}, {"2.0.0", ""}}, "plugin": hostCapped["plugin"]}}
 	tc.serve(t)
 	root := tc.write(t)
-	if got, want := rowOf(t, listedAs(t, root, "list", "--metadata"), "host"), " dependency 2.0.0"; got != want {
+	if got, want := listedRow(t, listedAs(t, root, "list", "--metadata"), "host"), " dependency 2.0.0"; got != want {
 		t.Errorf("got %q, want %q", got, want)
 	}
 	if rows := listedAs(t, root, "list", "--outdated"); len(rows) > 0 {
-		t.Errorf("list --outdated has %s", rowOf(t, rows, "host"))
+		t.Errorf("list --outdated has %s", listedRow(t, rows, "host"))
 	}
 	if code, _, _ := runHermetic(t, "update", "host", "--project", root); code != ExitRefused {
 		t.Errorf("update: exit %d", code)
@@ -202,7 +202,7 @@ func TestListSaysWhyTheTargetIsLower(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			tc.serve(t)
 			rows := listedAs(t, tc.write(t), "list", "--metadata")
-			if got := rowOf(t, rows, tc.pkg); got != tc.want {
+			if got := listedRow(t, rows, tc.pkg); got != tc.want {
 				t.Errorf("got %q, want %q", got, tc.want)
 			}
 			for _, row := range rows {

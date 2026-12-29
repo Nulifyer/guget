@@ -535,7 +535,7 @@ var bulkCases = []bulkCase{
 	// Which declarations each side has in scope, by role.
 	{name: "npm sections",
 		files: map[string]string{"web/package.json": packageJSON("web", `"dependencies":{"a":"^1.0.0"},"devDependencies":{"b":"^1.0.0"},"peerDependencies":{"c":"^1.0.0"},"optionalDependencies":{"d":"^1.0.0"}`)},
-		npm:   peerDocs{"a": twoMajors, "b": twoMajors, "c": twoMajors, "d": twoMajors},
+		npm:   peerDocs{"a": npmTwoMajors, "b": npmTwoMajors, "c": npmTwoMajors, "d": npmTwoMajors},
 		moves: []string{"web a ^2.0.0", "web b ^2.0.0", "web c ^2.0.0", "web d ^2.0.0"}},
 	{name: "Cargo sections",
 		files:   map[string]string{"one/Cargo.toml": crate("one", `a = "1.0.0"`, `b = { version = "1.0.0", optional = true }`) + "\n[dev-dependencies]\nc = \"1.0.0\"\n\n[build-dependencies]\nd = \"1.0.0\"\n"},
@@ -558,7 +558,7 @@ var bulkCases = []bulkCase{
 		moves:   []string{"one jquery 3.7.0"}},
 	{name: "one ecosystem of two", only: ecosystem.Cargo,
 		files:   map[string]string{"one/Cargo.toml": crate("one", `a = "1.0.0"`), "web/package.json": packageJSON("web", `"dependencies":{"a":"^1.0.0"}`)},
-		npm:     peerDocs{"a": twoMajors},
+		npm:     peerDocs{"a": npmTwoMajors},
 		answers: map[string]ecosystem.Assessment{"a": listing("2.0.0", "1.0.0")},
 		moves:   []string{"one a 2.0.0"}},
 	{name: "pinned, held and read-only in one project", file: "one/Cargo.toml", readOnly: []string{"one d"},
@@ -591,9 +591,9 @@ var bulkCases = []bulkCase{
 }
 
 var (
-	twoMajors   = [][2]string{{"1.0.0", ""}, {"2.0.0", ""}}
-	twoSections = map[string]string{"one/Cargo.toml": crate("one", `a = "1.0.0"`) + "\n[dev-dependencies]\na = \"1.0.0\"\n"}
-	devFails    = map[string]ecosystem.Assessment{"one a dev": {Err: "a: not found"}, "a": listing("2.0.0", "1.0.0")}
+	npmTwoMajors = [][2]string{{"1.0.0", ""}, {"2.0.0", ""}}
+	twoSections  = map[string]string{"one/Cargo.toml": crate("one", `a = "1.0.0"`) + "\n[dev-dependencies]\na = \"1.0.0\"\n"}
+	devFails     = map[string]ecosystem.Assessment{"one a dev": {Err: "a: not found"}, "a": listing("2.0.0", "1.0.0")}
 )
 
 const mavenRoles = `<project>
