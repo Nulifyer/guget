@@ -69,6 +69,9 @@ type registryConfig struct {
 	// named maps a pnpm 11 named-registry prefix ("work", "gh") to its URL.
 	named map[string]string
 	gate  releaseGate
+	// scopeGates are the gates of yarn's npmScopes ("@scope"), each in
+	// place of gate for the scope's packages (gateFor).
+	scopeGates map[string]*releaseGate
 	// peers are the settings that accept a peer dependency that does not
 	// match (peerRules).
 	peers peerRules
@@ -103,6 +106,19 @@ func (c *registryConfig) registryFor(name string) string {
 		}
 	}
 	return c.registry
+}
+
+// gateFor is the release-age gate that may hold back a version of name, nil
+// when none does. It is the same pointer for every name under one gate.
+func (c *registryConfig) gateFor(name string) *releaseGate {
+	gate := &c.gate
+	if own, ok := c.scopeGates[scopeOf(name)]; ok {
+		gate = own
+	}
+	if !gate.active() || gate.exempt(name, "") {
+		return nil
+	}
+	return gate
 }
 
 func scopeOf(name string) string {
@@ -310,11 +326,11 @@ func (c *registryClient) projectFlavor(project ecosystem.Project) string {
 
 // projectConfig is the configuration that applies to project.
 func (c *registryClient) projectConfig(project ecosystem.Project) *registryConfig {
-	flavor := c.configFlavor(project)
-	if flavor == flavorYarnBerry && c.yarnGated(project) {
-		flavor = flavorYarnGated
+	dir, flavor := filepath.Dir(project.Manifest), c.configFlavor(project)
+	if flavor == flavorYarnBerry {
+		return c.yarnConfig(dir, c.yarnGates(project))
 	}
-	return c.config(filepath.Dir(project.Manifest), flavor)
+	return c.config(dir, flavor)
 }
 
 // yarnBerry decides whether a yarn project uses yarn 2 or later: from its
@@ -398,10 +414,7 @@ func (c *registryClient) config(dir, flavor string) *registryConfig {
 	cfg := newRegistryConfig()
 	switch flavor {
 	case flavorYarnBerry:
-		c.applyYarnrcYML(cfg, dir)
-	case flavorYarnGated:
-		cfg.gate = releaseGate{min: yarnDefaultReleaseAge, byDefault: "yarn 4.15 and later"}
-		c.applyYarnrcYML(cfg, dir)
+		c.applyYarnrcYML(cfg, dir, yarnGates{})
 	case flavorPnpm11:
 		c.applyPnpm11(cfg, dir)
 	case flavorPnpmUnpinned:
@@ -445,6 +458,24 @@ func (c *registryClient) config(dir, flavor string) *registryConfig {
 		applyPnpmPeerRules(cfg, dir, false)
 	}
 	c.configs[key] = cfg
+	return cfg
+}
+
+// yarnConfig is config for yarn 2+ with the gates of the yarn that installs
+// the project.
+func (c *registryClient) yarnConfig(dir string, gates yarnGates) *registryConfig {
+	if gates == (yarnGates{}) {
+		return c.config(dir, flavorYarnBerry)
+	}
+	key := fmt.Sprintf("%s\x00%s %v", dir, flavorYarnBerry, gates)
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	cfg, ok := c.configs[key]
+	if !ok {
+		cfg = newRegistryConfig()
+		c.applyYarnrcYML(cfg, dir, gates)
+		c.configs[key] = cfg
+	}
 	return cfg
 }
 
@@ -954,8 +985,11 @@ func splitYarnrcLine(line string) (key, value string) {
 }
 
 // applyYarnrcYML applies yarn 2+'s .yarnrc.yml files and YARN_NPM_*
-// variables.
-func (c *registryClient) applyYarnrcYML(cfg *registryConfig, dir string) {
+// variables, over the defaults gates names.
+func (c *registryClient) applyYarnrcYML(cfg *registryConfig, dir string, gates yarnGates) {
+	if gates.byDefault {
+		cfg.gate = releaseGate{min: yarnDefaultReleaseAge, byDefault: "yarn 4.15 and later"}
+	}
 	files := c.yarnrcYMLFiles(dir)
 	expand := func(s string) string { return expandYarn(s, c.env) }
 	type scopeConf struct{ server, auth, from string }
@@ -964,6 +998,7 @@ func (c *registryClient) applyYarnrcYML(cfg *registryConfig, dir string) {
 		globalAuth string
 		scopes     = map[string]*scopeConf{}
 		registries = map[string]string{}
+		scopeGates = map[string]string{} // by scope as written; "" for one with no gate
 	)
 	authFrom := func(node *yamlNode) string {
 		if token := node.str("npmAuthToken"); token != "" {
@@ -990,6 +1025,9 @@ func (c *registryClient) applyYarnrcYML(cfg *registryConfig, dir string) {
 		if node := doc.get("npmScopes"); node != nil && node.isMap {
 			for _, name := range node.keys {
 				entry := node.values[name]
+				if gate := entry.str("npmMinimalAgeGate"); gate != "" || scopeGates[name] == "" {
+					scopeGates[name] = expand(gate)
+				}
 				sc := scopes["@"+strings.TrimPrefix(name, "@")]
 				if sc == nil {
 					sc = &scopeConf{}
@@ -1030,6 +1068,9 @@ func (c *registryClient) applyYarnrcYML(cfg *registryConfig, dir string) {
 	}
 	if gate := c.env("YARN_NPM_MINIMAL_AGE_GATE"); gate != "" {
 		cfg.gate.set(parseYarnDuration(gate))
+	}
+	if gates.scopes {
+		cfg.setYarnScopeGates(scopeGates, gates.unsure)
 	}
 
 	for key, auth := range registries {

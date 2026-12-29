@@ -226,10 +226,7 @@ func (a *Adapter) Package(ctx context.Context, project ecosystem.Project, name s
 		}
 		return ecosystem.PackageInfo{}, err
 	}
-	var gate *releaseGate
-	if cfg.gate.active() {
-		gate = &cfg.gate
-	}
+	gate := cfg.gateFor(name)
 	info := ecosystem.PackageInfo{Name: name, Source: registry, Recommended: recommended(doc), Versions: []ecosystem.PublishedVersion{}}
 	now := timeNow()
 	allowed := gateFilter(doc, name, gate, now)

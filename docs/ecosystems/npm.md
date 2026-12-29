@@ -224,7 +224,7 @@ too. They are left out of the version list and are never an update target:
 | npm | `min-release-age` in `.npmrc`, in days. |
 | pnpm 10 | `minimumReleaseAge` in `pnpm-workspace.yaml`, in minutes, and `minimumReleaseAgeExclude`. |
 | pnpm 11 | The same, also from the global `config.yaml` and `PNPM_CONFIG_MINIMUM_RELEASE_AGE`. When none sets it, 1440 minutes (one day), as pnpm 11 defaults. Set `minimumReleaseAge: 0` to turn it off. |
-| yarn 4 | `npmMinimalAgeGate` in `.yarnrc.yml` or `YARN_NPM_MINIMAL_AGE_GATE`, and `npmPreapprovedPackages`. When neither sets it, 1440 minutes (one day) from yarn 4.15.0 on, as yarn defaults, and none before. Set `npmMinimalAgeGate: 0` to turn it off. |
+| yarn 4 | `npmMinimalAgeGate` in `.yarnrc.yml` or `YARN_NPM_MINIMAL_AGE_GATE`, and `npmPreapprovedPackages`. When neither sets it, 1440 minutes (one day) from yarn 4.15.0 on, as yarn defaults, and none before. Set `npmMinimalAgeGate: 0` to turn it off. From yarn 4.17.0 on, also `npmMinimalAgeGate` in an `npmScopes` entry (see below). |
 | bun | `minimumReleaseAge` under `[install]` in `bunfig.toml`, in seconds, and `minimumReleaseAgeExcludes`. |
 
 The detail panel says why a newer version is held back: `9.1.2 is less than 1
@@ -239,6 +239,14 @@ day, but a version yarn quarantines fails the install (`YN0016`).
 The default never applies to a `yarn.lock` whose `__metadata` version is below
 10, the version yarn 4.15 writes. When a newer yarn installs such a project, it
 adds `npmMinimalAgeGate: 0` to `.yarnrc.yml` itself.
+
+In yarn 4.17.0 and later, the `npmMinimalAgeGate` of an `npmScopes` entry
+replaces the top-level setting and `YARN_NPM_MINIMAL_AGE_GATE` for that scope's
+packages. An entry that sets none, such as one with only an
+`npmRegistryServer`, holds its packages back for one day, even with a top-level
+`npmMinimalAgeGate: 0`. To turn the gate off there, set `npmMinimalAgeGate: 0`
+in the entry. `npmPreapprovedPackages` applies to scopes too. Write the scope
+without its `@`, or yarn does not apply its gate.
 
 ### Keep private packages private
 

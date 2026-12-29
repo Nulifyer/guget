@@ -1098,14 +1098,10 @@ func (r *resolver) doc(name, registry string) *docLookup {
 		if l.err = validatePackageName(name); l.err != nil {
 			return
 		}
-		gated := r.cfg.gate.active() && !r.cfg.gate.exempt(name, "")
-		if l.doc, l.err = r.a.client.packument(r.ctx, r.cfg, registry, name, gated); l.err != nil {
+		gate := r.cfg.gateFor(name)
+		if l.doc, l.err = r.a.client.packument(r.ctx, r.cfg, registry, name, gate != nil); l.err != nil {
 			l.err = fmt.Errorf("%s: %w", name, l.err)
 			return
-		}
-		var gate *releaseGate
-		if gated {
-			gate = &r.cfg.gate
 		}
 		l.pick = pickable(l.doc, name, gate)
 	})

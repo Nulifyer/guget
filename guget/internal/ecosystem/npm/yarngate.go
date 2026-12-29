@@ -13,9 +13,19 @@ import (
 	"github.com/nulifyer/guget/internal/ecosystem/npm/npmsemver"
 )
 
-// flavorYarnGated is flavorYarnBerry for a project whose yarn holds new
-// versions back when nothing sets npmMinimalAgeGate.
-const flavorYarnGated = "yarn-berry-gated"
+// yarnGates says which npmMinimalAgeGate settings and defaults a project's
+// yarn 2+ applies.
+type yarnGates struct {
+	// byDefault: it holds new versions back when nothing sets
+	// npmMinimalAgeGate (yarn 4.15.0 and later).
+	byDefault bool
+	// scopes: it reads npmMinimalAgeGate in an npmScopes entry (yarn 4.17.0
+	// and later; earlier ones refuse the setting). An entry without one
+	// gets the default of a day, whatever the top-level setting is.
+	scopes bool
+	// unsure: nothing says which yarn it is.
+	unsure bool
+}
 
 // yarnDefaultReleaseAge is the npmMinimalAgeGate of yarn 4.15.0 and later
 // when none is configured: 1440 minutes. 4.14.1 and earlier have none.
@@ -24,30 +34,52 @@ const yarnDefaultReleaseAge = 24 * time.Hour
 // yarnGatedLock is the lockfile version yarn 4.15.0 and later write.
 const yarnGatedLock = 10
 
-// yarnGated reports whether a yarn 2+ project's yarn holds new versions
-// back by default. A yarn whose version is not known counts as one that
-// does: a held-back version costs a day, and a quarantined one fails the
-// install. A lockfile older than yarn 4.15's settles it the other way,
-// whichever yarn runs: yarn install then writes npmMinimalAgeGate: 0 to
-// .yarnrc.yml before it resolves.
-func (c *registryClient) yarnGated(project ecosystem.Project) bool {
+// yarnGates are the gates of a yarn 2+ project's yarn. A yarn whose version
+// is not known counts as the newest: a held-back version costs a day, and a
+// quarantined one fails the install. A lockfile older than yarn 4.15's
+// settles the top-level default the other way, whichever yarn runs: yarn
+// install then writes npmMinimalAgeGate: 0 to .yarnrc.yml before it resolves.
+func (c *registryClient) yarnGates(project ecosystem.Project) yarnGates {
 	c.mu.Lock()
 	known, ok := c.yarnGate[project.Manifest]
 	c.mu.Unlock()
 	if ok {
 		return known
 	}
-	gated := true
+	gates := yarnGates{byDefault: true, scopes: true, unsure: true}
 	if v, err := npmsemver.Parse(yarnVersion(project)); err == nil {
-		gated = v.Major > 4 || v.Major == 4 && v.Minor >= 15
+		from := func(minor uint64) bool { return v.Major > 4 || v.Major == 4 && v.Minor >= minor }
+		gates = yarnGates{byDefault: from(15), scopes: from(17)}
 	}
 	if n, ok := yarnLockVersion(project.Lockfile); ok && n < yarnGatedLock {
-		gated = false
+		gates.byDefault = false
 	}
 	c.mu.Lock()
-	c.yarnGate[project.Manifest] = gated
+	c.yarnGate[project.Manifest] = gates
 	c.mu.Unlock()
-	return gated
+	return gates
+}
+
+// setYarnScopeGates sets the gates of npmScopes: gates by scope as written,
+// "" for an entry without one. yarn looks a scope up without its @, so an
+// entry written with it applies to nothing.
+func (c *registryConfig) setYarnScopeGates(gates map[string]string, unsure bool) {
+	c.scopeGates = map[string]*releaseGate{}
+	for scope, text := range gates {
+		if strings.HasPrefix(scope, "@") {
+			continue
+		}
+		gate := c.gate // with its exempt packages
+		switch {
+		case text != "":
+			gate.set(parseYarnDuration(text))
+		case gate.byDefault != "", unsure && gate.min > yarnDefaultReleaseAge:
+			continue // the same day, or a yarn before 4.17 would hold longer
+		default:
+			gate.min, gate.byDefault = yarnDefaultReleaseAge, "yarn 4.17 and later"
+		}
+		c.scopeGates["@"+scope] = &gate
+	}
 }
 
 // yarnRelease is the version in the file name yarn set version gives a

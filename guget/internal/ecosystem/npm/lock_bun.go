@@ -172,10 +172,7 @@ func (r *bunRegistry) Packument(ctx context.Context, name string) (*bunlock.Pack
 	}
 	registry := r.cfg.registryFor(name)
 	auth := r.cfg.authFor(registry, name)
-	var gate *releaseGate
-	if r.cfg.gate.active() && !r.cfg.gate.exempt(name, "") {
-		gate = &r.cfg.gate
-	}
+	gate := r.cfg.gateFor(name)
 	doc, err := fetch.Get(ctx, r.c.fetch, r.c.bunDocs, docRequest(registry, auth, name, gate != nil || bunlock.FullDocument(name)), func(resp *fetch.Response) (*arbor.Object, error) {
 		doc, err := arbor.ParseObjectPick(resp.Body, bunlock.DocumentPick)
 		if err != nil {

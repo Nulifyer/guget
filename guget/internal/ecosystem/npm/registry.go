@@ -47,8 +47,8 @@ type registryClient struct {
 	configs map[string]*registryConfig // dir + flavor -> configuration
 	berry   map[string]bool            // manifest -> uses yarn 2+
 	pnpm    map[string]string          // manifest -> pnpm configuration flavor
-	// yarnGate is yarnGated by manifest.
-	yarnGate map[string]bool
+	// yarnGate is yarnGates by manifest.
+	yarnGate map[string]yarnGates
 	// docs holds package documents by request (registry, name, abbreviated
 	// or full, credential).
 	docs *fetch.Cache[*packument]
@@ -250,7 +250,7 @@ func (d *packument) publishTime(version string) time.Time {
 
 func newRegistryClient(opts Options) *registryClient {
 	c := &registryClient{fetch: fetch.New(fetch.Options{HTTP: opts.HTTP}), home: opts.Home, env: opts.Env, environ: opts.Environ,
-		runHelper: runTokenHelper, configs: map[string]*registryConfig{}, berry: map[string]bool{}, pnpm: map[string]string{}, yarnGate: map[string]bool{},
+		runHelper: runTokenHelper, configs: map[string]*registryConfig{}, berry: map[string]bool{}, pnpm: map[string]string{}, yarnGate: map[string]yarnGates{},
 		docs: fetch.NewCache[*packument](docTTL), manifests: fetch.NewCache[*arbor.Object](docTTL),
 		bunDocs: fetch.NewCache[*arbor.Object](docTTL)}
 	if c.env == nil {
@@ -335,7 +335,7 @@ func (c *registryClient) resetConfig() {
 	c.configs = map[string]*registryConfig{}
 	c.berry = map[string]bool{}
 	c.pnpm = map[string]string{}
-	c.yarnGate = map[string]bool{}
+	c.yarnGate = map[string]yarnGates{}
 	c.mu.Unlock()
 }
 
@@ -509,10 +509,7 @@ func (a *Adapter) assessAll(ctx context.Context, projects []ecosystem.Project) [
 			cfg := a.client.projectConfig(project)
 			// Publish times come only in the full document, which can be
 			// megabytes; fetch it only when a gate could hide a version.
-			var gate *releaseGate
-			if cfg.gate.active() && !cfg.gate.exempt(dep.Name, "") {
-				gate = &cfg.gate
-			}
+			gate := cfg.gateFor(dep.Name)
 			doc, err := a.client.packument(ctx, cfg, dep.Source, dep.Name, gate != nil)
 			if err != nil {
 				out[jb.i][jb.j].Err = err.Error()

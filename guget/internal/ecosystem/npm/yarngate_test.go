@@ -77,6 +77,98 @@ func TestYarnDefaultReleaseAge(t *testing.T) {
 	}
 }
 
+// A scope's npmMinimalAgeGate takes the place of the top-level one, of the
+// variable too, for the scope's packages. From yarn 4.17.0 an npmScopes entry
+// without one gets a day, whatever the top level says; earlier yarns read none
+// there. Checked with yarn 4.12, 4.15, 4.16, 4.17, 4.18 and 4.19.
+func TestYarnScopeReleaseAgeReplacesTheTopLevelOne(t *testing.T) {
+	const (
+		day    = 24 * time.Hour
+		server = "    npmRegistryServer: https://corp.example\n"
+		gate2  = "    npmMinimalAgeGate: 2d\n"
+		scope  = "npmScopes:\n  corp:\n"
+	)
+	for _, tc := range []struct {
+		name, yarn, lock, home, rc, env string
+		corp, other                     time.Duration
+	}{
+		{"scope over top", "4.19.0", "10", "", "npmMinimalAgeGate: 5d\n" + scope + gate2, "", 2 * day, 5 * day},
+		{"scope over 0", "4.19.0", "10", "", "npmMinimalAgeGate: 0\n" + scope + gate2, "", 2 * day, 0},
+		{"scope of 0", "4.19.0", "10", "", "npmMinimalAgeGate: 5d\n" + scope + "    npmMinimalAgeGate: 0\n", "", 0, 5 * day},
+		{"scope over the variable", "4.19.0", "10", "", scope + gate2, "0", 2 * day, 0},
+		{"entry without a gate", "4.19.0", "10", "", "npmMinimalAgeGate: 5d\n" + scope + server, "", day, 5 * day},
+		{"entry without a gate, top 0", "4.17.0", "10", "", "npmMinimalAgeGate: 0\n" + scope + server, "", day, 0},
+		{"entry without a gate, older lockfile", "4.19.0", "8", "", scope + server, "", day, 0},
+		{"gate from the home file", "4.19.0", "10", scope + gate2, scope + server, "", 2 * day, day},
+		{"project over the home file", "4.19.0", "10", scope + gate2, scope + "    npmMinimalAgeGate: 3d\n", "", 3 * day, day},
+		{"scope written with @", "4.19.0", "10", "", "npmScopes:\n  \"@corp\":\n" + gate2, "", day, day},
+		{"4.16.0", "4.16.0", "10", "", "npmMinimalAgeGate: 5d\n" + scope + server, "", 5 * day, 5 * day},
+		{"yarn not known", "", "10", "", scope + gate2, "", 2 * day, day},
+		{"yarn not known, the longer one", "", "10", "", "npmMinimalAgeGate: 5d\n" + scope + server, "", 5 * day, 5 * day},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			root, home := t.TempDir(), t.TempDir()
+			manifest := `{"name":"app"}`
+			if tc.yarn != "" {
+				manifest = `{"name":"app","packageManager":"yarn@` + tc.yarn + `"}`
+			}
+			writeFiles(t, root, map[string]string{"package.json": manifest, "yarn.lock": berryLockAt(tc.lock), ".yarnrc.yml": tc.rc})
+			writeFiles(t, home, map[string]string{".yarnrc.yml": tc.home})
+			env := map[string]string{}
+			if tc.env != "" {
+				env["YARN_NPM_MINIMAL_AGE_GATE"] = tc.env
+			}
+			a := New(Options{Home: home, Env: envMap(env)})
+			cfg := a.client.projectConfig(loadDir(t, a, root)["package.json"])
+			for name, want := range map[string]time.Duration{"@corp/a": tc.corp, "a": tc.other, "@other/a": tc.other} {
+				got := time.Duration(0)
+				if gate := cfg.gateFor(name); gate != nil {
+					got = gate.min
+				}
+				if got != want {
+					t.Errorf("%s: release age = %v, want %v", name, got, want)
+				}
+			}
+		})
+	}
+
+	// The row, add and the lockfile follow the scope's gate, and
+	// npmPreapprovedPackages exempts from it.
+	pkgs := []fakePkg{
+		fpkg("@corp/a", rel("1.0.0", 0), rel("1.1.0", 0).young()),
+		fpkg("@corp/ok", rel("1.0.0", 0), rel("1.1.0", 0).young()),
+		fpkg("b", rel("1.0.0", 0).with("@corp/a", "^1.0.0", "@corp/ok", "^1.0.0"), rel("1.1.0", 0).with("@corp/a", "^1.0.0", "@corp/ok", "^1.0.0").young()),
+	}
+	root := t.TempDir()
+	writeFiles(t, root, map[string]string{
+		"package.json": `{"name":"app","packageManager":"yarn@4.19.0","dependencies":{"@corp/a":"^1.0.0","b":"^1.0.0"}}`,
+		"yarn.lock":    berryLockAt("10"),
+		".yarnrc.yml":  "npmMinimalAgeGate: 0\nnpmPreapprovedPackages:\n  - \"@corp/ok\"\n" + scope + gate2,
+	})
+	a := New(Options{HTTP: handlerDoer{newFakeNpm(fakeRegistryURL, pkgs...)}, Home: t.TempDir(), Env: envMap(map[string]string{"YARN_NPM_REGISTRY_SERVER": strings.TrimSuffix(fakeRegistryURL, "/")})})
+	p := loadDir(t, a, root)["package.json"]
+	results := ecosystem.AssessAll(context.Background(), a, []ecosystem.Project{p})[0]
+	const why = "1.1.0 is less than 2 days old: the configured minimum release age holds it back."
+	if v := depResult(t, p, results, "@corp/a").Versions[0]; !v.Unlisted || v.Reason != why {
+		t.Errorf("@corp/a: %+v, want it held: %s", v, why)
+	}
+	if v := depResult(t, p, results, "b").Versions[0]; v.Unlisted {
+		t.Errorf("b is held: %+v", v)
+	}
+	if info, err := a.Package(context.Background(), p, "@corp/a"); err != nil || len(info.Versions) != 1 || len(info.LeftOut) != 1 {
+		t.Errorf("Package = %+v, %v; want 1.1.0 left out", info, err)
+	}
+	change, _, ok, whyNot, err := a.WriteLock(context.Background(), filepath.Join(root, "yarn.lock"), nil, nil)
+	if err != nil || !ok {
+		t.Fatalf("yarn.lock not written: %s, %v", whyNot, err)
+	}
+	for _, want := range []string{"@corp/a@npm:1.0.0", "@corp/ok@npm:1.1.0", "b@npm:1.1.0"} {
+		if !strings.Contains(string(change.After), `resolution: "`+want+`"`) {
+			t.Errorf("yarn.lock has no %s:\n%s", want, change.After)
+		}
+	}
+}
+
 // Under yarn's default a version younger than a day is held back with the
 // reason, from the row's versions and from add's.
 func TestYarnDefaultReleaseAgeHoldsVersions(t *testing.T) {

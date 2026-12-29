@@ -42,16 +42,18 @@ func (cfg *registryConfig) takes(doc *packument, name, spec string) string {
 	if through == nil {
 		return doc.taken(spec, "", nil)
 	}
-	return doc.taken(spec, cfg.gate.min.String()+" "+strings.Join(cfg.gate.exclude, " "), through)
+	gate := cfg.gateFor(name)
+	return doc.taken(spec, gate.min.String()+" "+strings.Join(gate.exclude, " "), through)
 }
 
 // through reports which versions of doc, the document of name, a
 // release-age gate lets an install take; nil when none holds any back.
 func (cfg *registryConfig) through(doc *packument, name string) func(string) bool {
-	if !cfg.gate.active() || cfg.gate.exempt(name, "") {
+	gate := cfg.gateFor(name)
+	if gate == nil {
 		return nil
 	}
-	return gateFilter(doc, name, &cfg.gate, timeNow())
+	return gateFilter(doc, name, gate, timeNow())
 }
 
 // installs is the version of d an install takes now: the one locked, unless

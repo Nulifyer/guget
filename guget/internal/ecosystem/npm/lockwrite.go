@@ -266,8 +266,7 @@ type lockRegistry struct {
 // from its package document.
 func (r *lockRegistry) peers(ctx context.Context, name, version string) (map[string]bool, error) {
 	registry := r.cfg.registryFor(name)
-	gate := r.cfg.gate.active() && !r.cfg.gate.exempt(name, "")
-	doc, err := r.c.packument(ctx, r.cfg, registry, name, gate)
+	doc, err := r.c.packument(ctx, r.cfg, registry, name, r.cfg.gateFor(name) != nil)
 	if err != nil {
 		return nil, fmt.Errorf("%s: %w", name, err)
 	}
@@ -290,10 +289,7 @@ func (r *lockRegistry) Packument(ctx context.Context, name string) (*arbor.Packu
 		return nil, err
 	}
 	registry := r.cfg.registryFor(name)
-	var gate *releaseGate
-	if r.cfg.gate.active() && !r.cfg.gate.exempt(name, "") {
-		gate = &r.cfg.gate
-	}
+	gate := r.cfg.gateFor(name)
 	doc, err := r.c.packument(ctx, r.cfg, registry, name, gate != nil)
 	if err != nil {
 		return nil, fmt.Errorf("%s: %w", name, err)
