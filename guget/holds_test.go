@@ -408,6 +408,24 @@ func TestCLINuGetHoldWithNothingNewerInside(t *testing.T) {
 	}
 }
 
+// A float admits an older version already and restores the newest it matches:
+// no flag writes the older one, and the refusal says so.
+func TestCLINuGetVersionInsideAFloatIsRefused(t *testing.T) {
+	isolateNuGetUser(t)
+	feed := newGoldenFeed(t, []goldenFeedPackage{nugetPackage("A", "1.0.0", "1.2.0", "1.5.0", "2.0.0")}, false)
+	root := t.TempDir()
+	path := writeCLIProject(t, root, "App", netProject("A", "1.*"))
+	before := readFile(t, path)
+	mustWriteFile(t, filepath.Join(root, "NuGet.Config"), `<configuration><packageSources><clear/><add key="local" value="`+feed.indexURL()+`"/></packageSources></configuration>`)
+	writeAssetsFile(t, path, assetsTarget{framework: "net8.0", refs: map[string]string{"A": "1.5.0"}, libraries: map[string]map[string]string{"A/1.5.0": nil}})
+	for _, flags := range [][]string{nil, {"--include-pinned"}} {
+		code, _, stderr := runHermetic(t, append([]string{"update", "A", "--version", "1.2.0", "--project", root}, flags...)...)
+		if code != ExitRefused || !strings.Contains(stderr, `A is pinned at "1.*", a float that takes the newest version it matches; edit App.csproj by hand to use 1.2.0`) || readFile(t, path) != before {
+			t.Errorf("%v: code %d: %s", flags, code, stderr)
+		}
+	}
+}
+
 // A NuGet range with an upper bound has no form to move past it:
 // --include-pinned moves inside it, and an update of every package says what it
 // passed over.

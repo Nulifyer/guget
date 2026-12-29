@@ -992,12 +992,21 @@ func (a *Adapter) editVersion(ctx context.Context, pending []edit.Change, projec
 	}
 	changes := plan.Changes()
 	if len(changes) == 0 {
+		if r, ok := nugetversion.ParseVersionRange(d.EffectiveSpec); ok && r.IsFloating() {
+			return nil, floatTakesNewest(d, version)
+		}
 		return nil, fmt.Errorf("%s is already at %s in %s", d.Name, version, filepath.Base(d.VersionOwner))
 	}
 	if len(pending) == 0 {
 		return changes, nil
 	}
 	return a.editPending(pending, project, d.Name, version, []MutationTarget{target}, MutationOptions{})
+}
+
+// floatTakesNewest refuses version, which d's float already matches: no form
+// of the float holds the package at it.
+func floatTakesNewest(d ecosystem.Dependency, version string) error {
+	return fmt.Errorf("%s is pinned at %q, a float that takes the newest version it matches; edit %s by hand to use %s", d.Name, d.EffectiveSpec, filepath.Base(d.VersionOwner), version)
 }
 
 // editPending is the edit PlanPackageMutation plans of targets,
@@ -1136,6 +1145,12 @@ func (a *Adapter) UpdateVersions(ctx context.Context, pending []edit.Change, pro
 	}
 	changes := plan.Changes()
 	if len(changes) == 0 {
+		for i, dep := range deps {
+			d := project.Dependencies[dep]
+			if r, ok := nugetversion.ParseVersionRange(d.EffectiveSpec); ok && r.IsFloating() {
+				return ecosystem.Update{}, floatTakesNewest(d, versions[i])
+			}
+		}
 		return ecosystem.Update{}, fmt.Errorf("%s is already at its versions in %s", name, filepath.Base(project.Manifest))
 	}
 	if len(pending) > 0 {

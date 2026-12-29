@@ -299,7 +299,9 @@ A float such as `1.2.*` or `1.2.*-*` and a range with an upper bound such as
 nothing to write, since restore takes its newest version, and a range raises
 its lower bound, so `[1.0.0,2.0.0)` becomes `[1.5.0,2.0.0)`. Going past one
 asks first in the TUI and needs `--include-pinned` in the CLI. A float keeps
-its form, so `1.2.*` becomes `2.1.*` and `1.2.*-*` becomes `2.1.*-*`. A bounded range cannot move past its
+its form, so `1.2.*` becomes `2.1.*` and `1.2.*-*` becomes `2.1.*-*`. An older
+version the float matches takes an edit by hand, because restore would take the
+newest: `update A --version 1.2.0` exits 4 for `1.*`. A bounded range cannot move past its
 upper bound; edit it by hand. See [pinned ranges](cli.md#pinned-ranges).
 
 For projects targeting different frameworks, inspect each framework's result

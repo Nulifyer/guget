@@ -1057,7 +1057,8 @@ A version past the range, from `--version` or because nothing newer is
 inside it, is a choice made on purpose. `update` without a package skips the
 range and counts it. `update PACKAGE` treats a version past the range as
 [an exact pin](#exact-pins) and asks or exits 4. `--version` inside the range is
-allowed.
+allowed, but not inside a NuGet float, which restores the newest version it
+matches.
 
 `update PACKAGE` offers to go past a range only when no project in scope has
 anything newer to move to, or when it asks about an exact pin of the package.
