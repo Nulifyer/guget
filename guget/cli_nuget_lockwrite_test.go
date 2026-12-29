@@ -41,6 +41,11 @@ func TestCLINuGetUpdateWritesTheLockFile(t *testing.T) {
 			if doc.Status != "changed" || len(doc.LockfilesBehind) != 0 {
 				t.Fatalf("status %q, lockfilesBehind %+v: %s", doc.Status, doc.LockfilesBehind, stderr)
 			}
+			// The note counts the lock files it wrote among what it changed.
+			wrote := map[int]string{1: "project files and Locked/packages.lock.json only", 2: "project files and 2 lockfiles only"}[len(c.projects)]
+			if !strings.Contains(stderr, "Guget changes "+wrote+"; restore ") {
+				t.Errorf("the note lacks %q: %s", wrote, stderr)
+			}
 			want := feed.lock(c.lockVersion, "[1.5.0, )", "1.5.0", "Direct")
 			for _, name := range c.projects {
 				if got := readFile(t, filepath.Join(root, name, "packages.lock.json")); got != want {

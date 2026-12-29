@@ -608,7 +608,7 @@ func (r *cliRuntime) ecoMutationPlan(doc *planDocument, args cliArgs, changes []
 		}
 	}
 	warnings := lockfileWarnings(doc.Workspace, doc.LockfilesBehind, moves, len(changes) > 0)
-	if hint := workspaceRestoreHint(doc.Workspace, changes, touched, projects, pending, doc.LockfilesBehind); hint != "" {
+	if hint := workspaceRestoreHint(doc.Workspace, changes, touched, projects, locked, pending, doc.LockfilesBehind); hint != "" {
 		warnings = append(warnings, hint)
 	}
 	return plan, warnings
@@ -664,8 +664,9 @@ func workspaceRestoreSteps(changes []edit.Change, touched, projects []*ecoProjec
 }
 
 // workspaceRestoreHint says which .NET projects an edit leaves to restore
-// (workspaceRestoreSteps), and how to restore them, or is "".
-func workspaceRestoreHint(workspace string, changes []edit.Change, touched, projects []*ecoProject, pending pendingChanges, behind []lockfileBehindRow) string {
+// (workspaceRestoreSteps), and how to restore them, or is "". locked are the
+// lockfiles guget wrote itself, which it names when changes has them.
+func workspaceRestoreHint(workspace string, changes []edit.Change, touched, projects []*ecoProject, locked []string, pending pendingChanges, behind []lockfileBehindRow) string {
 	steps := workspaceRestoreSteps(changes, touched, projects, pending, behind)
 	if len(steps) == 0 {
 		return ""
@@ -686,7 +687,21 @@ func workspaceRestoreHint(workspace string, changes []edit.Change, touched, proj
 	if len(names) > 3 {
 		names = []string{plural(len(names), "project")}
 	}
-	return fmt.Sprintf("Guget changes project files only; restore %s with --restore, or later with %s", strings.Join(names, ", "), restore)
+	var written []string
+	for _, c := range changes {
+		if !c.ReadOnly && slices.Contains(locked, c.Path) {
+			written = append(written, relOrAbs(workspace, c.Path))
+		}
+	}
+	what := "project files"
+	switch len(written) {
+	case 0:
+	case 1:
+		what += " and " + written[0]
+	default:
+		what += " and " + plural(len(written), "lockfile")
+	}
+	return fmt.Sprintf("Guget changes %s only; restore %s with --restore, or later with %s", what, strings.Join(names, ", "), restore)
 }
 
 // lockfileBehindRow is one project whose lockfile an add, update, or

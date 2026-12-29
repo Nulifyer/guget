@@ -1894,7 +1894,9 @@ Guget runs no package manager; to bring web/package-lock.json up to date, pass -
 
 A .NET edit says `Guget changes project files only; restore App, Other with
 --restore, or later with guget restore --file …`, or the number of projects
-when there are more than three.
+when there are more than three. When Guget wrote a `packages.lock.json` too, the
+line names it, or counts them: `Guget changes project files and
+App/packages.lock.json only; …`.
 
 An update inside the declared range is a move in the lockfile alone. Guget
 writes it into a lockfile it writes. In one it leaves to the package
