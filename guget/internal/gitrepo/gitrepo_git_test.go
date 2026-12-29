@@ -3,6 +3,7 @@ package gitrepo
 import (
 	"bytes"
 	"errors"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -529,13 +530,30 @@ func TestConfigLeavesUnreadableSettingsToGit(t *testing.T) {
 	}
 }
 
+// gitVersion is the installed git's, from "git version 2.43.0".
+func gitVersion(t *testing.T) (major, minor int) {
+	t.Helper()
+	out := run(t, "", "version")
+	if _, err := fmt.Sscanf(out, "git version %d.%d", &major, &minor); err != nil {
+		t.Fatalf("%q: %v", out, err)
+	}
+	return major, minor
+}
+
 func TestParseConfigMatchesGit(t *testing.T) {
 	isolateGit(t)
 	dir := t.TempDir()
-	for i, text := range []string{
+	// Git keeps whitespace inside a value as written since 2.45.0 (its commit
+	// f0b894443040); before, each such character became a space.
+	major, minor := gitVersion(t)
+	rewritesWhitespace := major < 2 || major == 2 && minor < 45
+	verbatim := []string{
+		"key = before-section\n[s]\n\tv = a\\\n\tb\n",
+		"[s]\n\tv = a\r\n\tw = b\rc\n",
+	}
+	for i, text := range append([]string{
 		"[a]\n\tk = v\n\tK2\n[B \"Sub.Section\"]\n\tx = \"q\\\"\\\\\" tail ; c\n",
 		"\xef\xbb\xbf[a]k=v\n[a.B.c]\nd = 1\n",
-		"key = before-section\n[s]\n\tv = a\\\n\tb\n",
 		"[s]\n\tv = \"open\n",
 		"[s]\n\tv = bad \\q escape\n",
 		"[s \"x\" ]\n\tv = 1\n",
@@ -543,33 +561,38 @@ func TestParseConfigMatchesGit(t *testing.T) {
 		"[s]\n\tv\n\tw = \n\tx =\t\"\"\n",
 		"[s]\n\tv = trailing\\",
 		"[\n",
-		"[s]\n\tv = a\r\n\tw = b\rc\n",
-	} {
-		path := filepath.Join(dir, "c"+strconv.Itoa(i))
-		write(t, path, text)
-		cmd := exec.Command("git", "config", "--file", path, "-z", "--list")
-		out, gitErr := cmd.Output()
-		var native []string
-		err := parseConfig([]byte(text), func(key string, value *string) error {
-			if value == nil {
-				native = append(native, key)
-			} else {
-				native = append(native, key+"\n"+*value)
+	}, verbatim...) {
+		t.Run(strconv.Itoa(i), func(t *testing.T) {
+			if rewritesWhitespace && slices.Contains(verbatim, text) {
+				t.Skipf("%q: git %d.%d turns whitespace inside a value into spaces; git 2.45 and later keep it", text, major, minor)
 			}
-			return nil
+			path := filepath.Join(dir, "c"+strconv.Itoa(i))
+			write(t, path, text)
+			cmd := exec.Command("git", "config", "--file", path, "-z", "--list")
+			cmd.Dir = dir // git also reads the repository it runs in, which may be broken in a container
+			out, gitErr := cmd.Output()
+			var native []string
+			err := parseConfig([]byte(text), func(key string, value *string) error {
+				if value == nil {
+					native = append(native, key)
+				} else {
+					native = append(native, key+"\n"+*value)
+				}
+				return nil
+			})
+			if (gitErr != nil) != (err != nil) {
+				t.Fatalf("%q: git err = %v, native err = %v", text, gitErr, err)
+			}
+			if err != nil {
+				return
+			}
+			fromGit := strings.Split(strings.TrimSuffix(string(out), "\x00"), "\x00")
+			if len(out) == 0 {
+				fromGit = nil
+			}
+			if !slices.Equal(native, fromGit) {
+				t.Fatalf("%q:\nnative = %q\ngit = %q", text, native, fromGit)
+			}
 		})
-		if (gitErr != nil) != (err != nil) {
-			t.Fatalf("%q: git err = %v, native err = %v", text, gitErr, err)
-		}
-		if err != nil {
-			continue
-		}
-		fromGit := strings.Split(strings.TrimSuffix(string(out), "\x00"), "\x00")
-		if len(out) == 0 {
-			fromGit = nil
-		}
-		if !slices.Equal(native, fromGit) {
-			t.Fatalf("%q:\nnative = %q\ngit = %q", text, native, fromGit)
-		}
 	}
 }
