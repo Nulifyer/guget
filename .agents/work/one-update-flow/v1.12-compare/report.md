@@ -2,9 +2,9 @@
 
 I ran the last stable release and main on the same scratch .NET workspaces and compared exit codes, files, output and `dotnet restore`. This report records what I saw. It doesn't say which behaviour is right.
 
-## Rerun on main at 7abc69b4
+## Reruns on main at 7abc69b4 and f3613b2e
 
-The fixes this report led to are merged, and the supervisor ran everything again the same day: 423 scenarios, none failed to run. 156 are the same (97 of them but for the restore note) and 267 differ; every difference has a row in `docs/upgrading.md` (`NAMED` in `scenarios.py` has the rows added since). `dotnet restore` refused main's edit in 11 scenarios, against 46 for v1.12.0: 8 asked for a version by hand or for the `stable` target (NU1202, NU1102), 2 left a linked project behind with `--file` and warned (NU1605), and 1 left a lockfile to restore and warned (NU1004). The four with a dependency no source has now stay at a version that restores. The rest of this report is the first run, at 7bea4b82.
+The fixes this report led to are merged, and the supervisor ran everything again the same day, then once more at f3613b2e after the per-ecosystem fixes, with the same counts both times: 423 scenarios, none failed to run. 156 are the same (97 of them but for the restore note) and 267 differ; every difference has a row in `docs/upgrading.md` (`NAMED` in `scenarios.py` has the rows added since). `dotnet restore` refused main's edit in 11 scenarios, against 46 for v1.12.0: 8 asked for a version by hand or for the `stable` target (NU1202, NU1102), 2 left a linked project behind with `--file` and warned (NU1605), and 1 left a lockfile to restore and warned (NU1004). The four with a dependency no source has now stay at a version that restores. The rest of this report is the first run, at 7bea4b82.
 
 | | |
 | --- | --- |
