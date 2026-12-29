@@ -42,6 +42,9 @@ type pendingMove struct {
 	lockfile  string
 	manifests []string
 	commands  []ecosystem.Command
+	// transitive is set for a package the projects do not declare, which a
+	// fix moves (transitiveFix).
+	transitive bool
 }
 
 // pendingMoves are the moves waiting for a restore, in the order they

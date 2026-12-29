@@ -1,0 +1,342 @@
+package main
+
+import (
+	"bytes"
+	"cmp"
+	"context"
+	"fmt"
+	"slices"
+
+	"github.com/nulifyer/guget/internal/ecosystem"
+	"github.com/nulifyer/guget/internal/ecosystem/nuget"
+	"github.com/nulifyer/guget/internal/edit"
+	"github.com/nulifyer/guget/internal/logging"
+	"github.com/nulifyer/guget/internal/remediation"
+)
+
+// fix operations, as the plan's change rows name them.
+const (
+	lockMoveOperation    = "fix: move in lockfile"
+	bumpParentOperation  = "fix: update parent"
+	overrideOperation    = "fix: override"
+	transitiveNoteFormat = "%s %s in %s: %s"
+)
+
+// transitiveFix is the fix of one package that projects resolve but do not
+// declare. update PACKAGE and u in T both read it with readTransitiveFix
+// and plan it with plan, then write its writes and leave its moves to a
+// restore.
+type transitiveFix struct {
+	name, workspace string
+	// found are the projects that resolve the package, and unread says why
+	// others' graphs could not be read.
+	found  []*transitiveSet
+	unread []string
+	// warnings are what the CLI warns of, unread among them. The refusals
+	// are not.
+	warnings []string
+	// fixes is every way to move the package, and chosen those applied.
+	fixes  []fixRow
+	chosen []remediation.Fix
+	// files are the edits, each planned on top of the ones before it, and
+	// locks the lockfiles guget writes after them, locked by path.
+	files  filePlan
+	locks  []edit.Change
+	locked []string
+	// moves wait for a restore, which makes them.
+	moves []pendingMove
+	// changes are the plan's rows for all of it.
+	changes []transitiveChange
+	touched []*ecoProject
+	// refused are the installed versions no fix can be made for, and
+	// skipped those that need none or could not be checked.
+	refused, skipped []fixRefusal
+	// lockNotes say what a lockfile kept, or why it was left to restore.
+	lockNotes []string
+	// partial is set when a registry did not answer for some version, and
+	// applied counts the edits planned.
+	partial bool
+	applied int
+}
+
+// transitiveChange is a row of the plan with what the CLI's has no field
+// for.
+type transitiveChange struct {
+	nuget.PlanRow
+	// from is the version Package is at, or "" when the change adds it.
+	from  string
+	major bool
+	// waits is set for a move only a restore makes.
+	waits bool
+}
+
+// fixRefusal is why one installed version of the package stays.
+type fixRefusal struct {
+	name, version, project, reason string
+	// shared is the update to make instead, when the version a fix would
+	// set is one several projects share.
+	shared *ecosystem.SharedVersionError
+}
+
+// String is the refusal as the CLI warns of it.
+func (r fixRefusal) String() string {
+	if r.version == "" {
+		return fmt.Sprintf("%s in %s: %s", r.name, r.project, r.reason)
+	}
+	return fmt.Sprintf(transitiveNoteFormat, r.name, r.version, r.project, r.reason)
+}
+
+// noKnownVulnerability is why a version that needs no fix gets none.
+const noKnownVulnerability = "no known vulnerability"
+
+// readTransitiveFix finds the package name in the resolved graphs of
+// projects.
+func readTransitiveFix(ctx context.Context, projects []*ecoProject, name, workspace string) *transitiveFix {
+	f := &transitiveFix{name: name, workspace: workspace}
+	sets, errs := readTransitiveSets(ctx, projects, func(id ecosystem.ID, other string) bool { return samePackage(id, other, name) })
+	for i, set := range sets {
+		switch {
+		case errs[i] != nil:
+			unread := fmt.Sprintf("%s: resolved packages unavailable: %v", ecoProjectName(projects[i]), errs[i])
+			f.unread = append(f.unread, unread)
+			f.warnings = append(f.warnings, notRestoredHint(unread, errs[i], projects[i]))
+		case set != nil && len(set.project.project.Dependencies) > 0:
+			f.found = append(f.found, set)
+		}
+		if set != nil {
+			if warning := graphWarning(set.owner, set.graph); warning != "" {
+				f.warnings = append(f.warnings, warning)
+			}
+		}
+	}
+	f.warnings = append(f.warnings, setNotes(f.found)...)
+	return f
+}
+
+// notFound is why there is nothing to fix when no project resolves the
+// package.
+func (f *transitiveFix) notFound() string {
+	return f.name + " is not declared by any project in the selected scope, nor in their resolved graphs"
+}
+
+// plan plans the fix for each installed version found (remediation.FixPlan),
+// past its known vulnerabilities, or to version. The first fix the package
+// manager can make is applied; fixes lists them all. It asks the projects'
+// registries and writes nothing. When ctx ends, the plan is not complete.
+func (f *transitiveFix) plan(ctx context.Context, version string) {
+	f.fixes = []fixRow{}
+	if version == "" {
+		var projects []*ecoProject
+		for _, set := range f.found {
+			projects = append(projects, set.project)
+		}
+		assessCLIEcoProjects(ctx, projects, nil)
+	}
+	moved := map[string]bool{}
+	// apply adds the chosen fixes of one package in one project, which
+	// planned makes together. The error is why they are refused, and leaves
+	// the plan as it was.
+	apply := func(set *transitiveSet, steps []*remediation.Step, planned func(pending []edit.Change) ([]edit.Change, error)) error {
+		own, err := f.files.plan(planned)
+		if err != nil {
+			return err
+		}
+		f.applied++
+		for _, s := range steps {
+			f.chosen = append(f.chosen, s.Fix)
+		}
+		for _, c := range own {
+			if c.ReadOnly || !c.Create && !c.Delete && bytes.Equal(c.Before, c.After) {
+				continue // a guard, or what an earlier fix already writes
+			}
+			for _, s := range steps {
+				f.changes = append(f.changes, changeRow(s, c.Path))
+				for _, row := range raisedRows(set.owner.adapter, c, s.Package) {
+					f.changes = append(f.changes, transitiveChange{PlanRow: row, from: declaredAt(set.owner, row.Package)})
+				}
+			}
+		}
+		if len(own) > 0 && !slices.Contains(f.touched, set.owner) {
+			f.touched = append(f.touched, set.owner)
+		}
+		return nil
+	}
+	// addMove waits for the restore to make the chosen fix's lockfile move.
+	addMove := func(set *transitiveSet, chosen *remediation.Step) {
+		if len(chosen.Commands) == 0 {
+			return
+		}
+		key := ecosystem.CommandsKey(chosen.Commands)
+		if moved[key] {
+			return
+		}
+		moved[key] = true
+		f.moves = append(f.moves, pendingMove{eco: set.owner.project.Ecosystem, name: chosen.Package, version: chosen.To,
+			lockfile: set.owner.project.Lockfile, manifests: []string{set.owner.project.Manifest}, commands: chosen.Commands,
+			transitive: chosen.Kind == ecosystem.FixLockMove || !chosen.Direct})
+		row := changeRow(chosen, set.owner.project.Lockfile)
+		row.waits = true
+		f.changes = append(f.changes, row)
+	}
+	// fixLocks are the lockfiles guget writes itself after the fixes'
+	// edits, and locked those it wrote.
+	type fixLock struct {
+		writer   ecosystem.LockWriter
+		lockfile string
+		sets     []*transitiveSet
+		steps    []*remediation.Step
+	}
+	var fixLocks []*fixLock
+	lockAt := map[string]*fixLock{}
+	for _, set := range f.found {
+		name := ecoProjectName(set.owner)
+		// byFramework are the chosen fixes that each apply to some of the
+		// project's target frameworks: one edit writes them all.
+		var byFramework []*remediation.Step
+		for dep, d := range set.project.project.Dependencies {
+			// skip leaves d as it is; the CLI's warning ends in more.
+			skip := func(reason, more string) {
+				r := fixRefusal{name: d.Name, version: d.Resolved, project: name, reason: reason}
+				f.skipped = append(f.skipped, r)
+				f.warnings = append(f.warnings, r.String()+more)
+			}
+			if version == "" {
+				a := set.project.assessments[dep]
+				if len(set.vulnerabilities(dep)) == 0 {
+					switch {
+					case a.Err != "":
+						f.partial = true
+						skip("no registry answered: "+a.Err, "")
+					case a.AdvisoryErr != "":
+						f.partial = f.partial || !ecosystem.Deliberate(a.AdvisoryErr)
+						skip("vulnerabilities not checked: "+a.AdvisoryErr, "")
+					default:
+						skip(noKnownVulnerability, "; pass --version to move it anyway")
+					}
+					continue
+				}
+			}
+			steps, notes := set.fixPlan(ctx, f.files.pending, dep, version)
+			for _, note := range notes {
+				f.warnings = append(f.warnings, fmt.Sprintf(transitiveNoteFormat, d.Name, d.Resolved, name, note))
+			}
+			chosen := remediation.Usable(steps)
+			for i := range steps {
+				s := &steps[i]
+				row := fixRow{
+					Ecosystem: string(set.owner.project.Ecosystem), Project: name, ProjectPath: set.owner.project.Manifest,
+					Package: d.Name, Version: d.Resolved, Kind: string(s.Kind), Moves: s.Package, From: s.From, To: s.To,
+					Major: s.Major, Description: remediation.Describe(s.Fix), Chosen: s == chosen,
+					Refused: stringPtr(logging.RedactCredentials(s.Refused)), Note: stringPtr(s.Note),
+				}
+				f.fixes = append(f.fixes, row)
+			}
+			if chosen == nil {
+				r := fixRefusal{name: d.Name, version: d.Resolved, project: name, reason: "no fix can be made"}
+				if len(steps) == 0 && len(notes) > 0 {
+					r.reason = notes[0]
+				} else if len(steps) > 0 {
+					r.reason, r.shared = steps[0].Refused, steps[0].Shared
+				}
+				f.refused = append(f.refused, r)
+				continue
+			}
+			if len(chosen.Frameworks) > 0 {
+				byFramework = append(byFramework, chosen)
+				continue
+			}
+			// fixPlan planned it on top of f.files.pending.
+			if err := apply(set, []*remediation.Step{chosen}, func([]edit.Change) ([]edit.Change, error) { return chosen.Changes, nil }); err != nil {
+				f.refused = append(f.refused, fixRefusal{name: d.Name, version: d.Resolved, project: name, reason: err.Error()})
+				continue
+			}
+			if writer, ok := set.owner.adapter.(ecosystem.LockWriter); ok && set.owner.project.Lockfile != "" && writer.WritesLock(set.owner.project.Lockfile) {
+				// The lockfile is written once all the fixes are chosen.
+				lockfile := set.owner.project.Lockfile
+				plan := lockAt[lockfile]
+				if plan == nil {
+					plan = &fixLock{writer: writer, lockfile: lockfile}
+					lockAt[lockfile] = plan
+					fixLocks = append(fixLocks, plan)
+				}
+				plan.sets = append(plan.sets, set)
+				plan.steps = append(plan.steps, chosen)
+				continue
+			}
+			addMove(set, chosen)
+		}
+		if len(byFramework) == 0 {
+			continue
+		}
+		if err := apply(set, byFramework, func(pending []edit.Change) ([]edit.Change, error) {
+			return set.overrideFrameworks(ctx, pending, byFramework)
+		}); err != nil {
+			f.refused = append(f.refused, fixRefusal{name: byFramework[0].Package, project: name, reason: err.Error()})
+		}
+	}
+	for _, plan := range fixLocks {
+		var lockMoves []ecosystem.LockMove
+		for _, step := range plan.steps {
+			lockMoves = append(lockMoves, step.Lock...)
+		}
+		change, held, left, err := writeLockfile(ctx, plan.writer, plan.lockfile, f.files.pending, lockMoves)
+		if err != nil {
+			return // the context ended
+		}
+		if left != "" {
+			notes := lockNotesAt(f.workspace, []string{left}, []string{plan.lockfile})
+			f.warnings, f.lockNotes = append(f.warnings, notes...), append(f.lockNotes, notes...)
+			for i, step := range plan.steps {
+				addMove(plan.sets[i], step)
+			}
+			continue
+		}
+		f.warnings, f.lockNotes = append(f.warnings, held...), append(f.lockNotes, held...)
+		f.locked = append(f.locked, plan.lockfile)
+		if change.Path != "" {
+			f.locks = append(f.locks, change)
+		}
+		for i, step := range plan.steps {
+			if !slices.Contains(f.touched, plan.sets[i].owner) {
+				f.touched = append(f.touched, plan.sets[i].owner)
+			}
+			if len(step.Lock) > 0 {
+				row := changeRow(step, plan.lockfile)
+				if !slices.ContainsFunc(f.changes, func(c transitiveChange) bool { return c.PlanRow == row.PlanRow }) {
+					f.changes = append(f.changes, row)
+				}
+			}
+		}
+	}
+}
+
+// writes are the planned changes as one transaction takes them.
+func (f *transitiveFix) writes() []edit.Change {
+	return append(slices.Clone(f.files.pending), f.locks...)
+}
+
+// changeRow is the plan's row for step in the file at path.
+func changeRow(step *remediation.Step, path string) transitiveChange {
+	return transitiveChange{PlanRow: nuget.PlanRow{Operation: fixOperation(step.Fix), Package: step.Package, Version: step.To, Path: path}, from: step.From, major: step.Major}
+}
+
+// declaredAt is the version p's declaration of name is at, or "".
+func declaredAt(p *ecoProject, name string) string {
+	for _, dep := range p.project.Dependencies {
+		if samePackage(p.project.Ecosystem, dep.Name, name) {
+			return cmp.Or(dep.Resolved, dep.EffectiveSpec)
+		}
+	}
+	return ""
+}
+
+// fixOperation names a chosen fix in the plan's change rows.
+func fixOperation(f remediation.Fix) string {
+	switch f.Kind {
+	case ecosystem.FixLockMove:
+		return lockMoveOperation
+	case ecosystem.FixBumpParent:
+		return bumpParentOperation
+	}
+	return overrideOperation
+}
