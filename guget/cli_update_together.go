@@ -97,7 +97,7 @@ func (r *cliRuntime) updateTogether(ctx context.Context, inv *cliInvocation, doc
 			warnings[i] = append(warnings[i], fmt.Sprintf("%s (%s) not written%s: %s", p.name, p.ecosystem, where, reason))
 		}
 		if !failed || batch.saved(i) {
-			r.noteUpdated(doc, p, ups[i], batch.kept[i], batch, projects)
+			r.noteUpdated(doc, p, batch.kept[i], batch, projects)
 			done.updated++
 			if !slices.Contains(done.edited, p.ecosystem) && batch.saved(i) {
 				done.edited = append(done.edited, p.ecosystem)
@@ -158,9 +158,9 @@ func shown(paths []string, show func(string) string) []string {
 	return out
 }
 
-// noteUpdated adds to doc the rows and the lockfiles left behind of up, the
-// update of p, as far as kept says it was written.
-func (r *cliRuntime) noteUpdated(doc *planDocument, p *outdatedPackage, up, kept ecoUpdate, batch updateBatch, projects []*ecoProject) {
+// noteUpdated adds to doc the rows and the lockfiles left behind of kept, the
+// update of p as far as it was written.
+func (r *cliRuntime) noteUpdated(doc *planDocument, p *outdatedPackage, kept ecoUpdate, batch updateBatch, projects []*ecoProject) {
 	touched := kept.touched(projects, nil)
 	for _, row := range writtenRows(kept, p.name, batch.transactions) {
 		// Two updates that write one definition both move its users in the
@@ -169,7 +169,6 @@ func (r *cliRuntime) noteUpdated(doc *planDocument, p *outdatedPackage, up, kept
 			doc.Changes = append(doc.Changes, row)
 		}
 	}
-	doc.Skipped += up.skipped + len(up.pins)
 	behind := slices.DeleteFunc(touched, func(p *ecoProject) bool { return lockedIn(p, batch.locked) })
 	rows := lockfilesBehind(doc.Workspace, behind, projects, kept.moves, true)
 	kept.noteKept(rows, projects)

@@ -25,6 +25,9 @@ type ecoSettled struct {
 	// range (model.SettledMove.Bound), those of boundIn.
 	bound   int
 	boundIn []string
+	// skipped counts the declarations left alone: the outdated ones, and those
+	// of the packages it moves that have nothing newer.
+	skipped int
 	// partial is set when a source failed for a package beside a shared
 	// entry (model.SettledMove.Unread).
 	partial bool
@@ -73,6 +76,7 @@ func settleEcoUpdate(s bulkSettlement, projects, targets []*ecoProject, listed [
 	}
 
 	out.pinned, out.held = s.heldBack()
+	out.skipped = s.outdatedLeft()
 	var movedRefs []model.Ref
 	var movedTo []string
 	byRef := map[ecoRef]model.SettledMove{}
@@ -125,6 +129,7 @@ func settleEcoUpdate(s bulkSettlement, projects, targets []*ecoProject, listed [
 		up := s.update(moves)
 		out.notes = append(out.notes, linkedNotes(name, s.shared(moves), up.capped)...)
 		out.packages = append(out.packages, &outdatedPackage{ecosystem: id, name: name, up: up})
+		out.skipped += nothingNewer(moves)
 	}
 	for _, moves := range s.outside() {
 		for _, stop := range s.stopReasons(moves, "left unchanged") {

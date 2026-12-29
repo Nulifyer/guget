@@ -60,6 +60,29 @@ func (c skippedCounts) skippedText() string {
 	return strings.Join(parts, ", ")
 }
 
+// outdatedLeft counts the outdated declarations s leaves where they are,
+// whatever for, also of a package none of whose declarations moves.
+func (s bulkSettlement) outdatedLeft() int {
+	n := 0
+	for _, move := range s.withoutFollowers().Moves {
+		if move.To == "" && move.Own != "" {
+			n++
+		}
+	}
+	return n
+}
+
+// nothingNewer counts those of moves that stay as nothing is newer for them.
+func nothingNewer(moves []model.SettledMove) int {
+	n := 0
+	for _, move := range moves {
+		if move.To == "" && move.Own == "" && !move.Along && move.Why != model.WhyReadOnly && move.Why != model.WhyLoading {
+			n++
+		}
+	}
+	return n
+}
+
 // heldBack counts the outdated declarations s leaves alone for an exact pin,
 // and those for a hold with nothing newer inside it. One that --include-pinned
 // cannot take past its range (Bound) is in neither.

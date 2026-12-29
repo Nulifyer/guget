@@ -162,6 +162,7 @@ func (r *cliRuntime) runUpdateOutdated(ctx context.Context, inv *cliInvocation, 
 	}
 	outdated := settleEcoUpdate(settled, projects, ecoTargets, listed, all, !policy.ChecksCompatibility())
 	packages := outdated.packages
+	doc.Skipped = outdated.skipped
 	warnings = append(warnings, outdated.warnings...)
 	partial = partial || outdated.partial || unreadable || len(notRead) > 0
 	var notes []string

@@ -2257,6 +2257,10 @@ The rows sit under a key named for the command:
 
 For a mutation, `restore` is `not-requested`, `skipped-dry-run` for a dry run
 with `--restore`, `skipped` when no edit was needed, `succeeded`, or `failed`.
+For `update`, the number `skipped` counts declarations left unchanged. Without a
+package these are every outdated one the run leaves, such as a pin, a held range,
+or a read-only one, and in the packages it does update, those with nothing newer.
+The warnings give the reasons.
 A failed edit can list `rolledBack`, `conflicting`, and `unrecovered` paths.
 Inspect unrecovered files and preserved external edits before retrying.
 

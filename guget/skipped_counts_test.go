@@ -39,11 +39,16 @@ func TestSkippedCountsAgree(t *testing.T) {
 	if status := g.m.ctx.StatusLine; !strings.Contains(status, "skipped "+skipped) {
 		t.Errorf("the summary lacks %q: %q", skipped, status)
 	}
-	_, _, stderr := runHermetic(t, "update", "--dry-run", "--project", tc.write(t))
+	_, stdout, stderr := runHermetic(t, "update", "--dry-run", "--project", tc.write(t), "--format", "json")
 	for _, want := range []string{"1 outdated exact pin(s)", "3 outdated pinned range(s)"} {
 		if !strings.Contains(stderr, want) {
 			t.Errorf("update lacks %q:\n%s", want, stderr)
 		}
+	}
+	// Those four, and plugin or host, which waits for the other. A and semver
+	// move nowhere, and count all the same.
+	if doc := decodePlan(t, stdout); doc.Skipped != 5 {
+		t.Errorf("skipped %d, want 5:\n%s", doc.Skipped, stderr)
 	}
 }
 
