@@ -10,7 +10,7 @@ import (
 )
 
 // What a new version needs through packages nothing declares can keep u below
-// it (tui_update_read.go). Once every package has its answer and the rows are
+// it (tui_update_read.go). Once NuGet has every answer and the rows are
 // settled, those needs are read in the background with the reading list uses
 // (readNeedsOf): first for the rows shown, then for the rest of the workspace.
 // The rows shown then change once, all together. The reads take a share of the
@@ -52,10 +52,11 @@ func (n *rowNeeds) reset() {
 }
 
 // readRowNeeds starts reading what the settled rows of the list need, or else
-// what the others of the workspace do, unless a read runs.
+// what the others of the workspace do, unless a read runs or the answers are
+// still to come (needsAnswers). Their arrival settles the rows again.
 func (m *App) readRowNeeds() {
 	n := &m.packages.needs
-	if n.cancel != nil || m.send == nil || !slices.ContainsFunc(m.eco.projects, readsNeeds) {
+	if n.cancel != nil || m.send == nil || m.eco.loading || slices.ContainsFunc(m.eco.batches, needsAnswers) || !slices.ContainsFunc(m.eco.projects, readsNeeds) {
 		return
 	}
 	all := m.selectedEco() == nil
@@ -98,6 +99,14 @@ func (m *App) readRowNeeds() {
 			send(msg)
 		}
 	}()
+}
+
+// needsAnswers reports whether the adapter of b reads needs and may not know
+// every package yet. The rows can all have an answer before that, from the load
+// before or without its advisories, but Unread would find nothing to read.
+func needsAnswers(b *assessBatch) bool {
+	_, reads := b.adapter.(ecosystem.UpdateReader)
+	return reads && !b.done
 }
 
 // readsNeeds reports whether u may read more before it writes in p.

@@ -3,6 +3,7 @@ package main
 import (
 	"fmt"
 	"net/http"
+	"net/http/httptest"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -184,6 +185,70 @@ func TestAReloadStopsTheBackgroundRead(t *testing.T) {
 			}
 		}
 	})(t)
+}
+
+// The background read waits for the adapter to have every answer. A list can
+// show the versions before that: a reload's carried over from the load before,
+// a first load's while their advisories are read.
+func TestTheBackgroundReadWaitsForTheAnswers(t *testing.T) {
+	settled := func(m *App) bool {
+		return !m.ctx.Reloading && !m.eco.loading && m.packages.settled.known != nil && m.packages.settled.cancel == nil && m.packages.needs.cancel == nil
+	}
+	for _, reload := range []bool{true, false} {
+		t.Run(fmt.Sprintf("reload %v", reload), bubble(func(t *testing.T) {
+			var holding atomic.Bool
+			holding.Store(!reload)
+			release := make(chan struct{})
+			hold := func(r *http.Request) {
+				if holding.Load() {
+					select {
+					case <-release:
+					case <-r.Context().Done():
+					}
+				}
+			}
+			var audit *httptest.Server
+			audit = serveHTTP(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				switch r.URL.Path {
+				case "/index.json":
+					fmt.Fprintf(w, `{"version":"3.0.0","resources":[{"@id":"%s/pages.json","@type":"VulnerabilityInfo/6.7.0"}]}`, audit.URL)
+				default:
+					hold(r)
+					fmt.Fprint(w, `[]`)
+				}
+			}))
+			t.Cleanup(audit.Close)
+			files := map[string]string{"app/app.csproj": aNeedsNewerC["app/app.csproj"]}
+			first := settled
+			if reload {
+				first = nil
+			} else {
+				files["app/NuGet.Config"] = `<configuration><auditSources><add key="audit" value="` + audit.URL + `/index.json"/></auditSources></configuration>`
+			}
+			g, feed := needsApp(t, files, []goldenFeedPackage{needsB, needsC, droppedC}, first, func(id string, r *http.Request) {
+				if reload {
+					hold(r)
+				}
+			})
+			if reload {
+				holding.Store(true)
+				g.settledWhen = settled
+				g.m.requestReload(reloadRequestedMsg{reason: manualReloadReason})
+				g.settle()
+			}
+			if got := g.m.packages.needs.checked; len(got) != 0 {
+				t.Errorf("%d rows were checked before the answers came", len(got))
+			}
+			before := feed.registrationReadsOf("B")
+			close(release)
+			g.settledWhen = nil
+			g.settle()
+			g.selectPackage("A")
+			if got := selectedRow(g.m).eco.Update; got != "10.0.0" || feed.registrationReadsOf("B") != before+1 {
+				t.Errorf("the row shows %q after %d reads of B, want 10.0.0 after 1", got, feed.registrationReadsOf("B")-before)
+			}
+		}))
+	}
 }
 
 // A row whose needs a source did not give keeps its target, and the detail

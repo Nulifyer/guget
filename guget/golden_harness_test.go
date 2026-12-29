@@ -209,7 +209,8 @@ func (g *goldenApp) handle(e ui.Event) { g.run(g.m.HandleEvent(e)) }
 // every package's metadata have arrived. The ecosystems load on a goroutine
 // the harness does not count, so a slow load is waited on by its flag.
 func loaded(m *App) bool {
-	if m.ctx.Reloading || m.ctx.Loading || m.ctx.Saving || m.eco.loading || m.ctx.PendingPackages.Len() > 0 || len(m.projects.items) == 0 {
+	if m.ctx.Reloading || m.ctx.Loading || m.ctx.Saving || m.eco.loading || m.ctx.PendingPackages.Len() > 0 || len(m.projects.items) == 0 ||
+		slices.ContainsFunc(m.eco.batches, func(b *assessBatch) bool { return !b.done }) {
 		return false
 	}
 	for _, p := range m.eco.projects {
