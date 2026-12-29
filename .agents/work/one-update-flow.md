@@ -37,7 +37,7 @@ Plan:
 7. Done: B1 to B5 of that report are fixed, each with a test that failed first (ddff1a57, 5db8e664, ea104955, 97c75c34, 17ca34ff).
 Dependencies: none.
 Integration: workers (Opus, medium effort) build each step in a worktree; the supervisor reviews, runs the full checks of TESTING.md, and fast-forwards local main. Nothing is pushed.
-Next action: review the workers started 2026-12-28 from f6df320f: step 6 stages 1 to 3, CLI `update` covering what `Ctrl+U` covers, and the read-only list of remaining TUI and CLI differences.
+Next action: review the workers started 2026-12-28 from 0b411e67 and after (step 6 stages 1 to 3; CLI `update` covering what `Ctrl+U` covers; rows 1 to 5 and row 23 of the [differences list](one-update-flow/tui-cli-differences.md)); then step 6's `update PACKAGE` stage and the list's remaining rows.
 
 ## Decisions
 | Decision | Reason | Evidence |
@@ -82,6 +82,7 @@ Next action: review the workers started 2026-12-28 from f6df320f: step 6 stages 
 | .agents/work/one-update-flow/nuget-cli-gap.md, update-paths.md | What step 6 takes; every update path at 89149d40 | read-only workers; line references unchecked |
 
 ## Risks and unknowns
+- The [differences list](one-update-flow/tui-cli-differences.md) has 25 places outside the CLI's NuGet path where the TUI and the CLI differ at 0b411e67, by row number, and a proposal for the update-target names that waits for the owner. Rows 6 (`--version` writes a version no registry has), 20 (plain `restore` knows no earlier edits) and 22 (the TUI has no key to apply a transitive fix) need the owner's word.
 - The owner confirmed the 2026-12-28 decisions on 2026-12-28 and noted that `update PACKAGE` may ask y/n instead of needing `--include-needed`: it does on a terminal (`confirmNeeded`, `canAsk` in guget/cli_scope.go; read, not run), and exits 4 with the data only when nobody can answer.
 - Open: the definitions of the update-target names (DECISIONS.md 2026-12-28-update-target-names). Today: `compatible-stable`, `compatible` (prereleases count), `stable` (ignores what the project can use). A proposal is with the owner.
 - Step 6 is sized at 1,300 to 1,900 lines added and 2,300 to 2,800 deleted, which its author says could be off by half. Its four open points are settled by 2026-12-28-two-interfaces: `skipped`, `add --version`, `add` of a package already there and a target without metadata behave as on the shared path.
