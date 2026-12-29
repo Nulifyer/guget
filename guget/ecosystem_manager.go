@@ -421,6 +421,11 @@ func versionPublished(info ecosystem.PackageInfo, p *ecoProject, version string)
 	return false
 }
 
+// listedVersions are info's versions that are not Unlisted.
+func listedVersions(info ecosystem.PackageInfo) []ecosystem.PublishedVersion {
+	return slices.DeleteFunc(slices.Clone(info.Versions), func(v ecosystem.PublishedVersion) bool { return v.Unlisted })
+}
+
 // declares reports whether p already declares name.
 func declares(p *ecoProject, name string) bool {
 	for _, dep := range p.project.Dependencies {

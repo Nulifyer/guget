@@ -1140,14 +1140,15 @@ uses, or against the `--source` it names, before it writes:
 - A version that is not valid in the ecosystem exits 1. NuGet takes a range or a
   floating version too, such as `[1.0,2.0)` or `1.*`.
 - A version the registries do not publish exits 4, and the message names the
-  newest one. For NuGet, so does an unlisted version, or a range that allows no
-  listed one.
+  newest one. So does a yanked Cargo or Python version, and a NuGet range that
+  allows no published one.
 - When no registry answers, or one that failed may have the version, `add` exits
   3.
 - Guget does not read NuGet sources that are folders. When a project may get
   the package from one and no other source has the version, `add --version`
   writes it and warns.
-- A deprecated, yanked, or retracted version is added with a warning.
+- A deprecated version, a retracted Go version, or an unlisted NuGet version is
+  added with a warning.
 
 A package already declared in that section exits 4. With several targets, `add`
 writes the ones it can, names each target it left with the reason in `warnings`,

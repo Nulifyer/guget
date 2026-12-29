@@ -277,8 +277,8 @@ func (m *App) openEcoVersions(row packageRow) ui.Effect {
 }
 
 func (m *App) openEcoVersionPicker(row packageRow, info ecosystem.PackageInfo) ui.Effect {
-	if len(info.Versions) == 0 {
-		if hasUnlistedVersions(row.eco) {
+	if len(listedVersions(info)) == 0 {
+		if len(info.Versions) > 0 || hasUnlistedVersions(row.eco) {
 			return m.refusalStatus("No version picker", row.name+": only unlisted versions")
 		}
 		return m.refusalStatus("No version picker", row.name+": the "+registryWord(row.eco.project().project.Ecosystem)+" lists no versions")
@@ -1455,7 +1455,7 @@ func (m *App) openEcoReleaseNotesWith(row packageRow, info ecosystem.PackageInfo
 		notes:        notes,
 		project:      p.project,
 	}
-	for _, v := range info.Versions {
+	for _, v := range listedVersions(info) {
 		req.versions = append(req.versions, v.Version)
 	}
 	if len(req.versions) > 0 {

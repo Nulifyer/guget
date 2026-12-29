@@ -68,7 +68,8 @@ func (s *ecoVersionPicker) defaultCursor() int {
 			}
 		}
 	}
-	return 0
+	// No version to prefer: the newest one listed, or none.
+	return slices.IndexFunc(s.info.Versions, func(v ecosystem.PublishedVersion) bool { return !v.Unlisted })
 }
 
 func (s *ecoVersionPicker) closeOverlay() {
@@ -230,7 +231,7 @@ func (s *ecoVersionPicker) Render() string {
 			rowStyle = styleRed
 		case v.Compat == ecosystem.Dropped:
 			rowStyle = styleText
-		case v.Deprecated != "":
+		case v.Deprecated != "" || v.Unlisted:
 			rowStyle = styleMuted
 		case v.Prerelease:
 			rowStyle = styleYellow
@@ -241,7 +242,7 @@ func (s *ecoVersionPicker) Render() string {
 		if len(v.Advisories) > 0 {
 			extras += styleRed.Render(" ▲")
 		}
-		if v.Deprecated != "" {
+		if v.Deprecated != "" || v.Unlisted {
 			extras += styleYellow.Render(" ~")
 		}
 		if v.Prerelease {
@@ -280,7 +281,7 @@ func (s *ecoVersionPicker) Render() string {
 		if knowsCompat || knowsAdvisories {
 			legend += "  " + styleRed.Render("▲") + " vuln"
 		}
-		if slices.ContainsFunc(versions, func(v ecosystem.PublishedVersion) bool { return v.Deprecated != "" }) {
+		if slices.ContainsFunc(versions, func(v ecosystem.PublishedVersion) bool { return v.Deprecated != "" || v.Unlisted }) {
 			legend += "  " + styleYellow.Render("~") + " depr"
 		}
 		lines = append(lines, styleMuted.Render(legend), "")

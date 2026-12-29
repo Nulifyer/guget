@@ -262,8 +262,9 @@ func sameSourceURL(a, b string) bool {
 }
 
 // Package is what the sources the project may get name from say about it.
-// Versions leave out unlisted ones, which restore never picks for a new
-// reference; each version's Compat is against the project's frameworks.
+// Unlisted versions are among Versions, marked so: a reference can name one,
+// but nothing chooses it. Each version's Compat is against the project's
+// frameworks.
 func (a *Adapter) Package(ctx context.Context, project ecosystem.Project, name string) (ecosystem.PackageInfo, error) {
 	s, err := a.scopeOf(project)
 	if err != nil {
@@ -302,17 +303,12 @@ func (a *Adapter) Package(ctx context.Context, project ecosystem.Project, name s
 			out.Deprecated = "deprecated"
 		}
 	}
-	versions := withCompat(publishedVersions(info), info, s.frameworks)
+	out.Versions = withCompat(publishedVersions(info), info, s.frameworks)
 	for i, v := range info.Versions {
 		for _, vulnerability := range v.Vulnerabilities {
 			if s.reports(vulnerability) {
-				versions[i].Advisories = append(versions[i].Advisories, advisory(vulnerability))
+				out.Versions[i].Advisories = append(out.Versions[i].Advisories, advisory(vulnerability))
 			}
-		}
-	}
-	for _, v := range versions {
-		if !v.Unlisted {
-			out.Versions = append(out.Versions, v)
 		}
 	}
 	return out, nil

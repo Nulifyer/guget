@@ -176,7 +176,8 @@ func TestAddNuGetShapes(t *testing.T) {
 		{name: "a floating version", files: app, args: at("1.*", "App/App.csproj"), after: []string{`App/App.csproj: Version="1.*"`}, rows: "App/App.csproj add reference Acme.A 1.*"},
 		{name: "a range without a version", files: app, args: at("[9.0,)", "App/App.csproj"), code: ExitRefused, says: []string{"Acme.A [9.0,) is not published"}},
 		{name: "an unknown version", files: app, args: at("9.9.9", "App/App.csproj"), code: ExitRefused, says: []string{"Acme.A 9.9.9 is not published in the registries App.csproj uses"}},
-		{name: "an unlisted version", files: app, args: at("3.0.0", "App/App.csproj"), code: ExitRefused, says: []string{"Acme.A 3.0.0 is not published"}},
+		{name: "an unlisted version", files: app, args: at("3.0.0", "App/App.csproj"), after: []string{`App/App.csproj: "Acme.A" Version="3.0.0"`}, rows: "App/App.csproj add reference Acme.A 3.0.0", says: []string{"warning: Acme.A 3.0.0 is unlisted"}},
+		{name: "a range with only an unlisted version", files: app, args: at("[2.5,3.5]", "App/App.csproj"), after: []string{`App/App.csproj: Version="[2.5,3.5]"`}, rows: "App/App.csproj add reference Acme.A [2.5,3.5]", says: []string{"warning: Acme.A [2.5,3.5] is unlisted"}},
 		{name: "an MSBuild expression", files: app, args: at("$(V)", "App/App.csproj"), code: ExitUsage, says: []string{"invalid --version"}},
 		{name: "no item group", files: map[string]string{"App/App.csproj": `<Project Sdk="Microsoft.NET.Sdk"><PropertyGroup><TargetFramework>net8.0</TargetFramework></PropertyGroup></Project>`}, args: at("1.5.0", "App/App.csproj"),
 			after: []string{"App/App.csproj: " + written}, rows: "App/App.csproj add reference Acme.A 1.5.0"},
@@ -229,8 +230,8 @@ func TestAddNuGetShapes(t *testing.T) {
 func TestAddToAnImportedFileAsksEveryImportersSources(t *testing.T) {
 	isolateNuGetUser(t)
 	feeds := newTestFeeds(t)
-	feeds.add("private", "New.Lib", testLeaf{Version: "2.0.0"})
-	feeds.add("public", "New.Lib", testLeaf{Version: "1.0.0"})
+	feeds.add("private", "New.Lib", testLeaf{Version: "2.0.0"}, testLeaf{Version: "3.0.0", Listed: listed(false)})
+	feeds.add("public", "New.Lib", testLeaf{Version: "1.0.0"}, testLeaf{Version: "3.0.0", Listed: listed(false)})
 	root := writeWorkspace(t, map[string]string{
 		"Directory.Build.props": "<Project><ItemGroup /></Project>",
 		"a/nuget.config":        feeds.config([]string{"private"}, nil), "a/A.csproj": sdkProject(""),
@@ -240,6 +241,9 @@ func TestAddToAnImportedFileAsksEveryImportersSources(t *testing.T) {
 	code, _, stderr := runHermetic(t, append(args, "--kind", "Directory.Build.props")...)
 	if code != ExitRefused || !strings.Contains(stderr, "New.Lib 2.0.0 is not available from the NuGet sources of B.csproj") || strings.Contains(readFile(t, filepath.Join(root, "Directory.Build.props")), "New.Lib") {
 		t.Errorf("code %d: %s", code, stderr)
+	}
+	if code, _, stderr := runHermetic(t, "add", "New.Lib", "--version", "3.0.0", "--file", "a/A.csproj", "--kind", "Directory.Build.props", "--dry-run", "--project", root); code != ExitSuccess || !strings.Contains(stderr, "New.Lib 3.0.0 is unlisted") {
+		t.Errorf("an unlisted version both have: code %d: %s", code, stderr)
 	}
 	if code, _, stderr := runHermetic(t, args...); code != ExitSuccess {
 		t.Errorf("the project's own file: code %d: %s", code, stderr)

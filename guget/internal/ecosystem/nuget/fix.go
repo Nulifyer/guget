@@ -89,7 +89,7 @@ func (a *Adapter) Override(ctx context.Context, pending []edit.Change, project e
 		if err != nil {
 			return nil, err
 		}
-		if problem := a.versionSourceProblem(ctx, []*msbuild.ParsedProject{a.loaded(parsed)}, "", name, version); problem != "" {
+		if problem := a.versionSourceProblem(ctx, []*msbuild.ParsedProject{a.loaded(parsed)}, "", name, version, false); problem != "" {
 			return nil, fmt.Errorf("%s", problem)
 		}
 		return changes, nil
@@ -125,7 +125,7 @@ func (a *Adapter) OverrideFrameworks(ctx context.Context, pending []edit.Change,
 		if problem := a.frameworkProblem(ctx, project, name, v.Version, v.Frameworks); problem != "" {
 			return nil, errors.New(problem)
 		}
-		if problem := a.versionSourceProblem(ctx, []*msbuild.ParsedProject{a.loaded(parsed)}, "", name, v.Version); problem != "" {
+		if problem := a.versionSourceProblem(ctx, []*msbuild.ParsedProject{a.loaded(parsed)}, "", name, v.Version, false); problem != "" {
 			return nil, errors.New(problem)
 		}
 		references = append(references, projectedit.FrameworkReference{Frameworks: v.Frameworks, Version: v.Version})
@@ -205,7 +205,7 @@ func (a *Adapter) pinCentral(ctx context.Context, pending []edit.Change, disk, p
 		return nil, fmt.Errorf("unsupported central package file %s", central)
 	}
 	consumers := a.pinningConsumers(parsed, central)
-	if problem := a.versionSourceProblem(ctx, consumers, central, name, version); problem != "" {
+	if problem := a.versionSourceProblem(ctx, consumers, central, name, version, false); problem != "" {
 		return nil, fmt.Errorf("%s", problem)
 	}
 	if !addCentral {
@@ -265,8 +265,9 @@ func (a *Adapter) pinningConsumers(project *msbuild.ParsedProject, central strin
 // several consumers sharing owner, as for update of a shared version, a
 // consumer whose sources did not answer also refuses, since nothing
 // shows the version is there for it; a single project's unanswered
-// sources leave the check to its restore.
-func (a *Adapter) versionSourceProblem(ctx context.Context, consumers []*msbuild.ParsedProject, owner, name, version string) string {
+// sources leave the check to its restore. An unlisted version counts as
+// listed with unlisted set.
+func (a *Adapter) versionSourceProblem(ctx context.Context, consumers []*msbuild.ParsedProject, owner, name, version string, unlisted bool) string {
 	a.mu.Lock()
 	sources, err := a.sources, a.sourcesErr
 	a.mu.Unlock()
@@ -276,7 +277,16 @@ func (a *Adapter) versionSourceProblem(ctx context.Context, consumers []*msbuild
 	services := a.servicesFor(sources.Sources)
 	metadataFor := func(consumer *msbuild.ParsedProject) feed.PackageMetadata {
 		scopes := sources.Mapping.ScopesForPaths(consumer.FilePath)
-		return feed.IntersectScopedMetadata(scopes, a.scopedMetadata(ctx, services, sources.Mapping, name, scopes, nil))
+		metadata := feed.IntersectScopedMetadata(scopes, a.scopedMetadata(ctx, services, sources.Mapping, name, scopes, nil))
+		if unlisted && metadata.Info != nil {
+			info := *metadata.Info
+			info.Versions = slices.Clone(info.Versions)
+			for i := range info.Versions {
+				info.Versions[i].Unlisted = false
+			}
+			metadata.Info = &info
+		}
+		return metadata
 	}
 	if len(consumers) > 1 {
 		problem, _ := SharedOwnerVersionProblem(SharedOwner{Path: owner, Consumers: consumers}, name, version, metadataFor)

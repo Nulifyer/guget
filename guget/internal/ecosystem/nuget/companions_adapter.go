@@ -389,5 +389,5 @@ func (a *Adapter) AddProblem(ctx context.Context, project ecosystem.Project, nam
 	if len(consumers) == 0 || len(sources.Mapping.ScopesForPaths(paths...)) < 2 {
 		return ""
 	}
-	return a.versionSourceProblem(ctx, consumers, file, name, version)
+	return a.versionSourceProblem(ctx, consumers, file, name, version, true)
 }

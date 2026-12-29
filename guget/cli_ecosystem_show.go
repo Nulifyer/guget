@@ -174,7 +174,7 @@ func (r *cliRuntime) publishedVersions(ctx context.Context, snapshot *workspaceS
 			warnings, incomplete = append(warnings, warning), true
 		}
 		source := info.Source
-		for _, v := range info.Versions {
+		for _, v := range listedVersions(info) {
 			row := versionRow{Ecosystem: string(p.project.Ecosystem), Version: v.Version, Prerelease: v.Prerelease, Source: model.SourceLabel(p.adapter, ecosystem.Dependency{Source: source})}
 			if source == "" {
 				row.Source = ""

@@ -873,7 +873,7 @@ func (a *Adapter) sharedOwnerProblem(ctx context.Context, project ecosystem.Proj
 				paths[i] = consumer.FilePath
 			}
 			if len(pinned) > 1 && len(sources.Mapping.ScopesForPaths(paths...)) > 1 {
-				return a.versionSourceProblem(ctx, pinned, project.Manifest, packageID, version)
+				return a.versionSourceProblem(ctx, pinned, project.Manifest, packageID, version, false)
 			}
 		}
 	}

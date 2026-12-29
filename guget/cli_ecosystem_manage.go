@@ -194,7 +194,7 @@ func (r *cliRuntime) planEcoAddCommand(ctx context.Context, inv *cliInvocation, 
 		}
 	}
 	// The version must exist where each target installs from.
-	deprecated := false
+	deprecated, unlisted := false, false
 	for i, p := range targets {
 		info := infos[i]
 		if !versionPublished(info, p, version) {
@@ -209,14 +209,20 @@ func (r *cliRuntime) planEcoAddCommand(ctx context.Context, inv *cliInvocation, 
 				continue
 			}
 			newest := ""
-			if len(info.Versions) > 0 {
-				newest = "; the newest is " + info.Versions[0].Version
+			if listed := listedVersions(info); len(listed) > 0 {
+				newest = "; the newest is " + listed[0].Version
 			}
 			where := "the registries " + ecoProjectName(p) + " uses"
 			if source != "" {
 				where = source
 			}
 			return mutationPlan{}, inv.fail(ExitRefused, "edit refused: %s %s is not published in %s%s", name, version, where, newest)
+		}
+		if listed := info; !unlisted {
+			listed.Versions = listedVersions(info)
+			if unlisted = !versionPublished(listed, p, version); unlisted {
+				warnings = append(warnings, fmt.Sprintf("%s %s is unlisted", name, version))
+			}
 		}
 		for _, published := range info.Versions {
 			if c, ok := p.adapter.Versioning().Compare(published.Version, version); !deprecated && (ok && c == 0 || published.Version == version) && published.Deprecated != "" {
