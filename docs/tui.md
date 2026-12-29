@@ -258,7 +258,12 @@ When a project uses a version its frameworks cannot use, the detail panel adds
 `! 3.0.0 not usable by net8.0`. The row is marked `!` when no update is
 available.
 The version picker opens on the update target. For an add, that is the version
-`guget add` writes without `--version`.
+`guget add` writes without `--version`. When that is not the newest one, a line
+above the list says why: `! 4.1.1: it needs typescript >=5.6.0, declared as
+~5.1.3 (package.json)`. When no version fits, the line starts with `no version
+fits`, and the picker opens on the newest. You can still choose any version.
+From All Projects, the check covers the project the search found the package
+for, not the others you add it to.
 
 A shared file such as `Directory.Packages.props` can hold the version for
 projects with different NuGet sources. Guget then refuses a version that the

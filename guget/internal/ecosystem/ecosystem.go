@@ -1532,6 +1532,10 @@ type PackageInfo struct {
 	// AddVersion is the version a new declaration gets unless the user
 	// picks another, when it was worked out.
 	AddVersion string `json:"-"`
+	// AddLimit is the newer version AddVersion passes over and why, such as
+	// "4.1.1: it needs typescript >=5.6.0, declared as ~5.1.3
+	// (package.json)", or empty.
+	AddLimit string `json:"-"`
 	// Unserved are newer versions Source does not serve yet, newest first.
 	Unserved []UnservedVersion `json:"-"`
 	// Unanswered are the sources that failed while another one answered.
@@ -1971,7 +1975,8 @@ type AddLimiter interface {
 	// AddLimits are the declarations, of project or of one whose restore
 	// the new one reaches, that a restore with name at version could not
 	// keep: one whose package allows older versions of name only
-	// (Blocker.Limit), and one the package needs above the version u keeps
+	// (Blocker.Limit), one that has no version the package works with
+	// (Blocker.Minimum), and one the package needs above the version u keeps
 	// it at (Blocker.Ceiling), with prereleases as u counts them. It knows
 	// the limits of packages Assess has read, and may ask the registries
 	// about name's dependencies; those it could not read are returned.

@@ -525,14 +525,17 @@ func packageFrom(ctx context.Context, p *ecoProject, source, name string) (ecosy
 }
 
 // packageForAdd is packageJudged with the version add writes into p when none
-// is named (addLimits.choose).
+// is named, and what keeps a newer one out (addLimits.choose).
 func packageForAdd(ctx context.Context, p *ecoProject, source, name, kind string) (ecosystem.PackageInfo, error) {
 	info, err := packageJudged(ctx, p, source, name, kind)
 	if err != nil {
 		return info, err
 	}
 	limits := addLimits{ctx: ctx, name: name, targets: []*ecoProject{p}, prereleases: p.updateTarget.AlwaysPrerelease()}
-	info.AddVersion = limits.choose([]ecosystem.PackageInfo{info}, p.updateTarget).Update
+	offer, passed, reason := limits.choose([]ecosystem.PackageInfo{info}, p.updateTarget)
+	if info.AddVersion = offer.Update; reason != "" {
+		info.AddLimit = passed + ": " + reason
+	}
 	return info, nil
 }
 

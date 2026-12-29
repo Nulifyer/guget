@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"fmt"
+	"path/filepath"
 	"slices"
 	"strings"
 
@@ -118,20 +119,15 @@ func (r *cliRuntime) planEcoAddCommand(ctx context.Context, inv *cliInvocation, 
 		if policy.ChecksCompatibility() {
 			limits.read(projects)
 		}
-		offer := limits.choose(infos, policy)
-		passed, reason := "", ""
-		if version = offer.Update; limits.limited {
-			// What the limit keeps add from writing, and why.
-			passed = chooseAdd(first.adapter, infos, policy, nil).Update
-			reason = limits.reason(passed)
-		}
+		offer, passed, reason := limits.choose(infos, policy)
+		version = offer.Update
 		switch {
 		case ctx.Err() != nil:
 			return mutationPlan{}, ExitInterrupted
 		case metadataTimedOut(ctx, metaCtx):
 			return mutationPlan{}, metadataTimeout(inv, metaCtx)
 		case version == "" && reason != "":
-			return mutationPlan{}, inv.fail(ExitRefused, "edit refused: no version of %s is allowed by the packages installed with it: %s; --version %s adds it anyway", name, reason, passed)
+			return mutationPlan{}, inv.fail(ExitRefused, "edit refused: no version of %s fits; %s: %s; --version %s adds it anyway", name, passed, reason, passed)
 		case version == "":
 			return mutationPlan{}, inv.fail(ExitRefused, "edit refused: %s", noAddVersion(name, policy, targets, infos, offer))
 		case reason != "":
@@ -235,12 +231,13 @@ func markedVersion(ctx context.Context, inv *cliInvocation, refs []ecoRef, versi
 	return marks, ctx.Err() == nil
 }
 
-// addLimits is what the packages the targets have already allow of a new one
+// addLimits is what keeps the targets from taking a new package at a version
 // (ecosystem.AddLimiter), asked once per version.
 type addLimits struct {
 	ctx         context.Context
 	name        string
 	targets     []*ecoProject
+	projects    []*ecoProject // the workspace's, to name one of them, once read
 	prereleases bool
 	// reasons are the answers by version, and limited is set once one of
 	// them limits it.
@@ -254,6 +251,7 @@ type addLimits struct {
 // the new one reaches, as the TUI has when its search opens. One that fails
 // limits nothing.
 func (l *addLimits) read(projects []*ecoProject) {
+	l.projects = projects
 	linked := func(p, other *ecoProject) bool {
 		return p.adapter == other.adapter && slices.ContainsFunc(p.project.References, func(path string) bool { return samePath(path, other.project.Manifest) })
 	}
@@ -281,9 +279,17 @@ func (l *addLimits) read(projects []*ecoProject) {
 
 // choose is the version a new declaration gets in every target under policy,
 // for add without --version and the start of the TUI's version picker. infos
-// is what each target's registries list, judged for it.
-func (l *addLimits) choose(infos []ecosystem.PackageInfo, policy updates.Policy) updates.Offer {
-	return chooseAdd(l.targets[0].adapter, infos, policy, func(version string) bool { return l.reason(version) != "" })
+// is what each target's registries list, judged for it. passed is the newer
+// version the limits keep out, and reason why, both empty when they keep out
+// none.
+func (l *addLimits) choose(infos []ecosystem.PackageInfo, policy updates.Policy) (offer updates.Offer, passed, reason string) {
+	adapter := l.targets[0].adapter
+	offer = chooseAdd(adapter, infos, policy, func(version string) bool { return l.reason(version) != "" })
+	if l.limited {
+		passed = chooseAdd(adapter, infos, policy, nil).Update
+		reason = l.reason(passed)
+	}
+	return offer, passed, reason
 }
 
 func chooseAdd(adapter ecosystem.Adapter, infos []ecosystem.PackageInfo, policy updates.Policy, limited func(string) bool) updates.Offer {
@@ -316,7 +322,7 @@ func (l *addLimits) reason(version string) string {
 			if b.Dep >= 0 {
 				b.Name, b.Project = p.project.Dependencies[b.Dep].Name, p.project.Manifest
 			}
-			why = blockerConflict(model.Blocker{Name: b.Name, Project: b.Project, Requested: b.Requested, Minimum: b.Minimum, Limit: b.Limit, Ceiling: b.Ceiling})
+			why = addConflict(l.projects, model.Blocker{Name: b.Name, Project: b.Project, Requested: b.Requested, Minimum: b.Minimum, Limit: b.Limit, Ceiling: b.Ceiling, Lack: b.Lack})
 			break
 		}
 	}
@@ -326,6 +332,21 @@ func (l *addLimits) reason(version string) string {
 	l.reasons[version] = why
 	l.limited = l.limited || why != ""
 	return why
+}
+
+// addConflict is conflictIn for a new package. Where an update would have b's
+// package move first, add writes the new package alone, so it says what the
+// project declares: "it needs B >=2.0.0, declared as ~1.0.0 (package.json)".
+func addConflict(projects []*ecoProject, b model.Blocker) string {
+	if b.Minimum == "" || b.Ceiling != "" || b.Lack != "" {
+		return conflictIn(projects, b)
+	}
+	file := filepath.Base(b.Project)
+	where := " (" + file + ")"
+	if in := projectAmong(projects, b.Project); in != file {
+		where = " in " + in
+	}
+	return fmt.Sprintf("it needs %s %s, declared as %s%s", b.Name, b.Minimum, b.Requested, where)
 }
 
 // noAddVersion says why policy picked no version of name to add to targets,

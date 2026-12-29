@@ -221,6 +221,13 @@ func (s *ecoVersionPicker) Render() string {
 	if s.info.Deprecated != "" {
 		lines = append(lines, truncateStyled(styleYellow.Render("~ deprecated")+styleMuted.Render("  "+s.info.Deprecated), innerW))
 	}
+	if s.info.AddLimit != "" {
+		limit := s.info.AddLimit
+		if s.info.AddVersion == "" {
+			limit = "no version fits; " + limit
+		}
+		lines = append(lines, detailMarked(styleYellow.Render("!"), styleYellow.Render(limit), innerW)...)
+	}
 	if len(s.info.Unanswered) > 0 {
 		lines = append(lines, truncateStyled(styleYellow.Render("? "+unansweredHead(s.info.Unanswered))+styleMuted.Render("  versions may be missing"), innerW))
 	}

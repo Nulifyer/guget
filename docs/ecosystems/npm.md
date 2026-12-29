@@ -291,6 +291,14 @@ guget add vitest --version 2.1.0 --kind devDependencies --project ./src --file w
 `peerDependencies`, or `optionalDependencies`. In the TUI, `/` adds the
 package you pick to the selected project.
 
+Without `--version`, `add` takes the newest version that installs beside what
+the project declares, and `/` opens on it. It passes over a version whose peer
+dependencies the declared ranges cannot meet, and one outside the peer range of
+a package the project has. With `"typescript": "~5.1.3"`, `guget add pinia`
+writes 3.0.4 and warns that 4.1.1 needs `typescript` >=5.6.0. With `^5.1.3` it
+writes 4.1.1, as an install can move `typescript` inside that range. The
+[settings that accept a peer](#update-a-package) count here too.
+
 Guget writes what the project's tool writes for a bare add, such as
 `pnpm add zod` when 3.23.8 is the latest version: the tool's save prefix
 and the version. Without `--version`, the version is the `latest` tag's, or

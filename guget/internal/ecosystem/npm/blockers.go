@@ -1,6 +1,7 @@
 package npm
 
 import (
+	"context"
 	"maps"
 	"slices"
 
@@ -62,6 +63,27 @@ func (a *Adapter) Blockers(project ecosystem.Project, dep int, to ecosystem.Publ
 	}
 	out := a.peerBlockers(cfg, project, d, to.Version)
 	return append(out, a.peerLimits(cfg, project, dep, to.Version)...)
+}
+
+var _ ecosystem.AddLimiter = (*Adapter)(nil)
+
+// AddLimits are the Blockers of a new declaration of name at version, as
+// AddDependency writes it, and of the version an install takes for it where no
+// lockfile records version (landsOn). It reads only documents Assess and
+// Package fetched.
+func (a *Adapter) AddLimits(_ context.Context, project ecosystem.Project, name, version string, _ bool) ([]ecosystem.Blocker, []ecosystem.ReadFailure) {
+	cfg := a.client.projectConfig(project)
+	spec := a.client.savePrefix(project) + version
+	d := ecosystem.Dependency{Name: name, Spec: spec, EffectiveSpec: spec, Source: declaredRegistry(project, cfg, name)}
+	at := len(project.Dependencies)
+	project.Dependencies = append(slices.Clip(project.Dependencies), d)
+	out := a.Blockers(project, at, ecosystem.PublishedVersion{Version: version})
+	if doc := a.cachedDocFor(cfg, d.Source, name); doc != nil && len(out) == 0 {
+		if lands := landsOn(cfg, project, d, doc, version); lands != version {
+			out = a.Blockers(project, at, ecosystem.PublishedVersion{Version: lands})
+		}
+	}
+	return out, nil
 }
 
 // peerBlockers are Blockers' declarations whose version to's peers ask to
