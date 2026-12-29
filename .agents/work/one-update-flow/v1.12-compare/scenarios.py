@@ -427,6 +427,18 @@ NAMED = [
     (r"^E-list-(tsv|jsonl)$|^E-(list|list-direct|list-transitive|list-transitive-metadata|unrestored)$", Q + "The implicit `NETStandard.Library` row"),
     (r"^E-add-latest-stable$", "The `--latest-stable` flag is gone"),
     (r"^E-update-current$", U + "`skipped`"),
+    (r"^A-ls-expression-restored$", L + "A version an MSBuild expression computes"),
+    (r"^B-range-(top|version)(-text)?$", H + "A range with an upper bound moves inside the bound"),
+    (r"^B-range-version-inside|^E-float-version$", H + "A float or range keeps its form when it moves"),
+    (r"^C-property-remove", R + "`remove` of a package whose version a property sets"),
+    (r"^C-exact-update-dry", U + "`--all --dry-run` with an exact pin"),
+    (r"^D-.*-outdated-stable$", Q + "`updateTargetCompatibility` can also be `dropped`"),
+    (r"^D-.*-add-ef$|^E-add-latest-compatible$", W + "`add PACKAGE --latest-compatible`"),
+    (r"^E-list-table$", Q + "`--format table`"),
+    (r"^E-err-badversion$", Q + "An invalid `--version` now also prints a document"),
+    (r"^E-err-(nopackage|timeout)$", Q + "`updateTarget` at the top of a document is `null` after a timeout"),
+    (r"^E-partial-source$", U + "One source fails and another answers"),
+    (r"^C-multitfm-remove|^C-exact-update-file$|^E-err-|^E-empty$|^E-badxml$", Q + "Many messages in `error` are worded differently"),
 ]
 
 
