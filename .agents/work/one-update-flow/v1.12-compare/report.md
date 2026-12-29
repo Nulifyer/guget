@@ -2,11 +2,11 @@
 
 I ran the last stable release and main on the same scratch .NET workspaces and compared exit codes, files, output and `dotnet restore`. This report records what I saw. It doesn't say which behaviour is right.
 
-## Reruns on main, last at b085c061
+## Reruns on main, last at e126bbf9
 
 The fixes this report led to are merged, and the supervisor ran everything again the same day, then at f3613b2e and 78559792 after the fixes of the two per-ecosystem passes, with the same counts each time: 423 scenarios, none failed to run. 156 are the same (97 of them but for the restore note) and 267 differ; every difference has a row in `docs/upgrading.md` (`NAMED` in `scenarios.py` has the rows added since). `dotnet restore` refused main's edit in 11 scenarios, against 46 for v1.12.0: 8 asked for a version by hand or for the `stable` target (NU1202, NU1102), 2 left a linked project behind with `--file` and warned (NU1605), and 1 left a lockfile to restore and warned (NU1004). The four with a dependency no source has now stay at a version that restores.
 
-After the owner's decisions of 2026-12-29 the supervisor ran it again at 16b1939a and at b085c061, with the same counts both times: 423 scenarios, none failed to run, 155 the same (96 of them but for the restore note) and 268 different, each with a row in `docs/upgrading.md`. `dotnet restore` refused main's edit in 6 scenarios, against 46 for v1.12.0. All 6 asked for the `stable` target or for a version by hand (`A-ls-stable`, `A-ls-version`, `D-net6-stable-ef`, `D-net8-stable-ef`, `D-net8net6-stable-ef`, `D-ns20-stable-ef`).
+After the owner's decisions of 2026-12-29 the supervisor ran it again at 16b1939a, b085c061 and e126bbf9, with the same counts each time: 423 scenarios, none failed to run, 155 the same (96 of them but for the restore note) and 268 different, each with a row in `docs/upgrading.md`. `dotnet restore` refused main's edit in 6 scenarios, against 46 for v1.12.0. All 6 asked for the `stable` target or for a version by hand (`A-ls-stable`, `A-ls-version`, `D-net6-stable-ef`, `D-net8-stable-ef`, `D-net8net6-stable-ef`, `D-ns20-stable-ef`).
 
 The rest of this report is the first run, at 7bea4b82.
 
