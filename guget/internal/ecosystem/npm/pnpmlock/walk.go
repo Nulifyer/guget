@@ -175,7 +175,7 @@ func (b *builder) directDeps(p *project, ws *walkState) ([]directDep, error) {
 				continue
 			}
 			wanted := eff
-			if v := b.in.Pins[alias]; v != "" && satisfies(v, eff) {
+			if v := b.pinFor(p.id, alias, sec[alias] != eff); v != "" && satisfies(v, eff) {
 				wanted = v
 			}
 			lockedDP := ""
@@ -228,6 +228,24 @@ func (b *builder) effectiveSpec(alias, spec string) (string, error) {
 		return "", unsupported("catalog %s has no %s", name, alias)
 	}
 	return entry, nil
+}
+
+// pinFor is the version project id's own dependency on name moves to, or "".
+// shared is set when the project takes its range from a catalog or an
+// override.
+func (b *builder) pinFor(id, name string, shared bool) string {
+	if v := b.in.Pins[name]; v != "" {
+		return v
+	}
+	if v := b.in.Picked[id][name]; v != "" || !shared {
+		return v
+	}
+	for _, dir := range slices.Sorted(maps.Keys(b.in.Picked)) {
+		if v := b.in.Picked[dir][name]; v != "" {
+			return v
+		}
+	}
+	return ""
 }
 
 // refSatisfies is pnpm's test of whether the lockfile's version of a

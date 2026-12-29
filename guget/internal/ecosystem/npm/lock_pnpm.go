@@ -111,7 +111,7 @@ func writePnpmLock(ctx context.Context, a *Adapter, lockfile string, read func(s
 		flavor = flavorPnpm11
 	}
 	in := pnpmlock.Input{Lockfile: lockData, Major: major, Version: pnpmPinnedVersion(rootData),
-		Catalogs: map[string]map[string]string{}, Pins: map[string]string{}}
+		Catalogs: map[string]map[string]string{}, Pins: map[string]string{}, Picked: map[string]map[string]string{}}
 	if major == pnpmUnpinned {
 		// pnpm 10 and 11 write the same lockfile for every change the
 		// writer covers; pnpm 12 is compared below.
@@ -120,6 +120,16 @@ func writePnpmLock(ctx context.Context, a *Adapter, lockfile string, read func(s
 	for _, m := range moves {
 		if m.Refresh {
 			return nil, nil, false, "pnpm moves a dependency of a dependency only through an override", nil
+		}
+		if at, picked := pickedDir(dir, m); picked {
+			if at == "" {
+				at = "."
+			}
+			if in.Picked[at] == nil {
+				in.Picked[at] = map[string]string{}
+			}
+			in.Picked[at][m.Name] = m.Version
+			continue
 		}
 		if v, ok := in.Pins[m.Name]; ok && v != m.Version {
 			return nil, nil, false, fmt.Sprintf("%s is pinned to two versions", m.Name), nil

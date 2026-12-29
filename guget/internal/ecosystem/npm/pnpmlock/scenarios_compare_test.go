@@ -122,7 +122,9 @@ func TestScenariosMatchPnpm(t *testing.T) {
 				reg := newFakeRegistry("http://registry.test/", sc.registry...)
 				reg.stage = 1
 				files := stage1Files(t, sc, major)
-				res, err := Build(context.Background(), reg, input(t, lock, files, sc.pins, major, sc.pnpmVersion(major)))
+				in := input(t, lock, files, sc.pins, major, sc.pnpmVersion(major))
+				in.Picked = sc.picked
+				res, err := Build(context.Background(), reg, in)
 				wantErr, _ := os.ReadFile(filepath.Join(dir, "error."+m+".txt"))
 				if len(wantErr) > 0 {
 					if err == nil {

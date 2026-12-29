@@ -1487,7 +1487,7 @@ func (b *builder) carryHoists(out *Node, first *peerResult) (map[string]map[stri
 	oldV, newV := oldFirst.versions(), first.versions()
 	oldSpecs, newSpecs := specsByName(b.peers.lf.Get("importers")), specsByName(out.Get("importers"))
 	unchanged := func(name string) bool {
-		_, pinned := b.in.Pins[name]
+		pinned := b.pinFor("", name, true) != ""
 		return !pinned && slices.Equal(oldV[name], newV[name]) && slices.Equal(oldSpecs[name], newSpecs[name])
 	}
 	known := func(name string) bool {

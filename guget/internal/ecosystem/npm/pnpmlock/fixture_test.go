@@ -270,6 +270,8 @@ type scenario struct {
 	after    map[string]string // files changed at stage 1
 	command  []string          // pnpm's command at stage 1; nil: install
 	pins     map[string]string // name -> version guget pins (a manifest edit)
+	// picked are pins of one project's own: directory -> name -> version.
+	picked map[string]map[string]string
 	// majors limits the scenario to some pnpm majors; nil: all.
 	majors []int
 	// refused are the majors the writer refuses the change for.

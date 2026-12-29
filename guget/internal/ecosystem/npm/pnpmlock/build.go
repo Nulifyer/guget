@@ -46,6 +46,10 @@ type Input struct {
 	// Pins move a project's own dependency on a name to a version its
 	// spec allows, as pnpm add name@version does.
 	Pins map[string]string
+	// Picked are Pins of one project, by its Dir: pnpm add in that project
+	// leaves the others. A catalog or an override gives every project that
+	// takes the version from it the pin.
+	Picked map[string]map[string]string
 	// Major is the pnpm major that writes the lockfile.
 	Major int
 	// Version is the exact pnpm version that writes it, when the project
