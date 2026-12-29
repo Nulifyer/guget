@@ -50,7 +50,7 @@ For row 7, nothing in the CLI can name one section. Either `update` takes `--kin
 
 | # | What a user sees | Code | Evidence | Size |
 | --- | --- | --- | --- | --- |
-| 8 | A Go module has `b v1.0.0 // indirect`. `Ctrl+U` moves it to v1.1.0. `update` leaves it, unless the same module also moves as a direct one. | tui_update_shown.go:`planShownUpdate`. cli_update_settle.go:`settleEcoUpdate`, `alsoMoving`. cli_update_outdated.go:`runUpdateOutdated` | Run for `Ctrl+U`. Existing case "Go modules, one listed for another", bulk_same_versions_test.go:429 | Small, another worker has it |
+| 8 | A Go module has `b v1.0.0 // indirect`. `Ctrl+U` moves it to v1.1.0. `update` leaves it, unless the same module also moves as a direct one. | tui_update_shown.go:`planShownUpdate`. cli_update_settle.go:`settleEcoUpdate`, `alsoMoving`. cli_update_outdated.go:`runUpdateOutdated` | Run for `Ctrl+U`. Existing case "Go modules, one listed for another", bulk_same_versions_test.go:429 | Fixed in efa31489 |
 
 This confirms the known difference (b). `list --outdated` lists the indirect row too, and `list --outdated --direct` is what `update` follows today.
 

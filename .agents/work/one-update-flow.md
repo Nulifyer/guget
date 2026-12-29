@@ -37,7 +37,7 @@ Plan:
 7. Done: B1 to B5 of that report are fixed, each with a test that failed first (ddff1a57, 5db8e664, ea104955, 97c75c34, 17ca34ff).
 Dependencies: none.
 Integration: workers (Opus, medium effort) build each step in a worktree; the supervisor reviews, runs the full checks of TESTING.md, and fast-forwards local main. Nothing is pushed.
-Next action: review the workers started 2026-12-28 from 0b411e67 and after (step 6 stages 1 to 3; CLI `update` covering what `Ctrl+U` covers; rows 1 to 5 and row 23 of the [differences list](one-update-flow/tui-cli-differences.md)); then step 6's `update PACKAGE` stage and the list's remaining rows.
+Next action: review the three workers still out (step 6 stages 1 to 3, from 0b411e67; rows 1 to 5 and row 23 of the [differences list](one-update-flow/tui-cli-differences.md), from b0b65ce1); then step 6's `update PACKAGE` stage and the list's remaining rows.
 
 ## Decisions
 | Decision | Reason | Evidence |
@@ -63,6 +63,7 @@ Next action: review the workers started 2026-12-28 from 0b411e67 and after (step
 | `settleSharedProperties` ignores a property only unreferenced central versions use and holds one shared with a reference though a common version exists | the batch worker, run on a94cdd40 | open; step 6 |
 | CLI `update` gives a framework definition in a shared file less than the newest it supports: `packageAssessor` (guget/cli_assessment.go) and `cli_limits.go` count every sharer's frameworks | `TestCLIUpdateGivesEachFrameworkDefinitionItsOwnNewest`, skipped; `cli_limits.go` read only | open; step 6 |
 | An entry no project references, whose package the feed lacks, keeps the packages on its property from updating | a worker's one-off probe on 8fdb4c92; no committed test | open; before stable |
+| CLI `update` now looks up every `// indirect` module, within the 30 s metadata timeout, and one that no source answers for makes the run exit 7 | the worker's report on efa31489; 0.62 s against 0.57 s on a module with 5 indirect lines | open; measure on a large go.mod before stable |
 | Under the `stable` update target a package another one limits stays where it is, also when a lower version fits; `Offer.LatestCapped` has no reader | the step 1 worker's probe; left so on purpose in 3665bb4e | open; goes with the `stable` question |
 
 ## Changes
@@ -75,6 +76,7 @@ Next action: review the workers started 2026-12-28 from 0b411e67 and after (step
 | Steps 3 and 5, 50f70695 to 1bd641cf | One batch writer for `Ctrl+U` and CLI `update` | full checks |
 | Step 4, a452011e to d0f77796 and f9202c83 to cf627ae4 | `model.Settle` for bulk and single updates; the detail panel keeps a row's settlement until the rows change | full checks at cf627ae4 |
 | Settle findings, fee3332c to 95107086 | An entry with a user whose source failed stays; a capped declaration moves to the newest version that fits; `SharedVersions` and npm's `LeaveOut` are gone; `BenchmarkSettle` (200 projects, 40 entries) | full checks at 95107086; the benchmark gave 118 ms uncapped and 349 ms capped, 333 and 348 ms before; that binary moved a peer-capped eslint to 8.57.1 with one reason line where 260537b5 left it, dry run and run alike |
+| `update` scope, efa31489 | Outside NuGet, CLI `update` takes its scope from `packageListRows` (guget/tui_ecosystem_rows.go), as `Ctrl+U` does, so Go `// indirect` rows are covered, with `--file` too | full checks at efa31489; that binary on a scratch Go module moved an indirect module to its own target, the dry run listed the same rows, and `go build` passed in a container after `go mod tidy` |
 | Rows, ebc34b00 | A row offers the version `u` writes, settled per row off the event loop (guget/tui_settled_rows.go); no golden frame changed | full checks at ebc34b00; that binary showed the peer-capped eslint row as `⇑ 8.57.1` beside 10.17.0, and `u` wrote 8.57.1 with the reason in the status |
 | NuGet properties, b84d73b0 to 6bb4eb9e | A framework's version from a property is the property's entry: `u` asks about the other package, and every reader is marked, also from the imported file's row and across two files | full checks at 6bb4eb9e; built binary not run |
 | NuGet reading, 3c1adc93 to 98eb3cf9 and 98d64c6f, 79e77272 | An imported file lists each framework entry once, named for its package (`A #1`); no false NU1010 for central versions under framework conditions; a single-value `TargetFrameworks` is evaluated for its framework; `U` gives each framework's definition its newest and writes every central entry | full checks; `dotnet restore` in a container agreed on the first two and restored what `U` wrote |
