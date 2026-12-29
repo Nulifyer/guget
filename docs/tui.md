@@ -553,6 +553,10 @@ last row names them: `Still searching corp...`. Their results join the list
 as they arrive, and the selected result stays selected. Typing a new query
 stops the sources still searching the old one.
 
+A Go search's versions come from pkg.go.dev. When `GOPROXY` starts with another
+proxy, the last row says so: `versions from pkg.go.dev, not GOPROXY (HOST)`. See
+[search for a module](ecosystems/go.md#search-for-a-module).
+
 An Azure DevOps feed with nuget.org as an upstream source shows what nuget.org
 finds at once, with a spinner in place of each version. The feed then confirms
 each package: the version shown is the newest one the feed serves, and a

@@ -220,6 +220,7 @@ type searchResultsMsg struct {
 	query      string
 	err        error
 	pending    []string
+	notes      []string // searchNotes
 	next       ui.Effect
 }
 
@@ -510,6 +511,7 @@ type packageSearch struct {
 	// pending names the sources still searching: their results join
 	// ecoResults as they answer.
 	pending []string
+	notes   []string // searchNotes of the projects searched
 	// sources are the sources ctrl+s cycles through when the ecosystem
 	// searched lets a manifest name one (ecosystem.SourceChooser) and offers
 	// more than one, the default first; source is the one searched. Both

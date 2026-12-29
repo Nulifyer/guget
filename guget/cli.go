@@ -2026,19 +2026,7 @@ func (r *cliRuntime) runSearch(ctx context.Context, inv *cliInvocation) ExitCode
 		for _, err := range failures {
 			warnings = append(warnings, fmt.Sprintf("%s search failed: %v", searched, err))
 		}
-		// Where the versions come from, when that is not the registry the
-		// projects install from (Go's search reads pkg.go.dev).
-		var notes []string
-		for _, p := range from {
-			if noter, ok := p.adapter.(interface {
-				SearchNote(ecosystem.Project) string
-			}); ok {
-				if note := noter.SearchNote(p.project); note != "" && !slices.Contains(notes, note) {
-					notes = append(notes, note)
-				}
-			}
-		}
-		warnings = append(warnings, notes...)
+		warnings = append(warnings, searchNotes(from)...)
 		for _, result := range results {
 			row := searchRow{
 				Ecosystem: string(searched), Package: result.Name, Version: result.Latest, Description: result.Description, Authors: []string{},

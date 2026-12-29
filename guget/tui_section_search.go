@@ -120,7 +120,7 @@ func (s *packageSearch) researchQuery() ui.Effect {
 	if s.cancel != nil {
 		s.cancel()
 	}
-	s.ecoResults, s.cursor, s.err, s.pending = nil, 0, nil, nil
+	s.ecoResults, s.cursor, s.err, s.pending, s.notes = nil, 0, nil, nil, nil
 	if s.lastQuery == "" {
 		s.loading = false
 		s.debounceID++
@@ -269,7 +269,7 @@ func (s *packageSearch) handleInput(msg ui.Event) ui.Effect {
 		if s.cancel != nil {
 			s.cancel()
 		}
-		s.ecoResults, s.pending = nil, nil
+		s.ecoResults, s.pending, s.notes = nil, nil, nil
 		s.cursor = 0
 		s.err = nil
 		s.loading = false
@@ -282,7 +282,7 @@ func (s *packageSearch) handleInput(msg ui.Event) ui.Effect {
 		if s.cancel != nil {
 			s.cancel()
 		}
-		s.ecoResults, s.pending = nil, nil
+		s.ecoResults, s.pending, s.notes = nil, nil, nil
 		s.cursor = 0
 		s.err = nil
 		s.lastQuery = newQuery
@@ -299,6 +299,23 @@ func (s *packageSearch) debounceCmd(query string) ui.Effect {
 	return ui.Tick(500*time.Millisecond, func(t time.Time) ui.Event {
 		return searchDebounceMsg{requestID: requestID, id: id, query: query}
 	})
+}
+
+// searchNotes say where the versions a search of projects finds come from,
+// when that is not the registry they install from (Go's search reads
+// pkg.go.dev), each once.
+func searchNotes(projects []*ecoProject) []string {
+	var notes []string
+	for _, p := range projects {
+		if noter, ok := p.adapter.(interface {
+			SearchNote(ecosystem.Project) string
+		}); ok {
+			if note := noter.SearchNote(p.project); note != "" && !slices.Contains(notes, note) {
+				notes = append(notes, note)
+			}
+		}
+	}
+	return notes
 }
 
 // doSearchCmd searches the registries of the search's projects. Each
@@ -336,7 +353,7 @@ func (s *packageSearch) doSearchCmd(query string) ui.Effect {
 				}
 			})
 		}()
-		return searchReportCmd(ctx, reports, name, searchResultsMsg{requestID: requestID, id: id, query: query})()
+		return searchReportCmd(ctx, reports, name, searchResultsMsg{requestID: requestID, id: id, query: query, notes: searchNotes(projects)})()
 	}
 }
 
@@ -421,7 +438,7 @@ func searchFailure(err error) (source, problem string) {
 // cursor stays under it as more sources answer. When its source turned out
 // not to have it, the cursor goes to the next result left, or the last.
 func (s *packageSearch) showResults(msg searchResultsMsg) {
-	s.err, s.pending = msg.err, msg.pending
+	s.err, s.pending, s.notes = msg.err, msg.pending, msg.notes
 	_, partial := partialSearch(msg.err)
 	s.loading = msg.err == nil && len(msg.ecoResults) == 0 && len(msg.pending) > 0
 	if msg.err != nil && !partial {
@@ -605,6 +622,12 @@ func (s *packageSearch) Render() string {
 	if maxVisible > 20 {
 		maxVisible = 20
 	}
+	// The notes on what the search found follow it.
+	var notes []string
+	if !s.fetchingVersion && !s.loading && (s.err == nil || isPartialSearch(s.err)) {
+		notes = s.notes
+		maxVisible = max(1, maxVisible-len(notes))
+	}
 	switch {
 	case s.fetchingVersion:
 		lines = append(lines,
@@ -653,6 +676,9 @@ func (s *packageSearch) Render() string {
 	default:
 		lines, regions = s.renderEcoResults(lines, regions, innerW, colID, colSource, colVer, maxVisible)
 
+	}
+	for _, note := range notes {
+		lines = append(lines, styleSubtle.Render(truncate(note, innerW)))
 	}
 
 	box := styleOverlay.
