@@ -36,7 +36,7 @@ import (
 //     package manager: the lockfiles stay behind and the moves wait, and
 //     the document's lockfilesBehind says so.
 //
-// NuGet still plans in its own branch (planNuGetMutation): see there.
+// update PACKAGE still plans NuGet in its own branch (planNuGetMutation).
 
 type planDocument struct {
 	cliDocHeader
@@ -163,7 +163,7 @@ func (r *cliRuntime) runMutation(ctx context.Context, verb string, inv *cliInvoc
 	var plan mutationPlan
 	switch {
 	case route.nugetFiles != nil:
-		plan, code = r.planNuGetMutation(ctx, verb, inv, doc, snapshot, *route.nugetFiles)
+		plan, code = r.planNuGetMutation(ctx, inv, doc, snapshot, *route.nugetFiles)
 	case verb == "add":
 		plan, code = r.planEcoAddCommand(ctx, inv, doc, route)
 	case verb == "remove":
@@ -339,32 +339,16 @@ func (r *cliRuntime) noteFailedWrite(doc *planDocument, rolledBack, conflicting,
 	}
 }
 
-// planNuGetMutation plans add, update, or remove for .NET projects.
-//
-// NuGet branch: the CLI still plans NuGet through PlanPackageMutation over
-// the workspace scan's projects, not through nuget.Adapter, because the
-// adapter cannot yet express what the CLI promises:
-//
-//   - one transaction across every target, with MSBuild evaluation as the
-//     authority on ownership before an SDK project's edit (the adapter's
-//     UpdateVersion and RemoveDependency plan one declaration with static
-//     ownership);
-//   - the refusal of an exact pin named with --file, and the "skip
-//     (pinned)" and "add central version" plan rows, with NuGet's
-//     canonical paths;
-//   - the check that a version written to a shared owner
-//     (Directory.Packages.props, an imported props file) is available from
-//     the sources of every project taking its version from there, and the
-//     target chosen from their common versions;
-//
-// It goes once nuget.Adapter carries the CLI's evaluated mode, the shared
-// owners, and the plan rows, and the CLI loads NuGet through it.
-func (r *cliRuntime) planNuGetMutation(ctx context.Context, verb string, inv *cliInvocation, doc *planDocument, snapshot *workspaceSnapshot, nugetFiles []string) (mutationPlan, ExitCode) {
+// planNuGetMutation plans update PACKAGE for .NET projects. It is the last
+// verb that plans NuGet through PlanPackageMutation over the workspace scan's
+// projects and not through nuget.Adapter: add and remove take the planners of
+// the other ecosystems.
+func (r *cliRuntime) planNuGetMutation(ctx context.Context, inv *cliInvocation, doc *planDocument, snapshot *workspaceSnapshot, nugetFiles []string) (mutationPlan, ExitCode) {
 	args := inv.args
 	packageID := args.positionals[0]
 	// latest: update chooses each declaration's version from the package
 	// metadata (the update target).
-	latest := verb == "update" && args.value("version", "") == ""
+	latest := args.value("version", "") == ""
 	if version := args.value("version", ""); version != "" {
 		if err := projectedit.ValidateVersion(version); err != nil {
 			return mutationPlan{}, inv.fail(ExitUsage, "invalid --version: %v", err)
@@ -377,27 +361,18 @@ func (r *cliRuntime) planNuGetMutation(ctx context.Context, verb string, inv *cl
 	// An update the user names no version for, and every update of an
 	// update without PACKAGE, never moves a declaration down.
 	options := nuget.MutationOptions{Context: ctx, NoDowngrade: latest || r.keepHolds}
-	if verb == "update" && !args.bools["include-pinned"] {
+	if !args.bools["include-pinned"] {
 		options.SkipLocked = args.bools["all"]
 		options.RefuseLocked = !args.bools["all"]
 	}
 	partialMetadata := false
 	// A version written to a file other projects take it from too must be
 	// available from the sources of each of them, not only the targets.
-	var owners []nuget.SharedOwner
-	switch verb {
-	case "update":
-		owners = nuget.SharedOwnersFor(snapshot.SourceMapping, snapshot.ParsedProjects, targets, packageID)
-	case "add":
-		owners = nuget.SharedAddOwners(snapshot.SourceMapping, targets, packageID)
-	}
+	owners := nuget.SharedOwnersFor(snapshot.SourceMapping, snapshot.ParsedProjects, targets, packageID)
 	explicitVersion := args.value("version", "")
-	// add without --version writes the version the policy chooses for a new
-	// reference, then checks it like an explicit one.
-	chooseForAdd := verb == "add" && explicitVersion == ""
-	checkShared := !latest && len(owners) > 0 && (chooseForAdd || projectedit.ValidateVersion(explicitVersion) == nil)
+	checkShared := !latest && len(owners) > 0
 	var metadata cliMetadata
-	if latest || checkShared || chooseForAdd {
+	if latest || checkShared {
 		metaCtx, cancel := metadataContext(ctx, inv)
 		request := metadataRequest{ID: packageID}
 		for _, target := range targets {
@@ -422,28 +397,6 @@ func (r *cliRuntime) planNuGetMutation(ctx context.Context, verb string, inv *cl
 				return plannedCompanionMoves(snapshot, metadata, targets, []string{packageID}, cliUpdateTarget(args), args.bools["include-pinned"])
 			})
 		}
-		if chooseForAdd {
-			// The installed packages that may cap the version add picks.
-			users := slices.Clone(targets)
-			for _, owner := range owners {
-				users = append(users, owner.Consumers...)
-			}
-			metadata = r.withAddLimits(metaCtx, snapshot, users, packageID, metadata)
-			metadata = r.withCompanions(metaCtx, snapshot, metadata, cliUpdateTarget(args), func(metadata cliMetadata) []companionMove {
-				projects, frameworks := addConsumers(targets, owners)
-				info := addVersions(metadata, packageID, projects)
-				limits := newCapReader(snapshot, metadata).limitsOn(projects, packageID, cliUpdateTarget(args))
-				target := assessPackageCapped(info, nil, frameworks, cliUpdateTarget(args), limits).Target
-				if target == nil {
-					return nil
-				}
-				var moves []companionMove
-				for _, project := range projects {
-					moves = append(moves, companionMove{project, packageID, target.SemVer.String()})
-				}
-				return moves
-			})
-		}
 		timedOut := metadataTimedOut(ctx, metaCtx)
 		cancel()
 		if ctx.Err() != nil {
@@ -454,20 +407,6 @@ func (r *cliRuntime) planNuGetMutation(ctx context.Context, verb string, inv *cl
 		}
 		doc.Warnings = redactAll(metadata.warnings)
 		r.emitWarnings(metadata.warnings)
-	}
-	if chooseForAdd {
-		policy := cliUpdateTarget(args)
-		doc.UpdateTarget = stringPtr(string(policy))
-		version, note, code := chooseAddVersion(inv, snapshot, metadata, packageID, targets, owners, policy)
-		if code != ExitSuccess {
-			return mutationPlan{}, code
-		}
-		if note != "" {
-			doc.Warnings = append(doc.Warnings, redactAll([]string{note})...)
-			r.emitWarnings([]string{note})
-		}
-		explicitVersion = version
-		partialMetadata = metadata.incomplete
 	}
 	if checkShared {
 		for _, owner := range owners {
@@ -481,16 +420,6 @@ func (r *cliRuntime) planNuGetMutation(ctx context.Context, verb string, inv *cl
 			default:
 				return mutationPlan{}, inv.fail(ExitRefused, "edit refused: %s", problem)
 			}
-		}
-	}
-	if chooseForAdd && !cliUpdateTarget(args).ChecksCompatibility() {
-		moves := make([]nugetBulkMove, len(targets))
-		for i, target := range targets {
-			moves[i] = nugetBulkMove{project: target, name: packageID, to: explicitVersion}
-		}
-		if notes := nugetUnusableWarnings(snapshot.ParsedProjects, metadata, moves); len(notes) > 0 {
-			doc.Warnings = append(doc.Warnings, redactAll(notes)...)
-			r.emitWarnings(notes)
 		}
 	}
 	var sharedWarnings []string
@@ -633,7 +562,7 @@ func (r *cliRuntime) planNuGetMutation(ctx context.Context, verb string, inv *cl
 			return version, ok
 		}
 	}
-	plan, rows, skipped, err := nuget.PlanPackageMutation(verb, packageID, explicitVersion, mutationTargetsFor(targets), options)
+	plan, rows, skipped, err := nuget.PlanPackageMutation("update", packageID, explicitVersion, mutationTargetsFor(targets), options)
 	if err != nil {
 		var pinned nuget.PinnedPackageError
 		switch {
@@ -689,7 +618,7 @@ func (r *cliRuntime) planNuGetMutation(ctx context.Context, verb string, inv *cl
 		doc.Warnings = append(doc.Warnings, redactAll(sharedWarnings)...)
 		r.emitWarnings(sharedWarnings)
 	}
-	if verb == "update" && !args.bools["all"] && r.collectMoves == nil {
+	if !args.bools["all"] && r.collectMoves == nil {
 		// update --file moves the projects named, as asked, and warns
 		// about the ones linked to them it leaves lower.
 		if warning := behindLinkedWarning(snapshot, metadata, packageID, rows); warning != "" {
@@ -704,7 +633,7 @@ func (r *cliRuntime) planNuGetMutation(ctx context.Context, verb string, inv *cl
 			}
 		}
 	}
-	if verb == "update" && r.collectMoves == nil && !needsKnown {
+	if r.collectMoves == nil && !needsKnown {
 		if needs := needsWarnings(snapshot, metadata, packageID, rows); len(needs) > 0 {
 			doc.Warnings = append(doc.Warnings, redactAll(needs)...)
 			r.emitWarnings(needs)

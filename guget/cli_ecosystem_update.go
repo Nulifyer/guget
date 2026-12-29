@@ -705,15 +705,15 @@ func onlyNuGet(args cliArgs) bool {
 	return true
 }
 
-// mutationRoute is where add, update, or remove works: NuGet's pipeline
-// (nugetFiles, the --file values it takes), or another ecosystem's targets
-// (add) or declarations of PACKAGE (update, remove).
+// mutationRoute is where add, update, or remove works: targets (add) or
+// declarations of PACKAGE (update, remove), or for update NuGet's pipeline
+// (nugetFiles, the --file values it takes).
 type mutationRoute struct {
 	nugetFiles *[]string
 	targets    []*ecoProject
 	refs       []ecoRef
-	// projects are every loaded project of the other ecosystems, for the
-	// lockfiles an edit leaves behind.
+	// projects are every loaded project, for the lockfiles an edit leaves
+	// behind.
 	projects []*ecoProject
 	// explicitFiles is true for --file, false for --all.
 	explicitFiles bool
@@ -894,8 +894,8 @@ func (r *cliRuntime) routeMutation(ctx context.Context, verb string, inv *cliInv
 		return mutationRoute{}, inv.fail(ExitUsage, "--file target is not a project of the selected ecosystems: %s", rest[0])
 	}
 	if len(ids) == 1 && (verb == "remove" || ids[0] != string(ecosystem.NuGet)) {
-		// update refuses a file that does not declare the package; remove,
-		// as NuGet's does, leaves such a file alone.
+		// update refuses a file that does not declare the package; remove
+		// leaves such a file alone.
 		if len(undeclared) > 0 && verb == "update" {
 			return mutationRoute{}, inv.fail(ExitRefused, "%s is not declared in %s", packageID, undeclared[0])
 		}

@@ -506,9 +506,8 @@ func placeKind(project *msbuild.ParsedProject, target msbuild.AddTarget) string 
 // (AddPlaces; empty is the first): a PackageReference in the project or a
 // .props file it imports, and under central package management a
 // PackageVersion in Directory.Packages.props with the reference in the
-// project. A project that static evaluation cannot read completely needs
-// MSBuild evaluation, which runs only with Options.Runner. With pending
-// edits the project is evaluated from the files as they leave them.
+// project. With pending edits the project is evaluated from the files as they
+// leave them.
 func (a *Adapter) AddDependency(ctx context.Context, pending []edit.Change, project ecosystem.Project, name, version, kind string) ([]edit.Change, error) {
 	disk, parsed, err := readOn(pending, project)
 	if err != nil {

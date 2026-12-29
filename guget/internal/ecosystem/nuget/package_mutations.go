@@ -84,7 +84,7 @@ func (e PinnedPackageError) Error() string {
 }
 
 // BuildMutationPlan plans verb for packageID in every project with default
-// options, as the CLI's add and remove do.
+// options.
 func BuildMutationPlan(verb, packageID, version string, projects []*msbuild.ParsedProject) (editplan.Plan, []PlanRow, error) {
 	return buildMutationPlanContext(context.Background(), verb, packageID, version, projects)
 }

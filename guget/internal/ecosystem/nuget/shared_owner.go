@@ -64,34 +64,6 @@ func SharedOwnersFor(mapping *nugetconfig.PackageSourceMapping, projects, target
 	return owners
 }
 
-// SharedAddOwners returns the central package files an add of packageID to
-// the targets writes a new PackageVersion to, when the targets using that
-// file span more than one source scope. A file that already has the version
-// is not written, so it is not returned.
-func SharedAddOwners(mapping *nugetconfig.PackageSourceMapping, targets []*msbuild.ParsedProject, packageID string) []SharedOwner {
-	groups := make(map[string][]*msbuild.ParsedProject)
-	var order []string
-	for _, target := range targets {
-		central := ProjectCPMTarget(target)
-		if central == "" || ReferencesPackage(target, packageID) {
-			continue
-		}
-		if _, defined := target.CentralVersions[strings.ToLower(packageID)]; defined {
-			continue
-		}
-		key := OwnerKey(filepath.Clean(central))
-		if groups[key] == nil {
-			order = append(order, central)
-		}
-		groups[key] = append(groups[key], target)
-	}
-	var owners []SharedOwner
-	for _, central := range order {
-		owners = appendSharedOwner(owners, mapping, central, groups[OwnerKey(filepath.Clean(central))])
-	}
-	return owners
-}
-
 func appendSharedOwner(owners []SharedOwner, mapping *nugetconfig.PackageSourceMapping, path string, consumers []*msbuild.ParsedProject) []SharedOwner {
 	owner := SharedOwner{Path: path, Consumers: consumers}
 	owner.Scopes = mapping.ScopesForPaths(owner.ConsumerPaths()...)

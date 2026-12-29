@@ -19,9 +19,10 @@ import (
 )
 
 // The CLI's list, show, update, and restore cover every ecosystem the
-// ecosystems setting turns on, as the TUI does. NuGet keeps its own pipeline
-// (MSBuild evaluation, restore, NuGet sources); the other ecosystems come
-// from their adapters, through the same rows and planners as the TUI.
+// ecosystems setting turns on, as the TUI does. list, show and update
+// keep a pipeline of their own for NuGet (MSBuild evaluation, restore, NuGet
+// sources); its add and remove, and the other ecosystems, come from their
+// adapters, through the same rows and planners as the TUI.
 
 // cliEcosystemScope is the --ecosystem selection of one invocation.
 type cliEcosystemScope struct {

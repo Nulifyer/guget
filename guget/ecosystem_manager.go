@@ -19,7 +19,7 @@ import (
 )
 
 // The CLI and the TUI search, add, remove, list versions, and read
-// dependency graphs of ecosystems other than NuGet through each adapter's
+// dependency graphs of every ecosystem through each adapter's
 // ecosystem.PackageManager. This file holds what both front ends share.
 
 // packageManagerOf is adapter as a full package manager, or an error saying
@@ -36,8 +36,7 @@ func packageManagerOf(adapter ecosystem.Adapter) (ecosystem.PackageManager, erro
 	return nil, fmt.Errorf("this Guget cannot search, add, or remove %s packages", name)
 }
 
-// ecoChangePlan is a planned add or remove in an ecosystem other than
-// NuGet: the file changes, one plan row per change, and the projects whose
+// ecoChangePlan is a planned add or remove: the file changes, one plan row per change, and the projects whose
 // lockfiles the changes leave behind.
 type ecoChangePlan struct {
 	// files plans each target's edit on top of those before it.
