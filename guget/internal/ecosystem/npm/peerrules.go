@@ -30,8 +30,10 @@ import (
 type peerRules struct {
 	// legacy is npm's legacy-peer-deps.
 	legacy bool
+	// force is npm's force: it installs a tree with unmet peers.
+	force bool
 	// refused reports that an install fails over a declared package that
-	// does not match a peer: npm's does, and pnpm's under
+	// does not match a peer: npm's does without force, and pnpm's under
 	// strictPeerDependencies. The other tools warn.
 	refused bool
 	// allowAny are pnpm's allowAny patterns.

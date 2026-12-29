@@ -432,7 +432,7 @@ func (c *registryClient) config(dir, flavor string) *registryConfig {
 	// .npmrc do not act on it.
 	switch flavor {
 	case flavorNPM:
-		cfg.peers.refused = true
+		cfg.peers.refused = !cfg.peers.force
 	case flavorPnpm: // its .npmrc may set strict-peer-dependencies
 		cfg.peers.legacy = false
 	default:
@@ -573,10 +573,17 @@ func (c *registryClient) applyNpmrcFiles(cfg *registryConfig, dir string, withGl
 		minAge = parseCount(days, 24*time.Hour)
 	}
 	if legacy := firstEnv(c.env, "npm_config_legacy_peer_deps", "NPM_CONFIG_LEGACY_PEER_DEPS"); legacy != "" {
-		cfg.peers.legacy = legacy == "true"
+		cfg.peers.legacy = npmOn(legacy)
+	}
+	if force := firstEnv(c.env, "npm_config_force", "NPM_CONFIG_FORCE"); force != "" {
+		cfg.peers.force = npmOn(force)
 	}
 	return minAge
 }
+
+// npmOn reports whether npm acts on a true-or-false setting with value: it
+// takes any but these for true, 0 included.
+func npmOn(value string) bool { return value != "false" && value != "null" }
 
 func firstEnv(env func(string) string, names ...string) string {
 	for _, name := range names {
@@ -711,6 +718,10 @@ func (c *registryClient) readNpmrc(path string) npmrcFile {
 		}
 		key, value, ok := strings.Cut(line, "=")
 		if !ok {
+			// npm takes a setting without a value for true.
+			if line == "force" || line == "legacy-peer-deps" {
+				out.entries = append(out.entries, npmrcEntry{key: line, value: "true", raw: "true"})
+			}
 			continue
 		}
 		key, _ = expandNpmrc(strings.TrimSpace(key), c.env)
@@ -776,7 +787,9 @@ func applyNpmrcEntries(cfg *registryConfig, f npmrcFile, creds map[string]*npmrc
 		case key == "min-release-age":
 			*minAge = parseCount(e.value, 24*time.Hour)
 		case key == "legacy-peer-deps":
-			cfg.peers.legacy = e.value == "true"
+			cfg.peers.legacy = npmOn(e.value)
+		case key == "force":
+			cfg.peers.force = npmOn(e.value)
 		case key == "strict-peer-dependencies":
 			cfg.peers.refused = e.value == "true"
 		case strings.HasPrefix(key, "@") && strings.HasSuffix(key, ":registry"):

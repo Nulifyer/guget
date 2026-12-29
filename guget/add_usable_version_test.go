@@ -198,6 +198,12 @@ func TestAddWarnsOfAPeerOnlyWhereTheToolRefusesIt(t *testing.T) {
 	}{
 		{"npm", "npm@11.0.0", "", "", true},
 		{"npm that ignores peers", "npm@11.0.0", ".npmrc", "legacy-peer-deps=true\n", false},
+		{"npm that ignores peers, no value", "npm@11.0.0", ".npmrc", "legacy-peer-deps\n", false},
+		{"npm with force", "npm@11.0.0", ".npmrc", "force=true\n", false},
+		{"npm with force, no value", "npm@11.0.0", ".npmrc", "force\n", false},
+		{"npm with force and strict-peer-deps", "npm@11.0.0", ".npmrc", "force=1\nstrict-peer-deps=true\n", false},
+		{"npm without force", "npm@11.0.0", ".npmrc", "force=false\n", true},
+		{"pnpm 10, strict, with npm's force", "pnpm@10.0.0", ".npmrc", "strict-peer-dependencies=true\nforce=true\n", true},
 		{"pnpm", "pnpm@11.0.0", "", "", false},
 		{"pnpm 11, strict", "pnpm@11.0.0", "pnpm-workspace.yaml", strict, true},
 		{"pnpm 10, strict", "pnpm@10.0.0", "pnpm-workspace.yaml", strict, true},
@@ -230,6 +236,18 @@ func TestAddWarnsOfAPeerOnlyWhereTheToolRefusesIt(t *testing.T) {
 			code, _, stderr := runHermetic(t, "add", "pinia", "--version", "4.1.1", "--project", root)
 			if got := readFile(t, manifest); code != ExitSuccess || !strings.Contains(got, `4.1.1"`) || strings.Contains(stderr, "pinia 4.1.1: it needs typescript >=5.6.0, declared as ~5.1.3 (package.json); restore may fail") != tc.warns {
 				t.Errorf("exit %d, warns should be %v:\n%s\n%s", code, tc.warns, got, stderr)
+			}
+		})
+	}
+	for _, force := range []string{"false", "true"} {
+		t.Run("update, npm_config_force="+force, func(t *testing.T) {
+			serveNpmAdds(t, piniaDocs)
+			t.Setenv("npm_config_force", force)
+			root := t.TempDir()
+			mustWriteFile(t, filepath.Join(root, "package.json"), packageJSON("web", `"dependencies":{"pinia":"^3.0.3"},"devDependencies":{"typescript":"~5.1.3"}`))
+			code, _, stderr := runHermetic(t, "update", "pinia", "--version", "4.1.1", "--project", root)
+			if got := readFile(t, filepath.Join(root, "package.json")); code != ExitSuccess || !strings.Contains(got, `4.1.1"`) || strings.Contains(stderr, "restore may fail") != (force == "false") {
+				t.Errorf("exit %d:\n%s\n%s", code, got, stderr)
 			}
 		})
 	}

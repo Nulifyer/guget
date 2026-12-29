@@ -1214,7 +1214,7 @@ when the project's own tool would refuse the result: `X 2.0.0: it needs Y
 | Project | `--version` warns when |
 | --- | --- |
 | NuGet | A package the version needs is missing from every source or declared lower. Or a package your project declares, or one of a project it references, needs a newer version than the one you name (NU1605). A version above what a declared package allows (NU1608) counts only where the project makes that an error, with `TreatWarningsAsErrors` or `WarningsAsErrors`. |
-| npm | A peer dependency is not met, unless `legacy-peer-deps` is set. |
+| npm | A peer dependency is not met, unless `legacy-peer-deps` or `force` is set. |
 | pnpm | The same, only with `strictPeerDependencies: true` in `pnpm-workspace.yaml`, or with `strict-peer-dependencies=true` in `.npmrc` for pnpm 10 and earlier. |
 | yarn, bun | Never: they install the package with a warning of their own. |
 | Cargo, uv, Poetry, PDM | The requirements cannot resolve together with yours, and neither can a newer version that the new requirement allows. |
