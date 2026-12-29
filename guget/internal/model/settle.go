@@ -175,7 +175,7 @@ type Settlement struct {
 
 // settleOnce is Settle with each entry at its newest version or where it is;
 // what keeps one that several projects use from moving goes to tooNew.
-func settleOnce(ws *Workspace, req SettleRequest) Settlement {
+func settleOnce(ws *Workspace, req SettleRequest, rows rowMemo) Settlement {
 	pick, opts := req.Pick, req.Options
 	if pick == nil {
 		opts = UpdateOptions{SkipPins: !req.IncludePinned}
@@ -186,6 +186,7 @@ func settleOnce(ws *Workspace, req SettleRequest) Settlement {
 			return r.UpdateTo(), r.State == Loading
 		}
 	}
+	opts.rows = rows
 	var s Settlement
 	sharers := newSharers(ws)
 	users := &coupling{ws: ws, sharers: sharers, definitions: true}
@@ -193,6 +194,7 @@ func settleOnce(ws *Workspace, req SettleRequest) Settlement {
 	if req.Needs == HoldBack {
 		unknown = failed
 	}
+	beside := map[*Project]string{}
 	reach := newReach(req)
 	// writes[k] is the index in s.Moves of the k-th edit.
 	var writes []int
@@ -201,12 +203,12 @@ func settleOnce(ws *Workspace, req SettleRequest) Settlement {
 		first := len(s.Moves)
 		state := WhyNothing
 		for _, ref := range refs {
-			row := NewRow([]Ref{ref}, "")
+			row := rows.of(ref, "")
 			own, loading := pick(row)
 			if own == "" {
 				own = row.PastHold
 			}
-			s.Moves = append(s.Moves, SettledMove{Ref: ref, Of: of, At: CurrentVersion(ref), Own: own})
+			s.Moves = append(s.Moves, SettledMove{Ref: ref, Of: of, At: row.Current, Own: own})
 			switch {
 			case req.Needs == HoldBack && loading:
 				state = WhyLoading
@@ -227,8 +229,15 @@ func settleOnce(ws *Workspace, req SettleRequest) Settlement {
 		stays := make([]bool, len(refs))
 		if req.Needs != IgnoreNeeds {
 			outside = outsideUsers(sharers, refs)
+			said := map[string]string{}
 			for i, ref := range refs {
-				unread := unreadUser(ref, users.consumers(ref), unknown)
+				d := ref.Dependency()
+				entry := entryKey(ref.Project.Ecosystem, d) + "\x00" + VersionDefinition(ref.Project.Ecosystem, d)
+				unread, known := said[entry]
+				if !known || d.VersionOwner == "" {
+					unread = unreadUser(ref, users.consumers(ref), unknown, beside)
+					said[entry] = unread
+				}
 				s.Moves[first+i].Unread, stays[i] = unread, unread != ""
 			}
 		}
@@ -279,13 +288,13 @@ func settleOnce(ws *Workspace, req SettleRequest) Settlement {
 				m.To = s.Moves[first+writer].To
 			}
 			if m.Why == WhyNothing && m.Own != "" && m.To != m.Own {
-				if with := entryLimit(m, weighed, pick); with >= 0 {
+				if with := entryLimit(m, weighed, pick, rows); with >= 0 {
 					m.Why, m.With = WhyEntry, slices.Concat(refs, outside)[with]
 				}
 			}
 		}
 	}
-	s.settle(ws, writes, req, reach, pick)
+	s.settle(ws, sharers, writes, req, reach, pick)
 	for at, writer := range along {
 		m, w := &s.Moves[at], s.Moves[writer]
 		if m.To != w.To {
@@ -296,7 +305,7 @@ func settleOnce(ws *Workspace, req SettleRequest) Settlement {
 }
 
 // settle settles the edits of s.Moves[writes[k]] together.
-func (s *Settlement) settle(ws *Workspace, writes []int, req SettleRequest, reach *reach, pick UpdatePick) {
+func (s *Settlement) settle(ws *Workspace, sharers *sharers, writes []int, req SettleRequest, reach *reach, pick UpdatePick) {
 	// The order of the packages and projects decides nothing.
 	slices.SortStableFunc(writes, func(i, j int) int {
 		a, b := s.Moves[i].Ref, s.Moves[j].Ref
@@ -308,7 +317,7 @@ func (s *Settlement) settle(ws *Workspace, writes []int, req SettleRequest, reac
 		refs[k], to[k] = s.Moves[at].Ref, s.Moves[at].To
 	}
 	if req.Needs == IgnoreNeeds {
-		s.addSharers(&coupling{ws: ws, sharers: newSharers(ws), definitions: true}, refs, to)
+		s.addSharers(&coupling{ws: ws, sharers: sharers, definitions: true}, refs, to)
 		return
 	}
 	chosen := slices.Clone(to)
@@ -327,17 +336,17 @@ func (s *Settlement) settle(ws *Workspace, writes []int, req SettleRequest, reac
 		}
 	}
 	if req.Needs == AddNeeded {
-		s.addNeeded(ws, writes, shared, req, reach)
+		s.addNeeded(ws, sharers, writes, shared, req, reach)
 		return
 	}
-	moves := BulkMovesOf(ws, refs, to, req.EveryProject)
+	moves := bulkMovesOf(ws, sharers, refs, to, req.EveryProject)
 	for k, move := range shared {
 		if move.Held != nil {
 			moves[k].Needs = append([]Blocker{*move.Held}, moves[k].Needs...)
 		}
 	}
 	held := SettleBulk(moves)
-	s.tooNew = tooNewInBulk(ws, refs, moves, held, req.EveryProject)
+	s.tooNew = tooNewInBulk(ws, sharers, refs, moves, held, req.EveryProject)
 	for k, need := range held {
 		if need == nil {
 			continue
@@ -370,7 +379,7 @@ func (s *Settlement) settle(ws *Workspace, writes []int, req SettleRequest, reac
 // (coupling), and lists it with what shares their versions. shared are the
 // versions their definitions leave them. When a need cannot be met nothing
 // moves.
-func (s *Settlement) addNeeded(ws *Workspace, writes []int, shared []SharedMove, req SettleRequest, reach *reach) {
+func (s *Settlement) addNeeded(ws *Workspace, sharers *sharers, writes []int, shared []SharedMove, req SettleRequest, reach *reach) {
 	var asked []Move
 	for k, at := range writes {
 		m := &s.Moves[at]
@@ -383,7 +392,7 @@ func (s *Settlement) addNeeded(ws *Workspace, writes []int, shared []SharedMove,
 	if len(asked) == 0 {
 		return
 	}
-	t := &coupling{ws: ws, sharers: newSharers(ws), everyProject: req.EveryProject, definitions: true, reach: reach}
+	t := &coupling{ws: ws, sharers: sharers, everyProject: req.EveryProject, definitions: true, reach: reach}
 	all, stop, ok := t.together(asked)
 	if !ok {
 		s.Stop, s.Waiting = stop, t.waiting
@@ -539,10 +548,27 @@ func entryKey(id ecosystem.ID, d ecosystem.Dependency) string {
 // package, that take their version from an entry one of refs does.
 func outsideUsers(sharers *sharers, refs []Ref) []Ref {
 	var out []Ref
+	in := make(map[Ref]bool, len(refs))
 	for _, ref := range refs {
-		for _, o := range sharers.of(ref.Project.Ecosystem, ref.Dependency()) {
-			if !o.Project.Imported && o.Dependency().Role != ecosystem.RoleIndirect && !slices.Contains(refs, o) && !slices.Contains(out, o) && SharesEntry(ref, o) {
-				out = append(out, o)
+		in[ref] = true
+	}
+	// Two projects that take an entry alike share it with the same others,
+	// save those of their own, which the other one finds.
+	type user struct {
+		owner, spec, condition, ref string
+		via                         ecosystem.Via
+	}
+	looked := map[user][]string{}
+	for _, ref := range refs {
+		d := ref.Dependency()
+		as := user{d.VersionOwner, d.EffectiveSpec, d.Condition, d.VersionRef, d.Via}
+		if by := looked[as]; d.VersionRef != "" && (len(by) > 1 || slices.Contains(by, ref.Project.Manifest)) {
+			continue
+		}
+		looked[as] = append(looked[as], ref.Project.Manifest)
+		for _, o := range sharers.of(ref.Project.Ecosystem, d) {
+			if !in[o] && !o.Project.Imported && o.Dependency().Role != ecosystem.RoleIndirect && SharesEntry(ref, o) {
+				out, in[o] = append(out, o), true
 			}
 		}
 	}
@@ -553,8 +579,8 @@ func outsideUsers(sharers *sharers, refs []Ref) []Ref {
 // users, the declarations that take their version from where ref does, or "".
 // When they are of several projects it may also have failed for a package one
 // of those has beside the entry, whose versions can only be weighed with it
-// (ecosystem.PeerBlockers).
-func unreadUser(ref Ref, users []Ref, unknown func(Ref) bool) string {
+// (ecosystem.PeerBlockers); beside has that for the projects looked at.
+func unreadUser(ref Ref, users []Ref, unknown func(Ref) bool, beside map[*Project]string) string {
 	users = slices.DeleteFunc(users, func(u Ref) bool { return u.Dependency().Role == ecosystem.RoleIndirect })
 	for _, u := range users {
 		if u != ref && !u.Project.Imported && unknown(u) {
@@ -568,10 +594,18 @@ func unreadUser(ref Ref, users []Ref, unknown func(Ref) bool) string {
 		if _, ok := u.Project.Adapter.(ecosystem.PeerBlockers); !ok || u.Project.Imported {
 			continue
 		}
-		for i, d := range u.Project.Dependencies {
-			if beside := (Ref{u.Project, i}); d.Role != ecosystem.RolePeer && unread(beside) {
-				return fmt.Sprintf("%s (%s, beside it in %s)", sourceSaid(beside), d.Name, u.Project.Name)
+		said, known := beside[u.Project]
+		if !known {
+			for i, d := range u.Project.Dependencies {
+				if ref := (Ref{u.Project, i}); d.Role != ecosystem.RolePeer && unread(ref) {
+					said = fmt.Sprintf("%s (%s, beside it in %s)", sourceSaid(ref), d.Name, u.Project.Name)
+					break
+				}
 			}
+			beside[u.Project] = said
+		}
+		if said != "" {
+			return said
 		}
 	}
 	return ""
@@ -678,9 +712,22 @@ func withoutVersions(ref Ref, versions ...string) (_ Ref, ok bool) {
 	a := &project.Assessments[ref.Dep]
 	a.Versions = slices.Clone(a.Versions)
 	v := project.Adapter.Versioning()
-	for i := range a.Versions {
-		if pv := &a.Versions[i]; pv.Compat != ecosystem.Incompatible && slices.ContainsFunc(versions, func(o string) bool { return sameVersion(v, pv.Version, o) }) {
-			pv.Compat, ok = ecosystem.Incompatible, true
+	mark := func(is func(ecosystem.PublishedVersion) bool) (found bool) {
+		for i := range a.Versions {
+			if pv := &a.Versions[i]; is(*pv) {
+				ok, found = ok || pv.Compat != ecosystem.Incompatible, true
+				pv.Compat = ecosystem.Incompatible
+			}
+		}
+		return found
+	}
+	spelled := map[string]bool{}
+	for _, version := range versions {
+		spelled[version] = true
+	}
+	if !mark(func(pv ecosystem.PublishedVersion) bool { return spelled[pv.Version] }) {
+		for _, version := range versions {
+			mark(func(pv ecosystem.PublishedVersion) bool { return sameVersion(v, pv.Version, version) })
 		}
 	}
 	return Ref{&project, ref.Dep}, ok
@@ -701,14 +748,14 @@ func withoutNewer(ref Ref) Ref {
 // entryLimit is the index in users of the declaration that keeps the entry m
 // writes below m's own target: one whose own target is older, or that has
 // none; -1 when m shares its entry with none.
-func entryLimit(m *SettledMove, users []Ref, pick UpdatePick) int {
+func entryLimit(m *SettledMove, users []Ref, pick UpdatePick, rows rowMemo) int {
 	with := -1
 	v := m.Ref.Project.Adapter.Versioning()
 	for i, u := range users {
 		if u == m.Ref || !SharesEntry(m.Ref, u) {
 			continue
 		}
-		own, _ := pick(NewRow([]Ref{u}, ""))
+		own, _ := pick(rows.of(u, ""))
 		if own == "" || ecosystem.Newer(v, m.Own, own) {
 			return i
 		}

@@ -836,11 +836,11 @@ func (r *Row) splitUpdate(policy updates.Policy) (shown string) {
 	// u's targets: each reference's own, or its linked projects' shared
 	// one.
 	pick := func(row Row) (string, bool) { return row.UpdateTo(), false }
-	plan := refTargets(r.Refs, policy, pick, true)
+	plan := refTargets(r.Refs, policy, pick, true, nil)
 	if slices.ContainsFunc(r.Refs, func(ref Ref) bool { return ref.Dependency().Pinned }) {
 		// A pin moves only when u's question is answered, and then takes
 		// its linked projects' version: show that one.
-		moved := refTargets(r.Refs, policy, pick, false)
+		moved := refTargets(r.Refs, policy, pick, false, nil)
 		for i, ref := range r.Refs {
 			if ref.Dependency().Pinned {
 				plan.targets[i], plan.shared[i] = moved.targets[i], moved.shared[i]

@@ -83,29 +83,36 @@ func commonVersions(v ecosystem.Versioning, assessments []*ecosystem.Assessment)
 		}
 		return lists[0]
 	}
-	// Each other list by spelling, so the common versions of a package with
-	// thousands of releases take one pass, not one pass a version.
-	spelled := make([]map[string]int, len(lists)-1)
-	for i, other := range lists[1:] {
-		spelled[i] = make(map[string]int, len(other))
-		for j := len(other) - 1; j >= 0; j-- {
-			spelled[i][other[j].Version] = j // the first of a repeated spelling
-		}
-	}
-	out := make([]ecosystem.PublishedVersion, 0, len(lists[0]))
-	for _, pv := range lists[0] {
-		keep := true
-		for i, other := range lists[1:] {
-			var match ecosystem.PublishedVersion
-			j, ok := spelled[i][pv.Version]
-			if ok {
-				match = other[j]
-			} else {
-				match, ok = findVersion(v, other, pv.Version)
+	// Each list in one pass: a package can have thousands of releases, and
+	// hundreds of projects.
+	out, dropped := slices.Clone(lists[0]), make([]bool, len(lists[0]))
+	for _, other := range lists[1:] {
+		// By spelling, unless the version is at the same place, as it mostly
+		// is in lists of one registry.
+		var spelled map[string]int
+		for i := range out {
+			if dropped[i] {
+				continue
 			}
-			if !ok {
-				keep = false
-				break
+			pv := &out[i]
+			var match *ecosystem.PublishedVersion
+			if i < len(other) && other[i].Version == pv.Version && (i == 0 || other[i-1].Version != pv.Version) {
+				match = &other[i]
+			} else {
+				if spelled == nil {
+					spelled = make(map[string]int, len(other))
+					for j := len(other) - 1; j >= 0; j-- {
+						spelled[other[j].Version] = j // the first of a repeated spelling
+					}
+				}
+				if j, ok := spelled[pv.Version]; ok {
+					match = &other[j]
+				} else if found, ok := findVersion(v, other, pv.Version); ok {
+					match = &found
+				} else {
+					dropped[i] = true
+					continue
+				}
 			}
 			pv.Unlisted = pv.Unlisted || match.Unlisted
 			compat := worseCompat(pv.Compat, match.Compat)
@@ -120,11 +127,14 @@ func commonVersions(v ecosystem.Versioning, assessments []*ecosystem.Assessment)
 				pv.DroppedFor = unionSorted(pv.DroppedFor, match.DroppedFor)
 			}
 		}
-		if keep {
-			out = append(out, pv)
+	}
+	kept := out[:0]
+	for i, pv := range out {
+		if !dropped[i] {
+			kept = append(kept, pv)
 		}
 	}
-	return out
+	return kept
 }
 
 // unionSorted is a and b's members, sorted, in a new slice.

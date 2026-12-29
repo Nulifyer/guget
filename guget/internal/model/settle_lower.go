@@ -30,12 +30,13 @@ type tooNew struct {
 // failed. With IgnoreNeeds the versions picked are only checked against the
 // declarations in scope.
 func Settle(ws *Workspace, req SettleRequest) Settlement {
-	first := settleOnce(ws, req)
+	rows := rowMemo{}
+	first := settleOnce(ws, req, rows)
 	s, left := first, newLeftOut(ws)
 	var past []tooNew
 	for left.add(s.tooNew) {
 		past = append(past, s.tooNew...)
-		s = left.original(settleOnce(left.ws, left.request(req)))
+		s = left.original(settleOnce(left.ws, left.request(req), rows))
 	}
 	if len(past) == 0 {
 		return first
@@ -44,7 +45,7 @@ func Settle(ws *Workspace, req SettleRequest) Settlement {
 		m, was := &s.Moves[i], first.Moves[i]
 		m.Own = was.Own
 		at := slices.IndexFunc(past, func(p tooNew) bool {
-			return p.ref == m.Ref || SharesEntry(p.ref, m.Ref) && SamePackage(m.Ref.Project.Ecosystem, p.ref.Dependency().Name, m.Ref.Dependency().Name)
+			return p.ref == m.Ref || SamePackage(m.Ref.Project.Ecosystem, p.ref.Dependency().Name, m.Ref.Dependency().Name) && SharesEntry(p.ref, m.Ref)
 		})
 		switch {
 		case m.To == "" && was.To == "" && was.Why != WhyNothing:
@@ -172,16 +173,22 @@ func atOrPast(ref Ref, to string, refuses func(ecosystem.PublishedVersion) bool)
 // tooNewInBulk are the versions that keep refs[k] from moving to moves[k].To,
 // for each k that held[k] holds back. One that waits for another such move is
 // left until that one has its version.
-func tooNewInBulk(ws *Workspace, refs []Ref, moves []BulkMove, held []*Blocker, everyProject bool) []tooNew {
-	t := &coupling{ws: ws, sharers: newSharers(ws), definitions: true}
-	// setters are the moves of the package need names, in its project.
+func tooNewInBulk(ws *Workspace, sharers *sharers, refs []Ref, moves []BulkMove, held []*Blocker, everyProject bool) []tooNew {
+	t := &coupling{ws: ws, sharers: sharers, definitions: true}
+	var sets map[place][]int
+	// setters reports whether is holds for one of the moves of the package
+	// need names, in its project.
 	setters := func(id ecosystem.ID, need Blocker, is func(j int) bool) bool {
-		for j, move := range moves {
-			if move.Ecosystem == id && slices.Contains(move.Projects, need.Project) && SamePackage(id, move.Package, need.Name) && is(j) {
-				return true
+		if sets == nil {
+			sets = map[place][]int{}
+			for j, move := range moves {
+				for _, project := range move.Projects {
+					at := place{move.Ecosystem, project, nameKey(move.Ecosystem, move.Package)}
+					sets[at] = append(sets[at], j)
+				}
 			}
 		}
-		return false
+		return slices.ContainsFunc(sets[place{id, need.Project, nameKey(id, need.Name)}], is)
 	}
 	lowers := func(j int) bool {
 		if held[j] == nil {

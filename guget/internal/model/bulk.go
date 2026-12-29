@@ -154,7 +154,10 @@ func MeetsMinimum(v ecosystem.Versioning, version, minimum string) bool {
 // first, with everyProject also of the projects that restore with them
 // (ecosystem.LinkedBlockers).
 func BulkMovesOf(ws *Workspace, refs []Ref, to []string, everyProject bool) []BulkMove {
-	sharers := newSharers(ws)
+	return bulkMovesOf(ws, newSharers(ws), refs, to, everyProject)
+}
+
+func bulkMovesOf(ws *Workspace, sharers *sharers, refs []Ref, to []string, everyProject bool) []BulkMove {
 	moves := make([]BulkMove, len(refs))
 	for i, ref := range refs {
 		moves[i] = bulkMoveOf(sharers, ref, to[i], everyProject)

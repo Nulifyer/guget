@@ -30,13 +30,13 @@ import (
 // Declarations that take their version from one shared entry, such as a
 // pnpm catalog's or a central package file's, end on one version, linked or
 // not: writing it moves them all (entryTargets).
-func refTargets(refs []Ref, policy updates.Policy, pick UpdatePick, pinsStay bool) refPlan {
+func refTargets(refs []Ref, policy updates.Policy, pick UpdatePick, pinsStay bool, rows rowMemo) refPlan {
 	n := len(refs)
 	p := refPlan{targets: make([]string, n), loading: make([]bool, n), shared: make([]bool, n), capped: make([]int, n), group: make([]int, n)}
 	targets, loading := p.targets, p.loading
 	own := make([]string, n)
 	for i, ref := range refs {
-		own[i], loading[i] = pick(NewRow([]Ref{ref}, policy))
+		own[i], loading[i] = pick(rows.of(ref, policy))
 		targets[i] = own[i]
 		p.capped[i], p.group[i] = -1, -1
 	}

@@ -29,6 +29,31 @@ type UpdateOptions struct {
 	// own: one the user chose (v, --version). Otherwise a declaration is
 	// never moved down; it stays where it is.
 	Downgrade bool
+	// rows, when set, has the rows of single declarations already made.
+	rows rowMemo
+}
+
+// rowMemo has the rows of single declarations, each made once: one of a
+// package with hundreds of releases is what choosing versions spends its time
+// on. A nil one makes them anew.
+type rowMemo map[rowKey]*Row
+
+type rowKey struct {
+	ref    Ref
+	policy updates.Policy
+}
+
+func (m rowMemo) of(ref Ref, policy updates.Policy) Row {
+	if m == nil {
+		return NewRow([]Ref{ref}, policy)
+	}
+	key := rowKey{ref, policy}
+	row := m[key]
+	if row == nil {
+		made := NewRow([]Ref{ref}, policy)
+		row, m[key] = &made, &made
+	}
+	return *row
 }
 
 // UpdateChoice is what an update of some declarations of one package
@@ -83,7 +108,7 @@ type UpdateChoice struct {
 func ChooseUpdate(refs []Ref, opts UpdateOptions, pick UpdatePick) UpdateChoice {
 	var c UpdateChoice
 	owners := make(map[string][]Ref)
-	plan := refTargets(refs, opts.Policy, pick, opts.SkipPins)
+	plan := refTargets(refs, opts.Policy, pick, opts.SkipPins, opts.rows)
 	targets, loads, shared := plan.targets, plan.loading, plan.shared
 	for i, by := range plan.capped {
 		if by >= 0 {
@@ -99,7 +124,7 @@ func ChooseUpdate(refs []Ref, opts UpdateOptions, pick UpdatePick) UpdateChoice 
 			}
 			continue
 		}
-		row := NewRow([]Ref{ref}, opts.Policy)
+		row := opts.rows.of(ref, opts.Policy)
 		target, loading := targets[i], loads[i]
 		if opts.SkipPins && dep.Pinned {
 			if target != "" && !loading {
@@ -133,7 +158,7 @@ func ChooseUpdate(refs []Ref, opts UpdateOptions, pick UpdatePick) UpdateChoice 
 			}
 		}
 		if target != "" && !opts.Downgrade {
-			if current := versionOf(resolvedDependency(ref), row.Versioning()).current; current != "" && ecosystem.Newer(row.Versioning(), current, target) {
+			if current := row.Current; current != "" && ecosystem.Newer(row.Versioning(), current, target) {
 				// Never down, whatever the pick says.
 				target = ""
 			}
