@@ -18,6 +18,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/nulifyer/guget/internal/ecosystem"
 	"github.com/nulifyer/guget/internal/ecosystem/fetch"
 	nugetconfig "github.com/nulifyer/guget/internal/ecosystem/nuget/config"
 	"github.com/nulifyer/guget/internal/ecosystem/nuget/framework"
@@ -252,7 +253,7 @@ func (d *deprecationRaw) toDeprecation() *PackageDeprecation {
 
 // ErrPackageNotFound reports that a source has no version of a package. It
 // is an answer, not a source failure.
-var ErrPackageNotFound = errors.New("not found")
+var ErrPackageNotFound = ecosystem.ErrPackageNotFound
 
 // authTransport injects Basic Auth and, like NuGet restore, asks credential
 // providers when a feed answers 401 or 403. A host a feed redirects to gets

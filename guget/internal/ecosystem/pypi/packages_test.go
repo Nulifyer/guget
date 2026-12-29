@@ -2,6 +2,7 @@ package pypi
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
@@ -224,6 +225,9 @@ func TestDependenciesSplitExtrasAndMarkers(t *testing.T) {
 	}
 	if _, err := a.Dependencies(ctx, p, "corp-utils", "2.0b2"); err == nil || !strings.Contains(err.Error(), "PEP 658") {
 		t.Errorf("no metadata: %v", err)
+	}
+	if _, err := a.Package(ctx, p, "nothing-here"); !errors.Is(err, ecosystem.ErrPackageNotFound) {
+		t.Errorf("missing project: %v", err)
 	}
 	if _, err := a.Dependencies(ctx, p, "corp-utils", "3.0"); err == nil || !strings.Contains(err.Error(), "is not on corp.test") {
 		t.Errorf("missing version: %v", err)

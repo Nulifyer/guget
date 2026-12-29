@@ -144,7 +144,7 @@ func (a *Adapter) usesCentral(project ecosystem.Project) bool {
 }
 
 // errNotFound marks a package no repository has.
-var errNotFound = errors.New("not found")
+var errNotFound = ecosystem.ErrPackageNotFound
 
 type notFoundError struct{ msg string }
 

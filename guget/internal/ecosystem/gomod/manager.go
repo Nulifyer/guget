@@ -183,6 +183,9 @@ func (a *Adapter) Package(ctx context.Context, project ecosystem.Project, name s
 		return ecosystem.PackageInfo{}, fmt.Errorf("%q is not a module path: %v", name, err)
 	}
 	proxy, info, err := a.lookup(ctx, project, name)
+	if errors.Is(err, errNotFound) && !errors.Is(err, errDirect) {
+		return ecosystem.PackageInfo{}, ecosystem.NotFound(err.Error())
+	}
 	if err != nil {
 		return ecosystem.PackageInfo{}, err
 	}

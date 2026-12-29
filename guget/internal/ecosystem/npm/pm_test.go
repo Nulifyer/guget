@@ -2,6 +2,7 @@ package npm
 
 import (
 	"context"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -217,7 +218,7 @@ func TestPackageListsVersionsNewestFirst(t *testing.T) {
 		info.Homepage != "" || strings.Join(info.Authors, ",") != "azer" || info.Source != reg.URL+"/" || info.Deprecated != "" {
 		t.Errorf("info = %+v", info)
 	}
-	if _, err := a.Package(context.Background(), p, "missing"); err == nil || !strings.Contains(err.Error(), "has no package missing") {
+	if _, err := a.Package(context.Background(), p, "missing"); !errors.Is(err, ecosystem.ErrPackageNotFound) || !strings.Contains(err.Error(), "has no package missing") {
 		t.Errorf("missing: %v", err)
 	}
 }

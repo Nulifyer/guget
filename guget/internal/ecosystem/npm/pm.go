@@ -222,7 +222,7 @@ func (a *Adapter) Package(ctx context.Context, project ecosystem.Project, name s
 	doc, err := a.client.packument(ctx, cfg, registry, name, true)
 	if err != nil {
 		if fetch.IsNotFound(err) {
-			return ecosystem.PackageInfo{}, fmt.Errorf("%s has no package %s", fetch.Host(registry), name)
+			return ecosystem.PackageInfo{}, ecosystem.NotFound(fmt.Sprintf("%s has no package %s", fetch.Host(registry), name))
 		}
 		return ecosystem.PackageInfo{}, err
 	}

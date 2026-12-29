@@ -2,6 +2,7 @@ package gomod
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -81,8 +82,13 @@ func TestPackage(t *testing.T) {
 	if err != nil || gone.Deprecated != "use github.com/acme/lib." {
 		t.Errorf("deprecated module: %+v, %v", gone, err)
 	}
-	if _, err := a.Package(context.Background(), project, "github.com/acme/missing"); err == nil || !strings.Contains(err.Error(), "not found") {
+	if _, err := a.Package(context.Background(), project, "github.com/acme/missing"); !errors.Is(err, ecosystem.ErrPackageNotFound) || !strings.Contains(err.Error(), "not found") {
 		t.Errorf("missing module: %v", err)
+	}
+	// With "direct" next in GOPROXY the module's own repository may have it.
+	a = New(Options{HTTP: srv.Client(), Proxy: srv.URL + ",direct", Env: envOf(nil)})
+	if _, err := a.Package(context.Background(), managerProject(t, a, "module m\n"), "github.com/acme/missing"); err == nil || errors.Is(err, ecosystem.ErrPackageNotFound) {
+		t.Errorf("missing module with direct: %v", err)
 	}
 }
 

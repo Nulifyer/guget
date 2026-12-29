@@ -2,6 +2,7 @@ package maven
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -291,8 +292,8 @@ func TestMissingCredentialsFailRedacted(t *testing.T) {
 	if len(corp.credentialed()) > 0 {
 		t.Errorf("credentials were sent with no settings: %v", corp.credentialed())
 	}
-	if _, err := a.Package(context.Background(), project, "com.corp:secret"); err == nil {
-		t.Errorf("Package succeeded without credentials")
+	if _, err := a.Package(context.Background(), project, "com.corp:secret"); err == nil || errors.Is(err, ecosystem.ErrPackageNotFound) {
+		t.Errorf("Package succeeded or says not found without credentials")
 	}
 }
 

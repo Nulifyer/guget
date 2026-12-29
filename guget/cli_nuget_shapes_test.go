@@ -268,3 +268,36 @@ func TestAddWritesTheTargetsItCan(t *testing.T) {
 		t.Error("b/package.json was not written")
 	}
 }
+
+// Registries that answer and do not have the package refuse the add, as for
+// NuGet, when another target's registry has it. With no registry that has it
+// the command fails for want of a source.
+func TestAddNamesTheTargetWhoseRegistryLacksThePackage(t *testing.T) {
+	isolateEcosystemHome(t)
+	has, _ := npmRegistry(t, map[string]string{"is-odd": `{"name":"is-odd","dist-tags":{"latest":"3.0.1"},"versions":{"3.0.1":{}}}`})
+	lacks, _ := npmRegistry(t, nil)
+	down, _ := npmRegistry(t, map[string]string{"is-odd": ""})
+	for _, tc := range []struct {
+		name, a, b string
+		code       ExitCode
+		says       string
+	}{
+		{"one lacks it", has.URL, lacks.URL, ExitRefused, "edit refused: is-odd 3.0.1 is not published in the registries b uses"},
+		{"both lack it", lacks.URL, lacks.URL, ExitSource, "no registry supplied metadata for is-odd: "},
+		{"one does not answer", has.URL, down.URL, ExitSource, "no registry supplied metadata for is-odd: "},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			root := writeWorkspace(t, map[string]string{
+				"a/package.json": `{"name": "a", "dependencies": {}}`, "a/.npmrc": "registry=" + tc.a + "/\n",
+				"b/package.json": `{"name": "b", "dependencies": {}}`, "b/.npmrc": "registry=" + tc.b + "/\n",
+			})
+			code, _, stderr := runHermetic(t, "add", "is-odd", "--version", "3.0.1", "--file", "a/package.json", "--file", "b/package.json", "--project", root)
+			if code != tc.code || !strings.Contains(filepath.ToSlash(stderr), tc.says) {
+				t.Errorf("code %d, want %d: %s", code, tc.code, stderr)
+			}
+			if strings.Contains(readFile(t, filepath.Join(root, "a", "package.json")), "is-odd") {
+				t.Error("a/package.json was written")
+			}
+		})
+	}
+}

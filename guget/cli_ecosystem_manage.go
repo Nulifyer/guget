@@ -8,7 +8,6 @@ import (
 	"strings"
 
 	"github.com/nulifyer/guget/internal/ecosystem"
-	"github.com/nulifyer/guget/internal/ecosystem/nuget/feed"
 	"github.com/nulifyer/guget/internal/edit"
 	"github.com/nulifyer/guget/internal/logging"
 	"github.com/nulifyer/guget/internal/model"
@@ -126,8 +125,8 @@ func (r *cliRuntime) planEcoAddCommand(ctx context.Context, inv *cliInvocation, 
 			return mutationPlan{}, ExitInterrupted
 		case metadataTimedOut(ctx, metaCtx):
 			return mutationPlan{}, metadataTimeout(inv, metaCtx, registryHosts(managers[i].Registries(p.project))...)
-		case errors.Is(err, feed.ErrPackageNotFound) && len(targets) > 1,
-			len(unread[i]) > 0 && (errors.Is(err, feed.ErrPackageNotFound) || errors.Is(err, feed.ErrNoSource)):
+		case errors.Is(err, ecosystem.ErrPackageNotFound) && len(targets) > 1,
+			len(unread[i]) > 0 && (errors.Is(err, ecosystem.ErrPackageNotFound) || errors.Is(err, ecosystem.ErrNoSource)):
 			missing[i] = err
 		case err != nil:
 			return mutationPlan{}, inv.fail(ExitSource, "no registry supplied metadata for %s: %s", name, logging.RedactCredentials(err.Error()))

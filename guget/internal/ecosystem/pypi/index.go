@@ -111,7 +111,8 @@ func hasMetadata(raw json.RawMessage) bool {
 // notFound is an index's answer that it has no such project.
 type notFound struct{ name, host string }
 
-func (e *notFound) Error() string { return e.name + " is not on " + e.host }
+func (e *notFound) Error() string        { return e.name + " is not on " + e.host }
+func (e *notFound) Is(target error) bool { return target == ecosystem.ErrPackageNotFound }
 
 // isNotFound reports whether err is an index's "no such project", which
 // the page cache keeps like a page.

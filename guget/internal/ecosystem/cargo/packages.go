@@ -368,7 +368,7 @@ func (a *Adapter) packageIn(ctx context.Context, project ecosystem.Project, sour
 // notFound words an index failure for one crate.
 func (a *Adapter) notFound(err error, info registryInfo, name string) error {
 	if errors.Is(err, errNotFound) {
-		return fmt.Errorf("no crate named %s in %s", name, registryName(info))
+		return ecosystem.NotFound(fmt.Sprintf("no crate named %s in %s", name, registryName(info)))
 	}
 	return err
 }

@@ -3,6 +3,7 @@ package cargo
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -178,7 +179,7 @@ func TestPackageCratesIO(t *testing.T) {
 	if calls := api.calls(); len(calls) != 1 || calls[0] != "/api/v1/crates/serde" {
 		t.Errorf("API calls %q", calls)
 	}
-	if _, err := a.Package(context.Background(), projects[0], "nothing"); err == nil || !strings.Contains(err.Error(), "no crate named nothing in crates.io") {
+	if _, err := a.Package(context.Background(), projects[0], "nothing"); !errors.Is(err, ecosystem.ErrPackageNotFound) || !strings.Contains(err.Error(), "no crate named nothing in crates.io") {
 		t.Errorf("missing crate: %v", err)
 	}
 }
