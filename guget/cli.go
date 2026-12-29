@@ -1955,7 +1955,7 @@ func (r *cliRuntime) runSearch(ctx context.Context, inv *cliInvocation) ExitCode
 		for _, err := range failures {
 			warnings = append(warnings, fmt.Sprintf("%s search failed: %v", searched, err))
 		}
-		warnings = append(warnings, searchNotes(from)...)
+		warnings = append(warnings, searchNotes(from, query)...)
 		for _, result := range results {
 			row := searchRow{
 				Ecosystem: string(searched), Package: result.Name, Version: result.Latest, Description: result.Description, Authors: []string{},

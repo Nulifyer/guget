@@ -326,16 +326,16 @@ func (s *packageSearch) debounceCmd(query string) ui.Effect {
 	})
 }
 
-// searchNotes say where the versions a search of projects finds come from,
-// when that is not the registry they install from (Go's search reads
-// pkg.go.dev), each once.
-func searchNotes(projects []*ecoProject) []string {
+// searchNotes say where the versions a finished search of projects for query
+// found come from, when that is not the registry they install from (Go's
+// search reads pkg.go.dev), each once.
+func searchNotes(projects []*ecoProject, query string) []string {
 	var notes []string
 	for _, p := range projects {
 		if noter, ok := p.adapter.(interface {
-			SearchNote(ecosystem.Project) string
+			SearchNote(query string) string
 		}); ok {
-			if note := noter.SearchNote(p.project); note != "" && !slices.Contains(notes, note) {
+			if note := noter.SearchNote(query); note != "" && !slices.Contains(notes, note) {
 				notes = append(notes, note)
 			}
 		}
@@ -372,13 +372,14 @@ func (s *packageSearch) doSearchCmd(query string) ui.Effect {
 			defer close(reports)
 			defer cancel()
 			ecoSearchStream(ctx, projects, source, query, 50, prerelease, func(p ecoSearchProgress) {
+				p.notes = searchNotes(projects, query)
 				select {
 				case reports <- p:
 				case <-ctx.Done():
 				}
 			})
 		}()
-		return searchReportCmd(ctx, reports, name, searchResultsMsg{requestID: requestID, id: id, query: query, notes: searchNotes(projects)})()
+		return searchReportCmd(ctx, reports, name, searchResultsMsg{requestID: requestID, id: id, query: query})()
 	}
 }
 
@@ -392,7 +393,7 @@ func searchReportCmd(ctx context.Context, reports <-chan ecoSearchProgress, name
 		if !ok {
 			return nil
 		}
-		msg.ecoResults, msg.pending = p.results, p.pending
+		msg.ecoResults, msg.pending, msg.notes = p.results, p.pending, p.notes
 		if !p.done {
 			msg.next = searchReportCmd(ctx, reports, name, msg)
 			return msg

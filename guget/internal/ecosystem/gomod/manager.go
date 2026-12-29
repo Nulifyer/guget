@@ -46,6 +46,7 @@ func (a *Adapter) Search(ctx context.Context, project ecosystem.Project, query s
 	if limit <= 0 {
 		limit = defaultSearchLimit
 	}
+	a.siteAnswered.Delete(q)
 	isPath := module.CheckPath(q) == nil
 	r := a.env.route(q)
 	if r.source == SourceOff || !a.env.public(q, r.first()) {
@@ -73,6 +74,7 @@ func (a *Adapter) Search(ctx context.Context, project ecosystem.Project, query s
 		}
 		return nil, fmt.Errorf("pkg.go.dev search: %w", err)
 	}
+	a.siteAnswered.Store(q, true)
 	seen := map[string]bool{}
 	for _, r := range out {
 		seen[r.Name] = true
@@ -90,12 +92,16 @@ func (a *Adapter) Search(ctx context.Context, project ecosystem.Project, query s
 	return out, nil
 }
 
-// SearchNote is the line search output adds when GOPROXY's first entry is
-// not the public proxy: search's versions are pkg.go.dev's, which follows the
-// public proxy, so a company proxy may serve other versions. Empty when
-// GOPROXY starts with the public proxy. The proxy is named by host, never
-// with its credentials.
-func (a *Adapter) SearchNote(ecosystem.Project) string {
+// SearchNote is the line search output adds when pkg.go.dev answered the last
+// Search for query and GOPROXY's first entry is not the public proxy: the
+// versions are pkg.go.dev's, which follows the public proxy, so a company
+// proxy may serve other ones. Empty when GOPROXY starts with the public proxy,
+// or only the proxies answered. The proxy is named by host, never with its
+// credentials.
+func (a *Adapter) SearchNote(query string) string {
+	if _, answered := a.siteAnswered.Load(strings.TrimSpace(query)); !answered {
+		return ""
+	}
 	specs, err := parseProxyList(a.env.proxyList())
 	if err != nil || len(specs) == 0 {
 		return ""

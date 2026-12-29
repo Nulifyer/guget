@@ -896,6 +896,8 @@ type ecoSearchProgress struct {
 	// sources; done is set in the last report, once every search ended.
 	pending []string
 	done    bool
+	// notes are searchNotes, which the TUI adds.
+	notes []string
 }
 
 // ecoSearchStream is ecoSearchWith reporting as results arrive: a search

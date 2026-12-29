@@ -37,6 +37,9 @@ type Adapter struct {
 	osv    *osv.Client
 	direct bool
 
+	// siteAnswered has the queries (Search) pkg.go.dev answered.
+	siteAnswered sync.Map
+
 	treesOnce sync.Once
 	ownTrees  *treeStore
 }
