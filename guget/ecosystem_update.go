@@ -43,8 +43,9 @@ type ecoUpdate struct {
 	lacks         []string
 	// stop is the need nothing meets, and waiting a package needed that is
 	// still loading: nothing moves. stays say why declarations stay that a
-	// definition or an entry keeps, kept counts them, and stops say why
-	// others move less far than they could alone, limited those of them that
+	// definition or an entry keeps, kept counts them and those capped says
+	// stay, and stops say why others move less far than they could alone,
+	// limited those of them that
 	// another project's use of the entry keeps back. unanswered is what a
 	// source said when one failed for the package. passed are what linked
 	// projects, left alone, have against the update.

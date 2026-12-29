@@ -226,3 +226,26 @@ func TestCtrlUCapsTheLinkedProjectsItNames(t *testing.T) {
 	_, said := tc.ctrlUMoves(t)
 	saysOnce(t, "Ctrl+U", said, "linked projects stay lower: ", "linked projects stay lower: p1.csproj, p2.csproj, p3.csproj and 2 more\n")
 }
+
+// U counts as already newer what stays without a reason it names, here new and
+// app. lib, which a linked project stops at a lower version, still moves.
+func TestUCountsOnlyWhatStays(t *testing.T) {
+	tc := bulkCase{feeds: oneFeed(packageA), files: map[string]string{
+		"app/app.csproj": linkedNeedsProject([]string{"lib", "low"}, "A [1.5.0,1.6.0)"),
+		"lib/lib.csproj": linkedNeedsProject(nil, "A 1.0.0"), "low/low.csproj": linkedNeedsProject(nil, "A 1.5.0"),
+		"new/new.csproj": linkedNeedsProject(nil, "A 2.0.0"), "old/old.csproj": linkedNeedsProject(nil, "A 1.0.0")}}
+	tc.serve(t)
+	root := tc.write(t)
+	g := newGoldenApp(t, root, 240, 40)
+	g.selectProject("All Projects")
+	g.m.focus = focusPackages
+	g.selectPackage("A")
+	g.press("U")
+	g.settle()
+	status := g.m.ctx.StatusLine
+	for _, want := range []string{"lib.csproj stops at 1.5.0", "low.csproj stays at 1.5.0", "; 2 already newer;"} {
+		if !strings.Contains(status, want) {
+			t.Errorf("the status lacks %q: %s", want, status)
+		}
+	}
+}

@@ -87,6 +87,9 @@ func (s bulkSettlement) single(projects []*ecoProject, refs []ecoRef, req model.
 		}
 		switch {
 		case note == "":
+			if move.Cap != nil && move.To == "" {
+				up.kept++ // capped says why
+			}
 		case move.To != "":
 			if !slices.Contains(up.stops, note) {
 				up.stops = append(up.stops, note)

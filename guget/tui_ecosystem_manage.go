@@ -474,7 +474,7 @@ func (m *App) applyEcoUpdate(up ecoUpdate, name, written string, follow bool) ui
 				if raises != "" {
 					summary += "; " + raises
 				}
-				if n := skipped - len(capped) - kept; n > 0 {
+				if n := skipped - kept; n > 0 {
 					summary += fmt.Sprintf("; %d already newer", n)
 				}
 				for _, note := range slices.Concat(capped, limited) {
