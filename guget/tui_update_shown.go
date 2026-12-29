@@ -388,6 +388,9 @@ func (m *App) startShownUpdate(plan shownUpdatePlan) ui.Effect {
 	say := func(moves []model.SettledMove) (first *model.Blocker) {
 		for _, move := range moves {
 			text := plan.settled.stopText(move, "stays")
+			if move.Unread != "" {
+				text = "stays in " + plan.settled.project(move.Ref) + ": " + logging.RedactCredentials(move.Unread)
+			}
 			if text == "" || move.Along {
 				continue
 			}

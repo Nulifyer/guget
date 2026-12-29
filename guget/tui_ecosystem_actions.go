@@ -166,11 +166,11 @@ func (m *App) updateEcoPackageAsked(row packageRow, scope actionScope, asked []p
 	if !m.canMutate() {
 		return nil
 	}
+	if up.unanswered != "" {
+		return m.errorStatus("Not updated: " + row.name + ": " + logging.RedactCredentials(up.unanswered))
+	}
 	if len(up.edited) == 0 {
-		switch {
-		case up.unanswered != "":
-			return m.errorStatus("Not updated: " + row.name + ": " + logging.RedactCredentials(up.unanswered))
-		case len(up.stays) > 0:
+		if len(up.stays) > 0 {
 			return m.errorStatus(row.name + " " + strings.Join(up.stays, "; "))
 		}
 		if sources := unansweredOf(refs); len(sources) > 0 && up.pinned == 0 {

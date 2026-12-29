@@ -44,6 +44,8 @@ type offering struct {
 	d        ecosystem.Dependency
 	versions []string
 	err      string
+	// unanswered is what one source said while another answered.
+	unanswered string
 }
 
 func offer(name, at string, versions ...string) offering {
@@ -66,7 +68,11 @@ func settleProject(a ecosystem.Adapter, name string, deps ...offering) *model.Pr
 			o.d.VersionOwner = p.Manifest
 		}
 		p.Dependencies = append(p.Dependencies, o.d)
-		p.Assessments = append(p.Assessments, ecosystem.Assessment{Err: o.err, Versions: versions(a.Versioning(), o.versions...)})
+		assessed := ecosystem.Assessment{Err: o.err, Versions: versions(a.Versioning(), o.versions...)}
+		if o.unanswered != "" {
+			assessed.Unanswered = []ecosystem.SourceProblem{{Source: "https://corp.example/", Err: o.unanswered}}
+		}
+		p.Assessments = append(p.Assessments, assessed)
 	}
 	return p
 }
@@ -258,17 +264,38 @@ func TestSettleWritesAnEntryOnceAndWaitsForTheRest(t *testing.T) {
 	}
 }
 
-// A package beside a shared entry that could not be read may limit it.
-func TestSettleLeavesAnEntryBesideAnUnreadPackage(t *testing.T) {
+// An entry stays when a source failed for one of its users, or for a package
+// one of them has beside it, whether or not the update covers that project.
+// The package's other declarations move.
+func TestSettleLeavesAnEntryWithAnUnreadUser(t *testing.T) {
 	const catalog = "/w/catalog"
 	peers := needingAdapter{pastSpec(npmAdapter), nil}
 	entry := offer("a", "1.0.0", "2.0.0", "1.0.0").from(catalog, ecosystem.ViaCatalog, "a")
-	gone := offer("gone", "1.0.0")
-	gone.err = "404 Not Found"
-	one := settleProject(peers, "one", entry)
-	got, s := settled(t, model.SettleRequest{}, []*model.Project{one, settleProject(peers, "two", entry, gone)}, one)
-	if !slices.Equal(got, []string{"one a stays (unanswered)"}) || !strings.Contains(s.Moves[0].Unread, "404 Not Found (gone, beside it in two)") {
-		t.Errorf("got %q, %q", got, s.Moves[0].Unread)
+	fails := func(o offering, err string) offering { o.versions, o.err = nil, err; return o }
+	partly := entry
+	partly.unanswered = "timed out"
+	for _, tc := range []struct {
+		name       string
+		two        []offering
+		want, said string
+	}{
+		{"no failure", []offering{entry}, "one a 2.0.0", ""},
+		{"the package", []offering{fails(entry, "a: refused")}, "one a stays (unanswered)", "refused (a in two)"},
+		{"one source of the package", []offering{partly}, "one a stays (unanswered)", "timed out (a in two)"},
+		{"a package beside it", []offering{entry, fails(offer("gone", "1.0.0"), "gone: 404 Not Found")}, "one a stays (unanswered)", "404 Not Found (gone, beside it in two)"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			one, two, own := settleProject(peers, "one", entry), settleProject(peers, "two", tc.two...), settleProject(peers, "own", offer("a", "1.0.0", "2.0.0", "1.0.0"))
+			projects := []*model.Project{one, two, own}
+			got, s := settled(t, model.SettleRequest{}, projects, one, own)
+			if want := []string{tc.want, "own a 2.0.0"}; !slices.Equal(got, want) || s.Moves[0].Unread != tc.said {
+				t.Errorf("out of scope: got %q, %q; want %q, %q", got, s.Moves[0].Unread, want, tc.said)
+			}
+			got, _ = settled(t, model.SettleRequest{}, projects, projects...)
+			if !slices.Contains(got, tc.want) {
+				t.Errorf("in scope: got %q, want %q", got, tc.want)
+			}
+		})
 	}
 }
 
@@ -287,6 +314,9 @@ func TestSettleOnePackage(t *testing.T) {
 	}
 	failing := shared("b")
 	failing.err = "connection refused"
+	needsA := needingAdapter{npmAdapter, map[string]string{"plugin 2.0.0": "a >=2.0.0"}}
+	unread := entry("a")
+	unread.err = "connection refused"
 	newest := func(r model.Row) (string, bool) { return r.UpdateTo(), r.State == model.Loading }
 	write := func(version string) model.UpdatePick {
 		return func(model.Row) (string, bool) { return version, false }
@@ -316,7 +346,12 @@ func TestSettleOnePackage(t *testing.T) {
 		{name: "a definition with nothing newer in common", projects: []*model.Project{settleProject(npmAdapter, "one", shared("a", "1.2.0", "1.0.0"), shared("b", "1.3.0", "1.0.0"))},
 			moves: []string{"one a stays (shared with b)"}},
 		{name: "a definition one user of which has no answer", projects: []*model.Project{settleProject(npmAdapter, "one", shared("a", "1.2.0", "1.0.0"), failing)},
-			moves: []string{"one a stays (shared with b)"}},
+			moves: []string{"one a stays (unanswered)"}},
+		{name: "an entry one user of which has no answer", projects: []*model.Project{settleProject(npmAdapter, "one", entry("a", "2.0.0", "1.0.0")), settleProject(npmAdapter, "two", unread)},
+			moves: []string{"one a stays (unanswered)"}},
+		{name: "a needed entry one user of which has no answer", projects: []*model.Project{
+			settleProject(needsA, "one", offer("plugin", "1.0.0", "2.0.0", "1.0.0"), entry("a", "2.0.0", "1.0.0")), settleProject(needsA, "two", unread)},
+			moves: []string{"one plugin stays (needs a)"}, stop: "a"},
 		{name: "a version picked that a user of the definition lacks", version: "1.2.0", projects: []*model.Project{settleProject(npmAdapter, "one", shared("a", "1.2.0", "1.1.0", "1.0.0"), shared("b", "1.3.0", "1.1.0", "1.0.0"))},
 			moves: []string{"one a 1.2.0"}, also: []string{"sharer one b 1.2.0 (lacks it)"}},
 		{name: "an entry", projects: []*model.Project{settleProject(npmAdapter, "one", entry("a", "3.0.0", "2.0.0", "1.0.0")), settleProject(npmAdapter, "two", entry("a", "3.0.0~x", "2.0.0", "1.0.0"))},

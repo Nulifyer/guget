@@ -347,7 +347,9 @@ and no newer version fits both`. `v` writes the version you pick without
 asking, and the status line then warns: `com.example:b has no 1.2.0`.
 
 When a source does not answer for a package in one project, `u` and `U` leave
-the package where it is in every project and show what the source said.
+the package where it is in every project and show what the source said. A shared
+entry also stays when a source fails for a project you did not select that uses
+it, or for an npm package beside it in one of its projects.
 
 Guget reads this from what the versions declare: NuGet dependency groups, npm
 `peerDependencies`, and Python requirements. Restore still validates the full

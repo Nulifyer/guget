@@ -168,6 +168,13 @@ var (
 	cargoWorkspace = map[string]string{"Cargo.toml": cargoOfTwo, "one/Cargo.toml": crate("one", `a = { workspace = true }`), "two/Cargo.toml": crate("two", `a = { workspace = true }`)}
 	cargoTwo       = map[string]string{"one/Cargo.toml": crate("one", `a = "1.0.0"`), "two/Cargo.toml": crate("two", `a = "1.0.0"`)}
 
+	cargoWorkspaceB = map[string]string{"Cargo.toml": cargoOfTwo, "one/Cargo.toml": crate("one", `a = { workspace = true }`, `b = "1.0.0"`), "two/Cargo.toml": crate("two", `a = { workspace = true }`)}
+	twoFails        = map[string]ecosystem.Assessment{"two a": {Err: "a: connection refused"}, "a": listing("2.0.0", "1.0.0"), "b": listing("2.0.0", "1.0.0")}
+
+	goneCatalog = map[string]string{"package.json": `{"name":"root"}`, "pnpm-workspace.yaml": catalogOfTwo + "  x: ^1.0.0\n",
+		"a/package.json": packageJSON("a", `"dependencies":{"x":"catalog:"}`), "b/package.json": packageJSON("b", `"dependencies":{"x":"catalog:","gone":"^1.0.0"}`)}
+	goneVersions = peerDocs{"x": {{"1.0.0", ""}, {"2.0.0", ""}}}
+
 	nodeCatalog = map[string]string{"package.json": `{"name":"root"}`, "pnpm-workspace.yaml": catalogOfTwo + "  x: ^1.0.0\n",
 		"a/package.json": packageJSON("a", `"dependencies":{"x":"catalog:"}`), "b/package.json": packageJSON("b", node18+`"dependencies":{"x":"catalog:"}`)}
 	nodeVersions = peerDocs{"x": {{"1.0.0", ""}, {"2.0.0", ""}, {"3.0.0", needsNode22}}}
@@ -231,6 +238,18 @@ var singleCases = []singleCase{
 			moves: []string{"a x ^3.0.0", "b x ^3.0.0"}}},
 	{pkg: "host", says: "plugin",
 		bulkCase: bulkCase{name: "pnpm catalog, a peer beside it caps it, all projects", files: hostCatalog, npm: hostCapped}},
+	{pkg: "x", says: "gone, beside it in b",
+		bulkCase: bulkCase{name: "pnpm catalog, a package that cannot be read beside it", files: goneCatalog, npm: goneVersions}},
+	{pkg: "x", says: "gone, beside it in b",
+		bulkCase: bulkCase{name: "pnpm catalog, a package that cannot be read beside it in the project left out", files: goneCatalog, npm: goneVersions, file: "a/package.json"}},
+	{pkg: "a", says: "refused (a in two)",
+		bulkCase: bulkCase{name: "Cargo workspace dependency, no answer for the crate left out", files: cargoWorkspaceB, answers: twoFails, file: "one/Cargo.toml"}},
+	{pkg: "g:a", says: "refused (g:b in app)",
+		bulkCase: bulkCase{name: "Maven property, no answer for one package, the other alone in another project",
+			files:   map[string]string{"one/pom.xml": sharedInOne["one/pom.xml"], "two/pom.xml": pom("", "a 1.0.0")},
+			answers: map[string]ecosystem.Assessment{"g:a": listing("1.2.0", "1.0.0"), "g:b": {Err: "g:b: connection refused"}}}},
+	{pkg: "a", says: "refused",
+		bulkCase: bulkCase{name: "Cargo workspace dependency, no answer for one crate", files: cargoWorkspaceB, answers: twoFails}},
 	{pkg: "host", says: "stops at 1.5.0 in a, not 2.0.0: it shares its version with b",
 		bulkCase: bulkCase{name: "pnpm catalog, a peer beside it in the project left out caps it", files: hostCatalog, npm: hostCapped, file: "a/package.json",
 			moves: []string{"a host ^1.5.0", "b host ^1.5.0"}}},
@@ -613,5 +632,45 @@ func TestUpdateWithoutAnAnswerForOneProjectNamesIt(t *testing.T) {
 	tc.file = "one/Cargo.toml"
 	if doc, code := tc.commandedInOne(t, root, "a"); code != ExitSuccess || len(doc.Changes) != 1 {
 		t.Errorf("--file: exit %d, %s", code, planSummary(doc))
+	}
+}
+
+// An entry with a user whose source failed stays, whether or not the update
+// covers that user, and the reason names it. The rest of a bulk update moves.
+func TestAnEntryWithAnUnreadUserStays(t *testing.T) {
+	for _, tc := range []struct {
+		bulkCase
+		pkg, bulk, single string
+	}{
+		{bulkCase{name: "in scope", files: cargoWorkspaceB, answers: twoFails}, "a", "a left unchanged: a source failed", "connection refused (two)"},
+		{bulkCase{name: "out of scope", files: cargoWorkspaceB, answers: twoFails, file: "one/Cargo.toml"}, "a", "connection refused (a in two)", "connection refused (a in two)"},
+		{bulkCase{name: "beside it, in scope", files: goneCatalog, npm: goneVersions}, "x", "(gone, beside it in b)", "(gone, beside it in b)"},
+		{bulkCase{name: "beside it, out of scope", files: goneCatalog, npm: goneVersions, file: "a/package.json"}, "x", "(gone, beside it in b)", "(gone, beside it in b)"},
+		{bulkCase{name: "another package on the definition, out of scope", files: sharedInTwo, file: "one/pom.xml",
+			answers: map[string]ecosystem.Assessment{"g:a": listing("1.2.0", "1.0.0"), "g:b": {Err: "g:b: connection refused"}}}, "g:a", "connection refused (g:b in two)", "connection refused (g:b in two)"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			tc.serve(t)
+			root := tc.write(t)
+			before := declaredIn(t, root)
+			scope := []string{"--project", root}
+			if tc.file != "" {
+				scope = append(scope, "--file", filepath.Join(root, filepath.FromSlash(tc.file)))
+			}
+			code, stdout, stderr := runHermetic(t, append([]string{"update", tc.pkg, "--include-needed", "--format", "json"}, scope...)...)
+			doc := decodePlan(t, stdout)
+			if moved := movedIn(t, root, before, nil); code != ExitSource || len(moved) > 0 || doc.Error == nil || !strings.Contains(*doc.Error, tc.single) {
+				t.Errorf("update %s: exit %d, moved %q, want exit %d and %q\n%s%s", tc.pkg, code, moved, ExitSource, tc.single, stdout, stderr)
+			}
+			code, _, stderr = runHermetic(t, append([]string{"update"}, scope...)...)
+			for _, d := range movedIn(t, root, before, nil) {
+				if strings.Contains(d, " "+tc.pkg+" ") {
+					t.Errorf("update moved %s", d)
+				}
+			}
+			if code != ExitPartial || !strings.Contains(stderr, tc.bulk) {
+				t.Errorf("update: exit %d, want %d and %q\n%s", code, ExitPartial, tc.bulk, stderr)
+			}
+		})
 	}
 }

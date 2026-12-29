@@ -113,8 +113,9 @@ type SettledMove struct {
 	With    Ref
 	Package string
 	Cap     *Cap
-	// Unread is what a source said about a package another project has beside
-	// the entry, for WhyUnanswered, when that is the reason.
+	// Unread is what a source said, and of which package in which project,
+	// for WhyUnanswered when the package's own declarations in scope were
+	// answered: another user of the entry was not, or a package beside it.
 	Unread string
 	// SameEntry is set for a sharer that is another user of an entry the
 	// update writes for its package, rather than of a definition it writes
@@ -175,8 +176,9 @@ type Settlement struct {
 // share a definition then get one version (SettleShared), and a move that
 // needs another package goes ahead only when the update moves that one far
 // enough (SettleBulk), or takes that one along (AddNeeded). A package a source
-// did not answer for stays in every project. With IgnoreNeeds the versions
-// picked are only checked against the declarations in scope.
+// did not answer for stays in every project, and so does an entry with a user,
+// in scope or not, whose source failed. With IgnoreNeeds the versions picked
+// are only checked against the declarations in scope.
 func Settle(ws *Workspace, req SettleRequest) Settlement {
 	pick, opts := req.Pick, req.Options
 	if pick == nil {
@@ -190,13 +192,18 @@ func Settle(ws *Workspace, req SettleRequest) Settlement {
 	}
 	var s Settlement
 	sharers := newSharers(ws)
+	users := &coupling{ws: ws, sharers: sharers, definitions: true}
+	unknown := unread // a source failed for a user of an entry
+	if req.Needs == HoldBack {
+		unknown = failed
+	}
 	reach := newReach(req)
 	// writes[k] is the index in s.Moves of the k-th edit.
 	var writes []int
 	along := map[int]int{} // by index, the move that writes its entry
 	for of, refs := range req.Packages {
 		first := len(s.Moves)
-		state, beside := WhyNothing, ""
+		state := WhyNothing
 		for _, ref := range refs {
 			row := NewRow([]Ref{ref}, "")
 			own, loading := pick(row)
@@ -207,29 +214,29 @@ func Settle(ws *Workspace, req SettleRequest) Settlement {
 			switch {
 			case req.Needs == HoldBack && loading:
 				state = WhyLoading
-			case state == WhyNothing && (req.Needs == HoldBack && failed(ref) || req.Needs == AddNeeded && unread(ref)):
-				state = WhyUnanswered
-			}
-		}
-		var outside []Ref
-		if req.Needs != IgnoreNeeds {
-			outside = outsideUsers(sharers, refs)
-		}
-		if state == WhyNothing {
-			if beside = unreadBeside(outside, reach.written); beside != "" {
+			case state == WhyNothing && req.Needs != IgnoreNeeds && unknown(ref):
 				state = WhyUnanswered
 			}
 		}
 		if state != WhyNothing {
 			for i := range refs {
 				m := &s.Moves[first+i]
-				if m.Why, m.Unread = state, beside; state == WhyUnanswered && !m.Ref.Dependency().Edit.Supported {
+				if m.Why = state; state == WhyUnanswered && !m.Ref.Dependency().Edit.Supported {
 					m.Why = WhyReadOnly
 				}
 			}
 			continue
 		}
-		c, users := chooseWithUsers(refs, outside, reach, opts, pick)
+		var outside []Ref
+		stays := make([]bool, len(refs))
+		if req.Needs != IgnoreNeeds {
+			outside = outsideUsers(sharers, refs)
+			for i, ref := range refs {
+				unread := unreadUser(ref, users.consumers(ref), unknown)
+				s.Moves[first+i].Unread, stays[i] = unread, unread != ""
+			}
+		}
+		c, weighed := chooseWithUsers(refs, stays, outside, reach, opts, pick)
 		s.Linked = append(s.Linked, c.Linked...)
 		index := make(map[Ref]int, len(refs))
 		for i, ref := range refs {
@@ -254,7 +261,10 @@ func Settle(ws *Workspace, req SettleRequest) Settlement {
 			switch {
 			case edits[at]:
 			case !d.Edit.Supported:
-				m.Why, m.Cap = WhyReadOnly, nil
+				m.Why, m.Cap, m.Unread = WhyReadOnly, nil, ""
+				continue
+			case stays[i]:
+				m.Why, m.Cap = WhyUnanswered, nil
 				continue
 			case slices.Contains(c.Pins, m.Ref):
 				if m.Why, m.Cap = WhyHeld, nil; d.Pinned {
@@ -273,7 +283,7 @@ func Settle(ws *Workspace, req SettleRequest) Settlement {
 				m.To = s.Moves[first+writer].To
 			}
 			if m.Why == WhyNothing && m.Own != "" && m.To != m.Own {
-				if with := entryLimit(m, users, pick); with >= 0 {
+				if with := entryLimit(m, weighed, pick); with >= 0 {
 					m.Why, m.With = WhyEntry, slices.Concat(refs, outside)[with]
 				}
 			}
@@ -538,22 +548,56 @@ func outsideUsers(sharers *sharers, refs []Ref) []Ref {
 	return out
 }
 
-// unreadBeside is what a source said about a package that a project of
-// outside has beside the entry it shares, when versions of the entry can only
-// be weighed with it (ecosystem.PeerBlockers), or "".
-func unreadBeside(outside []Ref, written map[string]bool) string {
-	for _, o := range outside {
-		if _, ok := o.Project.Adapter.(ecosystem.PeerBlockers); !ok {
+// unreadUser is what a source said that did not answer (unknown) for one of
+// users, the declarations that take their version from where ref does, or "".
+// When they are of several projects it may also have failed for a package one
+// of those has beside the entry, whose versions can only be weighed with it
+// (ecosystem.PeerBlockers).
+func unreadUser(ref Ref, users []Ref, unknown func(Ref) bool) string {
+	users = slices.DeleteFunc(users, func(u Ref) bool { return u.Dependency().Role == ecosystem.RoleIndirect })
+	for _, u := range users {
+		if u != ref && !u.Project.Imported && unknown(u) {
+			return fmt.Sprintf("%s (%s in %s)", sourceSaid(u), u.Dependency().Name, u.Project.Name)
+		}
+	}
+	if !severalProjects(users) {
+		return ""
+	}
+	for _, u := range users {
+		if _, ok := u.Project.Adapter.(ecosystem.PeerBlockers); !ok || u.Project.Imported {
 			continue
 		}
-		for i, d := range o.Project.Dependencies {
-			beside := Ref{o.Project, i}
-			if d.Role != ecosystem.RolePeer && failed(beside) && !written[entryKey(o.Project.Ecosystem, d)] && beside.Assessment().Err != "" {
-				return fmt.Sprintf("%s (%s, beside it in %s)", beside.Assessment().Err, d.Name, o.Project.Name)
+		for i, d := range u.Project.Dependencies {
+			if beside := (Ref{u.Project, i}); d.Role != ecosystem.RolePeer && unread(beside) {
+				return fmt.Sprintf("%s (%s, beside it in %s)", sourceSaid(beside), d.Name, u.Project.Name)
 			}
 		}
 	}
 	return ""
+}
+
+// sourceSaid is the error of the source that did not answer for ref (failed).
+func sourceSaid(ref Ref) string {
+	a := ref.Assessment()
+	if a.Err == "" {
+		return a.Unanswered[0].Err
+	}
+	return strings.TrimPrefix(a.Err, ref.Dependency().Name+": ")
+}
+
+// severalProjects reports whether users are declarations of more than one
+// project.
+func severalProjects(users []Ref) bool {
+	first := ""
+	return slices.ContainsFunc(users, func(u Ref) bool {
+		if u.Project.Imported {
+			return false
+		}
+		if first == "" {
+			first = u.Project.Manifest
+		}
+		return u.Project.Manifest != first
+	})
 }
 
 // chooseWithUsers is ChooseUpdate of refs and outside, the declarations that
@@ -561,9 +605,14 @@ func unreadBeside(outside []Ref, written map[string]bool) string {
 // projects where they are, so a version that needs one of those moved
 // (ecosystem.UpdateBlockers) is not one its project can use. reach is what the
 // update may write, which settle weighs. users are refs and outside as they
-// were judged.
-func chooseWithUsers(refs, outside []Ref, reach *reach, opts UpdateOptions, pick UpdatePick) (c UpdateChoice, users []Ref) {
+// were judged. refs[i] does not move when stays[i].
+func chooseWithUsers(refs []Ref, stays []bool, outside []Ref, reach *reach, opts UpdateOptions, pick UpdatePick) (c UpdateChoice, users []Ref) {
 	users = append(slices.Clone(refs), outside...)
+	for i := range refs {
+		if stays[i] {
+			users[i] = withoutNewer(refs[i])
+		}
+	}
 	for {
 		c = ChooseUpdate(users, opts, pick)
 		refused := false
@@ -578,10 +627,15 @@ func chooseWithUsers(refs, outside []Ref, reach *reach, opts UpdateOptions, pick
 			}
 		}
 		if !refused {
-			for i, limit := range c.Capped {
-				if at := slices.Index(users, limit.By); at >= len(refs) {
-					c.Capped[i].By = outside[at-len(refs)]
+			asked := func(ref Ref) Ref {
+				at := slices.Index(users, ref)
+				if at < len(refs) {
+					return refs[at]
 				}
+				return outside[at-len(refs)]
+			}
+			for i, limit := range c.Capped {
+				c.Capped[i].Ref, c.Capped[i].By = asked(limit.Ref), asked(limit.By)
 			}
 			return c, users
 		}
@@ -629,6 +683,18 @@ func withoutVersion(ref Ref, version string) (_ Ref, ok bool) {
 		}
 	}
 	return Ref{&project, ref.Dep}, ok
+}
+
+// withoutNewer is ref without the versions newer than the one it is at.
+func withoutNewer(ref Ref) Ref {
+	project := *ref.Project
+	project.Assessments = slices.Clone(project.Assessments)
+	a := &project.Assessments[ref.Dep]
+	v, at := project.Adapter.Versioning(), CurrentVersion(ref)
+	a.Versions = slices.DeleteFunc(slices.Clone(a.Versions), func(pv ecosystem.PublishedVersion) bool {
+		return at == "" || ecosystem.Newer(v, pv.Version, at)
+	})
+	return Ref{&project, ref.Dep}
 }
 
 // entryLimit is the index in users of the declaration that keeps the entry m

@@ -204,7 +204,7 @@ func sameEntry(a, b Ref) bool {
 	// One project lists each line once: two npm dependency groups, two
 	// Python extras. Another project lists the same file's lines over, as
 	// two requirements files that include a third do.
-	return a.Project != b.Project
+	return a.Project.Manifest != b.Project.Manifest
 }
 
 // inherits reports whether a takes its version from b, the workspace's own

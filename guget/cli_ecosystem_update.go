@@ -88,8 +88,8 @@ func (r *cliRuntime) planEcoUpdateCommand(ctx context.Context, inv *cliInvocatio
 			partial = true
 			warnings = append(warnings, unread)
 		}
-		for _, ref := range refs {
-			if warning := unansweredWarning(packageID, ref.project.assessments[ref.index].Unanswered); warning != "" && !slices.Contains(warnings, warning) {
+		for _, ref := range slices.Concat(refs, declarationsOf(assessed, shares)) {
+			if warning := unansweredWarning(ref.project.project.Dependencies[ref.index].Name, ref.project.assessments[ref.index].Unanswered); warning != "" && !slices.Contains(warnings, warning) {
 				partial = true
 				warnings = append(warnings, warning)
 			}

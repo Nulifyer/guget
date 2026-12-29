@@ -395,6 +395,9 @@ func (t *coupling) candidates(ref Ref, need Blocker, moves []Move) []string {
 	if row.Assessment == nil {
 		return nil
 	}
+	if t.definitions && slices.ContainsFunc(o.consumers, unread) {
+		return nil // an entry with a user whose source failed stays
+	}
 	v := row.Versioning()
 	var out []string
 	add := func(version string) {

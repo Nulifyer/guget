@@ -760,6 +760,11 @@ package.
 With no newer version for all of them, the command writes nothing, exits 4, and
 names the package or the project in the way.
 
+When a source fails for one of these packages or projects, the version is not
+known to fit, so the command writes nothing, exits 3, and names the project.
+The same goes for an npm package that cannot be read, in a project that uses
+the entry.
+
 `--version` writes the version you name, for all of them. It asks the
 registries about the other packages and warns of one that does not list the
 version: `com.example:b has no 1.2.0`.
@@ -837,8 +842,9 @@ One entry that several projects use, such as a pnpm catalog entry, a Maven
 property, or a Cargo workspace dependency, gets the newest version all of them
 can take. With `--file`, the projects you left out count too, because the edit
 moves them as well: `x (npm) stops at 2.0.0 in a, not 3.0.0: it shares its
-version with b`. If a package beside the entry in one of those projects cannot
-be read, the entry is left unchanged and the command exits 7. With
+version with b`. When a source fails for the package in one of these projects,
+or an npm package beside the entry cannot be read, the entry
+is left unchanged, a warning names that project, and the command exits 7. With
 `--update-target stable`, an entry stays when its newest version does not work
 with what a project you left out has installed.
 
