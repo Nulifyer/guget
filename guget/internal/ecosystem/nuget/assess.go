@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"errors"
 	"fmt"
+	"maps"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -64,7 +65,7 @@ func (a *Adapter) Assess(ctx context.Context, projects []ecosystem.Project, emit
 		}
 		parsed[i] = p
 	}
-	workspace, sources, err := a.workspaceFor(parsed)
+	workspace, graph, sources, err := a.workspaceFor(parsed)
 	if err != nil {
 		for i, project := range projects {
 			if parsed[i] == nil {
@@ -104,7 +105,7 @@ func (a *Adapter) Assess(ctx context.Context, projects []ecosystem.Project, emit
 				requests[key] = r
 				order = append(order, key)
 			}
-			sharers := sharersOf(workspace, parsed[i], project, dep)
+			sharers := a.sharers(graph, workspace, parsed[i], project, dep)
 			paths := make([]string, len(sharers))
 			for k, sharer := range sharers {
 				paths[k] = sharer.FilePath
@@ -166,12 +167,12 @@ func (a *Adapter) Assess(ctx context.Context, projects []ecosystem.Project, emit
 	}
 }
 
-// workspaceFor is the workspace the projects belong to and its source
-// configuration: the last Load's, or when a project is not from it (a
-// caller that parsed it itself), the projects alone.
-func (a *Adapter) workspaceFor(parsed []*msbuild.ParsedProject) ([]*msbuild.ParsedProject, nugetconfig.Workspace, error) {
+// workspaceFor is the workspace the projects belong to, with its graph and
+// its source configuration: the last Load's, or when a project is not from it
+// (a caller that parsed it itself), the projects alone, without a graph.
+func (a *Adapter) workspaceFor(parsed []*msbuild.ParsedProject) ([]*msbuild.ParsedProject, *ProjectGraph, nugetconfig.Workspace, error) {
 	a.mu.Lock()
-	workspace, sources, err := a.workspace, a.sources, a.sourcesErr
+	workspace, graph, sources, err := a.workspace, a.graph, a.sources, a.sourcesErr
 	known := make(map[*msbuild.ParsedProject]bool, len(a.parsed))
 	for _, p := range a.parsed {
 		known[p] = true
@@ -186,10 +187,10 @@ func (a *Adapter) workspaceFor(parsed []*msbuild.ParsedProject) ([]*msbuild.Pars
 				}
 			}
 			sources, err := resolveSources(own)
-			return own, sources, err
+			return own, nil, sources, err
 		}
 	}
-	return workspace, sources, err
+	return workspace, graph, sources, err
 }
 
 // sharersOf are the projects whose version of dep is the one the
@@ -200,6 +201,13 @@ func (a *Adapter) workspaceFor(parsed []*msbuild.ParsedProject) ([]*msbuild.Pars
 // that take that package's version from it, or that it pins the package
 // for (PinConsumers), or else those that import it.
 func sharersOf(workspace []*msbuild.ParsedProject, p *msbuild.ParsedProject, project ecosystem.Project, dep ecosystem.Dependency) []*msbuild.ParsedProject {
+	return sharersKnowing(map[string][]*msbuild.ParsedProject{}, workspace, p, project, dep)
+}
+
+// sharersKnowing is sharersOf. The projects of a shared entry all have the
+// same sharers, each with itself first: known keeps them by entry, for the
+// next project of workspace that is asked about.
+func sharersKnowing(known map[string][]*msbuild.ParsedProject, workspace []*msbuild.ParsedProject, p *msbuild.ParsedProject, project ecosystem.Project, dep ecosystem.Dependency) []*msbuild.ParsedProject {
 	frameworks := declarationFrameworks(p, dep)
 	if project.Imported {
 		var out []*msbuild.ParsedProject
@@ -229,13 +237,26 @@ func sharersOf(workspace []*msbuild.ParsedProject, p *msbuild.ParsedProject, pro
 		}
 		return []*msbuild.ParsedProject{withFrameworks(p, frameworks)}
 	}
-	out := []*msbuild.ParsedProject{p}
-	for _, other := range AffectedProjects(workspace, []*msbuild.ParsedProject{p}, dep.Name) {
-		if other != p && other.FilePath != p.FilePath {
-			out = append(out, other)
+	sites := siteKeys(p, groupSites(p, dep.Name, frameworks))
+	key := strings.Join(append(slices.Sorted(maps.Keys(sites)), PackageOwner(p, dep.Name), strings.ToLower(dep.Name)), "\x01")
+	readers, ok := known[key]
+	if !ok {
+		affected := AffectedProjects(workspace, []*msbuild.ParsedProject{p}, dep.Name)
+		if !slices.Contains(affected, p) {
+			affected = append([]*msbuild.ParsedProject{p}, affected...)
+		}
+		readers = readersOf(affected, dep.Name, sites)
+		known[key] = readers
+	}
+	out := make([]*msbuild.ParsedProject, 0, len(readers))
+	for _, own := range []bool{true, false} {
+		for _, reader := range readers {
+			if (reader.FilePath == p.FilePath) == own {
+				out = append(out, reader)
+			}
 		}
 	}
-	return readersOf(out, dep.Name, siteKeys(p, groupSites(p, dep.Name, frameworks)))
+	return out
 }
 
 // readersOf are those of projects that read packageID's version from one of

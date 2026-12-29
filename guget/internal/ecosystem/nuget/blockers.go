@@ -187,6 +187,8 @@ type limitMemo struct {
 type sharerMemo struct {
 	graph *ProjectGraph
 	of    map[sharerKey][]*msbuild.ParsedProject
+	// entries are the sharers of each shared entry (sharersKnowing).
+	entries map[string][]*msbuild.ParsedProject
 }
 
 type sharerKey struct {
@@ -204,11 +206,11 @@ func (a *Adapter) sharers(graph *ProjectGraph, workspace []*msbuild.ParsedProjec
 	a.limitMu.Lock()
 	defer a.limitMu.Unlock()
 	if a.sharersMemo.graph != graph {
-		a.sharersMemo = sharerMemo{graph: graph, of: map[sharerKey][]*msbuild.ParsedProject{}}
+		a.sharersMemo = sharerMemo{graph: graph, of: map[sharerKey][]*msbuild.ParsedProject{}, entries: map[string][]*msbuild.ParsedProject{}}
 	}
 	out, ok := a.sharersMemo.of[key]
 	if !ok {
-		out = sharersOf(workspace, p, project, dep)
+		out = sharersKnowing(a.sharersMemo.entries, workspace, p, project, dep)
 		a.sharersMemo.of[key] = out
 	}
 	return out

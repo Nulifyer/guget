@@ -44,7 +44,7 @@ func (a *Adapter) scopeOf(project ecosystem.Project) (scope, error) {
 	if err != nil {
 		return scope{}, err
 	}
-	workspace, sources, err := a.workspaceFor([]*msbuild.ParsedProject{parsed})
+	workspace, _, sources, err := a.workspaceFor([]*msbuild.ParsedProject{parsed})
 	if err != nil {
 		return scope{}, fmt.Errorf("NuGet configuration: %w", err)
 	}
