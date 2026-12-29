@@ -782,10 +782,7 @@ func (a *Adapter) assessAdvisories(ctx context.Context, projects []ecosystem.Pro
 		var queries []osv.Query
 		for _, r := range refs {
 			if !shareable[r] {
-				out[r.i][r.j].AdvisoryErr = err.Error()
-				if noAdvisoryEndpoint(err) {
-					out[r.i][r.j].AdvisoryErr = ecosystem.NotChecked + fetch.Host(registry) + " has no advisory endpoint, and its packages are not sent to a public advisory service"
-				}
+				out[r.i][r.j].AdvisoryErr = unshared(registry, err)
 				continue
 			}
 			dep := projects[r.i].Dependencies[r.j]
@@ -810,6 +807,15 @@ func (a *Adapter) assessAdvisories(ctx context.Context, projects []ecosystem.Pro
 			out[r.i][r.j].Advisories = results[k]
 		}
 	}
+}
+
+// unshared is the AdvisoryErr of a package only registry may be asked about,
+// after its bulk endpoint failed with err.
+func unshared(registry string, err error) string {
+	if noAdvisoryEndpoint(err) {
+		return ecosystem.NotChecked + fetch.Host(registry) + " has no advisory endpoint, and its packages are not sent to a public advisory service"
+	}
+	return err.Error()
 }
 
 // publicRegistryHosts serve npm's public registry; registry.yarnpkg.com is
