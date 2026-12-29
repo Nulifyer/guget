@@ -689,6 +689,13 @@ func declares(p *ecoProject, name string) bool {
 	return false
 }
 
+// declaresIn reports whether p declares name in the section kind.
+func declaresIn(p *ecoProject, name, kind string) bool {
+	return slices.ContainsFunc(p.project.Dependencies, func(dep ecosystem.Dependency) bool {
+		return strings.EqualFold(dep.Kind, kind) && samePackage(p.project.Ecosystem, dep.Name, name)
+	})
+}
+
 // ecoSearchResult is one package a search found, with the project whose
 // registries found it.
 type ecoSearchResult struct {

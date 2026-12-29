@@ -191,11 +191,12 @@ func TestAddSearchesTheSelectedProjectsRegistriesAndWritesItsManifest(t *testing
 		t.Errorf("pending %v", m.eco.edited)
 	}
 
-	// A package the project declares is refused.
+	// A package the project declares is refused when it has one section.
 	m.ctx.Saving = false
+	fake.kinds = []string{"dependencies"}
 	press(m, '/')
 	m.search.ecoResults = []ecoSearchResult{{SearchResult: ecosystem.SearchResult{Name: "react", Latest: "19.0.0"}, project: m.selectedEco()}}
-	press(m, ui.KeyEnter)
+	follow(t, m, press(m, ui.KeyEnter))
 	if m.search.active || !strings.Contains(m.ctx.StatusLine, "react is in project") {
 		t.Errorf("declared package: status %q", m.ctx.StatusLine)
 	}

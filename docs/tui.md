@@ -569,9 +569,18 @@ To add a package of another ecosystem, see [Add, remove, and inspect packages
 in another ecosystem](#add-remove-and-inspect-packages-in-another-ecosystem).
 
 When starting from All Projects, a project picker lets you choose destinations.
-Use `Space` to toggle a project, `a` to toggle all, and `Enter` to confirm. You
-cannot select a project that already uses that version or is marked
-incompatible.
+Use `Space` to toggle a project, `a` to toggle all, and `Enter` to confirm. A
+project that has the package is marked `declares Serilog`.
+
+`/` also takes a package the project already has, for another place in the same
+project, as `guget add --kind` does. In an npm project it moves the package to
+the section you choose and reports `✓ Moved zod to dependencies (1 file); r
+restores`. Cargo, `pyproject.toml`, and Gradle projects keep the first
+declaration and get a second one. Where `guget add` refuses, such as in a .NET
+project, a POM, or a yarn 1 project, nothing is written and the status gives its
+reason: `Not added: App.csproj: already references Serilog`. The section list
+marks the section that has the package. When the project has one place for
+packages, `/` says `Serilog is in project` before it asks for a version.
 
 Search follows the [NuGet sources](sources.md#how-guget-finds-configuration)
 of the selected project. From All Projects it offers what any project's sources
@@ -1397,7 +1406,7 @@ the results.
 
 | Key | On another ecosystem's project or row |
 | --- | --- |
-| `/` | Searches the selected project's registries. Choose a result, a version, the section to add it to when the project has more than one (`dependencies` or `devDependencies`, for example), and, from All Projects, the projects. Guget writes the declaration the way the package manager would and reports `✓ Added left-pad 1.3.0 (2 files); r restores`. |
+| `/` | Searches the selected project's registries. Choose a result, a version, the section to add it to when the project has more than one (`dependencies` or `devDependencies`, for example), and, from All Projects, the projects. Guget writes the declaration the way the package manager would and reports `✓ Added left-pad 1.3.0 (2 files); r restores`. A package the project has in another section [moves or is declared twice](#add-a-package), by ecosystem. |
 | `v` | Lists the versions the registry publishes, newest first, with `pre` for prereleases, `~` for deprecated, yanked, retracted, or unlisted versions and Go's `+incompatible` ones that `go get` passes over (the legend says which the list has), `current` for the installed one, and the publication age. `Enter` or `u` writes the chosen version into the selected project's declarations, in every section, `U` into every declaration of the package in that ecosystem. The range keeps its style: `^18.2.0` becomes `^19.0.0`. |
 | `d` | Asks for confirmation, then deletes the selected row's declaration from the selected project, leaving its other sections, or from every project of that ecosystem in All Projects. Shared entries, such as a catalog entry or a version property, stay while other declarations use them. |
 | `t` | Shows what the installed version declares, grouped by section, with conditions such as markers or targets. |

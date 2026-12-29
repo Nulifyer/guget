@@ -571,6 +571,14 @@ type LockWriter interface {
 	WriteLock(ctx context.Context, lockfile string, changes []edit.Change, moves []LockMove) (change edit.Change, held []string, ok bool, why string, err error)
 }
 
+// SectionMover is an Adapter whose add takes a package out of the section
+// that has it, as npm install --save-dev does.
+type SectionMover interface {
+	// Moved reports whether change, an add of name to a manifest, took name
+	// out of a section.
+	Moved(change edit.Change, name string) bool
+}
+
 // Raiser is an Adapter whose edit of one package can raise or add other
 // declarations in the same change, as go get raises the requirements a new
 // version needs. The plan lists each one.

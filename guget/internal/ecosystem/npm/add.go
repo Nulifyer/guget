@@ -136,6 +136,22 @@ func (a *Adapter) AddDependency(_ context.Context, pending []edit.Change, projec
 	return append([]edit.Change{change}, extra...), nil
 }
 
+var _ ecosystem.SectionMover = (*Adapter)(nil)
+
+// Moved implements ecosystem.SectionMover.
+func (a *Adapter) Moved(change edit.Change, name string) bool {
+	before, err := parseManifest(change.Path, change.Before)
+	if err != nil {
+		return false
+	}
+	after, err := parseManifest(change.Path, change.After)
+	return err == nil && slices.ContainsFunc(dependencySections, func(section string) bool {
+		_, had := before.sections[section][name]
+		_, has := after.sections[section][name]
+		return had && !has
+	})
+}
+
 // placement decides, for adding name to kind, which sections get the new
 // spec and which lose their declaration of name, following the tool:
 //

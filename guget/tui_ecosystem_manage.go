@@ -876,8 +876,12 @@ func (m *App) addEcoPackageKinds(name, version string, kinds []string, targets [
 		}
 		lockLeft = append(unasked, lockLeft...)
 		raises := raisesNote(targets[0].adapter, changes, name)
+		verb, written := "add", written
+		if section := movedTo(req.targets, req.kinds, changes, name); section != "" {
+			verb, written = "move", section
+		}
 		return ecoWrite{changes: changes, selects: name, restores: slices.ContainsFunc(touched, workspaceRestore), eco: targets[0].project.Ecosystem, touched: touched, summary: func(changed int) string {
-			summary := mutationSummary("add", name, written, changed, 0)
+			summary := mutationSummary(verb, name, written, changed, 0)
 			if changed > 0 {
 				if raises != "" {
 					summary += "; " + raises
@@ -893,6 +897,24 @@ func (m *App) addEcoPackageKinds(name, version string, kinds []string, targets [
 			return summary
 		}}
 	})
+}
+
+// movedTo is the section changes moved name to, when they moved it from
+// another one in every manifest of targets they write (ecosystem.SectionMover).
+func movedTo(targets []*ecoProject, kinds []string, changes []edit.Change, name string) string {
+	section := ""
+	for i, p := range targets {
+		at := slices.IndexFunc(changes, func(c edit.Change) bool { return samePath(c.Path, p.project.Manifest) })
+		if at < 0 {
+			continue
+		}
+		mover, ok := p.adapter.(ecosystem.SectionMover)
+		if !ok || !mover.Moved(changes[at], name) || section != "" && section != kinds[i] {
+			return ""
+		}
+		section = kinds[i]
+	}
+	return section
 }
 
 // ecoAddSourceProblem refuses an add when a target's configuration may
@@ -957,6 +979,9 @@ type ecoPlacesMsg struct {
 	places        []ecosystem.AddPlace
 	chosen        *addPlace
 	targetPlaces  [][]ecosystem.AddPlace
+	// declared is the search result chosen when the selected project already
+	// has the package: places say whether it has another section to go to.
+	declared *ecoSearchResult
 }
 
 // addPlace is the place chosen for an add, among the places the first
@@ -1026,6 +1051,15 @@ func (m *App) handleEcoPlaces(msg ecoPlacesMsg) ui.Effect {
 		return nil
 	}
 	m.eco.placesRequest = 0
+	if msg.declared != nil {
+		switch {
+		case !m.search.active || !m.search.fetchingVersion:
+			return nil
+		case len(msg.places) < 2:
+			return m.search.alreadyInProject(msg.declared.Name)
+		}
+		return m.search.versionsOf(*msg.declared)
+	}
 	m.ctx.StatusLine, m.ctx.StatusIsErr = "", false
 	name, version, source, targets, places := msg.name, msg.version, msg.source, msg.targets, msg.places
 	if msg.chosen != nil {
@@ -1042,6 +1076,9 @@ func (m *App) handleEcoPlaces(msg ecoPlacesMsg) ui.Effect {
 		var notes []string
 		if i == 0 {
 			notes = append(notes, "default")
+		}
+		if declaresIn(msg.kindProject, name, place.Kind) {
+			notes = append(notes, "declares "+name)
 		}
 		if place.File != "" && place.File != msg.kindProject.project.Manifest {
 			notes = append(notes, m.relativePath(place.File))
@@ -1082,12 +1119,12 @@ func (m *App) chooseEcoTargets(name, version string, place *addPlace, source *ec
 			continue
 		}
 		item := ecoChoiceItem{label: ecoProjectName(p), note: m.relativePath(p.project.Manifest)}
-		if declares(p, name) {
-			item.disabled = true
-			item.note = "declares " + name
-		} else if _, err := chooseSource(p, m.eco.addFrom); err != nil {
+		if _, err := chooseSource(p, m.eco.addFrom); err != nil {
 			item.disabled = true
 			item.note = "no " + m.eco.addFrom + " source"
+		} else if declares(p, name) {
+			// It may take the package in another section, as add --kind does.
+			item.note = "declares " + name
 		}
 		candidates = append(candidates, p)
 		items = append(items, item)
@@ -1102,7 +1139,7 @@ func (m *App) chooseEcoTargets(name, version string, place *addPlace, source *ec
 	}
 	switch {
 	case enabled == 0:
-		return m.errorStatus("▲ " + name + " is in every " + m.ecosystemName(id) + " project")
+		return m.errorStatus("▲ no " + m.ecosystemName(id) + " project has a " + m.eco.addFrom + " source")
 	case len(items) == 1:
 		return add([]*ecoProject{candidates[last]})
 	}

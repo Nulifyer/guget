@@ -190,16 +190,41 @@ func (s *packageSearch) cycleEcosystem(delta int) ui.Effect {
 
 func (s *packageSearch) resultCount() int { return len(s.ecoResults) }
 
-// chooseEcoResult adds the result under the cursor: its versions next.
+// chooseEcoResult adds the result under the cursor: its versions next. When
+// the selected project has the package, it can only go to another section, so
+// the project's places come first. AddPlaces may read the manifest, so it runs
+// in an effect.
 func (s *packageSearch) chooseEcoResult() ui.Effect {
 	selected := s.ecoResults[s.cursor]
-	if eco := s.app.selectedEco(); eco != nil && declares(eco, selected.Name) {
-		s.closeOverlay()
-		s.input.Blur()
-		return s.app.errorStatus("▲ " + selected.Name + " is in project")
-	}
 	s.fetchingVersion = true
 	s.err = nil
+	s.app.eco.placesRequest = 0
+	if eco := s.app.selectedEco(); eco != nil && declares(eco, selected.Name) {
+		pm, err := packageManagerOf(eco.adapter)
+		if err != nil {
+			return s.alreadyInProject(selected.Name)
+		}
+		s.app.eco.placesRequest = s.app.nextRequestID()
+		msg := ecoPlacesMsg{requestID: s.app.eco.placesRequest, declared: &selected}
+		return func() ui.Event {
+			msg.places = pm.AddPlaces(eco.project)
+			return msg
+		}
+	}
+	return s.versionsOf(selected)
+}
+
+// alreadyInProject closes the search: the project has name, and no other
+// place for it.
+func (s *packageSearch) alreadyInProject(name string) ui.Effect {
+	s.fetchingVersion = false
+	s.closeOverlay()
+	s.input.Blur()
+	return s.app.errorStatus("▲ " + name + " is in project")
+}
+
+// versionsOf opens the version picker for a chosen result.
+func (s *packageSearch) versionsOf(selected ecoSearchResult) ui.Effect {
 	s.app.eco.addFrom = s.chosenSource()
 	s.app.eco.addSource, s.app.eco.addSourceName = selected.Source, selected.SourceName
 	return s.app.awaitEcoPackage("add", packageRow{}, selected.project, selected.Source, selected.Name)
