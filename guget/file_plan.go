@@ -7,6 +7,7 @@ import (
 
 	"github.com/nulifyer/guget/internal/ecosystem"
 	"github.com/nulifyer/guget/internal/edit"
+	"github.com/nulifyer/guget/internal/timing"
 )
 
 // filePlan plans updates, adds, removals and transitive fixes one on top of
@@ -78,6 +79,35 @@ func (f *filePlan) plan(planned func(pending []edit.Change) ([]edit.Change, erro
 	}
 	f.pending = next
 	return own, nil
+}
+
+// readAhead tells the adapters that can read ahead (ecosystem.AheadReader)
+// every move the updates make in each project, before the first is planned. A
+// project's only move has none to be read beside.
+func readAhead(ctx context.Context, updates []ecoUpdate) {
+	ctx, sp := timing.Start(ctx, timing.Phase, "plan.ahead", "")
+	defer sp.End()
+	type moves struct {
+		deps     []int
+		versions []string
+	}
+	var order []*ecoProject
+	byProject := map[*ecoProject]*moves{}
+	for _, up := range updates {
+		for i, ref := range up.edited {
+			m := byProject[ref.project]
+			if m == nil {
+				m = &moves{}
+				byProject[ref.project], order = m, append(order, ref.project)
+			}
+			m.deps, m.versions = append(m.deps, ref.index), append(m.versions, up.versions[i])
+		}
+	}
+	for _, p := range order {
+		if reader, ok := p.adapter.(ecosystem.AheadReader); ok && len(byProject[p].deps) > 1 {
+			reader.ReadAhead(ctx, p.project, byProject[p].deps, byProject[p].versions)
+		}
+	}
 }
 
 // planUpdate has the adapter plan refs' update (step).

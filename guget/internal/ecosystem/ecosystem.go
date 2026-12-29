@@ -598,6 +598,18 @@ type JointUpdater interface {
 	UpdateVersions(ctx context.Context, pending []edit.Change, project Project, deps []int, versions []string) (Update, error)
 }
 
+// AheadReader is an Adapter whose UpdateVersion downloads packages to plan an
+// edit. A batch plans its updates one after another; this lets the adapter
+// download side by side first what they will read.
+type AheadReader interface {
+	// ReadAhead readies the UpdateVersion of project.Dependencies[deps[i]]
+	// to versions[i], planned in that order with the same ctx, and the
+	// WriteLock after them. It downloads nothing they would not, and changes
+	// nothing they plan or report: after a failure they download as if it
+	// had not run.
+	ReadAhead(ctx context.Context, project Project, deps []int, versions []string)
+}
+
 // PendingConflictError refuses an update of a version that edits not
 // written yet already set to another one, or an add of a declaration they
 // already add with another one.

@@ -213,6 +213,12 @@ func goModHash(data []byte) (string, error) {
 // oldest trees are dropped and fetched again when asked.
 const maxKeptTrees = 128 << 20
 
+// maxAheadTrees is the zip bytes of trees fetched ahead (ReadAhead) that no
+// step has read yet past which none is fetched.
+const maxAheadTrees = maxKeptTrees / 2
+
+var errAheadFull = errors.New("enough module zips are held ahead")
+
 // ownTreesIdle is how long the Adapter's own treeStore keeps its trees
 // once nothing asks it: long enough for a plan and its go.sum write, short
 // enough that a TUI session does not hold them until quit.
@@ -223,11 +229,16 @@ var ownTreesIdle = 30 * time.Second
 // lives as long as the command's fetch.Memo (update --all plans each
 // package with adapters of their own), else with the Adapter, which drops
 // its trees after ownTreesIdle unused. A failed fetch is not kept.
+//
+// A tree fetched ahead is held aside until a get asks for it, and kept from
+// then on as if that get had fetched it: fetching ahead makes the store drop
+// no tree sooner, so none is fetched twice for it.
 type treeStore struct {
 	mu    sync.Mutex
 	calls map[module.Version]*treeCall
 	order []module.Version // the kept trees, oldest first
 	size  int64
+	ahead int64 // the bytes of the trees held ahead
 
 	idle   time.Duration // > 0: drop every tree once unused this long
 	active int           // gets running
@@ -241,11 +252,18 @@ type treeCall struct {
 	hash  string // the module zip's h1: hash
 	size  int64  // the zip's length; 0 for a directory
 	err   error
+	ahead bool // fetched ahead, and no get has asked for it yet
 }
 
 func newTreeStore() *treeStore { return &treeStore{calls: map[module.Version]*treeCall{}} }
 
 func (s *treeStore) get(ctx context.Context, m module.Version, fetch func(context.Context) (modFiles, string, int64, error)) (*treeCall, error) {
+	return s.load(ctx, m, false, fetch)
+}
+
+// load is get, or with ahead set the fetch of a tree ahead of the get that
+// will want it.
+func (s *treeStore) load(ctx context.Context, m module.Version, ahead bool, fetch func(context.Context) (modFiles, string, int64, error)) (*treeCall, error) {
 	if s.idle > 0 {
 		s.mu.Lock()
 		s.active++
@@ -257,14 +275,22 @@ func (s *treeStore) get(ctx context.Context, m module.Version, fetch func(contex
 		s.mu.Lock()
 		c, ok := s.calls[m]
 		if !ok {
+			if ahead && s.ahead >= maxAheadTrees {
+				s.mu.Unlock()
+				return nil, errAheadFull
+			}
 			c = &treeCall{done: make(chan struct{})}
 			s.calls[m] = c
 			s.mu.Unlock()
 			c.files, c.hash, c.size, c.err = fetch(ctx)
 			s.mu.Lock()
-			if c.err != nil || c.size > maxKeptTrees {
+			switch {
+			case c.err != nil:
 				delete(s.calls, m)
-			} else {
+			case ahead:
+				c.ahead = true
+				s.ahead += c.size
+			default:
 				s.keep(m, c)
 			}
 			s.mu.Unlock()
@@ -279,6 +305,15 @@ func (s *treeStore) get(ctx context.Context, m module.Version, fetch func(contex
 		}
 		if c.err != nil && ctx.Err() == nil && (errors.Is(c.err, context.Canceled) || errors.Is(c.err, context.DeadlineExceeded)) {
 			continue // the fetch ended with its caller's context, not with ours
+		}
+		if !ahead {
+			s.mu.Lock()
+			if c.ahead && s.calls[m] == c {
+				c.ahead = false
+				s.ahead -= c.size
+				s.keep(m, c)
+			}
+			s.mu.Unlock()
 		}
 		return c, c.err
 	}
@@ -299,14 +334,18 @@ func (s *treeStore) rest() {
 		s.mu.Lock()
 		defer s.mu.Unlock()
 		if s.active == 0 && s.gen == gen {
-			s.calls, s.order, s.size = map[module.Version]*treeCall{}, nil, 0
+			s.calls, s.order, s.size, s.ahead = map[module.Version]*treeCall{}, nil, 0, 0
 		}
 	})
 }
 
-// keep counts c, dropping the oldest trees past maxKeptTrees. Called with
-// s.mu held.
+// keep counts c, dropping the oldest trees past maxKeptTrees, or c alone when
+// it is larger. Called with s.mu held.
 func (s *treeStore) keep(m module.Version, c *treeCall) {
+	if c.size > maxKeptTrees {
+		delete(s.calls, m)
+		return
+	}
 	s.order = append(s.order, m)
 	s.size += c.size
 	for s.size > maxKeptTrees && len(s.order) > 1 {
@@ -351,6 +390,10 @@ type moduleSource struct {
 	a     *Adapter
 	cache string
 	store *treeStore
+	// ahead, when set, marks the trees read as fetched ahead, and is the
+	// context of their fetches: one that has started ends, and is of use,
+	// though loadAll stopped at another's failure.
+	ahead context.Context
 
 	mu    sync.Mutex
 	calls map[module.Version]*treeCall
@@ -375,7 +418,10 @@ func (s *moduleSource) call(ctx context.Context, m module.Version) (*treeCall, e
 	if ok {
 		return c, c.err
 	}
-	c, err := s.store.get(ctx, m, func(ctx context.Context) (modFiles, string, int64, error) { return s.fetch(ctx, m) })
+	if s.ahead != nil {
+		ctx = s.ahead
+	}
+	c, err := s.store.load(ctx, m, s.ahead != nil, func(ctx context.Context) (modFiles, string, int64, error) { return s.fetch(ctx, m) })
 	if c == nil {
 		return nil, err
 	}

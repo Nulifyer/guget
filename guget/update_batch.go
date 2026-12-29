@@ -113,6 +113,7 @@ func writeUpdateBatch(ctx context.Context, updates []ecoUpdate, projects []*ecoP
 		}
 		return up, changes, true
 	}
+	readAhead(ctx, updates)
 	files := &filePlan{}
 	var changes []planned
 	ups := make([]ecoUpdate, len(updates))

@@ -272,3 +272,34 @@ func TestTreesAreSharedThroughTheMemo(t *testing.T) {
 		t.Error("another GOPROXY shares the store")
 	}
 }
+
+// Trees fetched ahead push no other out, stop at their own budget, and count
+// as kept from the first get on.
+func TestTreeStoreHoldsTreesAhead(t *testing.T) {
+	s, ctx := newTreeStore(), context.Background()
+	version := func(path string) module.Version {
+		return module.Version{Path: "example.com/" + path, Version: "v1.0.0"}
+	}
+	fetches := map[string]int{}
+	tree := func(path string, size int64) func(context.Context) (modFiles, string, int64, error) {
+		return func(context.Context) (modFiles, string, int64, error) {
+			fetches[path]++
+			return zipFiles{}, "h1:x", size, nil
+		}
+	}
+	s.get(ctx, version("a"), tree("a", maxKeptTrees))
+	s.load(ctx, version("b"), true, tree("b", 1))
+	s.load(ctx, version("c"), true, tree("c", maxAheadTrees))
+	if _, err := s.load(ctx, version("d"), true, tree("d", 1)); err != errAheadFull || fetches["d"] != 0 {
+		t.Errorf("past the budget: err %v, %d fetches", err, fetches["d"])
+	}
+	s.get(ctx, version("a"), tree("a", maxKeptTrees))
+	s.get(ctx, version("b"), tree("b", 1)) // kept now: a is over the budget
+	s.get(ctx, version("c"), tree("c", maxAheadTrees))
+	if fetches["a"] != 1 || fetches["b"] != 1 || fetches["c"] != 1 {
+		t.Errorf("fetches %v, want one each", fetches)
+	}
+	if _, ok := s.calls[version("a")]; ok || s.ahead != 0 || s.size != 1+maxAheadTrees {
+		t.Errorf("a kept %v, %d bytes ahead, %d kept; want false, 0, %d", ok, s.ahead, s.size, int64(1+maxAheadTrees))
+	}
+}

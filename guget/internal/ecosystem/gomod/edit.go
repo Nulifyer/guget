@@ -22,7 +22,7 @@ import (
 // kept. Lock pins the module at version, for WriteLock to write
 // go.sum.
 func (a *Adapter) UpdateVersion(ctx context.Context, pending []edit.Change, project ecosystem.Project, index int, version string) (ecosystem.Update, error) {
-	change, err := a.editVersion(ctx, pending, project, index, version)
+	change, err := a.editVersion(ctx, pending, project, index, version, nil)
 	if err != nil {
 		return ecosystem.Update{}, err
 	}
@@ -36,7 +36,8 @@ func (a *Adapter) UpdateVersion(ctx context.Context, pending []edit.Change, proj
 // editVersion is UpdateVersion's manifest edit. A requirement of a go.mod
 // that pending already raised to version or past it stays there: another
 // module needs it, and the highest required version is the one Go selects.
-func (a *Adapter) editVersion(ctx context.Context, pending []edit.Change, project ecosystem.Project, index int, version string) (edit.Change, error) {
+// dry is goGetEdit's.
+func (a *Adapter) editVersion(ctx context.Context, pending []edit.Change, project ecosystem.Project, index int, version string, dry *drySteps) (edit.Change, error) {
 	if index < 0 || index >= len(project.Dependencies) {
 		return edit.Change{}, fmt.Errorf("%s has no dependency %d", project.Manifest, index)
 	}
@@ -105,7 +106,7 @@ func (a *Adapter) editVersion(ctx context.Context, pending []edit.Change, projec
 		return edit.Change{}, fmt.Errorf("%s: %w", owner, err)
 	}
 	if filepath.Base(owner) == "go.mod" {
-		if after, err = a.withRaises(ctx, owner, before, after, module.Version{Path: name, Version: version}); err != nil {
+		if after, err = a.withRaises(ctx, owner, before, after, module.Version{Path: name, Version: version}, dry); err != nil {
 			return edit.Change{}, err
 		}
 	}

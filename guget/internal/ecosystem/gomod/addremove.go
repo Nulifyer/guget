@@ -103,7 +103,7 @@ func (a *Adapter) addRequirement(ctx context.Context, pending []edit.Change, pro
 		}
 	}
 
-	raised, err := a.withRaises(ctx, path, data, data, module.Version{Path: name, Version: version})
+	raised, err := a.withRaises(ctx, path, data, data, module.Version{Path: name, Version: version}, nil)
 	if err != nil {
 		return nil, err
 	}

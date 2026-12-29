@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"sort"
 	"strings"
 	"sync"
 	"testing"
@@ -211,5 +212,118 @@ func TestWriteLockFailsWithoutTheSumDB(t *testing.T) {
 	change, _, ok, _, err := a.WriteLock(context.Background(), filepath.Join(dir, "go.sum"), up.Changes, []ecosystem.LockMove(nil))
 	if ok || change.Path != "" || err == nil || !strings.Contains(err.Error(), "verifying example.com/a@v1.1.0") {
 		t.Fatalf("WriteLock = %v, ok %v, err %v; want the lookup's failure", change.Path, ok, err)
+	}
+}
+
+// ReadAhead before the updates of a batch changes nothing but when zips are
+// read: for every scenario's project, moved to several sets of newer
+// versions, the steps and the go.sum write give the same with it and
+// without, also when one module's zip cannot be had, and it asks the proxy
+// for no file they do not.
+func TestReadAheadChangesNothing(t *testing.T) {
+	universe := sumUniverse()
+	type result struct {
+		steps, lock string
+		asked       map[string]bool
+		ahead       int // zips ReadAhead asked for
+	}
+	run := func(t *testing.T, sc sumScenario, shift int, broken string, ahead bool) result {
+		t.Helper()
+		var mu sync.Mutex
+		res := result{asked: map[string]bool{}}
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			mu.Lock()
+			res.asked[r.URL.Path] = true
+			mu.Unlock()
+			if broken != "" && strings.HasPrefix(r.URL.Path, "/"+broken+"/@v/") && strings.HasSuffix(r.URL.Path, ".zip") {
+				http.NotFound(w, r)
+				return
+			}
+			sumProxy{modules: universe}.ServeHTTP(w, r)
+		}))
+		defer srv.Close()
+		a := sumTestAdapter(t, srv.URL)
+		dir := t.TempDir()
+		rec := filepath.Join("testdata", "gosum", sc.name)
+		beforeMod, _ := readTestdata(t, rec, "before.mod")
+		beforeSum, _ := readTestdata(t, rec, "before.sum")
+		writeFiles(t, dir, sc.files())
+		writeFiles(t, dir, map[string]string{"go.mod": beforeMod, "go.sum": beforeSum})
+		projects, _ := a.Load(dir, []string{filepath.Join(dir, "go.mod")})
+		var deps []int
+		var versions []string
+		for i, dep := range projects[0].Dependencies {
+			var newer []string
+			for v := range universe[dep.Name] {
+				if cmpVersion(v, dep.Spec) > 0 {
+					newer = append(newer, v)
+				}
+			}
+			sort.Strings(newer)
+			if len(newer) > 0 {
+				deps, versions = append(deps, i), append(versions, newer[(i+shift)%len(newer)])
+			}
+		}
+		ctx := context.Background()
+		if ahead {
+			a.ReadAhead(ctx, projects[0], deps, versions)
+			for path := range res.asked {
+				if strings.HasSuffix(path, ".zip") {
+					res.ahead++
+				}
+			}
+		}
+		var pending []edit.Change
+		for i, dep := range deps {
+			up, err := a.UpdateVersion(ctx, pending, projects[0], dep, versions[i])
+			if err != nil {
+				res.steps += fmt.Sprintf("%s: %v\n", projects[0].Dependencies[dep].Name, err)
+				continue
+			}
+			pending = up.Changes
+			res.steps += string(up.Changes[0].After)
+		}
+		if len(pending) > 0 {
+			change, _, ok, why, err := a.WriteLock(ctx, filepath.Join(dir, "go.sum"), pending, nil)
+			res.lock = fmt.Sprintf("ok %v, why %q, err %v\n%s", ok, why, err, change.After)
+			res.lock = strings.ReplaceAll(res.lock, srv.URL, "proxy")
+			res.lock = strings.ReplaceAll(res.lock, strings.TrimPrefix(srv.URL, "http://"), "proxy")
+		}
+		return res
+	}
+	read, failed := 0, 0
+	for _, sc := range sumScenarios {
+		for shift := range 4 {
+			before := read
+			brokens := []string{""}
+			for path := range universe {
+				brokens = append(brokens, path)
+			}
+			for i, broken := range brokens {
+				if i > 0 && read == before {
+					break // no zip is read ahead here
+				}
+				without, with := run(t, sc, shift, broken, false), run(t, sc, shift, broken, true)
+				if with.steps != without.steps || with.lock != without.lock {
+					t.Errorf("%s, versions %d, without %q:\n%s%s\nwant:\n%s%s", sc.name, shift, broken, with.steps, with.lock, without.steps, without.lock)
+				}
+				if broken != "" {
+					// How many zips a failure stops is up to timing.
+					if with.ahead > 0 && strings.Contains(with.lock, "not found on ") {
+						failed++
+					}
+					continue
+				}
+				read += with.ahead
+				for path := range with.asked {
+					if !without.asked[path] {
+						t.Errorf("%s, versions %d: asked for %s, which the updates do not read", sc.name, shift, path)
+					}
+				}
+			}
+		}
+	}
+	if read == 0 || failed == 0 {
+		t.Errorf("%d zips read ahead, %d runs with a failed one; want some of each", read, failed)
 	}
 }

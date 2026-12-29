@@ -406,6 +406,8 @@ following the module's own graph, as with `GOWORK=off`:
   Guget reads the module's zip, from the module cache or its proxy. It skips
   this when no requirement rises and `go.mod` already names every module of
   the graph, because nothing could be added.
+  When several modules move at once and `go.sum` exists, Guget first downloads
+  the zips that writing `go.sum` needs anyway, up to 16 at a time.
 
 The status line names them, such as `raises golang.org/x/net to v0.30.0;
 adds golang.org/x/image v0.45.0`. The CLI plan has an `update version` or

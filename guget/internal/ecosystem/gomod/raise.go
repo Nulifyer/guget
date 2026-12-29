@@ -38,10 +38,16 @@ import (
 // raises, by path, and the ones it adds, sorted. A *tidyRefusal says why
 // guget cannot match go get there: the go.mod then gets only target's
 // line, and WriteLock says what tidy would change.
-func (a *Adapter) goGetEdit(ctx context.Context, dir string, data []byte, target module.Version) (map[string]string, []module.Version, error) {
+//
+// With dry set it loads no packages: dry counts the edit that would have, and
+// the raises are those known without them.
+func (a *Adapter) goGetEdit(ctx context.Context, dir string, data []byte, target module.Version, dry *drySteps) (map[string]string, []module.Version, error) {
 	r, err := a.newGraphRun(ctx, dir, data, "guget raises requirements")
 	if err != nil {
 		return nil, nil, err
+	}
+	if dry != nil {
+		dry.share(r)
 	}
 	if target.Path == r.main {
 		return nil, nil, refuse("%s is this module's own path", target.Path)
@@ -58,6 +64,10 @@ func (a *Adapter) goGetEdit(ctx context.Context, dir string, data []byte, target
 		}
 		if r.importsAddNothing(roots, g, target) {
 			return nil, nil, nil
+		}
+		if dry != nil {
+			dry.zips++
+			break
 		}
 		added, err := r.rootImports(ctx, roots, g, target)
 		if err != nil {
@@ -199,9 +209,9 @@ func requirerOf(g *mvsGraph, main string, m module.Version) string {
 // before is the go.mod on disk, after the edit of target's line alone (or
 // before, for a module to add). When guget cannot match go get, after is
 // returned as it is, and go.sum is left to restore with what tidy would
-// change.
-func (a *Adapter) withRaises(ctx context.Context, path string, before, after []byte, target module.Version) ([]byte, error) {
-	raised, added, err := a.goGetEdit(ctx, filepath.Dir(path), before, target)
+// change. dry is goGetEdit's.
+func (a *Adapter) withRaises(ctx context.Context, path string, before, after []byte, target module.Version, dry *drySteps) ([]byte, error) {
+	raised, added, err := a.goGetEdit(ctx, filepath.Dir(path), before, target, dry)
 	if err == nil {
 		var out []byte
 		if out, err = setVersions(path, after, raised); err == nil {
