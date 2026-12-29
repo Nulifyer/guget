@@ -101,3 +101,40 @@ func TestFrameworkEntriesAreNamedForTheirPackage(t *testing.T) {
 		}
 	}
 }
+
+// A version one framework reads from a property is the property's, numbered
+// when the property has a definition for each framework, so other packages
+// that read the same definition move with it.
+func TestFrameworkEntriesNameTheirProperty(t *testing.T) {
+	const net8, net9 = ` Condition="'$(TargetFramework)' == 'net8.0'"`, ` Condition="'$(TargetFramework)' == 'net9.0'"`
+	for _, tc := range []struct {
+		name, items string
+		want        []string
+	}{
+		{"a property for each framework",
+			`<PropertyGroup><V8>1.0.0</V8><V9>2.0.0</V9></PropertyGroup><ItemGroup><PackageReference Include="A" Version="$(V8)"` + net8 + ` /><PackageReference Include="A" Version="$(V9)"` + net9 + ` /><PackageReference Include="B" Version="$(V8)" /></ItemGroup>`,
+			[]string{"A 1.0.0 property V8", "A 2.0.0 property V9", "B 1.0.0 property V8"}},
+		{"a property defined for each framework",
+			`<PropertyGroup><V` + net8 + `>1.0.0</V><V` + net9 + `>2.0.0</V></PropertyGroup><ItemGroup><PackageReference Include="A" Version="$(V)" /><PackageReference Include="B" Version="$(V)" /></ItemGroup>`,
+			[]string{"A 1.0.0 property V #1", "A 2.0.0 property V #2", "B 1.0.0 property V #1", "B 2.0.0 property V #2"}},
+		{"a property for one framework",
+			`<PropertyGroup><V>1.0.0</V></PropertyGroup><ItemGroup><PackageReference Include="A" Version="$(V)"` + net8 + ` /><PackageReference Include="A" Version="2.0.0"` + net9 + ` /></ItemGroup>`,
+			[]string{"A 1.0.0 property V", "A 2.0.0 import A"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := entryNames(loadShared(t, tc.items)[0]); !slices.Equal(got, tc.want) {
+				t.Errorf("%q, want %q", got, tc.want)
+			}
+		})
+	}
+}
+
+// entryNames are "A 1.0.0 property V #1" for each of project's
+// declarations.
+func entryNames(project ecosystem.Project) []string {
+	var out []string
+	for _, dep := range project.Dependencies {
+		out = append(out, strings.Join([]string{dep.Name, dep.Spec, string(dep.Via), dep.VersionRef}, " "))
+	}
+	return out
+}

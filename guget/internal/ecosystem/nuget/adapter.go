@@ -293,7 +293,7 @@ func numberEntries(projects []ecosystem.Project, parsed []*msbuild.ParsedProject
 	for i := range projects {
 		for j := range projects[i].Dependencies {
 			dep := &projects[i].Dependencies[j]
-			if dep.Via != ecosystem.ViaCentral && dep.Via != ecosystem.ViaImport && (dep.Via != "" || dep.Condition == "") {
+			if dep.Condition == "" && dep.Via != ecosystem.ViaCentral && dep.Via != ecosystem.ViaImport {
 				continue
 			}
 			name := strings.ToLower(dep.Name)
@@ -307,6 +307,9 @@ func numberEntries(projects []ecosystem.Project, parsed []*msbuild.ParsedProject
 			}
 			slices.Sort(places)
 			key, at := OwnerKey(dep.VersionOwner)+"\x00"+strings.ToLower(dep.VersionRef), strings.Join(places, "\x01")
+			if dep.Via == ecosystem.ViaProperty {
+				key += "\x00property" // a package may have the property's name
+			}
 			found := slices.IndexFunc(shared[key], func(e *entry) bool { return e.places == at })
 			if found < 0 {
 				found = len(shared[key])
@@ -330,13 +333,12 @@ func numberEntries(projects []ecosystem.Project, parsed []*msbuild.ParsedProject
 	}
 }
 
-// entryName is the VersionRef of an entry only some frameworks read, before
-// numberEntries: the property it takes its version from, which other
-// packages may use too, or the package.
-func entryName(packageID string, sites []msbuild.VersionSite) string {
+// sharedProperty is the property whose definitions sites, the places one
+// version is written, all are, or "" when one of them is not a property's.
+func sharedProperty(sites []msbuild.VersionSite) string {
 	property := sites[0].Property
-	if property == "" || slices.ContainsFunc(sites, func(s msbuild.VersionSite) bool { return !strings.EqualFold(s.Property, property) }) {
-		return packageID
+	if slices.ContainsFunc(sites, func(s msbuild.VersionSite) bool { return !strings.EqualFold(s.Property, property) }) {
+		return ""
 	}
 	return property
 }
@@ -469,7 +471,7 @@ func (a *Adapter) importedProject(file *msbuild.ParsedProject, projects []*msbui
 			own.Spec, own.EffectiveSpec, own.Pinned = text, text, msbuild.IsExactLock(text)
 			own.Held = !own.Pinned && nugetversion.Held(text)
 			own.Condition = frameworkCondition(group.Frameworks)
-			own.VersionRef = entryName(own.Name, group.Sites)
+			own.VersionRef = cmp.Or(sharedProperty(group.Sites), own.Name)
 			out.Dependencies = append(out.Dependencies, own)
 		}
 	}
@@ -620,9 +622,12 @@ func (a *Adapter) references(p *msbuild.ParsedProject, ref msbuild.PackageRefere
 		dep := a.reference(p, declared)
 		dep.Condition = frameworkCondition(group.Frameworks)
 		dep.VersionOwner = site.File
-		if dep.Via == "" || dep.Via == ecosystem.ViaImport {
+		if property := sharedProperty(group.Sites); property != "" {
+			// Other packages may take their version from it too.
+			dep.Via, dep.VersionRef = ecosystem.ViaProperty, property
+		} else if dep.Via == "" {
 			// Each framework's declaration is its own entry in the file.
-			dep.VersionRef = entryName(dep.Name, group.Sites)
+			dep.VersionRef = dep.Name
 		}
 		deps = append(deps, dep)
 	}

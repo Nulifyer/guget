@@ -231,7 +231,7 @@ type Via string
 
 const (
 	ViaCatalog   Via = "catalog"   // a pnpm, yarn, or bun catalog, or a Gradle version catalog
-	ViaProperty  Via = "property"  // a Maven property, gradle.properties, or a build-script variable
+	ViaProperty  Via = "property"  // a Maven or MSBuild property, gradle.properties, or a build-script variable; an MSBuild one is numbered ("V #2") when target frameworks read different definitions of it
 	ViaWorkspace Via = "workspace" // inherited from the workspace (Cargo workspace = true)
 	ViaOverride  Via = "override"  // an npm override or yarn resolution
 	ViaCentral   Via = "central"   // a central package version (Directory.Packages.props); VersionRef is the package ID, numbered ("A #2") when projects read different entries of it

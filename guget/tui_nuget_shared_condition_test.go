@@ -13,7 +13,7 @@ import (
 // A and B under one framework condition in one file are entries of their
 // own: u on A moves and marks A alone, for every project reading its entry,
 // and the detail counts no use of B. Only a property both take their version
-// from moves B too.
+// from moves B too, and u asks first.
 func TestUpdateMarksWhatSharesAFrameworksEntry(t *testing.T) {
 	const items = `
   <ItemGroup Condition="'$(TargetFramework)' == 'net8.0'"><PackageReference Include="A" Version="1.0.0"/><PackageReference Include="B" Version="1.0.0"/></ItemGroup>
@@ -51,12 +51,16 @@ func TestUpdateMarksWhatSharesAFrameworksEntry(t *testing.T) {
 			if got := m.sharedUses(dep); got != tc.uses {
 				t.Errorf("A is shared by %q, want %q:\n%s", got, tc.uses, text.Strip(m.Render().Content))
 			}
-			updateWithoutSDK(t, m, messages, 'u')
+			var asks []string
+			if slices.Contains(tc.marked, "One.csproj B") {
+				asks = []string{"B 2.0.0"}
+			}
+			updateWithoutSDK(t, m, messages, 'u', asks...)
 			if got, want := readFile(t, filepath.Join(root, tc.file)), strings.Replace(tc.files[tc.file], "1.0.0", "2.0.0", 1); got != want {
 				t.Errorf("%s:\n%s", tc.file, got)
 			}
-			if strings.Contains(m.ctx.StatusLine, "B") {
-				t.Errorf("status %q names B", m.ctx.StatusLine)
+			if named := strings.Contains(m.ctx.StatusLine, "B"); named != (len(asks) > 0) {
+				t.Errorf("status %q names B: %v", m.ctx.StatusLine, named)
 			}
 			var marked []string
 			for _, p := range m.eco.projects {
