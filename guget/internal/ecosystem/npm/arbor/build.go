@@ -20,6 +20,8 @@ type Request struct {
 	// name to a version, when their spec allows it, without npm update's
 	// refresh of the name elsewhere: a manifest edit to that version.
 	Pin map[string]string
+	// Lockfile is the lockfile's file name, for Held.
+	Lockfile string
 }
 
 // Result is a built tree's lockfile and what changed in it.
@@ -28,7 +30,7 @@ type Result struct {
 	// Changed reports whether the tree differs from the lockfile read.
 	Changed bool
 	// Held lists the updates the tree could not make, each "name stays at
-	// version: why".
+	// version in lockfile: why".
 	Held []string
 }
 
@@ -790,18 +792,21 @@ func (b *builder) held() []string {
 			if !depValid(probe, e.Spec, n) {
 				continue
 			}
-			why := "another package needs it"
+			why := ""
+			if e.valid() {
+				why = ": " + e.Spec + " admits it"
+			}
 			for _, in := range sortedEdgesIn(e.To) {
 				if in.From != n && !in.satisfiedBy(probe) {
 					who := in.From.PackageName()
 					if who == "" {
 						who = in.From.Location()
 					}
-					why = fmt.Sprintf("%s needs %s", who, in.Spec)
+					why = fmt.Sprintf(": %s needs %s", who, in.Spec)
 					break
 				}
 			}
-			out = append(out, fmt.Sprintf("%s stays at %s: %s", e.Name, e.To.Version(), why))
+			out = append(out, fmt.Sprintf("%s stays at %s in %s%s", e.Name, e.To.Version(), b.req.Lockfile, why))
 		}
 	}
 	return out

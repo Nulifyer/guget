@@ -41,17 +41,31 @@ var lockFormats = map[string]lockFormat{
 	"npm-shrinkwrap.json": writePackageLock,
 }
 
-// LockedVersion is the version data, the content of project's bun.lock,
-// holds for project.Dependencies[index], or "" for another lockfile.
+// LockedVersion is the version data, the content of project's
+// package-lock.json, npm-shrinkwrap.json, or bun.lock, holds for
+// project.Dependencies[index], or "" for another lockfile.
 func (a *Adapter) LockedVersion(project ecosystem.Project, index int, spec string, data []byte) string {
-	if filepath.Base(project.Lockfile) != "bun.lock" {
+	var l lockfile
+	var err error
+	switch filepath.Base(project.Lockfile) {
+	case "package-lock.json", "npm-shrinkwrap.json":
+		l, err = parsePackageLock(data)
+	case "bun.lock":
+		l, err = parseBunLock(data)
+	default:
 		return ""
 	}
-	l, err := parseBunLock(data)
 	if err != nil {
 		return ""
 	}
-	return l.resolved("", project.Name, project.Dependencies[index].Name, spec)
+	dir, err := filepath.Rel(filepath.Dir(project.Lockfile), filepath.Dir(project.Manifest))
+	if err != nil {
+		return ""
+	}
+	if dir = filepath.ToSlash(dir); dir == "." {
+		dir = ""
+	}
+	return l.resolved(dir, project.Name, project.Dependencies[index].Name, spec)
 }
 
 // WriteLock writes an existing lockfile after changes, with moves made
@@ -153,7 +167,7 @@ func writePackageLock(ctx context.Context, a *Adapter, lockfile string, content 
 		return nil, nil, false, "", fmt.Errorf("%s: %w", lockfile, err)
 	}
 	tree.Folder = folderName(dir)
-	req := arbor.Request{Update: map[string]string{}, Pin: map[string]string{}}
+	req := arbor.Request{Update: map[string]string{}, Pin: map[string]string{}, Lockfile: filepath.Base(lockfile)}
 	for _, m := range moves {
 		if m.Refresh {
 			req.Update[m.Name] = m.Version

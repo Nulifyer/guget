@@ -1751,11 +1751,12 @@ manager, as the TUI's edits run none. A written lockfile's plan rows are
 without a package, and it is not in `lockfilesBehind`. A dry run writes and
 runs nothing.
 
-After `--version`, `Cargo.lock`, `uv.lock`, `poetry.lock`, `pdm.lock`,
-`bun.lock`, or pip-compile's output can end at another version than the one you name,
-because the tool takes any version the new range admits. A lockfile that keeps its version
-gets no `update lockfile` row for the package, and one that takes a newer
-version gets a row with that version. A warning gives the reason:
+After `--version`, `package-lock.json`, `bun.lock`, `Cargo.lock`, `uv.lock`,
+`poetry.lock`, `pdm.lock`, or pip-compile's output can end at another version
+than the one you name, because the tool takes any version the new range
+admits, or because another package needs a newer one. A lockfile that keeps
+its version gets no `update lockfile` row for the package, and one that takes
+a newer version gets a row with that version. A warning gives the reason:
 
 ```text
 idna stays at 3.22 in poetry.lock: >=3.7 admits it
