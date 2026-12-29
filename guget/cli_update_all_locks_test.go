@@ -253,7 +253,8 @@ func checkOnlyWritten(t *testing.T, root, done, left string, doc planDocument, s
 	if !slices.Equal(doc.Changed, want) || doc.Status != "failed" || len(doc.LockfilesBehind) != 0 {
 		t.Errorf("status %q, changed %q, lockfilesBehind %+v", doc.Status, doc.Changed, doc.LockfilesBehind)
 	}
-	if len(doc.Changes) != 2 || slices.ContainsFunc(doc.Changes, func(row nuget.PlanRow) bool { return row.Path != want[0] }) {
+	// Two packages, each with its row in the manifest and in the lockfile.
+	if len(doc.Changes) != 4 || slices.ContainsFunc(doc.Changes, func(row nuget.PlanRow) bool { return !slices.Contains(want, row.Path) }) {
 		t.Errorf("changes %+v", doc.Changes)
 	}
 	own := map[string]string{"one": "beta", "two": "gamma"}[left]
@@ -288,7 +289,7 @@ func TestCLIUpdateAllWritesTheOtherProjectsAfterAFailedWrite(t *testing.T) {
 			if got := readFile(t, filepath.Join(root, "two", "package-lock.json")); !strings.Contains(got, "gamma-2.0.0.tgz") || !strings.Contains(got, "alpha-1.0.0.tgz") {
 				t.Errorf("two/package-lock.json:\n%s", got)
 			}
-			if doc := decodePlan(t, stdout); planSummary(doc) != "package.json update version gamma 2.0.0" || len(doc.Changed) != 2 {
+			if doc := decodePlan(t, stdout); planSummary(doc) != "package.json update version gamma 2.0.0 | package-lock.json update lockfile gamma 2.0.0" || len(doc.Changed) != 2 {
 				t.Errorf("plan %s, changed %q", planSummary(doc), doc.Changed)
 			}
 		})
@@ -380,18 +381,26 @@ func TestCLIUpdateAllListsARaisedModuleAsWritten(t *testing.T) {
 			root := t.TempDir()
 			goMod := filepath.Join(root, "go.mod")
 			mustWriteFile(t, goMod, "module example.com/app"+head+"\nrequire (\n\texample.com/"+tc.first+" v1.0.0\n\texample.com/"+tc.second+" v1.0.0\n)\n")
+			mustWriteFile(t, filepath.Join(root, "go.sum"), "")
 			mustWriteFile(t, filepath.Join(root, "main.go"), "package main\n\nimport (\n\t_ \"example.com/s\"\n\t_ \"example.com/a\"\n)\n\nfunc main() {}\n")
 			for _, flags := range [][]string{{"--dry-run"}, nil} {
 				code, stdout, stderr := runHermetic(t, append([]string{"update", "--all", "--project", root, "--format", "json"}, flags...)...)
 				doc := decodePlan(t, stdout)
-				var listed []string
+				listed := map[string][]string{}
 				for _, row := range doc.Changes {
 					if row.Package == "example.com/s" {
-						listed = append(listed, row.Version)
+						file := filepath.Base(row.Path)
+						listed[file] = append(listed[file], row.Version)
 					}
 				}
-				if code != ExitSuccess || !slices.Equal(listed, []string{tc.want}) {
-					t.Errorf("%v: exit %d, s listed at %q, want %s: %s\n%s", flags, code, listed, tc.want, planSummary(doc), stderr)
+				files := []string{"go.mod", "go.sum"}
+				if len(doc.LockfilesBehind) > 0 {
+					files = files[:1] // go mod tidy would sort go.mod too
+				}
+				for _, file := range files {
+					if code != ExitSuccess || !slices.Equal(listed[file], []string{tc.want}) {
+						t.Errorf("%v: exit %d, s listed in %s at %q, want %s: %s\n%s", flags, code, file, listed[file], tc.want, planSummary(doc), stderr)
+					}
 				}
 			}
 			if got := readFile(t, goMod); !strings.Contains(got, "example.com/s "+tc.want+"\n") {

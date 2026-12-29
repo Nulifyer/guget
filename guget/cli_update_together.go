@@ -96,7 +96,7 @@ func (r *cliRuntime) updateTogether(ctx context.Context, inv *cliInvocation, doc
 			warnings[i] = append(warnings[i], fmt.Sprintf("%s (%s) not written%s: %s", p.name, p.ecosystem, where, reason))
 		}
 		if !failed || batch.saved(i) {
-			r.noteUpdated(doc, p, ups[i], batch.kept[i], batch, projects, args.bools["restore"])
+			r.noteUpdated(doc, p, ups[i], batch.kept[i], batch, projects)
 			done.updated++
 			if !slices.Contains(done.edited, p.ecosystem) && batch.saved(i) {
 				done.edited = append(done.edited, p.ecosystem)
@@ -159,22 +159,15 @@ func shown(paths []string, show func(string) string) []string {
 
 // noteUpdated adds to doc the rows and the lockfiles left behind of up, the
 // update of p, as far as kept says it was written.
-func (r *cliRuntime) noteUpdated(doc *planDocument, p *outdatedPackage, up, kept ecoUpdate, batch updateBatch, projects []*ecoProject, restore bool) {
+func (r *cliRuntime) noteUpdated(doc *planDocument, p *outdatedPackage, up, kept ecoUpdate, batch updateBatch, projects []*ecoProject) {
 	touched := kept.touched(projects, nil)
-	rows := kept
-	if !restore {
-		// The run lists the moves inside declared specs, and not every
-		// lockfile an edited version reaches.
-		rows.lockRefs, rows.lockVersions = nil, nil
-		for _, plan := range kept.lockPlans {
-			for _, e := range plan.entries {
-				if len(e.commands) > 0 {
-					rows.moved, rows.movedVersions = append(rows.moved, e.ref), append(rows.movedVersions, e.version)
-				}
-			}
+	for _, row := range writtenRows(kept, p.name, batch.transactions) {
+		// Two updates that write one definition both move its users in the
+		// lockfile.
+		if row.Operation != lockfileMoveOperation || !slices.Contains(doc.Changes, row) {
+			doc.Changes = append(doc.Changes, row)
 		}
 	}
-	doc.Changes = append(doc.Changes, writtenRows(rows, p.name, batch.transactions)...)
 	doc.Skipped += up.skipped + len(up.pins)
 	behind := slices.DeleteFunc(touched, func(p *ecoProject) bool { return lockedIn(p, batch.locked) })
 	doc.LockfilesBehind = mergeLockfilesBehind(doc.LockfilesBehind, lockfilesBehind(doc.Workspace, behind, projects, kept.moves, true))
@@ -186,6 +179,18 @@ func (r *cliRuntime) noteUpdated(doc *planDocument, p *outdatedPackage, up, kept
 // update that brought it there.
 func writtenRows(up ecoUpdate, name string, transactions []batchTransaction) []nuget.PlanRow {
 	ends := map[[2]string]string{} // by path and package
+	readEnds := func(raiser ecosystem.Raiser, path string) {
+		for _, t := range transactions {
+			for _, whole := range t.changes {
+				if whole.ReadOnly || whole.Path != path {
+					continue
+				}
+				for _, raised := range raiser.Raised(whole, "") {
+					ends[[2]string{path, raised.Name}] = raised.Version
+				}
+			}
+		}
+	}
 	rows := up
 	rows.changes, rows.changeRefs, rows.changeVersions = nil, nil, nil
 	for i, change := range up.changes {
@@ -193,19 +198,21 @@ func writtenRows(up ecoUpdate, name string, transactions []batchTransaction) []n
 			if bytes.Equal(change.Before, change.After) {
 				continue // an update before it went as far
 			}
-			for _, t := range transactions {
-				for _, whole := range t.changes {
-					if whole.ReadOnly || whole.Path != change.Path {
-						continue
-					}
-					for _, raised := range raiser.Raised(whole, "") {
-						ends[[2]string{whole.Path, raised.Name}] = raised.Version
-					}
-				}
-			}
+			readEnds(raiser, change.Path)
 		}
 		rows.changes, rows.changeRefs = append(rows.changes, change), append(rows.changeRefs, up.changeRefs[i])
 		rows.changeVersions = append(rows.changeVersions, up.changeVersions[i])
+	}
+	// The lockfile has the version the manifest ends with.
+	rows.lockVersions = slices.Clone(up.lockVersions)
+	for i, ref := range up.lockRefs {
+		if raiser, ok := ref.project.adapter.(ecosystem.Raiser); ok {
+			dep := ref.project.project.Dependencies[ref.index]
+			readEnds(raiser, dep.VersionOwner)
+			if end := ends[[2]string{dep.VersionOwner, dep.Name}]; end != "" {
+				rows.lockVersions[i] = end
+			}
+		}
 	}
 	return slices.DeleteFunc(updateRows(rows, name), func(row nuget.PlanRow) bool {
 		end := ends[[2]string{row.Path, row.Package}]

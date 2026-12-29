@@ -99,8 +99,8 @@ press `v` and pick a version.
 ## Lockfiles
 
 Guget updates an existing `packages.lock.json` itself, together with the
-project file, and lists it in `changed`. `add` and `remove` give it an
-`update lockfile` row in `changes` too. A lockfile it leaves to a restore is
+project file, and lists it in `changed`. Each package that moves in it has an
+`update lockfile` row in `changes`, for `add` and `remove` too. A lockfile it leaves to a restore is
 in the new `lockfilesBehind` array. See
 [lockfiles follow a restore](cli.md#lockfiles-follow-a-restore).
 

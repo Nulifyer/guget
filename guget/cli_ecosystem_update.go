@@ -557,10 +557,10 @@ func assessToolPicks(ctx context.Context, inv *cliInvocation, packageID string, 
 	return warnings, true
 }
 
-// lockfileMoveOperation marks a plan row for an update inside the declared
-// spec that the package manager makes in the lockfile alone, leaving the
-// manifest as it is. It runs only with --restore, as part of the restore;
-// without it the move waits, and lockfilesBehind lists it.
+// lockfileMoveOperation marks a plan row for a package that moves in a
+// lockfile guget writes, or, inside the declared spec, in one the package
+// manager writes. The latter runs only with --restore, as part of the
+// restore; without it the move waits, and lockfilesBehind lists it.
 const lockfileMoveOperation = "update lockfile"
 
 // ecoMutationPlan is a plan made through the ecosystem adapters: the file

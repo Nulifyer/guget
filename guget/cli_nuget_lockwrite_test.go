@@ -2,6 +2,7 @@ package main
 
 import (
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -30,7 +31,12 @@ func TestCLINuGetUpdateWritesTheLockFile(t *testing.T) {
 				mustWriteFile(t, filepath.Join(root, "Directory.Packages.props"), c.props)
 			}
 			mustWriteFile(t, filepath.Join(root, "NuGet.Config"), `<configuration><packageSources><clear/><add key="local" value="`+feed.URL+`/v3/index.json" allowInsecureConnections="true"/></packageSources></configuration>`)
-			_, stdout, stderr := runHermetic(t, "update", "Acme.A", "--all", "--version", "1.5.0", "--project", root, "--format", "json")
+			// Without a package the plan has the same row for each lock file.
+			_, stdout, stderr := runHermetic(t, "update", "--project", root, "--dry-run", "--format", "json")
+			if rows := lockRows(decodePlan(t, stdout)); len(rows) != len(c.projects) || !strings.HasPrefix(rows[0], "packages.lock.json Acme.A ") {
+				t.Errorf("update --dry-run: rows %q: %s", rows, stderr)
+			}
+			_, stdout, stderr = runHermetic(t, "update", "Acme.A", "--all", "--version", "1.5.0", "--project", root, "--format", "json")
 			doc := decodePlan(t, stdout)
 			if doc.Status != "changed" || len(doc.LockfilesBehind) != 0 {
 				t.Fatalf("status %q, lockfilesBehind %+v: %s", doc.Status, doc.LockfilesBehind, stderr)
