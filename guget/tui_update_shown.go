@@ -411,7 +411,7 @@ func (m *App) startShownUpdate(plan shownUpdatePlan) ui.Effect {
 		}
 	}
 	if len(s.linked) > 0 {
-		action.Note(logging.LevelWarn, "linked projects stay lower: "+strings.Join(s.linked, ", "))
+		action.Note(logging.LevelWarn, "linked projects stay lower: "+namesText(s.linked))
 	}
 	s.passed = plan.settled.passedNotes()
 	for _, note := range s.passed {

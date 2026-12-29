@@ -214,3 +214,15 @@ func TestBulkUpdateThatMovesNothingSaysWhy(t *testing.T) {
 		})
 	}
 }
+
+// The log names the first linked projects that stay lower, and how many more.
+func TestCtrlUCapsTheLinkedProjectsItNames(t *testing.T) {
+	files := map[string]string{"lib/lib.csproj": linkedNeedsProject(nil, "A 1.0.0")}
+	for _, name := range []string{"p1", "p2", "p3", "p4", "p5"} {
+		files[name+"/"+name+".csproj"] = linkedNeedsProject([]string{"lib"}, "A 1.0.0")
+	}
+	tc := bulkCase{files: files, feeds: oneFeed(packageA), file: "lib/lib.csproj"}
+	tc.serve(t)
+	_, said := tc.ctrlUMoves(t)
+	saysOnce(t, "Ctrl+U", said, "linked projects stay lower: ", "linked projects stay lower: p1.csproj, p2.csproj, p3.csproj and 2 more\n")
+}
