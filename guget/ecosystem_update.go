@@ -760,23 +760,81 @@ func (up *ecoUpdate) touched(projects []*ecoProject, mark func(*ecoProject, int)
 // imported file has no lockfile, so it is one only when edited itself.
 // mark, when not nil, receives each declaration the update changes.
 func touchedByUpdate(edited []ecoRef, projects []*ecoProject, mark func(*ecoProject, int)) []*ecoProject {
-	var touched []*ecoProject
+	// The declarations that can move with an edit are looked up by where
+	// their version is written: comparing each edit with every declaration
+	// of the workspace takes seconds in a solution of 300 projects.
+	type entry struct {
+		via        ecosystem.Via
+		ref, owner string
+	}
+	wanted, files, seen := map[entry][]ecoRef{}, map[string][]ecoRef{}, map[ecoRef]bool{}
+	at := make(map[*ecoProject]int, len(projects))
+	byManifest := map[string][]*ecoProject{}
+	entryOf := func(dep ecosystem.Dependency) entry { return entry{dep.Via, dep.VersionRef, dep.VersionOwner} }
+	refs := make([]ecoRef, 0, len(edited))
 	for _, ref := range edited {
+		if seen[ref] {
+			continue // once for each file its edit reads
+		}
+		seen[ref] = true
+		refs = append(refs, ref)
 		dep := ref.project.project.Dependencies[ref.index]
-		for _, p := range projects {
-			if slices.Contains(dep.PinsFor, p.project.Manifest) && !slices.Contains(touched, p) {
-				touched = append(touched, p)
+		if dep.VersionRef != "" {
+			wanted[entryOf(dep)] = nil
+		}
+		if ref.project.project.Imported {
+			files[dep.VersionOwner] = nil
+		}
+	}
+	for i, p := range projects {
+		at[p] = i
+		byManifest[p.project.Manifest] = append(byManifest[p.project.Manifest], p)
+		if p.project.Imported || len(wanted)+len(files) == 0 {
+			continue
+		}
+		for k, dep := range p.project.Dependencies {
+			if users, ok := wanted[entryOf(dep)]; ok {
+				wanted[entryOf(dep)] = append(users, ecoRef{p, k})
 			}
-			for i, other := range p.project.Dependencies {
-				sameEntry := !p.project.Imported && dep.VersionRef != "" && other.Via == dep.Via && other.VersionRef == dep.VersionRef && other.VersionOwner == dep.VersionOwner
-				if sameEntry || readsFileEntry(ref, p, other) || (p == ref.project && i == ref.index) {
-					if mark != nil {
-						mark(p, i)
-					}
-					if !slices.Contains(touched, p) {
-						touched = append(touched, p)
-					}
+			if users, ok := files[dep.VersionOwner]; ok {
+				files[dep.VersionOwner] = append(users, ecoRef{p, k})
+			}
+		}
+	}
+	var touched []*ecoProject
+	added := map[*ecoProject]bool{}
+	for _, ref := range refs {
+		dep := ref.project.project.Dependencies[ref.index]
+		var moved []*ecoProject
+		move := func(user ecoRef) {
+			if mark != nil {
+				mark(user.project, user.index)
+			}
+			moved = append(moved, user.project)
+		}
+		if _, ok := at[ref.project]; ok {
+			move(ref)
+		}
+		if dep.VersionRef != "" {
+			for _, user := range wanted[entryOf(dep)] {
+				move(user)
+			}
+		}
+		if ref.project.project.Imported {
+			for _, user := range files[dep.VersionOwner] {
+				if readsFileEntry(ref, user.project, user.project.project.Dependencies[user.index]) {
+					move(user)
 				}
+			}
+		}
+		for _, manifest := range dep.PinsFor {
+			moved = append(moved, byManifest[manifest]...)
+		}
+		slices.SortStableFunc(moved, func(a, b *ecoProject) int { return at[a] - at[b] })
+		for _, p := range moved {
+			if !added[p] {
+				added[p] = true
+				touched = append(touched, p)
 			}
 		}
 	}
