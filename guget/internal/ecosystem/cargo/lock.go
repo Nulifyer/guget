@@ -4,6 +4,7 @@ import (
 	"os"
 	"strings"
 
+	"github.com/nulifyer/guget/internal/ecosystem"
 	"github.com/nulifyer/guget/internal/toml"
 )
 
@@ -24,11 +25,30 @@ func readLock(path string) (*lockfile, error) {
 	if err != nil {
 		return nil, err
 	}
+	return decodeLock(data)
+}
+
+func decodeLock(data []byte) (*lockfile, error) {
 	var lock lockfile
 	if err := toml.Decode(data, &lock); err != nil {
 		return nil, err
 	}
 	return &lock, nil
+}
+
+// LockedVersion is the version data, the content of project's Cargo.lock,
+// holds for project.Dependencies[index] declared as spec, or "" for a crate
+// from no registry.
+func (a *Adapter) LockedVersion(project ecosystem.Project, index int, spec string, data []byte) string {
+	d := project.Dependencies[index]
+	if d.Source == "" {
+		return ""
+	}
+	lock, err := decodeLock(data)
+	if err != nil {
+		return ""
+	}
+	return lock.resolved(project.Name, d.Name, fromRegistry, spec)
 }
 
 // sourceKind classifies where a dependency comes from, as Cargo.lock's

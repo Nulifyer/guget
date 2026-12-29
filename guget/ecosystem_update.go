@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/nulifyer/guget/internal/ecosystem"
+	"github.com/nulifyer/guget/internal/ecosystem/cargo"
 	"github.com/nulifyer/guget/internal/ecosystem/npm"
 	"github.com/nulifyer/guget/internal/ecosystem/nuget"
 	"github.com/nulifyer/guget/internal/ecosystem/pypi"
@@ -679,6 +680,7 @@ type lockReader interface {
 }
 
 var (
+	_ lockReader = (*cargo.Adapter)(nil)
 	_ lockReader = (*npm.Adapter)(nil)
 	_ lockReader = (*pypi.Adapter)(nil)
 )
