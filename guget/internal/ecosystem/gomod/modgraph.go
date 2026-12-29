@@ -2,6 +2,7 @@ package gomod
 
 import (
 	"context"
+	"crypto/sha256"
 	"errors"
 	"fmt"
 	"os"
@@ -182,6 +183,63 @@ type graphLoader struct {
 	// onGoMod, when set, hears each go.mod read from the module cache or a
 	// proxy: go.sum keeps a hash of it.
 	onGoMod func(m module.Version, data []byte)
+
+	// mods, when set, are the go.mod files loaders before this one read. It
+	// is for a loader with no replace or exclude directives (newGraphRun):
+	// those say what a module version's go.mod is, or leaves out.
+	mods *goModStore
+}
+
+// goModStore keeps the go.mod of each module version read, with what the
+// graph needs of it: a version's go.mod never changes, and every step of a
+// plan loads the graph again. A failed read is not kept.
+type goModStore struct {
+	mu   sync.Mutex
+	mods map[module.Version]keptGoMod
+	// alone are the edits that change nothing but their own line
+	// (goGetEdit), which follows from the go.mod's bytes and mods: the step
+	// planned after ReadAhead need not find it again.
+	alone map[loneEdit]bool
+}
+
+// loneEdit is moving target in the go.mod with this hash.
+type loneEdit struct {
+	goMod  [sha256.Size]byte
+	target module.Version
+}
+
+func (g *goModStore) isAlone(e loneEdit) bool {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	return g.alone[e]
+}
+
+func (g *goModStore) keepAlone(e loneEdit) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.alone[e] = true
+}
+
+type keptGoMod struct {
+	data []byte
+	s    *modSummary
+}
+
+func newGoModStore() *goModStore {
+	return &goModStore{mods: map[module.Version]keptGoMod{}, alone: map[loneEdit]bool{}}
+}
+
+func (g *goModStore) get(m module.Version) (keptGoMod, bool) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	kept, ok := g.mods[m]
+	return kept, ok
+}
+
+func (g *goModStore) keep(m module.Version, kept keptGoMod) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.mods[m] = kept
 }
 
 type summaryCall struct {
@@ -255,15 +313,26 @@ func (l *graphLoader) summary(ctx context.Context, m module.Version) (*modSummar
 
 func (l *graphLoader) readSummary(ctx context.Context, m module.Version) (*modSummary, error) {
 	var f *modfile.File
-	if m.Version == "" && l.isMain[m.Path] {
+	var data []byte
+	main := m.Version == "" && l.isMain[m.Path]
+	if l.mods != nil && !main {
+		if kept, ok := l.mods.get(m); ok {
+			if l.onGoMod != nil {
+				l.onGoMod(m, kept.data)
+			}
+			return kept.s, nil
+		}
+	}
+	if main {
 		for _, mm := range l.mains {
 			if mm.path == m.Path {
 				f = mm.file
 			}
 		}
 	} else {
-		data, name, err := l.goModData(ctx, m)
-		if err != nil {
+		var name string
+		var err error
+		if data, name, err = l.goModData(ctx, m); err != nil {
 			return nil, err
 		}
 		if l.onGoMod != nil {
@@ -281,6 +350,9 @@ func (l *graphLoader) readSummary(ctx context.Context, m module.Version) (*modSu
 		if !l.exclude[r.Mod] {
 			s.require = append(s.require, r.Mod)
 		}
+	}
+	if l.mods != nil && !main {
+		l.mods.keep(m, keptGoMod{data, s})
 	}
 	return s, nil
 }

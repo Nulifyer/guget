@@ -136,7 +136,8 @@ func (a *Adapter) newGraphRun(ctx context.Context, dir string, data []byte, what
 	case len(f.Exclude) > 0:
 		return nil, refuse("go.mod has exclude directives")
 	}
-	r := &tidyRun{a: a, dir: dir, file: f, data: data, main: f.Module.Mod.Path, src: newModuleSource(a, a.trees(ctx)),
+	trees := a.trees(ctx)
+	r := &tidyRun{a: a, dir: dir, file: f, data: data, main: f.Module.Mod.Path, src: newModuleSource(a, trees),
 		local: dirFiles{root: dir, isLocal: true}, rootVer: map[string]string{f.Module.Mod.Path: ""},
 		goMods: map[module.Version][]byte{}, pkgs: map[string]*tidyPkg{}}
 	for _, req := range f.Require {
@@ -152,7 +153,7 @@ func (a *Adapter) newGraphRun(ctx context.Context, dir string, data []byte, what
 	}
 	r.l = &graphLoader{a: a, mains: []mainModule{{path: r.main, dir: dir, file: f}}, isMain: map[string]bool{r.main: true},
 		work: replaceMap{}, replace: []replaceMap{{}}, exclude: map[module.Version]bool{}, cache: a.env.moduleCacheDir(),
-		summaries: map[module.Version]*summaryCall{}}
+		summaries: map[module.Version]*summaryCall{}, mods: trees.goMods()}
 	r.l.onGoMod = func(m module.Version, data []byte) {
 		r.mu.Lock()
 		r.goMods[m] = data

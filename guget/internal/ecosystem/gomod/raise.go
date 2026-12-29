@@ -2,6 +2,7 @@ package gomod
 
 import (
 	"context"
+	"crypto/sha256"
 	"errors"
 	"path/filepath"
 	"slices"
@@ -42,12 +43,13 @@ import (
 // With dry set it loads no packages: dry counts the edit that would have, and
 // the raises are those known without them.
 func (a *Adapter) goGetEdit(ctx context.Context, dir string, data []byte, target module.Version, dry *drySteps) (map[string]string, []module.Version, error) {
+	mods, step := a.trees(ctx).goMods(), loneEdit{sha256.Sum256(data), target}
+	if mods.isAlone(step) {
+		return nil, nil, ctx.Err()
+	}
 	r, err := a.newGraphRun(ctx, dir, data, "guget raises requirements")
 	if err != nil {
 		return nil, nil, err
-	}
-	if dry != nil {
-		dry.share(r)
 	}
 	if target.Path == r.main {
 		return nil, nil, refuse("%s is this module's own path", target.Path)
@@ -63,6 +65,7 @@ func (a *Adapter) goGetEdit(ctx context.Context, dir string, data []byte, target
 			return nil, nil, err
 		}
 		if r.importsAddNothing(roots, g, target) {
+			mods.keepAlone(step)
 			return nil, nil, nil
 		}
 		if dry != nil {

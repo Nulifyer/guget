@@ -13,20 +13,7 @@ var _ ecosystem.AheadReader = (*Adapter)(nil)
 
 // drySteps are updates planned one on top of another without loading the
 // packages of the modules (goGetEdit). zips counts those that would have.
-type drySteps struct {
-	zips int
-	l    *graphLoader
-}
-
-// share has r read each go.mod of the graph once for all the steps: no
-// requirement of a module depends on the main one's (newGraphRun refuses
-// replace and exclude directives).
-func (d *drySteps) share(r *tidyRun) {
-	if d.l == nil {
-		d.l = r.l
-	}
-	r.l = d.l
-}
+type drySteps struct{ zips int }
 
 // ReadAhead reads side by side the module zips that the UpdateVersion of
 // each move would read one after another (rootImports).
@@ -67,7 +54,6 @@ func (a *Adapter) readAhead(ctx context.Context, project ecosystem.Project, deps
 	if err != nil {
 		return err
 	}
-	dry.share(r)
 	if r.g, err = r.graph(ctx, r.roots); err != nil {
 		return err
 	}

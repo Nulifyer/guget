@@ -327,3 +327,68 @@ func TestReadAheadChangesNothing(t *testing.T) {
 		t.Errorf("%d zips read ahead, %d runs with a failed one; want some of each", read, failed)
 	}
 }
+
+// The steps of a plan read each go.mod of the graph once: one that
+// changes in the module cache after the first step still counts in the second,
+// and in the go.sum write. A go.mod that could not be read is asked for
+// again.
+func TestStepsShareTheGoModsTheyRead(t *testing.T) {
+	mod := func(name string, requires ...string) map[string]string {
+		return map[string]string{"go.mod": gomodFile("example.com/"+name, "1.21", requires...), name + ".go": goFile(name)}
+	}
+	c := mod("c", "example.com/s v1.1.0")
+	c["c.go"] = goFile("c", "example.com/s")
+	proxy := sumProxy{modules: map[string]map[string]map[string]string{
+		"example.com/a": {"v1.0.0": mod("a"), "v1.1.0": mod("a")},
+		"example.com/c": {"v1.0.0": mod("c"), "v1.1.0": c},
+		"example.com/s": {"v1.0.0": mod("s"), "v1.1.0": mod("s")},
+	}}
+	down := true
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if down && strings.HasSuffix(r.URL.Path, "/a/@v/v1.1.0.mod") {
+			http.Error(w, "no", http.StatusForbidden)
+			return
+		}
+		proxy.ServeHTTP(w, r)
+	}))
+	t.Cleanup(srv.Close)
+	a, ctx, dir := sumTestAdapter(t, srv.URL), context.Background(), t.TempDir()
+	cached := filepath.Join(a.env.moduleCacheDir(), "cache", "download", "example.com", "s", "@v")
+	writeFiles(t, cached, map[string]string{"v1.0.0.mod": gomodFile("example.com/s", "1.21")})
+	writeFiles(t, dir, map[string]string{
+		"go.mod":  gomodFile("example.com/m", "1.22", "example.com/a v1.0.0", "example.com/c v1.0.0", "example.com/s v1.0.0"),
+		"main.go": goFile("main", "example.com/a", "example.com/c", "example.com/s"), "go.sum": "",
+	})
+	projects, _ := a.Load(dir, []string{filepath.Join(dir, "go.mod")})
+	if _, _, err := a.goGetEdit(ctx, dir, []byte(gomodFile("example.com/m", "1.22", "example.com/a v1.0.0")), modVersion("example.com/a", "v1.1.0"), nil); err == nil {
+		t.Fatal("a go.mod the proxy refuses was read")
+	}
+	down = false
+	first, err := a.UpdateVersion(ctx, nil, projects[0], 0, "v1.1.0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, kept := a.trees(ctx).goMods().get(modVersion("example.com/a", "v1.1.0")); !kept {
+		t.Error("the go.mod refused once was not read again")
+	}
+	writeFiles(t, cached, map[string]string{"v1.0.0.mod": "require (\n"})
+	second, err := a.UpdateVersion(ctx, first.Changes, projects[0], 1, "v1.1.0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := gomodFile("example.com/m", "1.22", "example.com/a v1.1.0", "example.com/c v1.1.0", "example.com/s v1.1.0")
+	if got := string(second.Changes[0].After); got != want {
+		t.Errorf("go.mod:\n%s\nwant s raised with c:\n%s", got, want)
+	}
+	change, _, ok, why, err := a.WriteLock(ctx, filepath.Join(dir, "go.sum"), second.Changes, nil)
+	if err != nil || !ok {
+		t.Fatalf("WriteLock: ok %v, why %q, err %v", ok, why, err)
+	}
+	if want := sumLines(t, proxy, "example.com/a", "v1.1.0") + sumLines(t, proxy, "example.com/c", "v1.1.0") + sumLines(t, proxy, "example.com/s", "v1.1.0"); string(change.After) != want {
+		t.Errorf("go.sum:\n%s\nwant:\n%s", change.After, want)
+	}
+}
+
+func modVersion(path, version string) module.Version {
+	return module.Version{Path: path, Version: version}
+}

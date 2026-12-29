@@ -239,6 +239,8 @@ type treeStore struct {
 	order []module.Version // the kept trees, oldest first
 	size  int64
 	ahead int64 // the bytes of the trees held ahead
+	// mods are the go.mod files the graphs of the same steps read.
+	mods *goModStore
 
 	idle   time.Duration // > 0: drop every tree once unused this long
 	active int           // gets running
@@ -255,7 +257,9 @@ type treeCall struct {
 	ahead bool // fetched ahead, and no get has asked for it yet
 }
 
-func newTreeStore() *treeStore { return &treeStore{calls: map[module.Version]*treeCall{}} }
+func newTreeStore() *treeStore {
+	return &treeStore{calls: map[module.Version]*treeCall{}, mods: newGoModStore()}
+}
 
 func (s *treeStore) get(ctx context.Context, m module.Version, fetch func(context.Context) (modFiles, string, int64, error)) (*treeCall, error) {
 	return s.load(ctx, m, false, fetch)
@@ -319,13 +323,31 @@ func (s *treeStore) load(ctx context.Context, m module.Version, ahead bool, fetc
 	}
 }
 
+// goMods is the store of go.mod files for one graph run. Idle, the treeStore
+// drops it as it does the trees: a run that still has it then keeps it alone.
+func (s *treeStore) goMods() *goModStore {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.idle > 0 {
+		s.gen++
+		if s.active == 0 {
+			s.armIdle()
+		}
+	}
+	return s.mods
+}
+
 // rest arms the idle timer once the last running get ends.
 func (s *treeStore) rest() {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.active--; s.active > 0 {
-		return
+	if s.active--; s.active == 0 {
+		s.armIdle()
 	}
+}
+
+// armIdle starts the idle timer again. Called with s.mu held.
+func (s *treeStore) armIdle() {
 	gen := s.gen
 	if s.timer != nil {
 		s.timer.Stop()
@@ -335,6 +357,7 @@ func (s *treeStore) rest() {
 		defer s.mu.Unlock()
 		if s.active == 0 && s.gen == gen {
 			s.calls, s.order, s.size, s.ahead = map[module.Version]*treeCall{}, nil, 0, 0
+			s.mods = newGoModStore()
 		}
 	})
 }

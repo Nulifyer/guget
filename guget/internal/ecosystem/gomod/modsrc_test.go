@@ -303,3 +303,26 @@ func TestTreeStoreHoldsTreesAhead(t *testing.T) {
 		t.Errorf("a kept %v, %d bytes ahead, %d kept; want false, 0, %d", ok, s.ahead, s.size, int64(1+maxAheadTrees))
 	}
 }
+
+// The go.mod files go with the trees once nothing asks for either.
+func TestTreeStoreDropsItsGoModsOnceIdle(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		s := newTreeStore()
+		s.idle = 20 * time.Millisecond
+		m := module.Version{Path: "example.com/m", Version: "v1.0.0"}
+		s.goMods().keep(m, keptGoMod{s: &modSummary{}})
+		time.Sleep(s.idle / 2)
+		if _, ok := s.goMods().get(m); !ok {
+			t.Error("dropped before it was idle")
+		}
+		time.Sleep(s.idle * 3 / 4)
+		if _, ok := s.goMods().get(m); !ok {
+			t.Error("dropped though a run asked in between")
+		}
+		time.Sleep(2 * s.idle)
+		synctest.Wait()
+		if _, ok := s.goMods().get(m); ok {
+			t.Error("kept once idle")
+		}
+	})
+}
