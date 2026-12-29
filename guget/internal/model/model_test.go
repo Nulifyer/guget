@@ -424,6 +424,7 @@ func TestMergedRowGivesEachProjectItsOwnTarget(t *testing.T) {
 func TestStatusPrecedence(t *testing.T) {
 	vulnerable := []ecosystem.Advisory{{ID: "GHSA-1"}}
 	assessed := func(r model.Row) model.Row {
+		r.Dep.Edit.Supported = r.Dep.Edit.Reason == ""
 		if r.Dep.Source == "" {
 			r.Dep.Source = npmjs
 		}
@@ -447,6 +448,7 @@ func TestStatusPrecedence(t *testing.T) {
 		{"vulnerable over failed", model.Row{State: model.Failed, Advisories: vulnerable}, model.StatusVulnerable},
 		{"failed over update", model.Row{State: model.Failed, Update: "2.0.0"}, model.StatusFailed},
 		{"⇑ when a reaches past u", assessed(model.Row{Update: "1.1.0", Stable: "2.0.0"}), model.StatusLatest},
+		{"⇑ when guget cannot edit it", assessed(model.Row{Update: "1.1.0", Dep: ecosystem.Dependency{Edit: ecosystem.EditSupport{Reason: "vendored"}}}), model.StatusLatest},
 		{"↑ over deprecated", assessed(model.Row{Update: "1.1.0", Deprecated: "gone"}), model.StatusUpdate},
 		{"⇑ when only a has a usable version", assessed(model.Row{Stable: "2.0.0"}), model.StatusLatest},
 		{"incompatible a is no update", assessed(model.Row{Stable: "2.0.0", Offer: updates.Offer{LatestCompat: ecosystem.Incompatible}}), model.StatusCurrent},

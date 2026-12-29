@@ -13,10 +13,11 @@ const (
 	StatusVulnerable
 	// StatusFailed (✗): the registry could not answer.
 	StatusFailed
-	// StatusLatest (⇑): a has a newer version than u, or only a has one
-	// and the project's platforms can use it (outside the spec).
+	// StatusLatest (⇑): there is a newer version than u writes, or only one it
+	// does not write, such as in a row guget cannot edit, that the project's
+	// platforms can use.
 	StatusLatest
-	// StatusUpdate (↑): u has a newer version, and a nothing newer still.
+	// StatusUpdate (↑): u writes a newer version, and none is newer still.
 	StatusUpdate
 	// StatusDeprecated (~): the registry marks the package or version
 	// deprecated.
@@ -73,7 +74,7 @@ func (r *Row) Status() Status {
 		return StatusVulnerable
 	case r.State == Failed:
 		return StatusFailed
-	case r.Update != "" && r.Stable != "" && r.stableBeyondUpdate():
+	case r.Update != "" && (r.ReadOnly() || r.Stable != "" && r.stableBeyondUpdate()):
 		return StatusLatest
 	case r.Update != "":
 		return StatusUpdate

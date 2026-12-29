@@ -1297,7 +1297,7 @@ applies, in this order:
 | `⠋` (spinner) | Package data is loading. |
 | `▲` | A known vulnerability affects the installed version. An informational advisory, such as an unmaintained crate, does not set it. |
 | `✗` | The registry could not answer for the package. The detail panel shows the error. |
-| `⇑` | A newer version exists that the project's platform cannot use, that another installed package or a project sharing the version keeps `u` below, or, for Go, a newer major version. `v` can pick it. |
+| `⇑` | A newer version exists that the project's platform cannot use, that another installed package or a project sharing the version keeps `u` below, or, for Go, a newer major version. `v` can pick it. On a [read-only row](#read-only-rows), no key writes it. |
 | `↑` | A newer version the project can use exists. `u` writes it. |
 | `~` | The installed version is deprecated, yanked, or retracted. |
 | `!` | No update is available, and the project's platform, such as its `rust-version` or Python version, cannot use the installed version. The detail panel says so. npm only warns about `engines.node`, so an npm row does not get `!`. |
@@ -1323,7 +1323,9 @@ waits for `r` shows `on r`; see
 ### Read-only rows
 
 Guget cannot edit some declarations. Their names are dim, the Requested
-column shows `ro`, and the detail panel shows the reason.
+column shows `ro`, and the detail panel shows the reason. A newer version shows
+as `⇑` with the version in parentheses, as no key writes it. An All Projects
+row is read-only when every declaration in it is.
 Examples are an npm `workspace:` link; a git, file, or URL dependency; a
 range with no single version to rewrite, such as `>=4.17.0 || ^3.0.0`; a Cargo path
 dependency; a Go module replaced with `replace`; a Gradle plugin applied from

@@ -183,7 +183,7 @@ func TestEcosystemUpdateKeepsTheRangeStyle(t *testing.T) {
 func TestReadOnlyEcosystemRowsRefuseChanges(t *testing.T) {
 	m, root := newMixedEcosystemApp(t)
 	m.packages.cursor = rowNamed(t, m, "bootstrap")
-	if row := m.packages.rows[m.packages.cursor]; !row.eco.readOnly() || row.statusIcon() != "↑" {
+	if row := m.packages.rows[m.packages.cursor]; !row.eco.readOnly() || row.statusIcon() != "⇑" {
 		t.Fatalf("vendored bootstrap: read-only %v icon %q", row.eco.readOnly(), row.statusIcon())
 	}
 	// Changing keys are refused; n and t only read, so they are not.
@@ -308,7 +308,7 @@ func TestEcoRowVersions(t *testing.T) {
 		{"exact LibMan version", ecosystem.Dependency{Kind: "library", Spec: "3.5.1", EffectiveSpec: "3.5.1", Resolved: "3.5.1", Source: "cdnjs", Edit: ecosystem.EditSupport{Supported: true}},
 			ecosystem.Assessment{Versions: npmVersions("3.7.1", "3.5.1")}, "3.5.1", "3.7.1", "", "↑"},
 		{"vendored", ecosystem.Dependency{Kind: "vendored", Resolved: "5.3.3", Source: "vendored"},
-			ecosystem.Assessment{Versions: npmVersions("5.3.8", "5.3.3")}, "5.3.3", "5.3.8", "", "↑"},
+			ecosystem.Assessment{Versions: npmVersions("5.3.8", "5.3.3")}, "5.3.3", "5.3.8", "", "⇑"},
 		{"vendored without a version", ecosystem.Dependency{Kind: "vendored", Source: "vendored"},
 			ecosystem.Assessment{Versions: npmVersions("0.9.1")}, "", "", "", "?"},
 		{"vendored with no npm package", ecosystem.Dependency{Name: "adminLTE", Kind: "vendored", Resolved: "3.0.4", Source: "vendored"},

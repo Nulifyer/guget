@@ -74,7 +74,7 @@ func TestAvailableDropsTheTargetAlreadyInstalled(t *testing.T) {
 		{"7.0.2", "7.0.2", "", "", "7.0.2"},                   // up to date
 	}
 	for _, tc := range cases {
-		r := &model.Row{Current: tc.current, Target: tc.target, Update: tc.update, Stable: tc.stable, Refs: []model.Ref{{Project: project}}}
+		r := &model.Row{Dep: ecosystem.Dependency{Edit: ecosystem.EditSupport{Supported: true}}, Current: tc.current, Target: tc.target, Update: tc.update, Stable: tc.stable, Refs: []model.Ref{{Project: project}}}
 		if got := availableText(r); got != tc.want {
 			t.Errorf("at %s: Available %q, want %q", tc.current, got, tc.want)
 		}

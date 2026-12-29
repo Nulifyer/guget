@@ -1,11 +1,13 @@
 package main
 
 import (
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
 
 	"github.com/nulifyer/guget/internal/ecosystem"
+	"github.com/nulifyer/guget/internal/ui/text"
 )
 
 // The TUI and the CLI are given the same workspace, and should do and say the
@@ -55,4 +57,40 @@ func TestUSaysWhoseSourcesKeepACentralVersion(t *testing.T) {
 		{pkg: "A", says: why, bulkCase: bulkCase{name: "one project", files: files, file: "one/one.csproj"}},
 		{pkg: "A", says: why, bulkCase: bulkCase{name: "All Projects", files: files}},
 	}, (*singleCase).serveNuGet)
+}
+
+// A row nothing can edit shows its newer version as one no key writes.
+func TestAReadOnlyRowShowsThatItStays(t *testing.T) {
+	bubble(func(t *testing.T) {
+		tc := bulkCase{files: cratesOf("1.0.0", "1.0.0"), readOnly: []string{"one a"}, answers: map[string]ecosystem.Assessment{"a": listing("2.0.0", "1.0.0")}}
+		tc.serve(t)
+		root := tc.write(t)
+		g := newGoldenApp(t, root, 200, 40)
+		for _, c := range []struct {
+			file, marker, available string
+			ro                      bool
+		}{{"one/Cargo.toml", "⇑", "(2.0.0)", true}, {"two/Cargo.toml", "↑", "2.0.0", false}, {"", "↑", "2.0.0", false}} {
+			if c.file == "" {
+				g.selectProject("All Projects")
+			} else {
+				selectProjectFile(t, g.m, filepath.Join(root, filepath.FromSlash(c.file)))
+			}
+			g.m.focus = focusPackages
+			g.selectPackage("a")
+			g.settle()
+			row := selectedRow(g.m)
+			_, tag := requestedText(&row.eco.Row)
+			if got := availableText(&row.eco.Row); got != c.available || row.statusIcon() != c.marker || (tag == "ro") != c.ro {
+				t.Errorf("%q: %s %s %s, want %s %s", c.file, row.statusIcon(), got, tag, c.marker, c.available)
+			}
+			target, stable := availableParts(&row.eco.Row)
+			if shown := strings.TrimSpace(text.Strip(target + " " + stable)); shown != c.available {
+				t.Errorf("%q shows %q, want %q", c.file, shown, c.available)
+			}
+		}
+		_, stdout, _ := runHermetic(t, "update", "--dry-run", "--project", root)
+		if !strings.Contains(stdout, "two") {
+			t.Errorf("update: %s", stdout)
+		}
+	})(t)
 }

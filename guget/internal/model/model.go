@@ -257,8 +257,10 @@ type Row struct {
 // Versioning is the version rules of the row's ecosystem.
 func (r *Row) Versioning() ecosystem.Versioning { return r.Refs[0].Project.Adapter.Versioning() }
 
-// ReadOnly reports whether guget cannot edit the row's declaration.
-func (r *Row) ReadOnly() bool { return !r.Dep.Edit.Supported }
+// ReadOnly reports whether guget cannot edit any of the row's declarations.
+func (r *Row) ReadOnly() bool {
+	return !r.Dep.Edit.Supported && !slices.ContainsFunc(r.Refs, func(ref Ref) bool { return ref.Dependency().Edit.Supported })
+}
 
 // Vulnerable reports whether an advisory of the row is a vulnerability
 // rather than informational, such as an unmaintained crate.

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
 	"regexp"
@@ -436,8 +437,8 @@ const blockersTag = " [deps]"
 // different versions, muted is a version older than the newest of them.
 func availableParts(r *model.Row) (target, stable string) {
 	target = styleSubtle.Render("-")
-	if installedTarget(r) {
-		return styleMuted.Render("(") + availableStyle(r, r.Stable, stylePurple).Render(shortVersion(r.Stable)) + styleMuted.Render(")"), ""
+	if version := onlyNotWritten(r); version != "" {
+		return styleMuted.Render("(") + availableStyle(r, version, stylePurple).Render(shortVersion(version)) + styleMuted.Render(")"), ""
 	}
 	if r.Target != "" {
 		s := styleGreen
@@ -490,6 +491,18 @@ func availableStyle(r *model.Row, version string, update style.Style) style.Styl
 	return styleGreen
 }
 
+// onlyNotWritten is the newer version of a row that u updates to nothing: the
+// column then shows only it, in parentheses.
+func onlyNotWritten(r *model.Row) string {
+	switch {
+	case r.Update != "" && r.ReadOnly():
+		return cmp.Or(r.Stable, r.Update)
+	case installedTarget(r):
+		return r.Stable
+	}
+	return ""
+}
+
 // installedTarget reports whether r's Available target is the version
 // already in use while a newer version is offered in parentheses: the
 // column then shows only "(7.0.2)", not the target u has already reached.
@@ -502,8 +515,8 @@ func installedTarget(r *model.Row) bool {
 }
 
 func availableText(r *model.Row) string {
-	if installedTarget(r) {
-		return "(" + shortVersion(r.Stable) + ")"
+	if version := onlyNotWritten(r); version != "" {
+		return "(" + shortVersion(version) + ")"
 	}
 	text := "-"
 	if r.Target != "" {
