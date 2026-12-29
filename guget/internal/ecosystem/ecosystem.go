@@ -564,6 +564,11 @@ type LockMove struct {
 	// it holds another one the edited manifest admits: npm install
 	// NAME@VERSION, cargo update --precise.
 	Picked string
+	// Exact, with Refresh, is set for a version the user named: the lockfile
+	// holds it everywhere the name is, also when the tool's own move would
+	// pick another one the requirements allow. A writer that cannot reach it
+	// says so in held, or leaves the lockfile.
+	Exact bool
 }
 
 // LockWriter is an adapter that writes its lockfiles itself, so an update
@@ -1897,6 +1902,33 @@ type PackageManager interface {
 // fixed one, since it is the one the tool picks.
 type NewestLockMover interface {
 	LockMovesToNewest(project Project) bool
+}
+
+// LowOverride is what an override (PackageManager.Override) below the version
+// another package in the graph requires does.
+type LowOverride int
+
+const (
+	// LowOverrideWins: the package gets the override's version.
+	LowOverrideWins LowOverride = iota
+	// LowOverrideIgnored: the highest version asked for wins, so the
+	// override changes nothing.
+	LowOverrideIgnored
+	// LowOverrideRefused: the tool's restore may refuse it (NuGet's NU1605).
+	LowOverrideRefused
+)
+
+// A LowOverrider is a PackageManager whose override does not always win.
+type LowOverrider interface {
+	OverrideBelow(project Project) LowOverride
+}
+
+// An OverrideReader is a PackageManager whose projects override packages they
+// do not declare. Overridden is the package name as project's override sets
+// it: its Version is what the override says, a version or a range. ok is
+// false when none that Override would rewrite does.
+type OverrideReader interface {
+	Overridden(project Project, name string) (node GraphNode, ok bool)
 }
 
 // FrameworkVersion is the version an override gives a package in some of a

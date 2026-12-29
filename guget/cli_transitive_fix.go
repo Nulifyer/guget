@@ -5,9 +5,11 @@ import (
 	"errors"
 	"path/filepath"
 	"slices"
+	"strings"
 
 	"github.com/nulifyer/guget/internal/ecosystem/nuget"
 	"github.com/nulifyer/guget/internal/edit"
+	"github.com/nulifyer/guget/internal/logging"
 )
 
 // fixRow is one way update can move a transitive package, in the plan
@@ -80,9 +82,21 @@ func (r *cliRuntime) planTransitiveFixCommand(ctx context.Context, inv *cliInvoc
 		return mutationPlan{}, ExitInterrupted
 	}
 	warnings := f.warnings
-	for _, refused := range f.refused {
-		warnings = append(warnings, refused.String())
+	if len(f.unpublished) > 0 {
+		r.emitWarnings(warnings)
+		doc.Warnings = append(doc.Warnings, redactAll(warnings)...)
+		return mutationPlan{}, inv.fail(ExitRefused, "edit refused: %s", strings.Join(f.unpublished, "; "))
 	}
+	var refusals []string
+	for _, refused := range f.refused {
+		refusals = append(refusals, refused.String())
+	}
+	if version != "" && f.applied == 0 && len(refusals) > 0 {
+		r.emitWarnings(warnings)
+		doc.Warnings = append(doc.Warnings, redactAll(warnings)...)
+		return mutationPlan{}, inv.fail(ExitRefused, "edit refused: no fix gives %s %s: %s", packageID, version, logging.RedactCredentials(strings.Join(refusals, "; ")))
+	}
+	warnings = append(warnings, refusals...)
 	if f.applied == 0 {
 		doc.Warnings = append(doc.Warnings, redactAll(warnings)...)
 		r.emitWarnings(warnings)

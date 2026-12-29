@@ -34,7 +34,7 @@ guget restore --project W
 - `update`/`remove --kind SECTION`: that section only. `remove` of a package in several sections of one project: exit 4 + `removesFromSections`.
 - No version flag: `add`/`update` write update target, newest stable version project's frameworks or platform can use. User gave exact version: `--version`.
 - `--ecosystem ID` (`nuget`, `npm`, `libman`, `go`, `cargo`, `pypi`, `maven`) narrows. Package declared in several ecosystems: required for `update`/`remove`.
-- Vulnerable transitive package: `update PKG --dry-run` plans fix (`fixes` best first, `chosen` = applied). Report `major` or `override` fix before applying.
+- Vulnerable transitive package: `update PKG --dry-run` plans fix (`fixes` best first, `chosen` = applied). Report `major` or `override` fix before applying. `--version V` = exactly V (lockfile move, else override) or exit 4.
 
 ## Change safely
 

@@ -793,11 +793,9 @@ func (w *poetryWriter) plan(before *poetryProject, moves []ecosystem.LockMove) (
 	for _, m := range moves {
 		if m.Refresh {
 			refresh[normalize(m.Name)] = m.Version
-		}
-	}
-	for name := range refresh {
-		if w.byName[name] == nil {
-			return name + " is not in poetry.lock", nil
+			if w.byName[normalize(m.Name)] == nil {
+				return normalize(m.Name) + " is not in poetry.lock", nil
+			}
 		}
 	}
 	picks := lockPicks(moves)

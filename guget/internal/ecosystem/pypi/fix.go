@@ -1,10 +1,12 @@
 package pypi
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 
 	"github.com/nulifyer/guget/internal/ecosystem"
 	"github.com/nulifyer/guget/internal/edit"
@@ -118,6 +120,30 @@ func (a *Adapter) Override(_ context.Context, pending []edit.Change, project eco
 	return []edit.Change{c}, nil
 }
 
+// Overridden is name as [tool.uv] override-dependencies or
+// [tool.pdm.resolution.overrides] sets it. One with a marker is left out:
+// Override does not rewrite it.
+func (a *Adapter) Overridden(project ecosystem.Project, name string) (ecosystem.GraphNode, bool) {
+	if project.Tool != "uv" && project.Tool != "pdm" {
+		return ecosystem.GraphNode{}, false
+	}
+	data, err := os.ReadFile(cmp.Or(project.WorkspaceRoot, project.Manifest))
+	if err != nil {
+		return ecosystem.GraphNode{}, false
+	}
+	doc, err := scanTOML(data)
+	if err != nil {
+		return ecosystem.GraphNode{}, false
+	}
+	spec := overriddenSpec(doc, project.Tool, name)
+	if spec == "" {
+		return ecosystem.GraphNode{}, false
+	}
+	nodes := []ecosystem.GraphNode{{Name: name, Version: strings.TrimPrefix(spec, "==")}}
+	a.graphSources(project, nodes)
+	return nodes[0], true
+}
+
 // overriddenSpec is the specifier tool's override in doc gives name, or ""
 // when it has none.
 func overriddenSpec(doc *tomlDoc, tool, name string) string {
@@ -141,7 +167,7 @@ func overriddenSpec(doc *tomlDoc, tool, name string) string {
 	}
 	for _, it := range arr.items {
 		if s, ok := it.strValue(); ok {
-			if r, err := parseRequirement(s); err == nil && normalize(r.name) == normalize(name) {
+			if r, err := parseRequirement(s); err == nil && normalize(r.name) == normalize(name) && r.marker == "" {
 				return r.spec
 			}
 		}

@@ -116,7 +116,7 @@ func (s *transitiveSet) vulnerabilities(dep int) []ecosystem.Advisory {
 }
 
 // fixPlan plans moving dependency dep of the set: past its vulnerabilities,
-// or to version when it is set. It asks the project's registries under the
+// or to exactly version when it is set. It asks the project's registries under the
 // privacy rule and runs nothing. The fixes are planned on top of pending,
 // the edits planned and not written yet.
 func (s *transitiveSet) fixPlan(ctx context.Context, pending []edit.Change, dep int, version string) (steps []remediation.Step, notes []string) {
@@ -125,7 +125,7 @@ func (s *transitiveSet) fixPlan(ctx context.Context, pending []edit.Change, dep 
 		return nil, []string{err.Error()}
 	}
 	id := s.owner.project.Ecosystem
-	opts := remediation.Options{Same: func(a, b string) bool { return samePackage(id, a, b) }, Fixed: version}
+	opts := remediation.Options{Same: func(a, b string) bool { return samePackage(id, a, b) }, Exact: version}
 	if dep < len(s.project.assessments) {
 		opts.Versions = s.project.assessments[dep].Versions
 	}

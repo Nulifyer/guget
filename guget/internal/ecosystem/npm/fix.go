@@ -85,22 +85,27 @@ func (a *Adapter) Override(_ context.Context, pending []edit.Change, project eco
 	if _, err := npmsemver.Parse(version); err != nil {
 		return nil, fmt.Errorf("%q is not a version: %w", version, err)
 	}
-	rootDir := filepath.Dir(project.Manifest)
-	switch {
-	case project.Lockfile != "":
-		rootDir = filepath.Dir(project.Lockfile)
-	case project.WorkspaceRoot != "":
-		rootDir = filepath.Dir(project.WorkspaceRoot)
-	}
+	rootDir := overrideRoot(project)
 	tool := overrideTool(project)
 	sources := overrideSources[tool]
 	if len(sources) == 0 {
 		return nil, ecosystem.UnsupportedFix("guget knows no overrides %s reads", toolName(project.Tool))
 	}
-	// The first source that already holds overrides, else the first whose
-	// file exists.
-	chosen := -1
+	// The entry name already has, else the first source that already holds
+	// overrides, else the first whose file exists.
+	chosen, key := -1, name
+	ov, overridden := loadOverrides(rootDir, tool)[name]
+	if overridden {
+		last := len(ov.path) - 1
+		key = ov.path[last] // "**/name" too, in resolutions
+		chosen = slices.IndexFunc(sources, func(s overrideSource) bool {
+			return filepath.Join(rootDir, s.file) == ov.owner && slices.Equal(s.path, ov.path[:last])
+		})
+	}
 	for i, source := range sources {
+		if overridden {
+			break
+		}
 		data, err := edit.ReadAfter(pending, filepath.Join(rootDir, source.file))
 		if err != nil {
 			continue
@@ -134,16 +139,16 @@ func (a *Adapter) Override(_ context.Context, pending []edit.Change, project eco
 	if err != nil {
 		return nil, err
 	}
-	takes, err := ecosystem.PendingTakes(file, strings.Join(source.path, ".")+"."+name, overrideAt(source, before, name), overrideAt(source, data, name), version)
+	takes, err := ecosystem.PendingTakes(file, strings.Join(source.path, ".")+"."+key, overrideAt(source, before, key), overrideAt(source, data, key), version)
 	if err != nil {
 		return nil, err
 	}
 	after := data
 	if takes {
 		if source.file == "pnpm-workspace.yaml" {
-			after, err = writeYAMLOverride(data, source.path, name, version)
+			after, err = writeYAMLOverride(data, source.path, key, version)
 		} else {
-			after, err = writeJSONMember(data, source.path, name, version, detectJSONStyle(data))
+			after, err = writeJSONMember(data, source.path, key, version, detectJSONStyle(data))
 		}
 		if err != nil {
 			return nil, fmt.Errorf("%s: %w", source.file, err)
@@ -154,6 +159,28 @@ func (a *Adapter) Override(_ context.Context, pending []edit.Change, project eco
 		return nil, err
 	}
 	return []edit.Change{c}, nil
+}
+
+// overrideRoot is the folder whose files hold project's overrides: the
+// workspace root, beside the lockfile.
+func overrideRoot(project ecosystem.Project) string {
+	switch {
+	case project.Lockfile != "":
+		return filepath.Dir(project.Lockfile)
+	case project.WorkspaceRoot != "":
+		return filepath.Dir(project.WorkspaceRoot)
+	}
+	return filepath.Dir(project.Manifest)
+}
+
+// Overridden is name as the project's top-level overrides set it
+// (loadOverrides).
+func (a *Adapter) Overridden(project ecosystem.Project, name string) (ecosystem.GraphNode, bool) {
+	ov, ok := loadOverrides(overrideRoot(project), overrideTool(project))[name]
+	if !ok {
+		return ecosystem.GraphNode{}, false
+	}
+	return ecosystem.GraphNode{Name: name, Version: ov.spec, Source: a.client.projectConfig(project).registryFor(name)}, true
 }
 
 // overrideAt is the plain version source's file, with the bytes data, gives

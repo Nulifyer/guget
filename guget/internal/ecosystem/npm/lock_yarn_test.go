@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -195,5 +196,22 @@ func TestYarnV1KeepsCRLF(t *testing.T) {
 	got := string(change.After)
 	if !strings.Contains(got, "a@^1.0.0:\r\n  version \"1.1.0\"\r\n") || strings.Contains(strings.ReplaceAll(got, "\r\n", ""), "\n") {
 		t.Errorf("wrote:\n%q", got)
+	}
+}
+
+// A move to exactly a version puts every range there, below the newest one it
+// allows, and is refused when a range does not take the version.
+func TestYarnBerryMovesToExactlyAVersion(t *testing.T) {
+	i := slices.IndexFunc(lockScenarioSets["berry"], func(sc lockScenario) bool { return sc.name == "up-transitive" })
+	sc := lockScenarioSets["berry"][i]
+	golden := filepath.Join("testdata", "locks", "berry", sc.name)
+	sc.moves = []ecosystem.LockMove{{Name: "b", Version: "1.0.5", Refresh: true, Exact: true}}
+	got, _, ok, why, err := replayLockScenario(t, golden, sc, nil)
+	if want := "\"b@npm:^1.0.0, b@npm:~1.0.0\":\n  version: 1.0.5\n"; !ok || err != nil || !strings.Contains(got, want) {
+		t.Errorf("ok %v, why %q, err %v, no %q in\n%s", ok, why, err, want, got)
+	}
+	sc.moves = []ecosystem.LockMove{{Name: "b", Version: "1.2.0", Refresh: true, Exact: true}}
+	if _, _, ok, why, err := replayLockScenario(t, golden, sc, nil); ok || err != nil || !strings.HasSuffix(why, "b stays at 1.0.5, not 1.2.0") {
+		t.Errorf("ok %v, why %q, err %v", ok, why, err)
 	}
 }

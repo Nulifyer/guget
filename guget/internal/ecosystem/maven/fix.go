@@ -21,6 +21,15 @@ func (a *Adapter) Fixes() []ecosystem.FixKind {
 	return []ecosystem.FixKind{ecosystem.FixBumpParent, ecosystem.FixOverride}
 }
 
+// OverrideBelow: a managed version wins over every transitive one in Maven,
+// but Gradle resolves a constraint and a requirement to the higher version.
+func (a *Adapter) OverrideBelow(project ecosystem.Project) ecosystem.LowOverride {
+	if project.Tool == "gradle" {
+		return ecosystem.LowOverrideIgnored
+	}
+	return ecosystem.LowOverrideWins
+}
+
 // LockMove refuses. Maven keeps no lockfile; Gradle's dependency locks
 // record what the build's own resolution picks, and --update-locks
 // re-resolves a module rather than moving it to a chosen version.

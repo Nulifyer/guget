@@ -15,6 +15,11 @@ func (a *Adapter) Fixes() []ecosystem.FixKind {
 	return []ecosystem.FixKind{ecosystem.FixBumpParent, ecosystem.FixOverride}
 }
 
+// OverrideBelow: Go selects the highest version any go.mod requires.
+func (a *Adapter) OverrideBelow(ecosystem.Project) ecosystem.LowOverride {
+	return ecosystem.LowOverrideIgnored
+}
+
 // LockMove refuses: go.sum only checks module contents; the go.mod
 // requirements choose the versions.
 func (a *Adapter) LockMove(ecosystem.Project, string, string) ([]ecosystem.Command, error) {

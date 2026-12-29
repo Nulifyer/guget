@@ -168,8 +168,12 @@ func writePackageLock(ctx context.Context, a *Adapter, lockfile string, content 
 		return nil, nil, false, "", fmt.Errorf("%s: %w", lockfile, err)
 	}
 	tree.Folder = folderName(dir)
-	req := arbor.Request{Update: map[string]string{}, Pin: map[string]string{}, Install: map[string]map[string]string{}, Lockfile: filepath.Base(lockfile)}
+	req := arbor.Request{Update: map[string]string{}, Pin: map[string]string{}, Install: map[string]map[string]string{}, Exact: map[string]string{}, Lockfile: filepath.Base(lockfile)}
 	for _, m := range moves {
+		if m.Exact {
+			req.Exact[m.Name] = m.Version
+			continue
+		}
 		if m.Refresh {
 			req.Update[m.Name] = m.Version
 		} else {

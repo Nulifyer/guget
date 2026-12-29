@@ -265,11 +265,13 @@ func mutationVerbSpec(verb string, order int) cliVerbSpec {
 				"  Gradle\t1.2.+\n" +
 				"Each moves only inside its range, keeping its form. A version past it, from --version or nothing newer inside, takes the same answer as an exact pin, and the range is rewritten in its own form (~5.4.2 to ~7.0.2). --include-pinned moves every pinned range in scope that way, with or without PACKAGE.\n" +
 				"A range with an explicit upper bound cannot be rewritten past it: edit it by hand."},
-			helpTopic{"Packages no project declares", "A PACKAGE that no project in scope declares but one resolves gets a fix plan instead, in every ecosystem but LibMan: every way to move it past its known vulnerabilities, or to --version, best first.\n" +
+			helpTopic{"Packages no project declares", "A PACKAGE that no project in scope declares but one resolves gets a fix plan instead, in every ecosystem but LibMan: every way to move it past its known vulnerabilities, best first.\n" +
 				"  1.\ta lockfile move\n" +
 				"  2.\tan update of the package requiring it (inside its range, then past it, labelled major)\n" +
 				"  3.\tan override (for NuGet a direct PackageReference, or a PackageVersion with central transitive pinning)\n" +
 				"update applies the first one the package manager can make; --dry-run shows the plan in the document's fixes. " +
+				"--version writes exactly the version you name, higher or lower, as a lockfile move or else an override, or exits 4. " +
+				"A package an override sets already gets that override moved. " +
 				"A package with no known vulnerability is left alone; one whose every fix is refused exits 4."})
 		spec.Exits = []helpRow{
 			{Term: "3", Text: "no source supplied PACKAGE, or a source failed while checking a version for a shared file"},

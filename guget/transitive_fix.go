@@ -5,7 +5,9 @@ import (
 	"cmp"
 	"context"
 	"fmt"
+	"path/filepath"
 	"slices"
+	"strings"
 
 	"github.com/nulifyer/guget/internal/ecosystem"
 	"github.com/nulifyer/guget/internal/ecosystem/nuget"
@@ -53,6 +55,9 @@ type transitiveFix struct {
 	refused, skipped []fixRefusal
 	// lockNotes say what a lockfile kept, or why it was left to restore.
 	lockNotes []string
+	// unpublished are the reasons a version the user named is not written
+	// anywhere, one for each project whose registries do not have it.
+	unpublished []string
 	// partial is set when a registry did not answer for some version, and
 	// applied counts the edits planned.
 	partial bool
@@ -86,14 +91,19 @@ func (r fixRefusal) String() string {
 	return fmt.Sprintf(transitiveNoteFormat, r.name, r.version, r.project, r.reason)
 }
 
-// noKnownVulnerability is why a version that needs no fix gets none.
-const noKnownVulnerability = "no known vulnerability"
+// Why a version that needs no fix gets none.
+const (
+	noKnownVulnerability = "no known vulnerability"
+	alreadyThere         = "already at that version"
+)
 
 // readTransitiveFix finds the package name in the resolved graphs of
-// projects.
+// projects, or, when none has it, in their overrides: one that no version
+// meets leaves the package out of the graph.
 func readTransitiveFix(ctx context.Context, projects []*ecoProject, name, workspace string) *transitiveFix {
 	f := &transitiveFix{name: name, workspace: workspace}
-	sets, errs := readTransitiveSets(ctx, projects, func(id ecosystem.ID, other string) bool { return samePackage(id, other, name) })
+	named := func(id ecosystem.ID, other string) bool { return samePackage(id, other, name) }
+	sets, errs := readTransitiveSets(ctx, projects, named)
 	for i, set := range sets {
 		switch {
 		case errs[i] != nil:
@@ -109,6 +119,15 @@ func readTransitiveFix(ctx context.Context, projects []*ecoProject, name, worksp
 			}
 		}
 	}
+	if len(f.found) == 0 {
+		for _, p := range projects {
+			if reader, ok := p.adapter.(ecosystem.OverrideReader); ok {
+				if node, ok := reader.Overridden(p.project, name); ok {
+					f.found = append(f.found, newTransitiveSet(p, ecosystem.Graph{Nodes: []ecosystem.GraphNode{node}}, named))
+				}
+			}
+		}
+	}
 	f.warnings = append(f.warnings, setNotes(f.found)...)
 	return f
 }
@@ -120,9 +139,11 @@ func (f *transitiveFix) notFound() string {
 }
 
 // plan plans the fix for each installed version found (remediation.FixPlan),
-// past its known vulnerabilities, or to version. The first fix the package
-// manager can make is applied; fixes lists them all. It asks the projects'
-// registries and writes nothing. When ctx ends, the plan is not complete.
+// past its known vulnerabilities, or to exactly version: a version the
+// registries do not have is planned nowhere (unpublished). The first fix the
+// package manager can make is applied; fixes lists them all. It asks the
+// projects' registries and writes nothing. When ctx ends, the plan is not
+// complete.
 func (f *transitiveFix) plan(ctx context.Context, version string) {
 	f.fixes = []fixRow{}
 	if version == "" {
@@ -131,7 +152,54 @@ func (f *transitiveFix) plan(ctx context.Context, version string) {
 			projects = append(projects, set.project)
 		}
 		assessCLIEcoProjects(ctx, projects, nil)
+		f.planFixes(ctx, "", nil)
+		return
 	}
+	var refs []ecoRef
+	for _, set := range f.found {
+		for dep, d := range set.project.project.Dependencies {
+			if !set.at(d, version) {
+				refs = append(refs, ecoRef{set.project, dep})
+			}
+		}
+	}
+	picked := readPicked(ctx, refs, version)
+	if f.unpublished = picked.unpublished; len(f.unpublished) > 0 {
+		return
+	}
+	f.partial = picked.partial
+	f.warnings = slices.Clip(append(f.warnings, picked.warnings...))
+	// A lockfile that cannot hold the version is only known once it is
+	// written: the plan is then made again without its move.
+	unfit := map[string]string{}
+	for start := *f; f.planFixes(ctx, version, unfit); {
+		*f = start
+	}
+}
+
+// at reports whether d is at version already, and no override asks for
+// another one the lockfile does not have yet.
+func (s *transitiveSet) at(d ecosystem.Dependency, version string) bool {
+	v := s.owner.adapter.Versioning()
+	if c, ok := v.Compare(d.Resolved, version); !ok || c != 0 {
+		return false
+	}
+	if reader, ok := s.owner.adapter.(ecosystem.OverrideReader); ok {
+		if node, ok := reader.Overridden(s.owner.project, d.Name); ok {
+			if c, plain := v.Compare(node.Version, version); plain {
+				return c == 0
+			}
+			allows, ok := v.Matches(node.Version, version)
+			return ok && allows
+		}
+	}
+	return true
+}
+
+// planFixes is plan without its checks. unfit are the lockfiles that cannot
+// hold version, and why; when it finds another, it adds it and returns true,
+// and the plan has to be made again.
+func (f *transitiveFix) planFixes(ctx context.Context, version string, unfit map[string]string) (again bool) {
 	moved := map[string]bool{}
 	// apply adds the chosen fixes of one package in one project, which
 	// planned makes together. The error is why they are refused, and leaves
@@ -188,6 +256,7 @@ func (f *transitiveFix) plan(ctx context.Context, version string) {
 	}
 	var fixLocks []*fixLock
 	lockAt := map[string]*fixLock{}
+	kinds := map[string][]ecosystem.FixKind{} // of the chosen fixes, by lockfile
 	for _, set := range f.found {
 		name := ecoProjectName(set.owner)
 		// byFramework are the chosen fixes that each apply to some of the
@@ -216,9 +285,22 @@ func (f *transitiveFix) plan(ctx context.Context, version string) {
 					continue
 				}
 			}
+			if version != "" && set.at(d, version) {
+				skip(alreadyThere, "")
+				continue
+			}
 			steps, notes := set.fixPlan(ctx, f.files.pending, dep, version)
-			for _, note := range notes {
-				f.warnings = append(f.warnings, fmt.Sprintf(transitiveNoteFormat, d.Name, d.Resolved, name, note))
+			lockfile := set.owner.project.Lockfile
+			for i := range steps {
+				if s := &steps[i]; s.Kind == ecosystem.FixLockMove && s.Refused == "" && unfit[lockfile] != "" {
+					*s = remediation.Step{Fix: s.Fix, Refused: unfit[lockfile]}
+					s.ToolPicks = false
+				}
+			}
+			if version == "" {
+				for _, note := range notes {
+					f.warnings = append(f.warnings, fmt.Sprintf(transitiveNoteFormat, d.Name, d.Resolved, name, note))
+				}
 			}
 			chosen := remediation.Usable(steps)
 			for i := range steps {
@@ -233,7 +315,14 @@ func (f *transitiveFix) plan(ctx context.Context, version string) {
 			}
 			if chosen == nil {
 				r := fixRefusal{name: d.Name, version: d.Resolved, project: name, reason: "no fix can be made"}
-				if len(steps) == 0 && len(notes) > 0 {
+				if version != "" {
+					if why := whyNotExact(steps, notes); why != "" {
+						r.reason = why
+					}
+					for _, s := range steps {
+						r.shared = cmp.Or(r.shared, s.Shared)
+					}
+				} else if len(steps) == 0 && len(notes) > 0 {
 					r.reason = notes[0]
 				} else if len(steps) > 0 {
 					r.reason, r.shared = steps[0].Refused, steps[0].Shared
@@ -241,6 +330,10 @@ func (f *transitiveFix) plan(ctx context.Context, version string) {
 				f.refused = append(f.refused, r)
 				continue
 			}
+			if chosen.Warning != "" {
+				f.warnings = append(f.warnings, fmt.Sprintf("%s %s: %s", chosen.Package, chosen.To, chosen.Warning))
+			}
+			kinds[lockfile] = append(kinds[lockfile], chosen.Kind)
 			if len(chosen.Frameworks) > 0 {
 				byFramework = append(byFramework, chosen)
 				continue
@@ -250,9 +343,8 @@ func (f *transitiveFix) plan(ctx context.Context, version string) {
 				f.refused = append(f.refused, fixRefusal{name: d.Name, version: d.Resolved, project: name, reason: err.Error()})
 				continue
 			}
-			if writer, ok := set.owner.adapter.(ecosystem.LockWriter); ok && set.owner.project.Lockfile != "" && writer.WritesLock(set.owner.project.Lockfile) {
+			if writer, ok := set.owner.adapter.(ecosystem.LockWriter); ok && lockfile != "" && writer.WritesLock(lockfile) {
 				// The lockfile is written once all the fixes are chosen.
-				lockfile := set.owner.project.Lockfile
 				plan := lockAt[lockfile]
 				if plan == nil {
 					plan = &fixLock{writer: writer, lockfile: lockfile}
@@ -274,6 +366,19 @@ func (f *transitiveFix) plan(ctx context.Context, version string) {
 			f.refused = append(f.refused, fixRefusal{name: byFramework[0].Package, project: name, reason: err.Error()})
 		}
 	}
+	if version != "" {
+		for lockfile, chosen := range kinds {
+			// An override sets every copy of the package, so the lockfile
+			// moves none beside it.
+			if slices.Contains(chosen, ecosystem.FixLockMove) && slices.Contains(chosen, ecosystem.FixOverride) {
+				unfit[lockfile] = "another copy needs an override, which sets every one"
+				again = true
+			}
+		}
+		if again {
+			return true
+		}
+	}
 	for _, plan := range fixLocks {
 		var lockMoves []ecosystem.LockMove
 		for _, step := range plan.steps {
@@ -281,7 +386,20 @@ func (f *transitiveFix) plan(ctx context.Context, version string) {
 		}
 		change, held, left, err := writeLockfile(ctx, plan.writer, plan.lockfile, f.files.pending, lockMoves)
 		if err != nil {
-			return // the context ended
+			return false // the context ended
+		}
+		if version != "" && slices.ContainsFunc(plan.steps, func(s *remediation.Step) bool { return s.Kind == ecosystem.FixLockMove }) {
+			waits := left != "" && !slices.ContainsFunc(plan.steps, func(s *remediation.Step) bool { return len(s.Commands) == 0 })
+			if !waits && (left != "" || len(held) > 0 || change.Path == "") {
+				why := filepath.Base(plan.lockfile) + " cannot hold it"
+				if left != "" {
+					why = strings.Replace(left, " is left to restore", "", 1)
+				} else if len(held) > 0 {
+					why = held[0]
+				}
+				unfit[plan.lockfile] = why
+				return true
+			}
 		}
 		if left != "" {
 			notes := lockNotesAt(f.workspace, []string{left}, []string{plan.lockfile})
@@ -300,7 +418,7 @@ func (f *transitiveFix) plan(ctx context.Context, version string) {
 			if !slices.Contains(f.touched, plan.sets[i].owner) {
 				f.touched = append(f.touched, plan.sets[i].owner)
 			}
-			if len(step.Lock) > 0 {
+			if len(step.Lock) > 0 && change.Path != "" {
 				row := changeRow(step, plan.lockfile)
 				if !slices.ContainsFunc(f.changes, func(c transitiveChange) bool { return c.PlanRow == row.PlanRow }) {
 					f.changes = append(f.changes, row)
@@ -308,6 +426,19 @@ func (f *transitiveFix) plan(ctx context.Context, version string) {
 			}
 		}
 	}
+	return false
+}
+
+// whyNotExact is why none of steps gives the version the user named: what
+// rules it out, and what the ecosystem lacks to force it.
+func whyNotExact(steps []remediation.Step, notes []string) string {
+	reasons := slices.Clone(notes)
+	for i, s := range steps {
+		if s.Refused != "" && (!s.Unsupported || i == len(steps)-1) {
+			reasons = append(reasons, s.Refused)
+		}
+	}
+	return strings.Join(reasons, "; ")
 }
 
 // writes are the planned changes as one transaction takes them.

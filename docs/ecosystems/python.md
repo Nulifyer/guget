@@ -539,6 +539,11 @@ idna==3.7 --lock`, `pdm add idna==3.7 --no-sync`, or `pip-compile
 range and does not become `==3.7`. A later `uv lock`, `poetry lock`, `pdm
 lock --update-reuse`, or `pip-compile` keeps 3.7.
 
+A package that only other packages require takes the version in the lockfile
+alone, when they all allow it. Otherwise uv and PDM get an override
+(`override-dependencies`, `[tool.pdm.resolution.overrides]`), and Guget leaves
+their lockfile to the restore. Poetry has no override, so Guget refuses.
+
 When a locked package needs a newer version than the one you pick, Guget
 leaves the lockfile to the restore and says which: `pdm.lock is left to
 restore: lib needs idna >=3.8; restore may keep idna 3.22, which >=3.7

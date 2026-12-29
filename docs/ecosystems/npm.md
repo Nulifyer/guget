@@ -759,7 +759,10 @@ Guget leaves `deno.lock` to the restore when:
 
 `guget update` of a vulnerable transitive package writes its fix the same
 way: a lockfile move, a parent update, or an override, and the lockfile
-with it.
+with it. With `--version`, `package-lock.json` and yarn 4's `yarn.lock` take
+exactly that version when every range allows it. Otherwise Guget writes an
+override, or changes the one that is there, a `**/name` key of `resolutions`
+included.
 
 The status line then says why, as in `package-lock.json is left to restore:
 package-lock.json version 1 has no packages map`, and the lockfile stays

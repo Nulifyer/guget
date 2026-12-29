@@ -508,7 +508,7 @@ func (a *Adapter) AddProblem(ctx context.Context, project ecosystem.Project, nam
 	if len(consumers) == 0 || len(sources.Mapping.ScopesForPaths(paths...)) < 2 {
 		return ""
 	}
-	return a.versionSourceProblem(ctx, consumers, file, name, version, true)
+	return a.versionSourceProblem(ctx, consumers, file, name, version)
 }
 
 // sharedAddFile is the imported file an add in kind to project, read as

@@ -1772,7 +1772,8 @@ names the project, and `--file` can update the others.
 `update PACKAGE` on a package that no project declares, but one resolves,
 plans its fix instead of refusing. It takes every project, or those of
 `--file`, finds the package in each one's resolved graph, and moves each
-installed version past its known vulnerabilities, or to `--version`:
+installed version past its known vulnerabilities. With `--version`, it moves
+them to exactly [the version you name](#name-the-version-of-a-transitive-package):
 
 ```bash
 guget list --project ./src --include-transitive --vulnerable --format json
@@ -1834,16 +1835,51 @@ What each ecosystem can do:
 `npm update`, `yarn up`, `poetry update`, and `pdm update` take no version: each moves the
 package to the newest version every requirement allows, so their lockfile
 moves (and a transitive parent's update) name that version instead, unless
-the registry publishes a newer one meanwhile. NuGet
+the registry publishes a newer one meanwhile. A move to the `--version` you
+name is the exception. NuGet
 plans from each project's [graph](#where-a-package-graph-comes-from), so a
 project need not be restored first; `--restore` restores every project the fix changes,
 including each project that reads a changed `Directory.Packages.props`.
+
+Once an override sets a package, `update PACKAGE` moves that override, also
+when the version in it does not exist.
 
 A package with no known vulnerability is left alone with a warning, and the
 command exits 0; pass `--version` to move it anyway. A package that no
 project in scope resolves exits 4, as does one whose every fix is refused.
 With `--restore`, a failed restore, and with it a failed lockfile move,
 exits 6.
+
+#### Name the version of a transitive package
+
+`guget update qs --version 6.9.0` writes 6.9.0, higher or lower than the
+installed version, or refuses. It makes the first of these that gives exactly
+that version, and never updates a package that requires it:
+
+1. A lockfile move, when every package requiring it allows the version and
+   Guget can write the lockfile. `npm update` and the others that take no
+   version are not run for it.
+2. An override, whose note names the packages that do not allow the version.
+
+When neither can, it exits 4 with the reason and writes nothing:
+
+```text
+guget: edit refused: no fix gives bytes 0.5.0: bytes 1.5.0 in app: 0.5.0 is not allowed by tokio-util 0.7.20 (^1.5.0)
+```
+
+- Go and Gradle take the highest version anything asks for, so a version below
+  what another package needs is refused.
+- NuGet restore can fail with NU1605 on a version below what another package
+  needs. Guget writes the reference and warns.
+- Cargo, Poetry, and pip have no override, so Cargo and Poetry write only a
+  version every requirement allows, and pip none.
+
+A version no registry has exits 4 and names the newest one. When a registry
+does not answer, the version is written unchecked and the command exits 7. A
+lockfile move that needs that registry then waits for `--restore`, or is
+refused where the tool's command takes no version. In a project already at the
+version nothing changes. With several projects, the ones that refuse get a
+warning and the others are written.
 
 ### Lockfiles follow a restore
 

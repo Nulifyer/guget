@@ -28,6 +28,12 @@ func (a *Adapter) Fixes() []ecosystem.FixKind {
 	return []ecosystem.FixKind{ecosystem.FixBumpParent, ecosystem.FixOverride}
 }
 
+// OverrideBelow: restore fails on a reference below what another package
+// requires (NU1605, or NU1109 for a central pin), unless the project allows it.
+func (a *Adapter) OverrideBelow(ecosystem.Project) ecosystem.LowOverride {
+	return ecosystem.LowOverrideRefused
+}
+
 // LockMove refuses: restore resolves the lowest applicable version, and a
 // locked-mode lock file only records that resolution.
 func (a *Adapter) LockMove(ecosystem.Project, string, string) ([]ecosystem.Command, error) {
@@ -89,7 +95,7 @@ func (a *Adapter) Override(ctx context.Context, pending []edit.Change, project e
 		if err != nil {
 			return nil, err
 		}
-		if problem := a.versionSourceProblem(ctx, []*msbuild.ParsedProject{a.loaded(parsed)}, "", name, version, false); problem != "" {
+		if problem := a.versionSourceProblem(ctx, []*msbuild.ParsedProject{a.loaded(parsed)}, "", name, version); problem != "" {
 			return nil, fmt.Errorf("%s", problem)
 		}
 		return changes, nil
@@ -125,7 +131,7 @@ func (a *Adapter) OverrideFrameworks(ctx context.Context, pending []edit.Change,
 		if problem := a.frameworkProblem(ctx, project, name, v.Version, v.Frameworks); problem != "" {
 			return nil, errors.New(problem)
 		}
-		if problem := a.versionSourceProblem(ctx, []*msbuild.ParsedProject{a.loaded(parsed)}, "", name, v.Version, false); problem != "" {
+		if problem := a.versionSourceProblem(ctx, []*msbuild.ParsedProject{a.loaded(parsed)}, "", name, v.Version); problem != "" {
 			return nil, errors.New(problem)
 		}
 		references = append(references, projectedit.FrameworkReference{Frameworks: v.Frameworks, Version: v.Version})
@@ -205,7 +211,7 @@ func (a *Adapter) pinCentral(ctx context.Context, pending []edit.Change, disk, p
 		return nil, fmt.Errorf("unsupported central package file %s", central)
 	}
 	consumers := a.pinningConsumers(parsed, central)
-	if problem := a.versionSourceProblem(ctx, consumers, central, name, version, false); problem != "" {
+	if problem := a.versionSourceProblem(ctx, consumers, central, name, version); problem != "" {
 		return nil, fmt.Errorf("%s", problem)
 	}
 	if !addCentral {
@@ -281,8 +287,8 @@ func withUnlisted(metadata feed.PackageMetadata) feed.PackageMetadata {
 // consumer whose sources did not answer also refuses, since nothing
 // shows the version is there for it; a single project's unanswered
 // sources leave the check to its restore. An unlisted version counts as
-// listed with unlisted set.
-func (a *Adapter) versionSourceProblem(ctx context.Context, consumers []*msbuild.ParsedProject, owner, name, version string, unlisted bool) string {
+// listed: guget itself chooses none.
+func (a *Adapter) versionSourceProblem(ctx context.Context, consumers []*msbuild.ParsedProject, owner, name, version string) string {
 	a.mu.Lock()
 	sources, err := a.sources, a.sourcesErr
 	a.mu.Unlock()
@@ -292,11 +298,7 @@ func (a *Adapter) versionSourceProblem(ctx context.Context, consumers []*msbuild
 	services := a.servicesFor(sources.Sources)
 	metadataFor := func(consumer *msbuild.ParsedProject) feed.PackageMetadata {
 		scopes := sources.Mapping.ScopesForPaths(consumer.FilePath)
-		metadata := feed.IntersectScopedMetadata(scopes, a.scopedMetadata(ctx, services, sources.Mapping, name, scopes, nil))
-		if unlisted {
-			return withUnlisted(metadata)
-		}
-		return metadata
+		return withUnlisted(feed.IntersectScopedMetadata(scopes, a.scopedMetadata(ctx, services, sources.Mapping, name, scopes, nil)))
 	}
 	if len(consumers) > 1 {
 		problem, _ := SharedOwnerVersionProblem(SharedOwner{Path: owner, Consumers: consumers}, name, version, metadataFor)

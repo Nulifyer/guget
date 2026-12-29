@@ -244,6 +244,12 @@ type pickedVersion struct {
 func checkPicked(ctx context.Context, inv *cliInvocation, refs []ecoRef, version string) (picked pickedVersion, ok bool) {
 	metaCtx, cancel := metadataContext(ctx, inv)
 	defer cancel()
+	return readPicked(metaCtx, refs, version), ctx.Err() == nil
+}
+
+// readPicked is checkPicked for declarations and for packages the projects
+// only resolve.
+func readPicked(ctx context.Context, refs []ecoRef, version string) (picked pickedVersion) {
 	type answer struct {
 		info ecosystem.PackageInfo
 		err  error
@@ -266,7 +272,7 @@ func checkPicked(ctx context.Context, inv *cliInvocation, refs []ecoRef, version
 		key := registriesKey(p.project.Ecosystem, pm.Registries(p.project)) + "\x00" + dep.Source
 		got, asked := answers[key]
 		if !asked {
-			got.info, got.err = pm.Package(metaCtx, p.project, dep.Name)
+			got.info, got.err = pm.Package(ctx, p.project, dep.Name)
 			answers[key] = got
 		}
 		if got.err == nil {
@@ -275,7 +281,7 @@ func checkPicked(ctx context.Context, inv *cliInvocation, refs []ecoRef, version
 		// A Go proxy lists no pseudo-version. Planning the edit reads its
 		// go.mod, which says whether there is one.
 		pseudo := p.project.Ecosystem == ecosystem.Go && module.IsPseudoVersion(version)
-		if !dep.Edit.Supported || pseudo || p.project.Imported && inProject || versionPublished(ecosystem.PackageInfo{Versions: got.info.LeftOut}, p, version) {
+		if !dep.Edit.Supported && dep.Role != ecosystem.RoleTransitive || pseudo || p.project.Imported && inProject || versionPublished(ecosystem.PackageInfo{Versions: got.info.LeftOut}, p, version) {
 			continue
 		}
 		var unread []string
@@ -306,7 +312,7 @@ func checkPicked(ctx context.Context, inv *cliInvocation, refs []ecoRef, version
 		}
 	}
 	picked.warnings = append(picked.warnings, marks...)
-	return picked, ctx.Err() == nil
+	return picked
 }
 
 // addLimits is what keeps the targets from taking a new package at a version

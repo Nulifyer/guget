@@ -1,6 +1,7 @@
 package npm
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -400,14 +401,17 @@ func buildBerryLock(ctx context.Context, a *Adapter, lockfile string, data []byt
 
 	all := lockPinsOf(dir, moves)
 	pins := all.any
-	picked := map[string]string{} // descriptor -> the version picked for it
-	refreshed := map[string]string{}
+	picked := map[string]string{}                                // descriptor -> the version picked for it
+	refreshed, exact := map[string]string{}, map[string]string{} // by name
 	for _, m := range moves {
 		if m.Refresh && overrides.names[m.Name] {
 			return nil, nil, refuse("resolutions decide %s", m.Name)
 		}
 		if m.Refresh {
 			refreshed[m.Name] = m.Version
+		}
+		if m.Exact {
+			exact[m.Name] = m.Version
 		}
 	}
 
@@ -538,7 +542,7 @@ func buildBerryLock(ctx context.Context, a *Adapter, lockfile string, data []byt
 			}
 		}
 		_, refresh := refreshed[real]
-		pick := picked[d]
+		pick := cmp.Or(exact[real], picked[d])
 		moves := refresh || pick != "" && satisfiesRange(realRange, pick)
 		if node := locked[d]; node != nil && (!moves || pick == node.str("version") || !strings.HasPrefix(rng, "npm:")) {
 			if v, ok := pins[name]; ok && e.top && v != node.str("version") && satisfiesRange(realRange, v) {
@@ -600,7 +604,7 @@ func buildBerryLock(ctx context.Context, a *Adapter, lockfile string, data []byt
 				}
 				return nil, nil, fmt.Errorf("no version of %s matches %q", p.name, p.rng)
 			}
-			forced := picked[p.descriptor]
+			forced := cmp.Or(exact[p.name], picked[p.descriptor])
 			if forced == "" && p.top {
 				forced = pins[nameOfPattern(p.descriptor)]
 			}
@@ -652,6 +656,9 @@ func buildBerryLock(ctx context.Context, a *Adapter, lockfile string, data []byt
 	for name, v := range refreshed {
 		found := false
 		for _, e := range entries {
+			if exact[name] != "" && e.name == name && !e.workspace && e.version != v {
+				return nil, nil, refuse("%s stays at %s, not %s", name, e.version, v)
+			}
 			if e.name == name && e.version == v {
 				found = true
 			}

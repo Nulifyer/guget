@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"sync"
 )
@@ -25,6 +26,9 @@ type Request struct {
 	// dependency on the name takes exactly that version, whatever the
 	// lockfile holds.
 	Install map[string]map[string]string
+	// Exact has the version each dependency on a name takes, wherever the
+	// tree has it. The build is refused when one cannot.
+	Exact map[string]string
 	// Lockfile is the lockfile's file name, for Held.
 	Lockfile string
 }
@@ -65,7 +69,7 @@ type builder struct {
 	virtualRoots  map[*Node]*Node
 	peerSetSource map[*Node]*Node
 	links         []*Node
-	// explicit are the edges of req.Install, with the spec each has in its
+	// explicit are the edges of req.Install and req.Exact, with the spec each has in its
 	// manifest.
 	explicit map[*Edge]string
 }
@@ -93,21 +97,31 @@ func Build(ctx context.Context, reg Registry, tree *Tree, req Request, f Format)
 	if err := tree.overrideTrouble(); err != nil {
 		return Result{}, err
 	}
+	if err := b.missed(); err != nil {
+		return Result{}, err
+	}
 	out := Stringify(tree.commit(), swKeyOrder, f)
 	res := Result{Lockfile: out, Changed: string(out) != string(before) || tree.topEntriesChanged(f)}
 	res.Held = b.held()
 	return res, nil
 }
 
-// request makes each edge of req.Install ask for its version alone, as npm
-// install NAME@VERSION does until it saves the range. An edge that does not
+// request makes each edge of req.Install and req.Exact ask for its version
+// alone, as npm install NAME@VERSION does until it saves the range. An edge that does not
 // come from a registry, or whose spec leaves the version out, stays as it is.
 func (b *builder) request() {
 	for _, n := range inventory(b.tree.Root) {
-		if !n.isTop() || n.Link {
+		if n.Link || n.InBundle {
 			continue
 		}
-		for name, version := range b.req.Install[n.Location()] {
+		asked := maps.Clone(b.req.Exact)
+		if n.isTop() {
+			if asked == nil {
+				asked = map[string]string{}
+			}
+			maps.Copy(asked, b.req.Install[n.Location()])
+		}
+		for name, version := range asked {
 			e := n.EdgesOut[name]
 			if e == nil || e.Type == edgeWorkspace || e.Spec != e.rawSpec {
 				continue
@@ -129,6 +143,16 @@ func (b *builder) request() {
 	if len(b.explicit) > 0 {
 		reload(b.tree.Root)
 	}
+}
+
+// missed is why a package of req.Exact is not at its version, or nil.
+func (b *builder) missed() error {
+	for _, n := range inventory(b.tree.Root) {
+		if want := b.req.Exact[n.PackageName()]; want != "" && !n.Link && n.Version() != want {
+			return unsupported("%s stays at %s, not %s", n.Location(), n.Version(), want)
+		}
+	}
+	return nil
 }
 
 // save gives the edges request changed the spec their manifest has.

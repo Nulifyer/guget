@@ -38,6 +38,12 @@ type Request struct {
 	// Same reports whether two names are the same package, by the
 	// ecosystem's rule; nil compares them case-insensitively.
 	Same func(a, b string) bool
+	// Exact is the version the user named, or "". Plan then lists only the
+	// fixes that give exactly it, and Fixed is not read.
+	Exact string
+	// Below is what an override lower than another package's requirement
+	// does (ecosystem.LowOverrider).
+	Below ecosystem.LowOverride
 	// Supports are the fix kinds the project's package manager can make
 	// (PackageManager.Fixes).
 	Supports []ecosystem.FixKind
@@ -68,6 +74,14 @@ type Fix struct {
 	Frameworks []string `json:"frameworks,omitempty"`
 	// Note says what else the fix needs or leaves, or is empty.
 	Note string `json:"note,omitempty"`
+	// Exact is set for a fix to the version the user named, and ToolPicks
+	// when the tool's own lockfile move would go to another one: only a
+	// lockfile guget writes holds it.
+	Exact     bool `json:"-"`
+	ToolPicks bool `json:"-"`
+	// Warning is why the tool may refuse a fix to the version the user
+	// named, or "".
+	Warning string `json:"-"`
 }
 
 // Plan lists the ways to move the request's node to its fixed version,
@@ -94,6 +108,9 @@ func Plan(req Request) (fixes []Fix, notes []string) {
 		same = strings.EqualFold
 	}
 	target := g.Nodes[req.Node]
+	if req.Exact != "" {
+		return planExact(req)
+	}
 	if req.Fixed == "" {
 		return nil, []string{"no fixed version of " + target.Name + " is published"}
 	}
@@ -103,36 +120,8 @@ func Plan(req Request) (fixes []Fix, notes []string) {
 	// candidates are the fixed versions, lowest first.
 	candidates := fixedVersions(v, req.Versions, target.Name, req.Fixed)
 
-	type parent struct {
-		node  int
-		spec  string
-		known bool
-	}
-	var parents []parent
-	for i, n := range g.Nodes {
-		for _, e := range n.Requires {
-			if e.Node != req.Node {
-				continue
-			}
-			spec, known := e.Spec, e.Spec != ""
-			if !known && requires != nil && !n.Local {
-				if deps, err := requires(n.Name, n.Version); err == nil {
-					spec, known = specFor(deps, target.Name, same)
-				}
-			}
-			parents = append(parents, parent{i, spec, known})
-		}
-	}
-	slices.SortStableFunc(parents, func(a, b parent) int {
-		return strings.Compare(strings.ToLower(g.Nodes[a.node].Name), strings.ToLower(g.Nodes[b.node].Name))
-	})
-	admits := func(spec, version string) (bool, bool) {
-		if spec == "" {
-			return true, true
-		}
-		match, ok := v.Matches(spec, version)
-		return match, ok
-	}
+	parents := requirers(req, requires, same)
+	admits := func(spec, version string) (bool, bool) { return admits(v, spec, version) }
 	// allows is the lowest candidate spec admits, "" when none does; ok is
 	// false when spec cannot be judged.
 	allows := func(spec string) (string, bool) {
@@ -276,6 +265,119 @@ func Plan(req Request) (fixes []Fix, notes []string) {
 		}
 	}
 	return fixes, notes
+}
+
+// parent is a package that requires the one to move, and the spec it has for
+// it. known is false when the spec could not be read.
+type parent struct {
+	node  int
+	spec  string
+	known bool
+}
+
+// requirers are the packages requiring req's node, by name.
+func requirers(req Request, requires func(string, string) ([]ecosystem.DeclaredDependency, error), same func(a, b string) bool) []parent {
+	g, name := req.Graph, req.Graph.Nodes[req.Node].Name
+	var parents []parent
+	for i, n := range g.Nodes {
+		for _, e := range n.Requires {
+			if e.Node != req.Node {
+				continue
+			}
+			spec, known := e.Spec, e.Spec != ""
+			if !known && requires != nil && !n.Local {
+				if deps, err := requires(n.Name, n.Version); err == nil {
+					spec, known = specFor(deps, name, same)
+				}
+			}
+			parents = append(parents, parent{i, spec, known})
+		}
+	}
+	slices.SortStableFunc(parents, func(a, b parent) int {
+		return strings.Compare(strings.ToLower(g.Nodes[a.node].Name), strings.ToLower(g.Nodes[b.node].Name))
+	})
+	return parents
+}
+
+func admits(v ecosystem.Versioning, spec, version string) (match, ok bool) {
+	if spec == "" {
+		return true, true
+	}
+	return v.Matches(spec, version)
+}
+
+// planExact lists the ways to move req's node to req.Exact and no other
+// version: in the lockfile when every package requiring it allows the
+// version, else by an override. Updating a parent is none of them, since the
+// tool then picks the version. notes say which packages rule the version out.
+func planExact(req Request) (fixes []Fix, notes []string) {
+	g, v, target := req.Graph, req.V, req.Graph.Nodes[req.Node]
+	same := req.Same
+	if same == nil {
+		same = strings.EqualFold
+	}
+	parents := requirers(req, cachedRequires(req.Requires), same)
+	fix := Fix{Package: target.Name, From: target.Version, To: req.Exact, Exact: true}
+	var versions []ecosystem.PublishedVersion
+	if req.Versions != nil {
+		versions, _ = req.Versions(target.Name)
+	}
+	if pv, ok := published(v, versions, req.Exact); ok {
+		fix.To = pv.Version // as the registry writes it
+	}
+	fix.Major = ecosystem.UpdateType(v, target.Version, fix.To) == ecosystem.ChangeMajor
+	allowed := func(version string) bool {
+		return len(parents) > 0 && !slices.ContainsFunc(parents, func(p parent) bool {
+			match, ok := admits(v, p.spec, version)
+			return !p.known || !ok || !match
+		})
+	}
+	// A parent that rules the version out, and one that needs a newer one.
+	var blockers, above []string
+	for _, p := range parents {
+		by := label(g.Nodes[p.node])
+		match, ok := admits(v, p.spec, fix.To)
+		if p.known && ok && !match {
+			blockers = append(blockers, fmt.Sprintf("%s (%s)", by, p.spec))
+		}
+		if c, plain := v.Compare(p.spec, fix.To); plain && c > 0 || !plain && !(p.known && ok && match) && ecosystem.Newer(v, target.Version, fix.To) {
+			above = append(above, strings.TrimSpace(by+" needs "+target.Name+" "+p.spec))
+		}
+	}
+	if slices.Contains(req.Supports, ecosystem.FixLockMove) {
+		if allowed(fix.To) {
+			move := fix
+			move.Kind = ecosystem.FixLockMove
+			if req.NewestLockMove {
+				_, listed := published(v, versions, fix.To)
+				move.ToolPicks = !listed || slices.ContainsFunc(versions, func(pv ecosystem.PublishedVersion) bool {
+					return !pv.Unlisted && (!pv.Prerelease || v.Prerelease(fix.To)) && ecosystem.Newer(v, pv.Version, fix.To) && allowed(pv.Version)
+				})
+			}
+			fixes = append(fixes, move)
+		} else if len(blockers) > 0 {
+			notes = append(notes, fix.To+" is not allowed by "+strings.Join(blockers, ", "))
+		} else {
+			notes = append(notes, "what requires "+target.Name+" is unknown")
+		}
+	}
+	if !slices.Contains(req.Supports, ecosystem.FixOverride) {
+		return fixes, notes
+	}
+	if len(above) > 0 && req.Below == ecosystem.LowOverrideIgnored {
+		return fixes, append(notes, strings.Join(above, ", ")+", and the highest version asked for wins")
+	}
+	fix.Kind = ecosystem.FixOverride
+	if len(target.Frameworks) < len(g.Frameworks()) {
+		fix.Frameworks = target.Frameworks
+	}
+	if len(blockers) > 0 {
+		fix.Note = "forces a version " + strings.Join(blockers, ", ") + " does not ask for"
+	}
+	if len(above) > 0 && req.Below == ecosystem.LowOverrideRefused {
+		fix.Warning = strings.Join(above, ", ") + "; restore may fail"
+	}
+	return append(fixes, fix), notes
 }
 
 // bumpParent finds a version of parent p whose requirement of the
@@ -626,7 +728,13 @@ func Prepare(ctx context.Context, pending []edit.Change, pm ecosystem.PackageMan
 		switch {
 		case f.Kind == ecosystem.FixLockMove, f.Kind == ecosystem.FixBumpParent && !f.Direct:
 			s.Commands, err = pm.LockMove(project, f.Package, f.To)
-			s.Lock = []ecosystem.LockMove{{Name: f.Package, Version: f.To, Refresh: true}}
+			s.Lock = []ecosystem.LockMove{{Name: f.Package, Version: f.To, Refresh: true, Exact: f.Exact}}
+			if err == nil && f.ToolPicks {
+				s.Commands = nil
+				if w, ok := pm.(ecosystem.LockWriter); !ok || !w.WritesLock(project.Lockfile) {
+					err = fmt.Errorf("%s would move %s to another version", project.Tool, f.Package)
+				}
+			}
 		case f.Kind == ecosystem.FixBumpParent:
 			dep := -1
 			for i, d := range project.Dependencies {
@@ -676,9 +784,9 @@ func OverrideFrameworks(ctx context.Context, pending []edit.Change, pm ecosystem
 type Options struct {
 	// Same is the ecosystem's name rule; nil compares case-insensitively.
 	Same func(a, b string) bool
-	// Fixed, when set, is the version to move to instead of the one the
-	// advisories name.
-	Fixed string
+	// Exact, when set, is the version the user named: the fixes give exactly
+	// it, whatever the advisories say (Request.Exact).
+	Exact string
 	// Versions are the package's versions as Assess listed them. When an
 	// advisory names no fixed version, FixedInVersions finds one in them.
 	Versions []ecosystem.PublishedVersion
@@ -691,8 +799,8 @@ type Options struct {
 // nothing; ctx limits its registry requests.
 func FixPlan(ctx context.Context, pending []edit.Change, pm ecosystem.PackageManager, project ecosystem.Project, g ecosystem.Graph, node int, advisories []ecosystem.Advisory, opts Options) (steps []Step, notes []string) {
 	v := pm.Versioning()
-	fixed := opts.Fixed
-	if fixed == "" {
+	fixed := ""
+	if opts.Exact == "" {
 		var unfixed []string
 		fixed, unfixed = FixedVersion(v, advisories)
 		if len(unfixed) > 0 {
@@ -716,7 +824,7 @@ func FixPlan(ctx context.Context, pending []edit.Change, pm ecosystem.PackageMan
 		return ""
 	}
 	req := Request{
-		Graph: g, V: v, Node: node, Fixed: fixed, Declared: declared, Same: opts.Same, Supports: pm.Fixes(),
+		Graph: g, V: v, Node: node, Fixed: fixed, Exact: opts.Exact, Declared: declared, Same: opts.Same, Supports: pm.Fixes(),
 		Lookup: Lookup{
 			Versions: func(name string) ([]ecosystem.PublishedVersion, error) {
 				info, err := pm.Package(ctx, project, name)
@@ -730,6 +838,16 @@ func FixPlan(ctx context.Context, pending []edit.Change, pm ecosystem.PackageMan
 	if m, ok := pm.(ecosystem.NewestLockMover); ok {
 		req.NewestLockMove = m.LockMovesToNewest(project)
 	}
+	if low, ok := pm.(ecosystem.LowOverrider); ok {
+		req.Below = low.OverrideBelow(project)
+	}
+	if reader, ok := pm.(ecosystem.OverrideReader); ok {
+		if _, overridden := reader.Overridden(project, g.Nodes[node].Name); overridden {
+			// The override decides the version, whatever the lockfile or a
+			// parent says: only it can move the package.
+			req.Supports = []ecosystem.FixKind{ecosystem.FixOverride}
+		}
+	}
 	fixes, notes := Plan(req)
 	return Prepare(ctx, pending, pm, project, fixes, opts.Same), notes
 }
@@ -737,7 +855,7 @@ func FixPlan(ctx context.Context, pending []edit.Change, pm ecosystem.PackageMan
 // Usable is the first step that can be applied, or nil.
 func Usable(steps []Step) *Step {
 	for i := range steps {
-		if steps[i].Refused == "" && (len(steps[i].Changes) > 0 || len(steps[i].Commands) > 0) {
+		if steps[i].Refused == "" && (len(steps[i].Changes) > 0 || len(steps[i].Commands) > 0 || steps[i].ToolPicks) {
 			return &steps[i]
 		}
 	}

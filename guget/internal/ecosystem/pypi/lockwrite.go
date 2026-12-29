@@ -100,12 +100,12 @@ func (a *Adapter) WriteLock(ctx context.Context, lockfile string, changes []edit
 	return change, held, true, "", nil
 }
 
-// lockPicks are the versions the user picked (LockMove.Picked), by
+// lockPicks are the versions the user picked (LockMove.Picked, Exact), by
 // normalized name.
 func lockPicks(moves []ecosystem.LockMove) map[string]string {
 	picks := map[string]string{}
 	for _, m := range moves {
-		if m.Picked != "" && !m.Refresh {
+		if m.Picked != "" && !m.Refresh || m.Exact {
 			picks[normalize(m.Name)] = m.Version
 		}
 	}
