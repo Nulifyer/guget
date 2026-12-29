@@ -185,6 +185,24 @@ func (r *cliRuntime) loadCLINuGetFiles(snapshot *workspaceSnapshot, policy Updat
 	return projects
 }
 
+// nugetTargets are the .NET projects of the --file values files, or every one
+// with all, and with them all that loadCLINuGetFiles loads. A file they
+// import is no target: it is edited for every project that reads it, which
+// neither flag asks for.
+func (r *cliRuntime) nugetTargets(snapshot *workspaceSnapshot, root string, files []string, all bool, policy UpdateTarget) (targets, loaded []*ecoProject, err error) {
+	wanted, err := mutationTargets(snapshot, root, files, all, "")
+	if err != nil {
+		return nil, nil, err
+	}
+	loaded = r.loadCLINuGetFiles(snapshot, policy)
+	for _, want := range wanted {
+		if at := slices.IndexFunc(loaded, func(p *ecoProject) bool { return !p.project.Imported && samePath(p.project.Manifest, want.FilePath) }); at >= 0 {
+			targets = append(targets, loaded[at])
+		}
+	}
+	return targets, loaded, nil
+}
+
 // centralVersionKind is the Kind of an entry of a central package file.
 const centralVersionKind = "PackageVersion"
 

@@ -49,6 +49,8 @@ type ecoChangePlan struct {
 	// refused counts targets the adapter refused, with the first reason.
 	refused int
 	refusal string
+	// refusals are the refused targets, each with its own reason.
+	refusals []ecoRefusal
 	// locked are the lockfiles of touched guget wrote with the changes
 	// (ecosystem.LockWriter), and lockLeft say why others were left to restore.
 	locked, lockLeft []string
@@ -172,10 +174,18 @@ func addRow(p *ecoProject, own []edit.Change, change edit.Change, version string
 	return addOperation, version
 }
 
-func (c *ecoChangePlan) refuse(err error) {
+// ecoRefusal is one target an add or remove leaves alone, and why.
+type ecoRefusal struct {
+	project *ecoProject
+	err     error
+}
+
+// refuse counts p, refused for err, which the status line says as shown.
+func (c *ecoChangePlan) refuse(p *ecoProject, err error, shown string) {
 	c.refused++
+	c.refusals = append(c.refusals, ecoRefusal{p, err})
 	if c.refusal == "" {
-		c.refusal = err.Error()
+		c.refusal = shown
 	}
 }
 
@@ -200,7 +210,7 @@ func planEcoAddFrom(ctx context.Context, targets []*ecoProject, kinds []string, 
 			return nil, errSourceFromConfiguration(p)
 		}, addOperation, name, version)
 		if err != nil {
-			plan.refuse(fmt.Errorf("%s: %w", ecoProjectName(p), err))
+			plan.refuse(p, err, ecoProjectName(p)+": "+err.Error())
 		}
 	}
 	return plan, plan.writeLocks(ctx, name, version)
@@ -224,7 +234,7 @@ func planEcoRemove(ctx context.Context, refs []ecoRef, sharers []*ecoProject) (e
 			return pm.RemoveDependency(ctx, pending, ref.project.project, ref.index)
 		}, "remove reference", dep.Name, "")
 		if err != nil {
-			plan.refuse(err)
+			plan.refuse(ref.project, err, err.Error())
 		}
 	}
 	if len(refs) > 0 {

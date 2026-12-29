@@ -320,7 +320,7 @@ func shownPaths(workspace string, paths []string, most int) string {
 // removes it from several projects, as d does in the TUI. --all says yes in
 // advance; a dry run says what would be asked. Like confirmNeeded, it asks
 // only when someone can answer, and refuses otherwise.
-func (r *cliRuntime) confirmRemoval(ctx context.Context, inv *cliInvocation, doc *planDocument, snapshot *workspaceSnapshot, route mutationRoute) ExitCode {
+func (r *cliRuntime) confirmRemoval(ctx context.Context, inv *cliInvocation, doc *planDocument, route mutationRoute) ExitCode {
 	if !inv.impliedAll {
 		return ExitSuccess
 	}
@@ -333,13 +333,6 @@ func (r *cliRuntime) confirmRemoval(ctx context.Context, inv *cliInvocation, doc
 	}
 	for _, ref := range route.refs {
 		take(ref.project.project.Manifest)
-	}
-	if route.nugetFiles != nil {
-		for _, project := range snapshot.ParsedProjects {
-			if referencesPackage(project, name) {
-				take(project.FilePath)
-			}
-		}
 	}
 	if len(files) < 2 {
 		return ExitSuccess

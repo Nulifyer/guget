@@ -312,7 +312,7 @@ func TestAddsOfOneEntryAtTwoVersions(t *testing.T) {
 				return p.adapter.(ecosystem.PackageManager).AddDependency(context.Background(), pending, p.project, "zod", version, "dependencies")
 			}, "add reference", "zod", version)
 			if err != nil {
-				plan.refuse(err)
+				plan.refuse(p, err, err.Error())
 			}
 			return err
 		}

@@ -156,7 +156,7 @@ func (r *cliRuntime) runMutation(ctx context.Context, verb string, inv *cliInvoc
 		return code
 	}
 	if verb == "remove" {
-		if code := r.confirmRemoval(ctx, inv, doc, snapshot, route); code != ExitSuccess {
+		if code := r.confirmRemoval(ctx, inv, doc, route); code != ExitSuccess {
 			return code
 		}
 	}

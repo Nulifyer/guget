@@ -1,5 +1,6 @@
 exit code: 0
 stderr:
+guget: warning: Guget changes project files only; restore App.csproj, Web.csproj with --restore, or later with guget restore --file src/App/App.csproj --file src/Web/Web.csproj
 stdout:
 {
   "schemaVersion": 1,
@@ -29,6 +30,8 @@ stdout:
   "rolledBack": [],
   "conflicting": [],
   "unrecovered": [],
-  "warnings": [],
+  "warnings": [
+    "Guget changes project files only; restore App.csproj, Web.csproj with --restore, or later with guget restore --file src/App/App.csproj --file src/Web/Web.csproj"
+  ],
   "lockfilesBehind": []
 }

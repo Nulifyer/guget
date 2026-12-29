@@ -86,9 +86,23 @@ press `v` and pick a version.
 ## Lockfiles
 
 Guget updates an existing `packages.lock.json` itself, together with the
-project file, and lists it in `changed`. A lockfile it leaves to a restore is
+project file, and lists it in `changed`. `add` and `remove` give it an
+`update lockfile` row in `changes` too. A lockfile it leaves to a restore is
 in the new `lockfilesBehind` array. See
 [lockfiles follow a restore](cli.md#lockfiles-follow-a-restore).
+
+## Add and remove
+
+`add` and `remove` follow the same rules in a .NET project as in every other
+ecosystem, and as in the TUI. For a script written against v1.12.0:
+
+| Case | In v1.12.0 | Now |
+| --- | --- | --- |
+| `remove` from several projects, where one gets the reference from an imported file or has it as a `GlobalPackageReference` | Exit 4, nothing written | Removes it from the others, names each project it left in `warnings`, and exits 7 |
+| `remove` of a package a project has only as a `PackageDownload` | Exit 4 for that project alone. Beside a project with a reference, exit 0 and no word about it | Exit 4 for that project alone, or exit 7 with a warning when a reference was removed too |
+| `remove` without `--restore` | No warning | `warnings` names the projects to restore and the `guget restore` command for them. The exit code is still 0 |
+| `remove` of a package the `--file` project does not have | Exit 4, `package "A" is not installed in the selected scope` | Exit 4, `A is not declared in App/App.csproj` |
+| `package` in a `changes` row of `remove` | As you typed it | As the project spells it |
 
 ## JSON output
 

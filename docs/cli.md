@@ -1156,10 +1156,14 @@ guget remove Newtonsoft.Json --project ./src --file App/App.csproj --dry-run --f
 guget remove Newtonsoft.Json --project ./src --file App/App.csproj --restore
 ```
 
-Removal leaves a shared central version in place. `remove` exits 4 for a
-reference that a project inherits from an imported props file, and for a
+Removal leaves a shared central version in place. `remove` leaves a reference
+that a project inherits from an imported props file, and a
 `GlobalPackageReference`. Remove those in the TUI from All Projects, or edit
-the shared file.
+the shared file. It does not edit a `PackageDownload` either.
+
+When `remove` cannot edit some of the projects, it removes the package from the
+others, names each project it left with the reason in `warnings`, and exits 7.
+When it can edit none of them, it exits 4 and writes nothing.
 
 When several projects reference the package, `remove` lists them and asks once:
 
@@ -1190,10 +1194,10 @@ For another ecosystem, `remove` deletes the declaration from the manifest. A
 catalog entry, version property, or workspace dependency that other
 declarations still use stays in place. A `--file` manifest that does not
 declare the package is left alone, as NuGet's `remove` leaves such a project.
-`remove` exits 4 when a declaration cannot be removed by editing the target's
-own files, such as a Go module that code still imports, a Maven parent POM or
-BOM import, or a vendored client library. The lockfile stays behind until a
-restore, as after `add`; `--restore` restores the projects.
+`remove` leaves, in the same way, a declaration it cannot remove by editing the
+target's own files, such as a Go module that code still imports, a Maven
+parent POM or BOM import, or a vendored client library. The lockfile stays
+behind until a restore, as after `add`; `--restore` restores the projects.
 
 Plan rows, in `changes`, have these fields:
 
@@ -2050,7 +2054,7 @@ guget update Example --project ./src --file App/App.csproj --version 2.0.0 --for
 | `4` | Refused: an edit refused by ownership, pin, or version-selection policy; a package that more than one ecosystem declares, without `--ecosystem`; an update that moves other packages too, without a yes or `--include-needed`; a removal from several projects, without a yes or `--all`; nothing to restore; or a command or `--ecosystem` that the [`ecosystems` setting](settings.md#ecosystems) turns off. |
 | `5` | File write or rollback failure, or an unusable `--output`. Inspect changed files before retrying. |
 | `6` | Restore failure. An edit may already be present. |
-| `7` | Partial result: some requested data could not be produced. Inspect warnings before using it. Outside .NET, `update PACKAGE` exits 3 and writes nothing when no registry answers for one project. |
+| `7` | Partial result: some requested data could not be produced, or `add` or `remove` left a project it could not edit. Inspect warnings before using it. Outside .NET, `update PACKAGE` exits 3 and writes nothing when no registry answers for one project. |
 | `124` | A time limit expired: `--timeout`, or the 30-second default for `search` and for fetching package metadata. Guget prints `guget: timed out after` and the duration, and for metadata the sources it was still waiting for. |
 | `130` | Interrupted. Check the current state before retrying a mutation. |
 
@@ -2070,7 +2074,7 @@ accepts `--timeout` can also return 124.
 | `sources` | 2, 4, 5 |
 | `search` | 2, 3, 4, 5, 7 |
 | `add` | 2, 3, 4, 5, 6, 7 |
-| `remove` | 2, 4, 5, 6 |
+| `remove` | 2, 4, 5, 6, 7 |
 | `update` | 2, 3, 4, 5, 6, 7 |
 | `restore` | 2, 4, 5, 6 |
 | `detect` | 2, 5 |

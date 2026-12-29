@@ -839,6 +839,20 @@ func (r *cliRuntime) routeMutation(ctx context.Context, verb string, inv *cliInv
 			}
 		}
 	}
+	if verb == "remove" && scope.wants(ecosystem.NuGet) && (all || len(rest) > 0) {
+		targets, loaded, err := r.nugetTargets(snapshot, workspace, rest, all, cliUpdateTarget(args))
+		if err != nil {
+			return mutationRoute{}, inv.fail(ExitUsage, "%v", err)
+		}
+		for _, p := range targets {
+			found := ecoDeclarations([]*ecoProject{p}, packageID)
+			if len(found) == 0 && !all {
+				undeclared = append(undeclared, relOrAbs(workspace, p.project.Manifest))
+			}
+			refs = append(refs, found...)
+		}
+		projects = append(slices.Clip(projects), loaded...)
+	}
 	if verb == "update" && len(refs) == 0 && scope.wants(ecosystem.NuGet) && (all || len(rest) == len(files)) {
 		// A central version no project references is an entry of its file.
 		if entries, loaded := r.centralEntries(snapshot, workspace, packageID, args.value("version", ""), files, cliUpdateTarget(args)); len(entries) > 0 {
@@ -865,7 +879,7 @@ func (r *cliRuntime) routeMutation(ctx context.Context, verb string, inv *cliInv
 			}
 		}
 	}
-	nuget := scope.wants(ecosystem.NuGet) && (all && nugetDeclares || !all && len(rest) > 0 && nugetFilesDeclare)
+	nuget := verb == "update" && scope.wants(ecosystem.NuGet) && (all && nugetDeclares || !all && len(rest) > 0 && nugetFilesDeclare)
 	ids := ecosystemsOf(refs)
 	if nuget {
 		ids = append([]string{string(ecosystem.NuGet)}, ids...)
@@ -879,7 +893,7 @@ func (r *cliRuntime) routeMutation(ctx context.Context, verb string, inv *cliInv
 		}
 		return mutationRoute{}, inv.fail(ExitUsage, "--file target is not a project of the selected ecosystems: %s", rest[0])
 	}
-	if len(ids) == 1 && ids[0] != string(ecosystem.NuGet) {
+	if len(ids) == 1 && (verb == "remove" || ids[0] != string(ecosystem.NuGet)) {
 		// update refuses a file that does not declare the package; remove,
 		// as NuGet's does, leaves such a file alone.
 		if len(undeclared) > 0 && verb == "update" {
@@ -901,7 +915,7 @@ func (r *cliRuntime) routeMutation(ctx context.Context, verb string, inv *cliInv
 			return mutationRoute{transitive: candidates, projects: loaded, explicitFiles: !all, warnings: warnings}, ExitSuccess
 		}
 	}
-	if len(ids) == 0 && (!scope.wants(ecosystem.NuGet) || len(snapshot.ParsedProjects) == 0) {
+	if len(ids) == 0 && (verb == "remove" || !scope.wants(ecosystem.NuGet) || len(snapshot.ParsedProjects) == 0) {
 		if len(undeclared) > 0 {
 			return mutationRoute{}, inv.fail(ExitRefused, "%s is not declared in %s", packageID, undeclared[0])
 		}

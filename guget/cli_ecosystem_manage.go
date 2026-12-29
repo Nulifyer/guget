@@ -181,9 +181,11 @@ func (r *cliRuntime) planEcoAddCommand(ctx context.Context, inv *cliInvocation, 
 	if err != nil {
 		return mutationPlan{}, inv.fail(ExitRefused, "edit refused: %v", err)
 	}
-	if plan.refused > 0 {
-		return mutationPlan{}, inv.fail(ExitRefused, "edit refused: %s", strings.TrimSuffix(plan.refusal, "."))
+	left, code := refusedTargets(inv, doc, plan, name+" not added to")
+	if code != ExitSuccess {
+		return mutationPlan{}, code
 	}
+	warnings = append(warnings, left...)
 	doc.Changes = append(doc.Changes, plan.rows...)
 	for _, note := range newSections {
 		doc.Notes = append(doc.Notes, note)
@@ -194,7 +196,7 @@ func (r *cliRuntime) planEcoAddCommand(ctx context.Context, inv *cliInvocation, 
 		pending.addName(p.project.Manifest, name, kinds[i])
 	}
 	done := r.finishEcoEdit(inv, doc, plan, projects, warnings, pending)
-	done.partial = done.partial || len(unanswered) > 0
+	done.partial = len(unanswered)+len(left) > 0
 	return done, ExitSuccess
 }
 
@@ -291,8 +293,8 @@ func (r *cliRuntime) planEcoAdoptCommand(ctx context.Context, inv *cliInvocation
 }
 
 // planEcoRemoveCommand plans deleting each declaration of PACKAGE in
-// route.refs. As NuGet's remove does, it is refused when any of them
-// cannot be removed by editing the project's own files.
+// route.refs. One that editing the project's own files cannot remove is left
+// and named (refusedTargets).
 func (r *cliRuntime) planEcoRemoveCommand(ctx context.Context, inv *cliInvocation, doc *planDocument, route mutationRoute) (mutationPlan, ExitCode) {
 	packageID := inv.args.positionals[0]
 	refs, warnings := route.refs, route.warnings
@@ -303,11 +305,35 @@ func (r *cliRuntime) planEcoRemoveCommand(ctx context.Context, inv *cliInvocatio
 	if err != nil {
 		return mutationPlan{}, inv.fail(ExitRefused, "edit refused: %v", err)
 	}
-	if plan.refused > 0 {
-		return mutationPlan{}, inv.fail(ExitRefused, "edit refused: %s", strings.TrimSuffix(plan.refusal, "."))
+	left, code := refusedTargets(inv, doc, plan, packageID+" not removed from")
+	if code != ExitSuccess {
+		return mutationPlan{}, code
 	}
 	doc.Changes = append(doc.Changes, plan.rows...)
-	return r.finishEcoEdit(inv, doc, plan, route.projects, warnings, nil), ExitSuccess
+	done := r.finishEcoEdit(inv, doc, plan, route.projects, append(warnings, left...), nil)
+	done.partial = len(left) > 0
+	return done, ExitSuccess
+}
+
+// refusedTargets fails an add or remove whose targets are all refused. With
+// some left to write it returns a warning for each refused one, said as "left
+// App/App.csproj: why", as the TUI writes the rest and says what it left.
+func refusedTargets(inv *cliInvocation, doc *planDocument, plan ecoChangePlan, left string) ([]string, ExitCode) {
+	var reasons, warnings []string
+	add := func(list *[]string, text string) {
+		if !slices.Contains(*list, text) {
+			*list = append(*list, text)
+		}
+	}
+	for _, refusal := range plan.refusals {
+		reason := logging.RedactCredentials(strings.TrimSuffix(refusal.err.Error(), "."))
+		add(&reasons, reason)
+		add(&warnings, fmt.Sprintf("%s %s: %s", left, relOrAbs(doc.Workspace, refusal.project.project.Manifest), reason))
+	}
+	if len(reasons) > 0 && len(plan.changes()) == 0 {
+		return nil, inv.fail(ExitRefused, "edit refused: %s", strings.Join(reasons, "; "))
+	}
+	return warnings, ExitSuccess
 }
 
 // finishEcoEdit makes an add or remove plan a mutationPlan whose
