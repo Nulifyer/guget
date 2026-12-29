@@ -42,6 +42,12 @@ func (a *Adapter) UpdateVersion(_ context.Context, pending []edit.Change, projec
 	return u, nil
 }
 
+var _ ecosystem.KeptFloatPlanner = (*Adapter)(nil)
+
+// PlansKeptFloat marks that UpdateVersion plans a version a dynamic one
+// already takes.
+func (a *Adapter) PlansKeptFloat() {}
+
 // editVersion is UpdateVersion's manifest edit. keeps is set when the
 // version as written, a dynamic one, already takes version.
 func (a *Adapter) editVersion(pending []edit.Change, project ecosystem.Project, index int, version string) (change edit.Change, keeps bool, err error) {

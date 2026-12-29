@@ -517,8 +517,8 @@ func (up *ecoUpdate) makeChanges(ctx context.Context, files *filePlan) (err erro
 func (up *ecoUpdate) relock(ref ecoRef, version string) (update ecosystem.Update, ok bool) {
 	project := ref.project.project
 	d := project.Dependencies[ref.index]
-	if _, java := ref.project.adapter.(*maven.Adapter); java {
-		return ecosystem.Update{}, false // its adapter plans a kept "2.0.+" itself
+	if _, plans := ref.project.adapter.(ecosystem.KeptFloatPlanner); plans {
+		return ecosystem.Update{}, false
 	}
 	if _, reads := ref.project.adapter.(lockReader); !reads || !slices.Contains(up.picked, ref) || !d.Edit.Supported || d.Pinned || d.Resolved == "" || d.Resolved == version {
 		return ecosystem.Update{}, false

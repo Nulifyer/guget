@@ -2330,6 +2330,16 @@ type PickUpdater interface {
 	UpdatePicked(ctx context.Context, pending []edit.Change, project Project, dep int, version string) (Update, error)
 }
 
+// KeptFloatPlanner is an adapter whose UpdateVersion itself plans a version
+// the declaration already takes as written ("2.0.+" for 2.0.5): it keeps the
+// declaration and names what moves in the lockfile, the packages that share
+// the version included. For any other adapter the shared update plans that
+// move, of the one package.
+type KeptFloatPlanner interface {
+	// PlansKeptFloat marks the adapter; it does nothing.
+	PlansKeptFloat()
+}
+
 // Adopter brings a dependency guget reads but cannot change under the
 // project's manifest, so it becomes an ordinary one: LibMan's copies of
 // libraries in wwwroot/lib, and libman.json entries that name no version.
