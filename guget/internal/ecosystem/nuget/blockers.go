@@ -111,6 +111,9 @@ func (a *Adapter) limitBlockers(project ecosystem.Project, packageID string, wan
 		return nil
 	}
 	infoFor := a.cachedInfo(sources)
+	if !want.IsValid() || !a.upperBounds(graph, gen, infoFor).Has(strings.ToLower(packageID)) {
+		return nil // for every sharer, of which there can be hundreds
+	}
 	return referenceBlockers(project, sharers, func(sharer *msbuild.ParsedProject) []Need {
 		return a.graphLimits(graph, gen, sharer, packageID, want, infoFor)
 	})
@@ -353,12 +356,9 @@ func (a *Adapter) limitMemoLocked(graph *ProjectGraph, gen uint64) *limitMemo {
 	return a.limits
 }
 
-// graphLimits is graph.Limits(sharer, packageID, want, infoFor),
-// remembered while graph and the metadata generation gen stay current.
-func (a *Adapter) graphLimits(graph *ProjectGraph, gen uint64, sharer *msbuild.ParsedProject, packageID string, want nugetversion.SemVer, infoFor func(*msbuild.ParsedProject, string) *feed.PackageInfo) []Need {
-	if !want.IsValid() {
-		return nil
-	}
+// upperBounds is graph.UpperBounded(infoFor), remembered while graph and the
+// metadata generation gen stay current.
+func (a *Adapter) upperBounds(graph *ProjectGraph, gen uint64, infoFor func(*msbuild.ParsedProject, string) *feed.PackageInfo) *UpperBounds {
 	a.limitMu.Lock()
 	memo := a.limitMemoLocked(graph, gen)
 	upper := memo.upper
@@ -369,12 +369,23 @@ func (a *Adapter) graphLimits(graph *ProjectGraph, gen uint64, sharer *msbuild.P
 		memo.upper = upper
 		a.limitMu.Unlock()
 	}
+	return upper
+}
+
+// graphLimits is graph.Limits(sharer, packageID, want, infoFor),
+// remembered while graph and the metadata generation gen stay current.
+func (a *Adapter) graphLimits(graph *ProjectGraph, gen uint64, sharer *msbuild.ParsedProject, packageID string, want nugetversion.SemVer, infoFor func(*msbuild.ParsedProject, string) *feed.PackageInfo) []Need {
+	if !want.IsValid() {
+		return nil
+	}
+	upper := a.upperBounds(graph, gen, infoFor)
 	id := strings.ToLower(packageID)
 	if !upper.Has(id) {
 		return nil
 	}
 	project := restoreKey(sharer)
 	a.limitMu.Lock()
+	memo := a.limitMemoLocked(graph, gen)
 	boundKey := [2]string{project, id}
 	bounded, known := memo.bounded[boundKey]
 	a.limitMu.Unlock()

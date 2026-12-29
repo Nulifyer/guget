@@ -328,6 +328,9 @@ const WorkspaceScope = -1
 func (m *PackageSourceMapping) ScopesForPaths(paths ...string) []int {
 	var scopes []int
 	for _, path := range paths {
+		if len(scopes) > 0 && len(scopes) == len(m.scopes) {
+			break // every scope there is
+		}
 		for _, index := range m.scopesOf(path) {
 			if !slices.Contains(scopes, index) {
 				scopes = append(scopes, index)
