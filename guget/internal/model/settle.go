@@ -17,7 +17,8 @@ type SettleRequest struct {
 	Packages [][]Ref
 	// IncludePinned moves exact pins too, and takes holds past themselves
 	// where they have a form that follows (Row.BoundHold): the others stay
-	// inside. It is for a request without a Pick.
+	// inside. It is for a request without a Pick. A version past one that does
+	// not fit is lowered, as that of any other declaration.
 	IncludePinned bool
 	// EveryProject is set for an update of all projects
 	// (ecosystem.LinkedBlockers). Without it the update changes the projects
@@ -221,7 +222,7 @@ func settleOnce(ws *Workspace, req SettleRequest, rows rowMemo) Settlement {
 			own, loading := pick(row)
 			bound := req.IncludePinned && ref.Dependency().Edit.Supported && row.BoundHold()
 			m := SettledMove{Ref: ref, Of: of, At: row.Current, Own: cmp.Or(own, row.PastHold), Bound: bound}
-			if bound && own == "" {
+			if bound && own == "" && req.Needs == HoldBack {
 				m.Why = WhyHeld
 			}
 			s.Moves = append(s.Moves, m)
@@ -364,7 +365,7 @@ func (s *Settlement) settle(ws *Workspace, sharers *sharers, writes []int, req S
 		}
 	}
 	held := SettleBulk(moves)
-	s.tooNew = tooNewInBulk(ws, sharers, refs, moves, held, req.EveryProject)
+	s.tooNew = tooNewInBulk(ws, sharers, refs, moves, held, req)
 	for k, need := range held {
 		if need == nil {
 			continue
@@ -418,7 +419,7 @@ func (s *Settlement) addNeeded(ws *Workspace, sharers *sharers, writes []int, sh
 	if len(asked) == 0 {
 		return
 	}
-	t := &coupling{ws: ws, sharers: sharers, everyProject: req.EveryProject, definitions: true, reach: reach}
+	t := &coupling{ws: ws, sharers: sharers, everyProject: req.EveryProject, definitions: true, reach: reach, pastHolds: req.IncludePinned}
 	all, stop, ok := t.together(asked)
 	if !ok {
 		s.Stop, s.Waiting = stop, t.waiting

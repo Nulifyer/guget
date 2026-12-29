@@ -104,7 +104,7 @@ func (r *cliRuntime) planEcoUpdateCommand(ctx context.Context, inv *cliInvocatio
 		partial = partial || picked.partial
 		warnings = append(warnings, picked.warnings...)
 	}
-	request := singleRequest{refs: refs, version: version, everyProject: !route.explicitFiles}
+	request := singleRequest{refs: refs, version: version, everyProject: !route.explicitFiles, includePinned: args.bools["include-pinned"]}
 	if latest {
 		request.row = rowOf(refs)
 	}

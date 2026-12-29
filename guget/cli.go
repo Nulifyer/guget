@@ -262,7 +262,7 @@ func mutationVerbSpec(verb string, order int) cliVerbSpec {
 				"  Python\t~=1.4, ==1.4.*, or an upper bound\n" +
 				"  NuGet\t1.2.* or a range with an upper bound\n" +
 				"  Gradle\t1.2.+\n" +
-				"Each moves only inside its range, keeping its form. A version past it, from --version or nothing newer inside, takes the same answer as an exact pin, and the range is rewritten in its own form (~5.4.2 to ~7.0.2).\n" +
+				"Each moves only inside its range, keeping its form. A version past it, from --version or nothing newer inside, takes the same answer as an exact pin, and the range is rewritten in its own form (~5.4.2 to ~7.0.2). --include-pinned moves every pinned range in scope that way, with or without PACKAGE.\n" +
 				"A range with an explicit upper bound cannot be rewritten past it: edit it by hand."},
 			helpTopic{"Packages no project declares", "A PACKAGE that no project in scope declares but one resolves gets a fix plan instead, in every ecosystem but LibMan: every way to move it past its known vulnerabilities, or to --version, best first.\n" +
 				"  1.\ta lockfile move\n" +

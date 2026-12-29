@@ -105,7 +105,7 @@ func TestUpdateCoversEverySectionOfAProject(t *testing.T) {
 // Each section moves as its own range allows, and its row shows its own target.
 func TestUpdateKeepsAHeldSectionInsideItsRange(t *testing.T) {
 	testSingleCases(t, []singleCase{
-		{pkg: "a", bulkCase: bulkCase{name: "npm package in two sections, one held with a newer one inside", file: "one/package.json",
+		{pkg: "a", flagged: []string{"one a ^2.0.0", "one a ~2.0.0"}, bulkCase: bulkCase{name: "npm package in two sections, one held with a newer one inside", file: "one/package.json",
 			files: map[string]string{"one/package.json": packageJSON("one", `"dependencies":{"a":"^1.0.0"},"devDependencies":{"a":"~1.0.0"}`)},
 			npm:   peerDocs{"a": {{"1.0.0", ""}, {"1.0.5", ""}, {"2.0.0", ""}}},
 			moves: []string{"one a ^2.0.0", "one a ~1.0.5"}}},

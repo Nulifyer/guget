@@ -62,9 +62,12 @@ type coupling struct {
 	// linked to them is passed over (passedBy).
 	definitions bool
 	reach       *reach
-	users       map[string][]Ref // by definition, built when first asked
-	tries       int
-	waiting     string
+	// pastHolds is set when the user agreed to moves past pins and holds
+	// (SettleRequest.IncludePinned).
+	pastHolds bool
+	users     map[string][]Ref // by definition, built when first asked
+	tries     int
+	waiting   string
 	// offers are what each declaration can move to, worked out once: the
 	// search asks again for every set of versions it weighs.
 	offers map[Ref]*offers

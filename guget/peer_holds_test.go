@@ -29,7 +29,7 @@ func TestPeerRangeIsAHold(t *testing.T) {
 	newest := only
 	newest.npm = inside.npm
 	cases := []singleCase{
-		{pkg: "a", bulkCase: named("dependency and peer", both, "one a ^2.0.0")},
+		{pkg: "a", flagged: []string{"one a ^2.0.0"}, bulkCase: named("dependency and peer", both, "one a ^2.0.0")},
 		{pkg: "a", bulkCase: named("the peer stays inside its range too", inside, "one a ~1.0.5")},
 		{pkg: "a", pinned: true, bulkCase: named("only a peer", only, "one a ^2.0.0")},
 		{pkg: "a", bulkCase: named("only a peer, nothing newer past it", newest)},
@@ -39,7 +39,7 @@ func TestPeerRangeIsAHold(t *testing.T) {
 	for _, tool := range []string{"pnpm@10.4.0", "yarn@1.22.22", "bun@1.3.0"} {
 		of := `"packageManager":"` + tool + `",`
 		cases = append(cases,
-			singleCase{pkg: "a", bulkCase: named(tool+" dependency and peer", one(of+`"devDependencies":{"a":"^1.0.0"},"peerDependencies":{"a":"^1.0.0"}`), "one a ^2.0.0")},
+			singleCase{pkg: "a", flagged: []string{"one a ^2.0.0"}, bulkCase: named(tool+" dependency and peer", one(of+`"devDependencies":{"a":"^1.0.0"},"peerDependencies":{"a":"^1.0.0"}`), "one a ^2.0.0")},
 			singleCase{pkg: "a", pinned: true, bulkCase: named(tool+" only a peer", one(of+`"peerDependencies":{"a":"^1.0.0"}`), "one a ^2.0.0")})
 	}
 	testSingleCases(t, cases, nil)

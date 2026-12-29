@@ -110,6 +110,27 @@ func settleEcoPackage(projects []*ecoProject, refs []ecoRef, req model.SettleReq
 	return settleEco(projects, [][]ecoRef{refs}, req).single(projects, refs, req)
 }
 
+// settleKeyed settles u, U and update PACKAGE, asked for by req (keyRequest).
+// A move the user has to agree to, of a pin or past a hold, takes every other
+// pin and hold of the package in scope past itself too, as includePinned, the
+// answer given in advance, does. When nothing can move that way, such as a
+// range Guget cannot rewrite, req itself says why or what still moves.
+func settleKeyed(projects []*ecoProject, refs []ecoRef, req model.SettleRequest, includePinned bool) (bulkSettlement, ecoUpdate) {
+	settled := func(req model.SettleRequest) (bulkSettlement, ecoUpdate) {
+		s := settleEco(projects, [][]ecoRef{refs}, req)
+		return s, s.single(projects, refs, req)
+	}
+	s, up := settled(req)
+	if !includePinned && !slices.ContainsFunc(s.Moves, func(m model.SettledMove) bool { return m.NeedsYes() && !m.Along }) {
+		return s, up
+	}
+	req.Pick, req.IncludePinned = nil, true
+	if past, all := settled(req); len(all.edited) > 0 || all.waiting != "" {
+		return past, all
+	}
+	return s, up
+}
+
 // single is the settlement of req, of one package, as its update.
 func (s bulkSettlement) single(projects []*ecoProject, refs []ecoRef, req model.SettleRequest) ecoUpdate {
 	up := s.update(s.Moves)
@@ -124,6 +145,12 @@ func (s bulkSettlement) single(projects []*ecoProject, refs []ecoRef, req model.
 		}
 		if move.NeedsYes() && !move.Along {
 			up.asks = append(up.asks, s.ref(move))
+		}
+		if move.Bound {
+			note := "stays inside " + move.Ref.Dependency().EffectiveSpec + " in " + s.project(move.Ref) + ": edit the range by hand to go past it"
+			if !slices.Contains(up.stops, note) {
+				up.stops = append(up.stops, note)
+			}
 		}
 		note := ""
 		switch {
@@ -203,8 +230,7 @@ type settledRow struct {
 // panel says can take an edit by hand. The TUI's rows and those of list and
 // show come from here. It reports false when an answer is still missing.
 func settleRow(projects []*ecoProject, refs []ecoRef, req model.SettleRequest, pastHold bool) (settledRow, bool) {
-	s := settleEco(projects, [][]ecoRef{refs}, req)
-	up := s.single(projects, refs, req)
+	s, up := settleKeyed(projects, refs, req, false)
 	row := settledRow{to: make([]string, len(refs)), why: make([]model.Why, len(refs)), compat: make([]ecosystem.Compatibility, len(refs)), unanswered: up.unanswered}
 	if up.waiting != "" || up.loading > 0 || len(s.Moves) != len(refs) {
 		return row, false
@@ -238,6 +264,8 @@ type singleRequest struct {
 	version string
 	// everyProject is set for an update of all projects.
 	everyProject bool
+	// includePinned is yes in advance to every pin and hold.
+	includePinned bool
 }
 
 // singleUpdate is what an update of one package does, and what stands in its
@@ -256,7 +284,8 @@ type singleUpdate struct {
 // differ only in how they ask and what they print. rel shows a path.
 func updateOne(projects []*ecoProject, req singleRequest, rel func(string) string) singleUpdate {
 	if req.version == "" {
-		one := singleUpdate{ecoUpdate: settleEcoPackage(projects, req.refs, keyRequest(req.everyProject, goesPastHold(req.row)))}
+		var one singleUpdate
+		_, one.ecoUpdate = settleKeyed(projects, req.refs, keyRequest(req.everyProject, goesPastHold(req.row)), req.includePinned)
 		one.refusal, one.failed = one.holdRefusal(rel), unansweredOf(one.edited)
 		return one
 	}

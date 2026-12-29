@@ -1019,18 +1019,23 @@ bound moves instead: `[1.0.0,2.0.0)` becomes `[1.5.0,2.0.0)`.
 
 A version past the range, from `--version` or because nothing newer is
 inside it, is a choice made on purpose. `update` without a package skips the
-range and counts it. With `--include-pinned` it goes past the range too, except
-where Guget cannot rewrite the range because it has an upper bound: that one
-moves inside itself, the package's other projects still update, and a warning
-says so: `1 pinned range(s) kept: Guget cannot rewrite the range of Polly; edit
-by hand to go past it`. `update PACKAGE` treats a version past the range as
+range and counts it. `update PACKAGE` treats a version past the range as
 [an exact pin](#exact-pins) and asks or exits 4. `--version` inside the range is
 allowed.
 
-`update PACKAGE` goes past a range only when no project in scope
-has anything newer to move to, also with `--include-pinned`. While one has, the
-others stay: with `~1.0.4` in one project and `~1.0.0` in another, only the
-second moves, to `~1.0.4`.
+`update PACKAGE` offers to go past a range only when no project in scope has
+anything newer to move to, or when it asks about an exact pin of the package.
+While one has, the others stay: with `~1.0.4` in one project and `~1.0.0` in
+another, only the second moves, to `~1.0.4`.
+
+`--include-pinned` moves every pinned range in scope past itself, with or
+without `PACKAGE`: `~1.0.4` and `~1.0.0` both become `~2.0.0`. Each gets the
+version a range that is not pinned would get, so it stops at an older one when
+another package allows no newer. A yes to the question of `update PACKAGE` does
+the same, and the question lists each range. Guget cannot rewrite a range with
+an upper bound past it. That one moves only inside itself, the package's other
+declarations still update, and a warning says so: `1 pinned range(s) kept: Guget
+cannot rewrite the range of Polly; edit by hand to go past it`.
 
 Past the range, it is rewritten in its own
 form: `~5.4.2` becomes `~7.0.2`, `18.x` becomes `19.x`, `~=1.4` becomes

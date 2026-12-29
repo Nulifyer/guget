@@ -25,7 +25,7 @@ type tooNew struct {
 // needs another package goes ahead only when the update moves that one far
 // enough (SettleBulk), or takes that one along (AddNeeded). One for which
 // neither holds moves to the newest version that does without, unless it goes
-// past a pin or a hold. A package a source did not answer for stays in every
+// past a pin or a hold without IncludePinned. A package a source did not answer for stays in every
 // project, and so does an entry with a user, in scope or not, whose source
 // failed. With IgnoreNeeds the versions picked are only checked against the
 // declarations in scope. An update of some projects also says what the others
@@ -179,14 +179,15 @@ func (l *leftOut) original(s Settlement) Settlement {
 
 // userIn is the user of ref's entry or definition in the project need is about,
 // and whether ref can move to an older version than to for it: the project's
-// policy minds what a version works with, and to is not past a pin or a hold.
+// policy minds what a version works with, and to is not past a pin or a hold,
+// unless the update takes those along (pastHolds).
 func (t *coupling) userIn(ref Ref, to string, need Blocker) (Ref, bool) {
 	users := t.consumers(ref)
 	user := ref
 	if at := slices.IndexFunc(users, func(u Ref) bool { return u.Project.Manifest == need.Project && !u.Project.Imported }); at >= 0 && !need.Stays {
 		user = users[at]
 	}
-	return user, !need.Shares && !(SettledMove{Ref: ref, To: to}).NeedsYes() && updates.PolicyOrDefault(string(user.Project.Policy)).ChecksCompatibility()
+	return user, !need.Shares && (t.pastHolds || !(SettledMove{Ref: ref, To: to}).NeedsYes()) && updates.PolicyOrDefault(string(user.Project.Policy)).ChecksCompatibility()
 }
 
 // atOrPast are to, the versions of ref newer than it, so that the choice only
@@ -210,8 +211,8 @@ func atOrPast(ref Ref, to string, refuses func(ecosystem.PublishedVersion) bool)
 // tooNewInBulk are the versions that keep refs[k] from moving to moves[k].To,
 // for each k that held[k] holds back. One that waits for another such move is
 // left until that one has its version.
-func tooNewInBulk(ws *Workspace, sharers *sharers, refs []Ref, moves []BulkMove, held []*Blocker, everyProject bool) []tooNew {
-	t := &coupling{ws: ws, sharers: sharers, definitions: true}
+func tooNewInBulk(ws *Workspace, sharers *sharers, refs []Ref, moves []BulkMove, held []*Blocker, req SettleRequest) []tooNew {
+	t := &coupling{ws: ws, sharers: sharers, definitions: true, pastHolds: req.IncludePinned}
 	var sets map[place][]int
 	// setters reports whether is holds for one of the moves of the package
 	// need names, in its project.
@@ -250,7 +251,7 @@ func tooNewInBulk(ws *Workspace, sharers *sharers, refs []Ref, moves []BulkMove,
 			if need.Stays {
 				return ecosystem.Newer(v, pv.Version, need.Requested)
 			}
-			return slices.ContainsFunc(needsOf(user.Project, user.Project.Project, user.Dep, pv, everyProject), func(b ecosystem.Blocker) bool {
+			return slices.ContainsFunc(needsOf(user.Project, user.Project.Project, user.Dep, pv, req.EveryProject), func(b ecosystem.Blocker) bool {
 				n, ok := blockerOf(user, b)
 				return ok && !setters(id, n, func(j int) bool { return lowers(j) || MeetsMinimum(v, moves[j].To, n.Minimum) })
 			})

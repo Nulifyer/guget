@@ -25,8 +25,8 @@ func cratesOf(specs ...string) map[string]string {
 }
 
 // update PACKAGE treats the declarations in scope as u treats its row: while
-// one of them has something newer inside its hold, no hold is crossed, with
-// --include-pinned or without it.
+// one of them has something newer inside its hold, no hold is crossed.
+// --include-pinned moves every hold past itself that has a form to keep.
 func TestUpdateStaysInsideHoldsAsUDoes(t *testing.T) {
 	for _, tc := range []struct {
 		bulkCase
@@ -36,7 +36,7 @@ func TestUpdateStaysInsideHoldsAsUDoes(t *testing.T) {
 		says string
 	}{
 		{bulkCase{name: "inside, pins included", files: cratesOf("~1.0.0", "~1.0.0"), answers: insideTilde}, []string{"--include-pinned"},
-			ExitSuccess, []string{"one a ~1.0.4", "two a ~1.0.4"}, ""},
+			ExitSuccess, []string{"one a ~2.0.0", "two a ~2.0.0"}, ""},
 		{bulkCase{name: "past it with nothing inside", files: cratesOf("~1.0.4", "~1.0.4"), answers: insideTilde}, []string{"--include-pinned"},
 			ExitSuccess, []string{"one a ~2.0.0", "two a ~2.0.0"}, ""},
 		{bulkCase{name: "a bounded range beside a caret", files: boundedInOne, answers: newMajor}, []string{"--include-pinned"},

@@ -77,9 +77,8 @@ press `v` and pick a version.
 - A floating version such as `2.8.*` stays as it is. When no project has
   anything newer to move to, `update PACKAGE` exits 4 until you pass
   `--include-pinned`, where v1.12.0 exited 0. When another project can move,
-  only that one does, also with `--include-pinned`, and the command exits 0.
-  v1.12.0 moved both. To move the float then, name its project:
-  `update PACKAGE --file App/App.csproj --include-pinned`.
+  only that one does, and the command exits 0. Pass `--include-pinned` to move
+  both, as v1.12.0 did without it.
 - A float or range keeps its form when it moves: `3.*` becomes `4.*`, where
   v1.12.0 wrote the version itself. This holds for `--version` too:
   `--version 7.2.3` turns `[7.0.0,8.0.0)` into `[7.2.3,8.0.0)`.

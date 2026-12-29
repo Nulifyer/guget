@@ -203,7 +203,9 @@ selected project and from All Projects alike, with `u`, `U`, or `v`. The
 question names every project whose pin would move and shows each pin as its
 project writes it. `Cancel` comes first and has the focus, so `Enter` alone
 leaves the pin; press `y`, or `→` then `Enter`, to move it. The moved reference
-stays a pin. `Ctrl+U` leaves pins alone.
+stays a pin. `Ctrl+U` leaves pins alone. The question also lists the package's
+pinned ranges in the same scope, described next, and `Update` moves them all
+past themselves, as `guget update PACKAGE --include-pinned` does.
 
 A range narrowed on purpose, such as NuGet's `1.2.*` or `[1.0,2.0)`, npm's
 `~5.4.2` or `18.x`, or Python's `~=1.4`, is pinned by its range. The CLI's

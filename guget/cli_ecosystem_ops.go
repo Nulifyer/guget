@@ -355,7 +355,7 @@ func readListNeeds(ctx context.Context, projects []*ecoProject, listed []ecoList
 		return nil
 	}
 	settled := func(k string) ecoUpdate {
-		up := settleEcoPackage(projects, refsOf[k], keyRequest(true, false))
+		_, up := settleKeyed(projects, refsOf[k], keyRequest(true, false), false)
 		return up.toRead()[0]
 	}
 	prereleases := policy.AlwaysPrerelease()

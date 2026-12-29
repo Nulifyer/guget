@@ -33,6 +33,9 @@ type singleCase struct {
 	// pinned: the question names a pin or a hold, which update moves only
 	// with --include-pinned.
 	pinned bool
+	// flagged are the moves of update PACKAGE --include-pinned where a hold is
+	// in scope that nothing asks about: without it the flag changes nothing.
+	flagged []string
 	// failed: a source did not answer, which the key asks about. The command
 	// does too on a terminal; here it writes, warns and exits 7.
 	failed bool
@@ -107,7 +110,7 @@ func (tc singleCase) pressed(t *testing.T) singleOutcome {
 // commanded is what update PACKAGE does in tc's workspace. Without the flags
 // that answer its question it lists the same packages and pins and writes
 // nothing, its dry run plans what the run writes, and --include-pinned, where
-// nothing is asked about a pin, changes nothing.
+// nothing is asked about a pin and no hold is in scope, changes nothing.
 func (tc singleCase) commanded(t *testing.T) singleOutcome {
 	t.Helper()
 	root := tc.write(t)
@@ -154,7 +157,15 @@ func (tc singleCase) commanded(t *testing.T) singleOutcome {
 		args[slices.Index(args, "--project")+1] = root
 	}
 	_, planned, _ := runHermetic(t, append(slices.Clone(args), "--dry-run")...)
-	if !slices.Contains(args, "--include-pinned") {
+	if tc.flagged != nil {
+		past := tc.write(t)
+		with := append(slices.Clone(args), "--include-pinned", "--include-needed")
+		with[slices.Index(with, "--project")+1] = past
+		_, _, stderr := runHermetic(t, with...)
+		if got := movedIn(t, past, before, nil); !slices.Equal(got, tc.flagged) {
+			t.Errorf("--include-pinned moved %q, want %q\n%s", got, tc.flagged, stderr)
+		}
+	} else if !slices.Contains(args, "--include-pinned") {
 		_, answered, _ := runHermetic(t, append(slices.Clone(args), "--dry-run", "--include-pinned")...)
 		if plan, flagged := decodePlan(t, planned), decodePlan(t, answered); planSummary(plan) != planSummary(flagged) {
 			t.Errorf("--include-pinned plans %s, without it %s", planSummary(flagged), planSummary(plan))
@@ -226,7 +237,7 @@ var (
 
 var singleCases = []singleCase{
 	// Sections of one project.
-	{pkg: "a", bulkCase: bulkCase{name: "npm package in two sections, one held", file: "one/package.json",
+	{pkg: "a", flagged: []string{"one a ^2.0.0", "one a ~2.0.0"}, bulkCase: bulkCase{name: "npm package in two sections, one held", file: "one/package.json",
 		files: map[string]string{"one/package.json": packageJSON("one", `"dependencies":{"a":"^1.0.0"},"devDependencies":{"a":"~1.0.0"}`)},
 		npm:   peerDocs{"a": {{"1.0.0", ""}, {"2.0.0", ""}}},
 		moves: []string{"one a ^2.0.0"}}},
@@ -234,7 +245,7 @@ var singleCases = []singleCase{
 		files: map[string]string{"one/package.json": packageJSON("one", `"dependencies":{"a":"^1.0.0"},"devDependencies":{"a":"~1.0.0"}`)},
 		npm:   peerDocs{"a": {{"1.0.0", ""}, {"2.0.0", ""}}},
 		moves: []string{"one a ^2.0.0", "one a ~2.0.0"}}},
-	{pkg: "a", bulkCase: bulkCase{name: "npm package that is a peer and a dev dependency", file: "one/package.json",
+	{pkg: "a", flagged: []string{"one a 2.0.0", "one a ^2.0.0"}, bulkCase: bulkCase{name: "npm package that is a peer and a dev dependency", file: "one/package.json",
 		files: map[string]string{"one/package.json": packageJSON("one", `"devDependencies":{"a":"1.0.0"},"peerDependencies":{"a":"^1.0.0"}`)},
 		npm:   peerDocs{"a": {{"1.0.0", ""}, {"2.0.0", ""}}},
 		moves: []string{"one a 2.0.0"}}},
@@ -369,7 +380,7 @@ var singleCases = []singleCase{
 			answers: map[string]ecosystem.Assessment{"a": listing("2.0.0", "1.0.0")}, references: map[string][]string{"one": {"two"}},
 			moves: []string{"one a =2.0.0", "two a 2.0.0"}}},
 	{pkg: "a",
-		bulkCase: bulkCase{name: "hold with a newer version inside", files: map[string]string{"one/Cargo.toml": crate("one", `a = "~1.0.0"`)},
+		flagged: []string{"one a ~2.0.0"}, bulkCase: bulkCase{name: "hold with a newer version inside", files: map[string]string{"one/Cargo.toml": crate("one", `a = "~1.0.0"`)},
 			answers: map[string]ecosystem.Assessment{"a": listing("2.0.0", "1.0.4", "1.0.0")},
 			moves:   []string{"one a ~1.0.4"}}},
 	{pkg: "a", pinned: true,
@@ -390,7 +401,7 @@ var singleCases = []singleCase{
 		bulkCase: bulkCase{name: "v with a pin in one of two projects", files: pinInOne, answers: newMajor,
 			moves: []string{"one a =2.0.0", "two a 2.0.0"}}},
 	{pkg: "a",
-		bulkCase: bulkCase{name: "holds in two projects with a newer version inside", files: cratesOf("~1.0.0", "~1.0.0"), answers: insideTilde,
+		flagged: []string{"one a ~2.0.0", "two a ~2.0.0"}, bulkCase: bulkCase{name: "holds in two projects with a newer version inside", files: cratesOf("~1.0.0", "~1.0.0"), answers: insideTilde,
 			moves: []string{"one a ~1.0.4", "two a ~1.0.4"}}},
 	{pkg: "a", all: true,
 		bulkCase: bulkCase{name: "U with a bounded range in the other project", files: boundedInOne, answers: newMajor, file: "two/Cargo.toml",
@@ -399,10 +410,10 @@ var singleCases = []singleCase{
 		bulkCase: bulkCase{name: "U from the project with the bounded range", files: boundedInOne, answers: newMajor, file: "one/Cargo.toml",
 			moves: []string{"two a ^2.0.0"}}},
 	{pkg: "a", all: true,
-		bulkCase: bulkCase{name: "U with a hold in the other project", files: cratesOf("~1.0.0", "^1.0.0"), answers: newMajor, file: "two/Cargo.toml",
+		flagged: []string{"one a ~2.0.0", "two a ^2.0.0"}, bulkCase: bulkCase{name: "U with a hold in the other project", files: cratesOf("~1.0.0", "^1.0.0"), answers: newMajor, file: "two/Cargo.toml",
 			moves: []string{"two a ^2.0.0"}}},
 	{pkg: "a", all: true,
-		bulkCase: bulkCase{name: "U from the project with the hold", files: cratesOf("~1.0.0", "^1.0.0"), answers: newMajor, file: "one/Cargo.toml",
+		flagged: []string{"one a ~2.0.0", "two a ^2.0.0"}, bulkCase: bulkCase{name: "U from the project with the hold", files: cratesOf("~1.0.0", "^1.0.0"), answers: newMajor, file: "one/Cargo.toml",
 			moves: []string{"two a ^2.0.0"}}},
 	{pkg: "a", all: true, pinned: true,
 		bulkCase: bulkCase{name: "U with nothing newer inside any hold", files: cratesOf("~1.0.0", "~1.0.0"), answers: newMajor, file: "one/Cargo.toml",
@@ -411,7 +422,7 @@ var singleCases = []singleCase{
 		bulkCase: bulkCase{name: "a bounded range in one of two projects", files: boundedInOne, answers: newMajor,
 			moves: []string{"two a ^2.0.0"}}},
 	{pkg: "a", named: []string{"one/Cargo.toml", "two/Cargo.toml"},
-		bulkCase: bulkCase{name: "holds, one at the newest inside", files: cratesOf("~1.0.4", "~1.0.0"), answers: insideTilde,
+		flagged: []string{"one a ~2.0.0", "two a ~2.0.0"}, bulkCase: bulkCase{name: "holds, one at the newest inside", files: cratesOf("~1.0.4", "~1.0.0"), answers: insideTilde,
 			moves: []string{"two a ~1.0.4"}}},
 	{pkg: "a", version: "2.0.0", says: "by hand",
 		bulkCase: bulkCase{name: "v past a bounded range in one of two projects", files: boundedInOne, answers: newMajor}},
@@ -434,7 +445,7 @@ var singleCases = []singleCase{
 		bulkCase: bulkCase{name: "npm peer that is held", files: map[string]string{"web/package.json": packageJSON("web", `"devDependencies":{"host":"~1.0.0","plugin":"^1.0.0"}`)}, npm: peersHeld,
 			moves: []string{"web host ~2.0.0", "web plugin ^2.0.0"}}},
 	{pkg: "host",
-		bulkCase: bulkCase{name: "npm peer that is held, itself", files: map[string]string{"web/package.json": packageJSON("web", `"devDependencies":{"host":"~1.0.0","plugin":"^1.0.0"}`)}, npm: peersHeld,
+		flagged: []string{"web host ~2.0.0", "web plugin ^2.0.0"}, bulkCase: bulkCase{name: "npm peer that is held, itself", files: map[string]string{"web/package.json": packageJSON("web", `"devDependencies":{"host":"~1.0.0","plugin":"^1.0.0"}`)}, npm: peersHeld,
 			moves: []string{"web host ~1.0.5"}}},
 	{pkg: "host", asks: []string{"plugin 2.0.0"},
 		bulkCase: bulkCase{name: "npm peer in one project of two", files: map[string]string{"one/package.json": packageJSON("one", `"devDependencies":{"host":"^1.0.0","plugin":"^1.0.0"}`), "two/package.json": packageJSON("two", `"devDependencies":{"host":"^1.0.0"}`)}, npm: peers,
@@ -446,10 +457,10 @@ var singleCases = []singleCase{
 	{pkg: "host", says: "plugin",
 		bulkCase: bulkCase{name: "npm peer that caps, under stable", files: hostInWeb, npm: hostCapped, policy: "stable"}},
 	{pkg: "host", says: "stops at 1.0.3 in web, not 1.0.5",
-		bulkCase: bulkCase{name: "npm peer that caps inside a hold", npm: hostHeldCapped,
+		flagged: []string{"web host ~1.0.3"}, bulkCase: bulkCase{name: "npm peer that caps inside a hold", npm: hostHeldCapped,
 			files: map[string]string{"web/package.json": packageJSON("web", `"devDependencies":{"host":"~1.0.0","plugin":"^1.0.0"}`)}, moves: []string{"web host ~1.0.3"}}},
 	{pkg: "host", says: "plugin",
-		bulkCase: bulkCase{name: "npm peer that caps past a hold", npm: hostCapped,
+		flagged: []string{"web host ~1.5.0"}, bulkCase: bulkCase{name: "npm peer that caps past a hold", npm: hostCapped,
 			files: map[string]string{"web/package.json": packageJSON("web", `"devDependencies":{"host":"~1.0.0","plugin":"^1.0.0"}`)}}},
 	{pkg: "plugin", version: "2.0.0",
 		bulkCase: bulkCase{name: "v with a peer behind", files: map[string]string{"web/package.json": packageJSON("web", `"devDependencies":{"host":"^1.0.0","plugin":"^1.0.0"}`)}, npm: peers,

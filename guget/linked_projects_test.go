@@ -359,8 +359,7 @@ func TestShareNoteNeedsTwoLinkedProjects(t *testing.T) {
 // keeps its form: S6 holds Db at 1.* and references M, so update --all
 // --include-pinned gives S6 2.*, the version M and S8 share, and a second run
 // changes nothing. Without --include-pinned the hold stays, and M stays below
-// it. So they do for update Db --include-pinned, which goes past a hold only
-// when nothing else of Db can move, as u does. A bounded range
+// it. update Db --include-pinned writes the same. A bounded range
 // cannot follow its group past its bound: it stays out, and M stays below
 // it.
 func TestMovedHoldTakesTheLinkedVersion(t *testing.T) {
@@ -369,7 +368,7 @@ func TestMovedHoldTakesTheLinkedVersion(t *testing.T) {
 		args       []string
 	}{
 		{"1.*", "M 2.0.0, S6 2.*, S8 2.0.0, T8 4.0.0", []string{"update", "--all", "--include-pinned"}},
-		{"1.*", "M 1.0.0, S6 1.*, S8 2.0.0, T8 4.0.0", []string{"update", "Db", "--all", "--include-pinned"}},
+		{"1.*", "M 2.0.0, S6 2.*, S8 2.0.0, T8 4.0.0", []string{"update", "Db", "--all", "--include-pinned"}},
 		{"1.*", "M 1.0.0, S6 1.*, S8 2.0.0, T8 4.0.0", []string{"update", "--all"}},
 		{"[1.0.0,2.0.0)", "M 1.0.0, S6 [1.0.0,2.0.0), S8 2.0.0, T8 4.0.0", []string{"update", "--all", "--include-pinned"}},
 	}
