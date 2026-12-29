@@ -37,7 +37,7 @@ Plan:
 7. Done: B1 to B5 of that report are fixed, each with a test that failed first (ddff1a57, 5db8e664, ea104955, 97c75c34, 17ca34ff).
 Dependencies: the owner's answers to the open questions below; until then the recommended answers stand as assumptions.
 Integration: workers (Opus, medium effort) build each step in a worktree; the supervisor reviews, runs the full checks of TESTING.md, and fast-forwards local main. Nothing is pushed.
-Next action: get the owner's answers below; then step 6, or the open findings marked before stable.
+Next action: review the two workers started 2026-12-28 from 260537b5 (settle findings: a lower version that fits, unanswered entry users, dead contract code; NuGet imported files: duplicate rows, unnamed `VersionRef`); then the owner's answers below decide step 6.
 
 ## Decisions
 | Decision | Reason | Evidence |
