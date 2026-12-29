@@ -2,6 +2,8 @@ package main
 
 import (
 	"cmp"
+	"fmt"
+	"path/filepath"
 	"slices"
 	"strings"
 
@@ -162,6 +164,100 @@ func settleRow(projects []*ecoProject, refs []ecoRef, req model.SettleRequest, p
 		}
 	}
 	return row, true
+}
+
+// singleRequest asks for an update of one package: what u, U and v, and
+// update PACKAGE with and without --version, are given.
+type singleRequest struct {
+	// refs are the declarations in scope, and row the row the update starts
+	// from: the one the key was pressed on, or refs as one row.
+	refs []ecoRef
+	row  model.Row
+	// version is the version picked, or "" for the update target.
+	version string
+	// everyProject is set for an update of all projects.
+	everyProject bool
+	// settled is set for a version an update of every package settled, which
+	// lowers nothing, and leavesPins when that update leaves pins and holds
+	// where they are.
+	settled, leavesPins bool
+}
+
+// singleUpdate is what an update of one package does, and what stands in its
+// way.
+type singleUpdate struct {
+	ecoUpdate
+	// refusal is why it cannot be made whatever the user answers, or "".
+	refusal string
+}
+
+// updateOne decides an update of one package for the TUI and the CLI, which
+// differ only in how they ask and what they print. rel shows a path.
+func updateOne(projects []*ecoProject, req singleRequest, rel func(string) string) singleUpdate {
+	if req.version == "" {
+		settle := keyRequest(req.everyProject, goesPastHold(req.row))
+		settle.Options.SkipPins = req.leavesPins
+		one := singleUpdate{ecoUpdate: settleEcoPackage(projects, req.refs, settle)}
+		one.refusal = one.holdRefusal(rel)
+		return one
+	}
+	one := singleUpdate{ecoUpdate: settleEcoPackage(projects, req.refs, model.SettleRequest{Pick: exactPick(req.version),
+		Options: model.UpdateOptions{SkipPins: req.leavesPins, Exact: true, Downgrade: !req.settled}, Needs: model.IgnoreNeeds, EveryProject: req.everyProject})}
+	one.refusal = cmp.Or(unwritable(req), one.holdRefusal(rel))
+	return one
+}
+
+// goesPastHold reports whether u on row goes past a hold: nothing newer is
+// inside it, and u offers what it would take without the hold.
+func goesPastHold(row model.Row) bool { return row.Update == "" && row.PastHold != "" }
+
+// ecoKeyPick is the version u writes into one declaration's row; with
+// pastHold, u takes the version past the row's hold where nothing newer is
+// inside it.
+func ecoKeyPick(pastHold bool) model.UpdatePick {
+	return func(r model.Row) (string, bool) {
+		if r.State == model.Loading {
+			return "", true
+		}
+		target := r.UpdateTo()
+		if target == "" && pastHold {
+			target = r.PastHold
+		}
+		return target, false
+	}
+}
+
+// keyRequest is the request of u and U, which ask before they move a pin.
+func keyRequest(everyProject, pastHold bool) model.SettleRequest {
+	return model.SettleRequest{Pick: ecoKeyPick(pastHold), Needs: model.AddNeeded, EveryProject: everyProject}
+}
+
+// unwritable is why the version picked cannot be written into one of the
+// declarations, or "". A hold is left to holdRefusal.
+func unwritable(req singleRequest) string {
+	for _, ref := range req.refs {
+		dep := ref.project.project.Dependencies[ref.index]
+		if dep.Pinned && req.leavesPins || !dep.Edit.Supported || dep.Held {
+			continue
+		}
+		if _, ok := ref.project.adapter.Versioning().Rewrite(dep.EffectiveSpec, req.version); !ok {
+			return fmt.Sprintf("%s names no version Guget can rewrite; edit %s in %s", dep.EffectiveSpec, dep.Name, filepath.Base(dep.VersionOwner))
+		}
+	}
+	return ""
+}
+
+// rowOf is refs as one row.
+func rowOf(refs []ecoRef) model.Row {
+	models := map[*ecoProject]*model.Project{}
+	of := make([]model.Ref, len(refs))
+	for i, ref := range refs {
+		if models[ref.project] == nil {
+			models[ref.project] = ref.project.modelProject()
+		}
+		of[i] = model.Ref{Project: models[ref.project], Dep: ref.index}
+	}
+	return model.NewRow(of, "")
 }
 
 // passedNote says what a project linked to the ones updated has against the

@@ -356,23 +356,13 @@ func (m *App) applyEcoVersion(row packageRow, version string, scope actionScope)
 	if !m.canMutate() {
 		return m.noticeStatus("Wait for the save or workspace reload to finish")
 	}
-	v := e.versioning()
-	skipPins := m.updateSkipsPins(scope)
-	for _, ref := range refs {
-		dep := ref.project.project.Dependencies[ref.index]
-		if (dep.Pinned && skipPins) || !dep.Edit.Supported || dep.Held {
-			continue // left where it is, or a hold: holdRefusal below
-		}
-		if _, ok := v.Rewrite(dep.EffectiveSpec, version); !ok {
-			return m.refusalStatus("Not updated", fmt.Sprintf("%s names no version Guget can rewrite; edit %s in %s", dep.EffectiveSpec, dep.Name, filepath.Base(dep.VersionOwner)))
-		}
+	one := m.settlePick(e, refs, scope, version)
+	up := one.ecoUpdate
+	if one.refusal != "" {
+		return m.refusalStatus("Not updated", one.refusal)
 	}
-	up := m.settlePick(refs, scope, version)
 	if len(up.edited) == 0 {
 		return m.noticeStatus(up.nothingWritten(row.name, version))
-	}
-	if refusal := up.holdRefusal(m.relativePath); refusal != "" {
-		return m.refusalStatus("Not updated", refusal)
 	}
 	if scope != scopeAll {
 		up.behind = behindNote(row.name, "U updates", m.ecoScopeRefs(e, scopeAll), refs, up.edited, up.versions)

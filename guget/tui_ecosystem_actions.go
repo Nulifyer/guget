@@ -111,7 +111,7 @@ func (m *App) updateEcoPackageAsked(row packageRow, scope actionScope, asked []p
 	version := e.Update
 	// u past a hold: nothing newer is inside it, and u offers what it would
 	// take without the hold, after the pin question.
-	pastHold := version == "" && e.PastHold != ""
+	pastHold := goesPastHold(e.Row)
 	if pastHold {
 		version = e.PastHold
 	}
@@ -151,7 +151,8 @@ func (m *App) updateEcoPackageAsked(row packageRow, scope actionScope, asked []p
 	}
 	// What the version needs and what shares it go along, named in the one
 	// question; u stops when that cannot be. v goes ahead.
-	up := m.settleKey(refs, scope, pastHold)
+	one := m.settleKey(e, refs, scope)
+	up := one.ecoUpdate
 	switch {
 	case up.waiting != "":
 		return m.noticeStatus(row.name + " needs " + up.waiting + ", which is still loading")
@@ -178,8 +179,8 @@ func (m *App) updateEcoPackageAsked(row packageRow, scope actionScope, asked []p
 		}
 		return m.noticeStatus(up.nothingWritten(row.name, ""))
 	}
-	if refusal := up.holdRefusal(m.relativePath); refusal != "" {
-		return m.refusalStatus("Not updated", refusal)
+	if one.refusal != "" {
+		return m.refusalStatus("Not updated", one.refusal)
 	}
 	key := updateKey(scope)
 	again, answered, askedVersion := m.updateAction(row, key, scope)
@@ -237,38 +238,15 @@ func toWritten(written string) string {
 	return " to " + written
 }
 
-// ecoKeyPick is the version u writes into one declaration's row; with
-// pastHold, u takes the version past the row's hold where nothing newer is
-// inside it.
-func ecoKeyPick(pastHold bool) model.UpdatePick {
-	return func(r model.Row) (string, bool) {
-		if r.State == model.Loading {
-			return "", true
-		}
-		target := r.UpdateTo()
-		if target == "" && pastHold {
-			target = r.PastHold
-		}
-		return target, false
-	}
+// settleKey is what u or U, by scope, does to refs from the row e.
+func (m *App) settleKey(e *ecoRow, refs []ecoRef, scope actionScope) singleUpdate {
+	return updateOne(m.eco.projects, singleRequest{refs: refs, row: e.Row, everyProject: m.updatesEveryProject(scope)}, m.relativePath)
 }
 
-// settleKey is what u or U, by scope, writes for refs, with what the version
-// needs moved and what shares it.
-func (m *App) settleKey(refs []ecoRef, scope actionScope, pastHold bool) ecoUpdate {
-	return settleEcoPackage(m.eco.projects, refs, keyRequest(m.updatesEveryProject(scope), pastHold))
-}
-
-// keyRequest is the request of u and U. They ask before they move a pin
-// (updateSkipsPins).
-func keyRequest(everyProject, pastHold bool) model.SettleRequest {
-	return model.SettleRequest{Pick: ecoKeyPick(pastHold), Needs: model.AddNeeded, EveryProject: everyProject}
-}
-
-// settlePick is what v writes for refs: version, whatever it needs.
-func (m *App) settlePick(refs []ecoRef, scope actionScope, version string) ecoUpdate {
-	return settleEcoPackage(m.eco.projects, refs, model.SettleRequest{Pick: exactPick(version), Options: model.UpdateOptions{SkipPins: m.updateSkipsPins(scope), Downgrade: true},
-		Needs: model.IgnoreNeeds, EveryProject: m.updatesEveryProject(scope)})
+// settlePick is what v does to refs from the row e: version, whatever it
+// needs.
+func (m *App) settlePick(e *ecoRow, refs []ecoRef, scope actionScope, version string) singleUpdate {
+	return updateOne(m.eco.projects, singleRequest{refs: refs, row: e.Row, version: version, everyProject: m.updatesEveryProject(scope)}, m.relativePath)
 }
 
 // written names what an update writes: its one target, or for
@@ -308,15 +286,15 @@ func (m *App) updatePinsQuestion(row packageRow, scope actionScope) (string, []p
 	if version == "" {
 		version = e.Stable
 	}
-	pastHold := e.Update == "" && e.PastHold != ""
+	pastHold := goesPastHold(e.Row)
 	if pastHold {
 		version = e.PastHold
 	}
 	if version == "" || (e.Update == "" && !pastHold && scope != scopeAll) {
 		return "", nil
 	}
-	up := m.settleKey(m.ecoScopeRefs(e, scope), scope, pastHold)
-	if up.holdRefusal(m.relativePath) != "" {
+	up := m.settleKey(e, m.ecoScopeRefs(e, scope), scope)
+	if up.refusal != "" {
 		return "", nil
 	}
 	return up.written(version), up.movedPins()
@@ -473,14 +451,6 @@ func allReadOnly(refs []ecoRef) bool {
 // rather than the selected one, which leaves the others to the user.
 func (m *App) updatesEveryProject(scope actionScope) bool {
 	return scope == scopeAll || m.selectedEco() == nil
-}
-
-// updateSkipsPins reports whether an update in scope leaves exact pins
-// where they are. No key does: u, U, and v ask before they move a pin
-// (confirmPins), from a project and from All Projects alike, and the edit
-// keeps it a pin. Only Ctrl+U skips pins.
-func (m *App) updateSkipsPins(actionScope) bool {
-	return false
 }
 
 // pinsSkippedNote says how many exact pins a bulk update left behind its

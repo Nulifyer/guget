@@ -103,24 +103,14 @@ func (r *cliRuntime) planEcoUpdateCommand(ctx context.Context, inv *cliInvocatio
 		}
 		warnings = append(warnings, unchecked...)
 	}
+	request := singleRequest{refs: refs, version: version, everyProject: !route.explicitFiles, settled: r.keepHolds, leavesPins: skipPins}
+	if latest {
+		request.row = rowOf(refs)
+	}
+	var one singleUpdate
 	settle := func() ecoUpdate {
-		if !latest {
-			return settleEcoPackage(projects, refs, model.SettleRequest{Pick: exactPick(version), Options: model.UpdateOptions{SkipPins: skipPins, Exact: true, Downgrade: !r.keepHolds},
-				Needs: model.IgnoreNeeds, EveryProject: !route.explicitFiles})
-		}
-		pick := func(row model.Row) (string, bool) {
-			switch {
-			case args.bools["include-pinned"]:
-				// Past holds too, rewriting each in its form.
-				return row.UpdatePastHolds(), false
-			case !skipPins && row.UpdateTo() == "" && row.PastHold != "":
-				// Nothing newer is inside the hold: u's version is past it,
-				// which --file refuses below without --include-pinned.
-				return row.PastHold, false
-			}
-			return row.UpdateTo(), false
-		}
-		return settleEcoPackage(projects, refs, model.SettleRequest{Pick: pick, Options: model.UpdateOptions{SkipPins: skipPins}, Needs: model.AddNeeded, EveryProject: !route.explicitFiles})
+		one = updateOne(projects, request, func(path string) string { return path })
+		return one.ecoUpdate
 	}
 	up := settle()
 	if reader, ok := refs[0].project.adapter.(ecosystem.UpdateReader); ok && len(needScope) > 0 {
@@ -161,6 +151,9 @@ func (r *cliRuntime) planEcoUpdateCommand(ctx context.Context, inv *cliInvocatio
 	}
 	if refusal := pinRefusal(up, args.bools["include-pinned"]); refusal != "" {
 		return mutationPlan{}, inv.fail(ExitRefused, "%s", refusal)
+	}
+	if one.refusal != "" {
+		return mutationPlan{}, inv.fail(ExitRefused, "edit refused: %s", one.refusal)
 	}
 	if latest && len(up.edited) > 0 {
 		// As u: every other declaration that must move is asked about once.
