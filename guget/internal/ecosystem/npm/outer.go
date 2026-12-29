@@ -74,22 +74,14 @@ func (a *Adapter) nodeFor(project ecosystem.Project, dep ecosystem.Dependency) *
 	return node
 }
 
-// LeaveOut implements ecosystem.SharedVersions.
-func (a *Adapter) LeaveOut(projects []ecosystem.Project) {
-	a.mu.Lock()
-	defer a.mu.Unlock()
-	a.leftOut = projects
-}
-
-// sharers are the members outside the directory Load read, or outside the
-// update (LeaveOut), whose version of dep comes from the same entry of the
-// workspace as project's.
+// sharers are the members outside the directory Load read whose version of dep
+// comes from the same entry of the workspace as project's.
 func (a *Adapter) sharers(project ecosystem.Project, dep ecosystem.Dependency) []ecosystem.Project {
 	if dep.VersionOwner == project.Manifest || dep.VersionOwner == "" {
 		return nil
 	}
 	a.mu.Lock()
-	outside := slices.Concat(a.outside, a.leftOut)
+	outside := a.outside
 	a.mu.Unlock()
 	var out []ecosystem.Project
 	for _, other := range outside {
