@@ -203,6 +203,10 @@ these:
   newer version exists, and the project cannot use it.
 - `Nothing newer for Microsoft.Data.SqlClient; 8.0.0 has no net8.0 build`:
   the latest stable version has no build for the project's .NET.
+- `Nothing newer for zod; 4.2.0 is less than 1 day old: pnpm 11 and later hold
+  new versions back that long by default`: a
+  [release-age gate](ecosystems/npm.md#release-age-gates) holds back every newer
+  version.
 - `Nothing newer that AutoFixture.AutoNSubstitute allows; v can update
   NSubstitute to 6.2.0`: a newer version is past a limit another package
   sets, or past the range (`Nothing newer within …`).

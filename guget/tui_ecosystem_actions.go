@@ -127,6 +127,9 @@ func (m *App) updateEcoPackageAsked(row packageRow, scope actionScope, asked []p
 	if version == "" && scope != scopeAll && len(e.Unanswered) > 0 {
 		return m.errorStatus(unansweredNote(row.name, e.Unanswered))
 	}
+	if why := withheldWhy(e.Row); version == "" && scope != scopeAll && why != "" {
+		return m.nothingNewer(row.name, why)
+	}
 	if version == "" && scope != scopeAll {
 		rest := " is up to date" + m.moreUpdatesNote(row.name)
 		return m.noticeStatus(m.statusName(row.name, rest) + rest)
@@ -177,6 +180,9 @@ func (m *App) updateEcoPackageAsked(row packageRow, scope actionScope, asked []p
 		if sources := unansweredOf(refs); len(sources) > 0 && up.pinned == 0 {
 			return m.errorStatus(unansweredNote(row.name, sources))
 		}
+		if why := withheldWhy(rowOf(refs)); why != "" && up.pinned+up.loading == 0 {
+			return m.nothingNewer(row.name, why)
+		}
 		return m.noticeStatus(up.nothingWritten(row.name, ""))
 	}
 	if one.refusal != "" {
@@ -215,6 +221,13 @@ func (m *App) updateEcoPackageAsked(row packageRow, scope actionScope, asked []p
 		return nil
 	}
 	return update()
+}
+
+// nothingNewer says why u has nothing newer to write for name.
+func (m *App) nothingNewer(name, why string) ui.Effect {
+	const head = "Nothing newer for "
+	rest := "; " + why + m.moreUpdatesNote(name)
+	return m.noticeStatus(head + m.statusName(name, head+rest) + rest)
 }
 
 // updateStart is the row an update in scope starts from: e with its own

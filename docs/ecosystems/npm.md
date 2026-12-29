@@ -229,6 +229,8 @@ too. They are left out of the version list and are never an update target:
 
 The detail panel says why a newer version is held back: `9.1.2 is less than 1
 day old: yarn 4.15 and later hold new versions back that long by default`.
+When the gate holds back every newer version, `update PACKAGE` and `u` say the
+same.
 
 For yarn's default, Guget takes the yarn version from the release `yarnPath`
 names, such as `yarn-4.19.0.cjs`, then from `packageManager`, then from an

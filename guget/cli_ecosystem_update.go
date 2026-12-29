@@ -227,6 +227,9 @@ func (r *cliRuntime) planEcoUpdateCommand(ctx context.Context, inv *cliInvocatio
 			}
 		}
 	}
+	if latest && len(up.edited)+len(up.pins) == 0 && up.skipped > 0 {
+		warnings = append(warnings, withheldNotes(refs)...)
+	}
 	doc.Changes, doc.Skipped = append(doc.Changes, updateRows(up, packageID)...), up.skipped+len(up.pins)
 	pending := pendingChanges{}
 	touched := up.touched(projects, pending.add)
