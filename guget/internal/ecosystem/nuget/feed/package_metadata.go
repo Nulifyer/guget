@@ -57,10 +57,19 @@ func FetchPackageMetadata(ctx context.Context, services []*NugetService, mapping
 // noEligibleSource is the error for a package no available source may supply.
 func noEligibleSource(services []*NugetService, mapped bool, packageID string) error {
 	if len(services) == 0 || !mapped {
-		return fmt.Errorf("no metadata-capable NuGet source is available for %q", packageID)
+		return noSourceError(fmt.Sprintf("no metadata-capable NuGet source is available for %q", packageID))
 	}
-	return fmt.Errorf("package source mapping allows no available source for %q", packageID)
+	return noSourceError(fmt.Sprintf("package source mapping allows no available source for %q", packageID))
 }
+
+// ErrNoSource reports that no source could be asked for a package: none is
+// an HTTP source, or package source mapping allows none that is.
+var ErrNoSource = errors.New("no NuGet source to ask")
+
+type noSourceError string
+
+func (e noSourceError) Error() string        { return string(e) }
+func (e noSourceError) Is(target error) bool { return target == ErrNoSource }
 
 // FetchScopedPackageMetadata returns packageID's metadata for each scope
 // index, each from only the sources that scope may use for the package.

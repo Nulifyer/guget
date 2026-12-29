@@ -108,19 +108,26 @@ func VersionListed(info *feed.PackageInfo, expression string) bool {
 	if info == nil {
 		return false
 	}
+	var versions []nugetversion.SemVer
+	for _, v := range info.Versions {
+		if !v.Unlisted {
+			versions = append(versions, v.SemVer)
+		}
+	}
+	return versionAmong(versions, expression)
+}
+
+func versionAmong(versions []nugetversion.SemVer, expression string) bool {
 	exact := nugetversion.ParseSemVer(expression)
 	requested, isRange := nugetversion.ParseVersionRange(expression)
-	for _, v := range info.Versions {
-		if v.Unlisted {
-			continue
-		}
+	for _, v := range versions {
 		if exact.IsValid() && !strings.ContainsAny(expression, "[]()*,") {
-			if v.SemVer.Equal(exact) {
+			if v.Equal(exact) {
 				return true
 			}
 			continue
 		}
-		if isRange && requested.Satisfies(v.SemVer) && (!requested.IsFloating() || requested.Float.Satisfies(v.SemVer)) {
+		if isRange && requested.Satisfies(v) && (!requested.IsFloating() || requested.Float.Satisfies(v)) {
 			return true
 		}
 	}

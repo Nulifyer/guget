@@ -5,12 +5,14 @@ import (
 	"context"
 	"errors"
 	"slices"
+	"strings"
 	"sync"
 
 	"github.com/nulifyer/guget/internal/ecosystem"
 	nugetconfig "github.com/nulifyer/guget/internal/ecosystem/nuget/config"
 	"github.com/nulifyer/guget/internal/ecosystem/nuget/feed"
 	"github.com/nulifyer/guget/internal/ecosystem/nuget/msbuild"
+	"github.com/nulifyer/guget/internal/ecosystem/nuget/projectedit"
 	nugetversion "github.com/nulifyer/guget/internal/ecosystem/nuget/version"
 )
 
@@ -261,29 +263,131 @@ var errNoSourceAnswered = errors.New("no source supplied it")
 // the dependencies of the versions it looks at.
 func (a *Adapter) AddVersion(ctx context.Context, project ecosystem.Project, name string, info ecosystem.PackageInfo) (string, []ecosystem.ReadFailure) {
 	var failures []ecosystem.ReadFailure
-	s, ok := a.companionState(false)
-	p := s.parsed[project.Manifest]
 	for _, v := range info.Versions {
 		if v.Unlisted || v.Prerelease || v.Deprecated != "" || v.Compat.Disqualifies() {
 			continue
 		}
-		if !ok || p == nil || !s.ceilings.Reached(p, name) {
-			return v.Version, failures
-		}
-		to := nugetversion.ParseSemVer(v.Version)
-		if len(s.ceilings.Limits(p, name, to)) > 0 {
-			continue // known without reading more
-		}
-		failures = append(failures, a.readDependencies(ctx, func() []dependencyRequest {
-			s, ok = a.companionState(false)
-			if !ok {
-				return nil
-			}
-			return a.addUnread(nil, s, p, name, to)
-		})...)
-		if !ok || len(s.ceilings.Limits(p, name, to)) == 0 {
+		needs, unread := a.addCompanions(ctx, project, name, nugetversion.ParseSemVer(v.Version), false)
+		failures = append(failures, unread...)
+		if len(needs) == 0 {
 			return v.Version, failures
 		}
 	}
 	return "", failures
+}
+
+// addCompanions are the references a new one of name at to needs above the
+// version u keeps them at, in any restore it reaches, reading what it takes
+// to know.
+func (a *Adapter) addCompanions(ctx context.Context, project ecosystem.Project, name string, to nugetversion.SemVer, prereleases bool) ([]Need, []ecosystem.ReadFailure) {
+	s, ok := a.companionState(prereleases)
+	p := s.parsed[project.Manifest]
+	if !ok || p == nil || !s.ceilings.Reached(p, name) {
+		return nil, nil
+	}
+	if needs := s.ceilings.Limits(p, name, to); len(needs) > 0 {
+		return needs, nil // known without reading more
+	}
+	failures := a.readDependencies(ctx, func() []dependencyRequest {
+		if s, ok = a.companionState(prereleases); !ok {
+			return nil
+		}
+		return a.addUnread(nil, s, p, name, to)
+	})
+	if !ok {
+		return nil, failures
+	}
+	return s.ceilings.Limits(p, name, to), failures
+}
+
+// AddLimits are the installed packages whose dependency ranges a new
+// reference of name at version would break (Limits), or else those it needs
+// above the version u keeps them at (Companions).
+func (a *Adapter) AddLimits(ctx context.Context, project ecosystem.Project, name, version string, prereleases bool) ([]ecosystem.Blocker, []ecosystem.ReadFailure) {
+	to := nugetversion.ParseSemVer(version)
+	a.mu.Lock()
+	p, graph, sources, err, gen := a.parsed[project.Manifest], a.graph, a.sources, a.sourcesErr, a.metadataGen
+	a.mu.Unlock()
+	if p == nil || err != nil {
+		return nil, nil
+	}
+	self := []*msbuild.ParsedProject{p}
+	limits := slices.DeleteFunc(a.limitBlockers(project, name, to, self, graph, gen, sources), func(b ecosystem.Blocker) bool { return b.Limit == "" || b.Minimum != "" })
+	if len(limits) > 0 {
+		return limits, nil
+	}
+	needs, failures := a.addCompanions(ctx, project, name, to, prereleases)
+	return referenceBlockers(project, self, func(*msbuild.ParsedProject) []Need { return needs }), failures
+}
+
+// ValidSpec accepts the version forms a PackageReference takes: a version, a
+// range, and a floating version, but no MSBuild expression.
+func (a *Adapter) ValidSpec(spec string) bool { return projectedit.ValidateVersion(spec) == nil }
+
+// SpecListed reports whether spec names one of versions, by NuGet version
+// equality, or for a range or a floating version allows one.
+func (a *Adapter) SpecListed(versions []ecosystem.PublishedVersion, spec string) bool {
+	parsed := make([]nugetversion.SemVer, len(versions))
+	for i, v := range versions {
+		parsed[i] = nugetversion.ParseSemVer(v.Version)
+	}
+	return versionAmong(parsed, spec)
+}
+
+// UnreadSources are the folders among the project's sources that package
+// source mapping lets it get name from, for an imported file by any project
+// that uses it: restore reads them, guget does not.
+func (a *Adapter) UnreadSources(project ecosystem.Project, name string) []string {
+	s, err := a.scopeOf(project)
+	if err != nil {
+		return nil
+	}
+	return s.unread(name)
+}
+
+func (s scope) unread(name string) []string {
+	var out []string
+	for _, source := range s.sources.Sources {
+		if !source.IsHTTP() && slices.ContainsFunc(s.scopes, func(index int) bool { return s.sources.Mapping.AllowsIn(index, source.Name, source.URL, name) }) {
+			out = append(out, source.Name)
+		}
+	}
+	return out
+}
+
+// AddProblem checks an add to an imported .props file against every project
+// that imports it, when they have different sources. A PackageVersion in a
+// central file reaches only the projects that reference the package.
+func (a *Adapter) AddProblem(ctx context.Context, project ecosystem.Project, name, version, kind string) string {
+	parsed, err := a.parsedProject(project)
+	if err != nil || ProjectCPMTarget(parsed) != "" {
+		return ""
+	}
+	file := ""
+	if project.Imported {
+		file = project.Manifest
+	}
+	for _, target := range addTargets(parsed) {
+		if !project.Imported && strings.EqualFold(placeKind(parsed, target), kind) && !sameFile(target.FilePath, parsed.FilePath) {
+			file = target.FilePath
+		}
+	}
+	if file == "" {
+		return ""
+	}
+	a.mu.Lock()
+	workspace, sources := a.workspace, a.sources
+	a.mu.Unlock()
+	var consumers []*msbuild.ParsedProject
+	var paths []string
+	for _, consumer := range consumersOf(workspace, file) {
+		index := sources.Mapping.ScopesForPaths(consumer.FilePath)
+		if len((scope{sources: sources, scopes: index}).unread(name)) == 0 {
+			consumers, paths = append(consumers, consumer), append(paths, consumer.FilePath)
+		}
+	}
+	if len(consumers) == 0 || len(sources.Mapping.ScopesForPaths(paths...)) < 2 {
+		return ""
+	}
+	return a.versionSourceProblem(ctx, consumers, file, name, version)
 }

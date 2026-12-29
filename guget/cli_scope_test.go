@@ -92,7 +92,7 @@ func TestAddFindsItsProject(t *testing.T) {
 		if _, stderr := add("@acme/ui"); strings.Contains(stderr, "choose with") || !strings.Contains(stderr, "@acme/ui") {
 			t.Errorf("@acme/ui is npm's: %s", stderr)
 		}
-		mustWriteFile(t, filepath.Join(root, "NuGet.Config"), `<configuration><packageSources><clear/><add key="corp" value="http://127.0.0.1:1/index.json"/></packageSources>
+		mustWriteFile(t, filepath.Join(root, "NuGet.Config"), `<configuration><packageSources><clear/><add key="corp" value="`+newGoldenFeed(t, []goldenFeedPackage{registrationPackage("Contoso.Secret")}, false).indexURL()+`"/></packageSources>
 <packageSourceMapping><packageSource key="corp"><package pattern="Contoso.*"/></packageSource></packageSourceMapping></configuration>`)
 		if code, stderr := add("Contoso.Secret", "--version", "1.0.0"); code != ExitSuccess || !strings.Contains(readFile(t, app), "Contoso.Secret") {
 			t.Errorf("Contoso.Secret: code %d: %s", code, stderr)
@@ -101,7 +101,8 @@ func TestAddFindsItsProject(t *testing.T) {
 	t.Run("a .NET project here with npm below", func(t *testing.T) {
 		root := useNPMDirs(t, "ClientApp")
 		app := writeCLIProject(t, root, ".", `<Project Sdk="Microsoft.NET.Sdk"><PropertyGroup><TargetFramework>net8.0</TargetFramework></PropertyGroup></Project>`)
-		if code, _, stderr := runHermetic(t, "add", "Serilog", "--version", "4.0.0", "--project", root); code != ExitSuccess || !strings.Contains(readFile(t, app), "Serilog") {
+		useNuGetFeed(t, root, "Serilog")
+		if code, _, stderr := runHermetic(t, "add", "Serilog", "--version", "2.0.0", "--project", root); code != ExitSuccess || !strings.Contains(readFile(t, app), "Serilog") {
 			t.Errorf("code %d: %s", code, stderr)
 		}
 	})
@@ -118,7 +119,8 @@ func TestAddFindsItsProject(t *testing.T) {
 		root := useNPMDirs(t)
 		mustWriteFile(t, filepath.Join(root, "libman.json"), `{"version":"1.0","defaultProvider":"cdnjs","libraries":[]}`)
 		app := writeCLIProject(t, root, "App", `<Project Sdk="Microsoft.NET.Sdk"><PropertyGroup><TargetFramework>net8.0</TargetFramework></PropertyGroup></Project>`)
-		if code, _, stderr := runHermetic(t, "add", "Serilog", "--version", "4.0.0", "--project", root); code != ExitSuccess || !strings.Contains(readFile(t, app), "Serilog") {
+		useNuGetFeed(t, root, "Serilog")
+		if code, _, stderr := runHermetic(t, "add", "Serilog", "--version", "2.0.0", "--project", root); code != ExitSuccess || !strings.Contains(readFile(t, app), "Serilog") {
 			t.Errorf("code %d: %s", code, stderr)
 		}
 		if code, _, stderr := runHermetic(t, "add", "@acme/ui", "--project", root); code != ExitRefused || !strings.Contains(stderr, "no npm project here takes @acme/ui") {

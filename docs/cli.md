@@ -653,11 +653,12 @@ them list:
 - `--version` checks the version against each project's sources and exits 4,
   naming the projects whose sources lack it. It exits 3 when a source failed
   and the version cannot be checked.
-- `add` makes the same check when it writes a new central version that
-  targets with different sources share.
+- `add` checks the version against the sources of every target, and with
+  `--kind Directory.Build.props` against those of every project that imports
+  the file.
 
-When every project sharing the file uses the same sources, `--version` and
-`add --version` do not contact the sources.
+When every project sharing the file uses the same sources, `update --version`
+does not contact them.
 
 Fetching metadata stops after 30 seconds and the command exits 124, unless you
 pass `--timeout`. When no source supplies the package, the command exits 3.
@@ -1065,7 +1066,8 @@ target's frameworks can use, from the versions every target's sources list.
 `--update-target` and `--latest-compatible` work as for
 [update](#let-guget-choose-the-version).
 The document's `updateTarget` names the policy. When no source supplies the
-package, `add` exits 3; when no version qualifies, it exits 4.
+package, `add` exits 3. When no version qualifies, or only some targets' sources
+have the package, it exits 4.
 
 In other ecosystems `add` picks the version `update` would: the newest one the
 project's platform can use, judged by `engines.node`, `rust-version`,
@@ -1091,7 +1093,8 @@ reference. A different version exits 4. The message shows an `update --all`
 command that changes the shared version for every project, and tells you to
 repeat the add after it. See
 [add a package under CPM](project-support.md#add-a-package-under-cpm).
-The CLI does not offer the TUI's choice of add locations.
+Without CPM, `--kind Directory.Build.props` adds the reference to that file,
+when the project imports it, for every project that imports it.
 
 ### Add to other ecosystems
 
@@ -1112,7 +1115,8 @@ One add writes to one ecosystem; `--file` values in several ecosystems exit 1.
 `--kind` chooses the section, in the ecosystem's own words: `dependencies`
 or `devDependencies` for npm, `dev-dependencies` or `build-dependencies` for
 Cargo, a dependency group for Python, `testImplementation` and the other
-configurations for Gradle. Without it, the package goes to the manifest's
+configurations for Gradle. For a .NET project it is `PackageReference`, or the
+name of a `.props` file the project imports. Without it, the package goes to the manifest's
 regular dependencies. A new Python group, or `optional:<extra>`, is created.
 A section the manifest cannot take exits 1, and the message lists the ones it
 can. LibMan has one section, `library`.
@@ -1128,16 +1132,26 @@ message lists the ones it can. The other ecosystems pick their registries
 from their configuration, and a .NET project from its NuGet sources and
 package source mapping; `--source` with them exits 1.
 
-Without `--version`, `add` takes the newest version the first target's
-registries publish under the update-target policy: the newest stable one by
-default. The other targets must publish it too.
+### What add checks
 
-Before writing, `add` checks the version against the registries the manifest
-uses, or against the `--source` it names. A version that is not valid in the
-ecosystem exits 1. A version the registries do not publish exits 4, and the
-message names the newest one. When no registry answers, the command exits 3. A
-deprecated, yanked, or retracted version is added with a warning. A package
-already declared in that section exits 4.
+In every ecosystem, `add` checks the version against the registries each target
+uses, or against the `--source` it names, before it writes:
+
+- A version that is not valid in the ecosystem exits 1. NuGet takes a range or a
+  floating version too, such as `[1.0,2.0)` or `1.*`.
+- A version the registries do not publish exits 4, and the message names the
+  newest one. For NuGet, so does an unlisted version, or a range that allows no
+  listed one.
+- When no registry answers, or one that failed may have the version, `add` exits
+  3.
+- Guget does not read NuGet sources that are folders. When a project may get
+  the package from one and no other source has the version, `add --version`
+  writes it and warns.
+- A deprecated, yanked, or retracted version is added with a warning.
+
+A package already declared in that section exits 4. With several targets, `add`
+writes the ones it can, names each target it left with the reason in `warnings`,
+and exits 7.
 
 `add` edits the manifest and the lockfile and runs no package manager, as
 `update` and `remove` do; see

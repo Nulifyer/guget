@@ -150,7 +150,7 @@ func TestSourceIsRefusedWhereTheConfigurationPicksIt(t *testing.T) {
 	if code, _, stderr := runHermetic(t, "add", "is-odd", "--project", root, "--file", "web/package.json", "--version", "3.0.1", "--source", "npmjs", "--dry-run"); code != ExitUsage || !strings.Contains(stderr, want) {
 		t.Errorf("add: code %d: %s", code, stderr)
 	}
-	if code, _, stderr := runHermetic(t, "add", "shared", "--project", root, "--file", "Api/Api.csproj", "--version", "1.0.0", "--source", "nuget.org", "--dry-run"); code != ExitUsage || !strings.Contains(stderr, "a .NET project takes its packages from its NuGet sources") {
+	if code, _, stderr := runHermetic(t, "add", "shared", "--project", root, "--file", "Api/Api.csproj", "--version", "1.0.0", "--source", "nuget.org", "--dry-run"); code != ExitUsage || !strings.Contains(stderr, "NuGet picks the source of a package from its configuration, not from --source") {
 		t.Errorf("add to .NET: code %d: %s", code, stderr)
 	}
 }

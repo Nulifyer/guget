@@ -361,7 +361,7 @@ func TestAddWithoutVersionWritesTheUpdateTarget(t *testing.T) {
 		root, _ := latestWorkspace(t)
 		fresh := writeCLIProject(t, root, "Fresh", `<Project><PropertyGroup><TargetFramework>net8.0</TargetFramework></PropertyGroup></Project>`)
 		code, _, stderr := runHermetic(t, "add", "Missing", "--file", fresh, "--project", root, "--dry-run")
-		if code != ExitSource || !strings.Contains(stderr, "no source supplied metadata") {
+		if code != ExitSource || !strings.Contains(stderr, "no registry supplied metadata for Missing") {
 			t.Fatalf("code=%d stderr=%s", code, stderr)
 		}
 	})

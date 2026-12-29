@@ -2,37 +2,36 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
 
 	"github.com/nulifyer/guget/internal/ecosystem"
+	"github.com/nulifyer/guget/internal/ecosystem/nuget/feed"
 	"github.com/nulifyer/guget/internal/edit"
 	"github.com/nulifyer/guget/internal/logging"
 	"github.com/nulifyer/guget/internal/model"
 	"github.com/nulifyer/guget/internal/updates"
 )
 
-// add and remove for ecosystems other than NuGet: the adapter plans the
-// manifest edits (ecosystem.PackageManager), and applyMutation writes them
-// with the same dry run, rollback, and --restore as update.
+// add and remove: the adapter plans the manifest edits
+// (ecosystem.PackageManager), and applyMutation writes them with the same dry
+// run, rollback, and --restore as update.
 
-// routeAdd sends add to the ecosystem of its --file targets: NuGet's
-// pipeline for .NET projects, or an adapter for other manifests. One add
-// writes to one ecosystem.
-func routeAdd(inv *cliInvocation, projects []*ecoProject, matched map[string][]*ecoProject, rest []string, warnings []string) (mutationRoute, ExitCode) {
+// routeAdd sends add to the ecosystem of its --file targets. One add writes to
+// one ecosystem. rest are the --file values that name .NET projects.
+func (r *cliRuntime) routeAdd(inv *cliInvocation, snapshot *workspaceSnapshot, workspace string, projects []*ecoProject, matched map[string][]*ecoProject, rest []string, warnings []string) (mutationRoute, ExitCode) {
 	args := inv.args
 	if len(matched) == 0 {
 		if !ecosystemEnabled(ecosystem.NuGet) {
 			return mutationRoute{}, inv.fail(ExitRefused, "%s", nugetDisabledMessage())
 		}
-		if args.value("kind", "") != "" {
-			return mutationRoute{}, inv.fail(ExitUsage, "--kind applies to other ecosystems' manifests; a .NET project takes a PackageReference")
+		targets, loaded, err := r.nugetTargets(snapshot, workspace, rest, false, cliUpdateTarget(args))
+		if err != nil {
+			return mutationRoute{}, inv.fail(ExitUsage, "%v", err)
 		}
-		if args.value("source", "") != "" {
-			return mutationRoute{}, inv.fail(ExitUsage, "--source for add chooses where another ecosystem's manifest takes a package from; a .NET project takes its packages from its NuGet sources and package source mapping")
-		}
-		return mutationRoute{nugetFiles: &rest}, ExitSuccess
+		return mutationRoute{targets: targets, projects: append(slices.Clip(projects), loaded...), explicitFiles: true, warnings: warnings}, ExitSuccess
 	}
 	var targets []*ecoProject
 	for _, raw := range args.values["file"] {
@@ -71,7 +70,7 @@ func (r *cliRuntime) planEcoAddCommand(ctx context.Context, inv *cliInvocation, 
 		return r.planEcoAdoptCommand(ctx, inv, doc, route, index)
 	}
 	displayName := first.adapter.Info().DisplayName
-	if _, ok := first.adapter.Versioning().Compare(version, version); version != "" && !ok {
+	if version != "" && !validAddVersion(first, version) {
 		return mutationPlan{}, inv.fail(ExitUsage, "invalid --version %q: not a %s version", version, displayName)
 	}
 	kinds := make([]string, len(targets))
@@ -102,18 +101,23 @@ func (r *cliRuntime) planEcoAddCommand(ctx context.Context, inv *cliInvocation, 
 	metaCtx, cancel := metadataContext(ctx, inv)
 	defer cancel()
 	infos := make([]ecosystem.PackageInfo, len(targets))
+	missing := make([]error, len(targets))   // the package is in none of the target's registries
+	unread := make([][]string, len(targets)) // sources that may have it and cannot be asked
 	fetched := map[string]int{}
 	var unanswered []string
 	for i, p := range targets {
 		key := registriesKey(p.project.Ecosystem, managers[i].Registries(p.project)) + "\x00" + source
+		if checker, ok := p.adapter.(ecosystem.AddChecker); ok && version != "" {
+			unread[i] = checker.UnreadSources(p.project, name)
+		}
 		if at, ok := fetched[key]; ok && version != "" {
-			infos[i] = infos[at]
+			infos[i], missing[i] = infos[at], missing[at]
 			continue
 		}
 		fetched[key] = i
 		var err error
 		if version == "" {
-			infos[i], err = packageForAdd(metaCtx, p, source, name, kinds[i])
+			infos[i], err = packageJudged(metaCtx, p, source, name, kinds[i])
 		} else {
 			infos[i], err = packageFrom(metaCtx, p, source, name)
 		}
@@ -122,6 +126,9 @@ func (r *cliRuntime) planEcoAddCommand(ctx context.Context, inv *cliInvocation, 
 			return mutationPlan{}, ExitInterrupted
 		case metadataTimedOut(ctx, metaCtx):
 			return mutationPlan{}, metadataTimeout(inv, metaCtx, registryHosts(managers[i].Registries(p.project))...)
+		case errors.Is(err, feed.ErrPackageNotFound) && len(targets) > 1,
+			len(unread[i]) > 0 && (errors.Is(err, feed.ErrPackageNotFound) || errors.Is(err, feed.ErrNoSource)):
+			missing[i] = err
 		case err != nil:
 			return mutationPlan{}, inv.fail(ExitSource, "no registry supplied metadata for %s: %s", name, logging.RedactCredentials(err.Error()))
 		}
@@ -132,6 +139,17 @@ func (r *cliRuntime) planEcoAddCommand(ctx context.Context, inv *cliInvocation, 
 		}
 	}
 	warnings = append(warnings, unanswered...)
+	for i := range missing {
+		if len(unread[i]) > 0 {
+			missing[i] = nil // the version check says what was not asked
+		}
+	}
+	if i := slices.IndexFunc(missing, func(err error) bool { return err != nil }); i >= 0 {
+		if !slices.Contains(missing, nil) {
+			return mutationPlan{}, inv.fail(ExitSource, "no registry supplied metadata for %s: %s", name, logging.RedactCredentials(missing[i].Error()))
+		}
+		return mutationPlan{}, inv.fail(ExitRefused, "edit refused: %s is not published in the registries %s uses", strings.TrimSpace(name+" "+version), ecoProjectName(targets[i]))
+	}
 	if version == "" {
 		// Without --version: what update would move a declaration to in
 		// every target.
@@ -141,14 +159,36 @@ func (r *cliRuntime) planEcoAddCommand(ctx context.Context, inv *cliInvocation, 
 		for i, info := range infos {
 			assessments[i] = &ecosystem.Assessment{Versions: info.Versions, Recommended: info.Recommended}
 		}
-		offer := model.ChooseAdd(first.adapter, assessments, policy)
-		if version = offer.Update; version == "" {
-			return mutationPlan{}, inv.fail(ExitRefused, "edit refused: %s", noAddVersion(name, policy, targets, infos, offer))
+		limits := addLimits{ctx: metaCtx, name: name, targets: targets, prereleases: policy.AlwaysPrerelease()}
+		if policy.ChecksCompatibility() {
+			limits.read(projects)
 		}
+		offer := model.ChooseAdd(first.adapter, assessments, policy, limits.keepBelow)
+		passed, reason := "", ""
+		if version = offer.Update; limits.limited {
+			// What the limit keeps add from writing, and why.
+			passed = model.ChooseAdd(first.adapter, assessments, policy, nil).Update
+			reason = limits.reason(passed)
+		}
+		switch {
+		case ctx.Err() != nil:
+			return mutationPlan{}, ExitInterrupted
+		case metadataTimedOut(ctx, metaCtx):
+			return mutationPlan{}, metadataTimeout(inv, metaCtx)
+		case version == "" && reason != "":
+			return mutationPlan{}, inv.fail(ExitRefused, "edit refused: no version of %s is allowed by the packages installed with it: %s; --version %s adds it anyway", name, reason, passed)
+		case version == "":
+			return mutationPlan{}, inv.fail(ExitRefused, "edit refused: %s", noAddVersion(name, policy, targets, infos, offer))
+		case reason != "":
+			warnings = append(warnings, fmt.Sprintf("%s stops at %s, not %s: %s", name, version, passed, reason))
+		}
+		unanswered = append(unanswered, limits.unread...)
+		warnings = append(warnings, limits.unread...)
 		if !policy.ChecksCompatibility() {
 			var notes projectNotes
 			for i, p := range targets {
 				notes.addUnusable(p.adapter, p.project, name, version, infos[i].Versions)
+				notes.addDropped(p.adapter, p.project, name, version, infos[i].Versions)
 			}
 			warnings = append(warnings, notes.lines(ecoManifests(projects))...)
 		}
@@ -157,7 +197,17 @@ func (r *cliRuntime) planEcoAddCommand(ctx context.Context, inv *cliInvocation, 
 	deprecated := false
 	for i, p := range targets {
 		info := infos[i]
-		if !versionPublished(info, p.adapter.Versioning(), version) {
+		if !versionPublished(info, p, version) {
+			if len(info.Unanswered) > 0 {
+				return mutationPlan{}, inv.fail(ExitSource, "cannot check that %s %s is published: %s", name, version, unansweredWarning(name, info.Unanswered))
+			}
+			if len(unread[i]) > 0 {
+				warning := fmt.Sprintf("%s %s was not found, and guget cannot look in %s; restore may fail", name, version, strings.Join(unread[i], ", "))
+				if !slices.Contains(warnings, warning) {
+					warnings = append(warnings, warning)
+				}
+				continue
+			}
 			newest := ""
 			if len(info.Versions) > 0 {
 				newest = "; the newest is " + info.Versions[0].Version
@@ -173,6 +223,14 @@ func (r *cliRuntime) planEcoAddCommand(ctx context.Context, inv *cliInvocation, 
 				warnings = append(warnings, fmt.Sprintf("%s %s is deprecated: %s", name, version, published.Deprecated))
 				deprecated = true
 				break
+			}
+		}
+	}
+
+	for i, p := range targets {
+		if checker, ok := p.adapter.(ecosystem.AddChecker); ok {
+			if problem := checker.AddProblem(metaCtx, p.project, name, version, kinds[i]); problem != "" {
+				return mutationPlan{}, inv.fail(ExitRefused, "edit refused: %s", logging.RedactCredentials(problem))
 			}
 		}
 	}
@@ -193,11 +251,93 @@ func (r *cliRuntime) planEcoAddCommand(ctx context.Context, inv *cliInvocation, 
 	}
 	pending := pendingChanges{}
 	for i, p := range targets {
-		pending.addName(p.project.Manifest, name, kinds[i])
+		if !slices.ContainsFunc(plan.refusals, func(r ecoRefusal) bool { return r.project == p }) {
+			pending.addName(p.project.Manifest, name, kinds[i])
+		}
 	}
 	done := r.finishEcoEdit(inv, doc, plan, projects, warnings, pending)
 	done.partial = len(unanswered)+len(left) > 0
 	return done, ExitSuccess
+}
+
+// addLimits is what the packages the targets have already allow of a new one
+// (ecosystem.AddLimiter), asked once per version.
+type addLimits struct {
+	ctx         context.Context
+	name        string
+	targets     []*ecoProject
+	prereleases bool
+	// reasons are the answers by version, and limited is set once one of
+	// them limits it.
+	reasons map[string]string
+	limited bool
+	// unread are warnings of what could not be read to answer.
+	unread []string
+}
+
+// read asks the registries about the packages of every project whose restore
+// the new one reaches, as the TUI has when its search opens. One that fails
+// limits nothing.
+func (l *addLimits) read(projects []*ecoProject) {
+	linked := func(p, other *ecoProject) bool {
+		return p.adapter == other.adapter && slices.ContainsFunc(p.project.References, func(path string) bool { return samePath(path, other.project.Manifest) })
+	}
+	var reached []*ecoProject
+	reach := func(p *ecoProject) {
+		for _, other := range projects {
+			if (other == p || linked(p, other)) && !slices.Contains(reached, other) {
+				reached = append(reached, other)
+			}
+		}
+	}
+	for _, target := range l.targets {
+		if _, ok := target.adapter.(ecosystem.AddLimiter); !ok {
+			continue
+		}
+		reach(target)
+		for _, p := range projects {
+			if linked(p, target) {
+				reach(p)
+			}
+		}
+	}
+	assessCLIEcoProjects(l.ctx, reached, func(_ ecosystem.ID, dep ecosystem.Dependency) bool { return model.FromRegistry(dep) })
+}
+
+func (l *addLimits) keepBelow(version string) bool { return l.reason(version) != "" }
+
+// reason is why the package stays below version, or "".
+func (l *addLimits) reason(version string) string {
+	if known, ok := l.reasons[version]; ok {
+		return known
+	}
+	why := ""
+	for _, p := range l.targets {
+		limiter, ok := p.adapter.(ecosystem.AddLimiter)
+		if !ok {
+			continue
+		}
+		blockers, failures := limiter.AddLimits(l.ctx, p.project, l.name, version, l.prereleases)
+		for _, failure := range failures {
+			if warning := unreadNeedWarning(failure.Name, failure.Err); !slices.Contains(l.unread, warning) {
+				l.unread = append(l.unread, warning)
+			}
+		}
+		if len(blockers) > 0 {
+			b := blockers[0]
+			if b.Dep >= 0 {
+				b.Name, b.Project = p.project.Dependencies[b.Dep].Name, p.project.Manifest
+			}
+			why = blockerConflict(model.Blocker{Name: b.Name, Project: b.Project, Requested: b.Requested, Minimum: b.Minimum, Limit: b.Limit, Ceiling: b.Ceiling})
+			break
+		}
+	}
+	if l.reasons == nil {
+		l.reasons = map[string]string{}
+	}
+	l.reasons[version] = why
+	l.limited = l.limited || why != ""
+	return why
 }
 
 // noAddVersion says why policy picked no version of name to add to targets,

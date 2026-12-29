@@ -197,7 +197,8 @@ When the package already has a central version, Guget never writes a second
 `PackageVersion`; restore would ignore it. If you request that same version,
 Guget adds only the reference. If you request a different version, Guget
 refuses with exit 4. The message shows the command that changes the shared
-version for every consumer. Its `--project` is the directory of the central
+version for every consumer. With several `--file` targets, it adds the package to
+the others and exits 7. Its `--project` is the directory of the central
 file, so the command works from any directory:
 
 ```bash

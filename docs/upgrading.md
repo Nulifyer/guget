@@ -6,7 +6,8 @@ besides NuGet. It keeps your settings file, and `guget self-update` moves
 scripts.
 
 `list`, `show`, `search`, `sources`, `remove`, and `restore` take the flags
-they took in v1.12.0, as do `add --version` and `update --version`. The
+they took in v1.12.0, as do `add --version` and `update --version`. What `add`
+and `remove` do in some cases [has changed](#add-and-remove). The
 `--latest-stable` flag [is gone](#the---latest-stable-flag-is-gone). Exact pins
 still stay unless you pass `--include-pinned`, and
 [exit codes](cli.md#read-exit-codes) mean the same.
@@ -103,6 +104,13 @@ ecosystem, and as in the TUI. For a script written against v1.12.0:
 | `remove` without `--restore` | No warning | `warnings` names the projects to restore and the `guget restore` command for them. The exit code is still 0 |
 | `remove` of a package the `--file` project does not have | Exit 4, `package "A" is not installed in the selected scope` | Exit 4, `A is not declared in App/App.csproj` |
 | `package` in a `changes` row of `remove` | As you typed it | As the project spells it |
+| `add --version` with a version no source lists, an unlisted version, or a range no listed version is in | Written without asking the sources | Exit 4, nothing written |
+| `add --version` when no source answers or none has the package | Written without asking the sources | Exit 3, nothing written |
+| `add --version` when a source is a folder and no other source has the version | Written | Written, with a warning that Guget cannot look in the folder |
+| `add` to a project that has the package, itself or from an imported file | Exit 0 and no change | Exit 4, `App.csproj already references A` |
+| `add` to several projects, where one has the package or shares another central version of it | Exit 0 when one has the package, exit 4 with nothing written for the central version | Adds it to the others, names each project it left in `warnings`, and exits 7 |
+| `add` without `--restore` | No warning | `warnings` names the projects to restore, as for `remove` |
+| `add --kind Directory.Build.props` | No such flag | Adds the reference to that imported file |
 
 ## JSON output
 

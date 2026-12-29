@@ -134,3 +134,133 @@ func TestRemoveWritesTheTargetsItCan(t *testing.T) {
 		t.Errorf("a/go.mod:\n%s", got)
 	}
 }
+
+// add declares a package in the shapes a .NET project takes one in, through
+// the planner of the TUI and the other ecosystems.
+func TestAddNuGetShapes(t *testing.T) {
+	const a, b = `<PackageReference Include="Acme.A" Version="1.0.0" />`, `<PackageReference Include="B" Version="1.0.0" />`
+	const written = `<PackageReference Include="Acme.A" Version="1.5.0" />`
+	at := func(version string, files ...string) []string {
+		var args []string
+		for _, file := range files {
+			args = append(args, "--file", file)
+		}
+		if version != "" {
+			args = append(args, "--version", version)
+		}
+		return args
+	}
+	feeds := newTestFeeds(t)
+	feeds.add("public", "Acme.A", testLeaf{Version: "1.0.0"}, testLeaf{Version: "1.5.0"}, testLeaf{Version: "2.0.0"}, testLeaf{Version: "2.1.0-beta"}, testLeaf{Version: "3.0.0", Listed: listed(false)}, testLeaf{Version: "4.0.0", Frameworks: []string{"net10.0"}})
+	feeds.add("private", "Acme.A", testLeaf{Version: "1.0.0"})
+	feeds.failing["broken"] = true
+	lock := newLockFeed(t)
+	folder := func(config string) string {
+		return strings.Replace(config, "<clear/>", `<clear/><add key="local" value="./packages"/>`, 1)
+	}
+	app := map[string]string{"App/App.csproj": sdkProject(b)}
+	with := func(files map[string]string, extra ...string) map[string]string {
+		out := map[string]string{}
+		for name, content := range files {
+			out[name] = content
+		}
+		for i := 0; i < len(extra); i += 2 {
+			out[extra[i]] = extra[i+1]
+		}
+		return out
+	}
+	for _, shape := range []nugetShape{
+		{name: "a version", files: app, args: at("1.5.0", "App/App.csproj"), after: []string{"App/App.csproj: " + written, "App/App.csproj: " + b}, rows: "App/App.csproj add reference Acme.A 1.5.0"},
+		{name: "the newest version net8.0 can use", files: app, args: at("", "App/App.csproj"), after: []string{`App/App.csproj: "Acme.A" Version="2.0.0"`}, rows: "App/App.csproj add reference Acme.A 2.0.0"},
+		{name: "a range", files: app, args: at("[1.0.0,2.0.0)", "App/App.csproj"), after: []string{`App/App.csproj: Version="[1.0.0,2.0.0)"`}, rows: "App/App.csproj add reference Acme.A [1.0.0,2.0.0)"},
+		{name: "a floating version", files: app, args: at("1.*", "App/App.csproj"), after: []string{`App/App.csproj: Version="1.*"`}, rows: "App/App.csproj add reference Acme.A 1.*"},
+		{name: "a range without a version", files: app, args: at("[9.0,)", "App/App.csproj"), code: ExitRefused, says: []string{"Acme.A [9.0,) is not published"}},
+		{name: "an unknown version", files: app, args: at("9.9.9", "App/App.csproj"), code: ExitRefused, says: []string{"Acme.A 9.9.9 is not published in the registries App.csproj uses"}},
+		{name: "an unlisted version", files: app, args: at("3.0.0", "App/App.csproj"), code: ExitRefused, says: []string{"Acme.A 3.0.0 is not published"}},
+		{name: "an MSBuild expression", files: app, args: at("$(V)", "App/App.csproj"), code: ExitUsage, says: []string{"invalid --version"}},
+		{name: "no item group", files: map[string]string{"App/App.csproj": `<Project Sdk="Microsoft.NET.Sdk"><PropertyGroup><TargetFramework>net8.0</TargetFramework></PropertyGroup></Project>`}, args: at("1.5.0", "App/App.csproj"),
+			after: []string{"App/App.csproj: " + written}, rows: "App/App.csproj add reference Acme.A 1.5.0"},
+		{name: "a project not of the SDK", files: map[string]string{"App/App.csproj": `<Project ToolsVersion="15.0" xmlns="http://schemas.microsoft.com/developer/msbuild/2003"><PropertyGroup><TargetFrameworkVersion>v4.8</TargetFrameworkVersion></PropertyGroup><ItemGroup><PackageReference Include="B"><Version>1.0.0</Version></PackageReference></ItemGroup></Project>`}, args: at("1.5.0", "App/App.csproj"),
+			after: []string{"App/App.csproj: Acme.A"}, rows: "App/App.csproj add reference Acme.A 1.5.0"},
+		{name: "already there", files: map[string]string{"App/App.csproj": sdkProject(a)}, args: at("1.5.0", "App/App.csproj"), code: ExitRefused, says: []string{"edit refused: App.csproj already references Acme.A"}},
+		{name: "already there in one target", files: map[string]string{"App/App.csproj": sdkProject(a), "Web/Web.csproj": sdkProject(b)}, args: at("1.5.0", "App/App.csproj", "Web/Web.csproj"),
+			code: ExitPartial, after: []string{"Web/Web.csproj: " + written}, rows: "Web/Web.csproj add reference Acme.A 1.5.0", says: []string{"Acme.A not added to App/App.csproj: App.csproj already references Acme.A", "restore Web.csproj with --restore"}},
+		{name: "an imported reference", files: with(app, "Directory.Build.props", `<Project><ItemGroup>`+a+`</ItemGroup></Project>`), args: at("1.5.0", "App/App.csproj"), code: ExitRefused, says: []string{"already references Acme.A"}},
+		{name: "a GlobalPackageReference", files: map[string]string{"Directory.Packages.props": centralFile(`<GlobalPackageReference Include="Acme.A" Version="1.0.0" />`), "App/App.csproj": sdkProject("")}, args: at("1.5.0", "App/App.csproj"), code: ExitRefused, says: []string{"already references Acme.A"}},
+		{name: "a new central version", files: map[string]string{"Directory.Packages.props": centralFile(""), "App/App.csproj": sdkProject(""), "Web/Web.csproj": sdkProject("")}, args: at("1.5.0", "App/App.csproj", "Web/Web.csproj"),
+			after: []string{`Directory.Packages.props: <PackageVersion Include="Acme.A" Version="1.5.0" />`, `App/App.csproj: <PackageReference Include="Acme.A" />`, `Web/Web.csproj: <PackageReference Include="Acme.A" />`},
+			rows:  "Directory.Packages.props add central version Acme.A 1.5.0 | App/App.csproj add reference Acme.A - | Web/Web.csproj add reference Acme.A -"},
+		{name: "a central version it has", files: map[string]string{"Directory.Packages.props": centralFile(`<PackageVersion Include="Acme.A" Version="1.5.0" />`), "App/App.csproj": sdkProject("")}, args: at("1.5.0", "App/App.csproj"),
+			after: []string{`App/App.csproj: <PackageReference Include="Acme.A" />`}, rows: "App/App.csproj add reference Acme.A -"},
+		{name: "another central version", files: map[string]string{"Directory.Packages.props": centralFile(`<PackageVersion Include="Acme.A" Version="1.0.0" />`), "App/App.csproj": sdkProject("")}, args: at("1.5.0", "App/App.csproj"),
+			code: ExitRefused, says: []string{`central version for "Acme.A" is 1.0.0`, "guget update Acme.A --version 1.5.0"}},
+		{name: "a floating central version", files: map[string]string{"Directory.Packages.props": centralFile(""), "App/App.csproj": sdkProject("")}, args: at("1.*", "App/App.csproj"), code: ExitRefused, says: []string{"edit refused: "}},
+		{name: "central versions turned off", files: map[string]string{"Directory.Packages.props": strings.Replace(centralFile(""), ">true<", ">false<", 1), "App/App.csproj": sdkProject("")}, args: at("1.5.0", "App/App.csproj"),
+			after: []string{"App/App.csproj: " + written}, rows: "App/App.csproj add reference Acme.A 1.5.0"},
+		{name: "an imported file by --kind", files: with(app, "Directory.Build.props", "<Project><ItemGroup /></Project>"), args: append(at("1.5.0", "App/App.csproj"), "--kind", "Directory.Build.props"),
+			after: []string{"Directory.Build.props: " + written}, rows: "Directory.Build.props add reference Acme.A 1.5.0"},
+		{name: "a file projects import as a target", files: map[string]string{"Directory.Packages.props": centralFile(""), "App/App.csproj": sdkProject("")}, args: at("1.5.0", "Directory.Packages.props"), code: ExitUsage, says: []string{"--file target is not a discovered project"}},
+		{name: "source mapping that hides the version", files: with(app, "NuGet.Config", feeds.config([]string{"public", "private"}, map[string][]string{"public": {"*"}, "private": {"Acme.*"}})), args: at("1.5.0", "App/App.csproj"),
+			code: ExitRefused, says: []string{"Acme.A 1.5.0 is not published"}},
+		{name: "source mapping that allows it", files: with(app, "NuGet.Config", feeds.config([]string{"public", "private"}, map[string][]string{"private": {"*"}, "public": {"Acme.*"}})), args: at("1.5.0", "App/App.csproj"),
+			after: []string{"App/App.csproj: " + written}, rows: "App/App.csproj add reference Acme.A 1.5.0"},
+		{name: "only a folder source", files: with(app, "NuGet.Config", folder(feeds.config(nil, nil))), args: at("1.5.0", "App/App.csproj"),
+			after: []string{"App/App.csproj: " + written}, rows: "App/App.csproj add reference Acme.A 1.5.0", says: []string{"Acme.A 1.5.0 was not found, and guget cannot look in local; restore may fail"}},
+		{name: "a folder source that may have the version", files: with(app, "NuGet.Config", folder(feeds.config([]string{"private"}, nil))), args: at("1.5.0", "App/App.csproj"),
+			after: []string{"App/App.csproj: " + written}, rows: "App/App.csproj add reference Acme.A 1.5.0", says: []string{"guget cannot look in local"}},
+		{name: "a source that does not answer", files: with(app, "NuGet.Config", feeds.config([]string{"broken"}, nil)), args: at("1.5.0", "App/App.csproj"), code: ExitSource, says: []string{"no registry supplied metadata for Acme.A"}},
+		{name: "a source that may have the version does not answer", files: with(app, "NuGet.Config", feeds.config([]string{"private", "broken"}, nil)), args: at("1.5.0", "App/App.csproj"), code: ExitSource, says: []string{"cannot check that Acme.A 1.5.0 is published"}},
+		{name: "a lock file", files: map[string]string{"NuGet.Config": `<configuration><packageSources><clear/><add key="local" value="` + lock.URL + `/v3/index.json" allowInsecureConnections="true"/></packageSources></configuration>`,
+			"App/App.csproj": sdkProject(""), "App/packages.lock.json": `{"version": 1, "dependencies": {"net8.0": {}}}`}, args: at("1.5.0", "App/App.csproj"),
+			after: []string{"App/App.csproj: " + written, `App/packages.lock.json: "resolved": "1.5.0"`}, rows: "App/App.csproj add reference Acme.A 1.5.0 | App/packages.lock.json update lockfile Acme.A 1.5.0"},
+	} {
+		t.Run(shape.name, func(t *testing.T) {
+			isolateNuGetUser(t)
+			t.Setenv("NUGET_PACKAGES", t.TempDir())
+			root := t.TempDir()
+			mustWriteFile(t, filepath.Join(root, "NuGet.Config"), feeds.config([]string{"public"}, nil))
+			shape.run(t, root, "add", "Acme.A")
+		})
+	}
+}
+
+// An add to a file several projects import needs the version in the sources
+// of each of them, targeted or not, as an update there does.
+func TestAddToAnImportedFileAsksEveryImportersSources(t *testing.T) {
+	isolateNuGetUser(t)
+	feeds := newTestFeeds(t)
+	feeds.add("private", "New.Lib", testLeaf{Version: "2.0.0"})
+	feeds.add("public", "New.Lib", testLeaf{Version: "1.0.0"})
+	root := writeWorkspace(t, map[string]string{
+		"Directory.Build.props": "<Project><ItemGroup /></Project>",
+		"a/nuget.config":        feeds.config([]string{"private"}, nil), "a/A.csproj": sdkProject(""),
+		"b/nuget.config": feeds.config([]string{"public"}, nil), "b/B.csproj": sdkProject(""),
+	})
+	args := []string{"add", "New.Lib", "--version", "2.0.0", "--file", "a/A.csproj", "--project", root}
+	code, _, stderr := runHermetic(t, append(args, "--kind", "Directory.Build.props")...)
+	if code != ExitRefused || !strings.Contains(stderr, "New.Lib 2.0.0 is not available from the NuGet sources of B.csproj") || strings.Contains(readFile(t, filepath.Join(root, "Directory.Build.props")), "New.Lib") {
+		t.Errorf("code %d: %s", code, stderr)
+	}
+	if code, _, stderr := runHermetic(t, args...); code != ExitSuccess {
+		t.Errorf("the project's own file: code %d: %s", code, stderr)
+	}
+}
+
+// A target that has the package does not stop the others in any ecosystem.
+func TestAddWritesTheTargetsItCan(t *testing.T) {
+	isolateEcosystemHome(t)
+	resetEcosystemsAfter(t)
+	useFakeManagers(t, npmManager)
+	root := writeWorkspace(t, map[string]string{
+		"a/package.json": `{"name": "a", "dependencies": {"is-odd": "1.0.0"}}`,
+		"b/package.json": `{"name": "b", "dependencies": {"ms": "1.0.0"}}`,
+	})
+	code, stdout, stderr := runHermetic(t, "add", "is-odd", "--version", "3.0.1", "--file", "a/package.json", "--file", "b/package.json", "--project", root, "--format", "json")
+	doc := decodePlan(t, stdout)
+	if code != ExitPartial || len(doc.Changed) != 1 || !strings.Contains(strings.Join(doc.Warnings, "\n"), "is-odd not added to "+filepath.Join("a", "package.json")+": ") {
+		t.Errorf("code %d, %+v: %s", code, doc, stderr)
+	}
+	if !strings.Contains(readFile(t, filepath.Join(root, "b", "package.json")), "is-odd") {
+		t.Error("b/package.json was not written")
+	}
+}

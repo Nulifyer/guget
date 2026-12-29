@@ -1,6 +1,7 @@
 package main
 
 import (
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -8,6 +9,17 @@ import (
 // registrationPackage is A with 2.0.0, 1.5.0, and a vulnerable 1.0.0.
 func registrationPackage(id string) goldenFeedPackage {
 	return goldenFeedPackage{id: id, versions: []goldenFeedVersion{{version: "1.0.0", vulnerable: 3}, {version: "1.5.0"}, {version: "2.0.0"}}}
+}
+
+// useNuGetFeed makes a feed with 1.0.0, 1.5.0 and 2.0.0 of each of ids the
+// only source of the projects under root.
+func useNuGetFeed(t *testing.T, root string, ids ...string) {
+	t.Helper()
+	packages := make([]goldenFeedPackage, len(ids))
+	for i, id := range ids {
+		packages[i] = registrationPackage(id)
+	}
+	mustWriteFile(t, filepath.Join(root, "NuGet.Config"), `<configuration><packageSources><clear/><add key="local" value="`+newGoldenFeed(t, packages, false).indexURL()+`"/></packageSources></configuration>`)
 }
 
 func TestShortInstalledVersionMatchesRegistrationVersion(t *testing.T) {

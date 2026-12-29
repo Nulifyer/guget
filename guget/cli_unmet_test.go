@@ -59,12 +59,14 @@ func TestStablePolicyWarnsWhatAFrameworkCannotUse(t *testing.T) {
 		})
 	}
 	t.Run("add", func(t *testing.T) {
-		root := linkedCLIRoot(t, map[string]string{"app/app.csproj": droppedProject("net8.0", nil)}, feed)
-		code, stdout, stderr := runHermetic(t, "add", "New", "--update-target", "stable", "--project", root, "--format", "json")
-		if code != ExitSuccess {
-			t.Fatalf("code %d: %s", code, stderr)
+		for id, want := range map[string]string{"New": "New 2.0.0 does not support net8.0 (app.csproj)", "C": "C 11.0.0 has no net8.0 build (app.csproj)"} {
+			root := linkedCLIRoot(t, map[string]string{"app/app.csproj": droppedProject("net8.0", nil)}, feed)
+			code, stdout, stderr := runHermetic(t, "add", id, "--update-target", "stable", "--project", root, "--format", "json")
+			if code != ExitSuccess {
+				t.Fatalf("code %d: %s", code, stderr)
+			}
+			checkUnusable(t, decodePlan(t, stdout).Warnings, stderr, []string{want})
 		}
-		checkUnusable(t, decodePlan(t, stdout).Warnings, stderr, []string{strings.ReplaceAll(newOn8, "%s", "app")})
 	})
 }
 

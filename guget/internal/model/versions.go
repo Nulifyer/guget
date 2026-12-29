@@ -206,8 +206,10 @@ func recommendedOf(v ecosystem.Versioning, assessments []*ecosystem.Assessment) 
 // ChooseAdd is the version of a package policy picks for a new declaration
 // in projects of one ecosystem, as NewRow picks an update for one they
 // have: each assessment is what one project's registries list for the
-// package, judged for that project.
-func ChooseAdd(adapter ecosystem.Adapter, assessments []*ecosystem.Assessment, policy updates.Policy) updates.Offer {
+// package, judged for that project. limited, when not nil, reports that a
+// project's other declarations keep it below a version
+// (ecosystem.AddLimiter), which the compatible policies then leave out.
+func ChooseAdd(adapter ecosystem.Adapter, assessments []*ecosystem.Assessment, policy updates.Policy, limited func(version string) bool) updates.Offer {
 	v := adapter.Versioning()
 	versions, recommended := commonVersions(v, assessments), recommendedOf(v, assessments)
 	return updates.Choose(updates.Input{
@@ -215,6 +217,7 @@ func ChooseAdd(adapter ecosystem.Adapter, assessments []*ecosystem.Assessment, p
 		Versions:    versions,
 		PastSpec:    adapter.Info().UpdatePastSpec,
 		Recommended: recommended,
+		Companion:   limited,
 		// A package with no final release whose registry still names the
 		// version a new install gets, as go get and npm install take it.
 		Prereleases: recommended != "" && v.Prerelease(recommended) && !slices.ContainsFunc(versions, func(pv ecosystem.PublishedVersion) bool {

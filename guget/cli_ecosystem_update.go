@@ -822,7 +822,7 @@ func (r *cliRuntime) routeMutation(ctx context.Context, verb string, inv *cliInv
 	}
 	warnings := append(scope.turnedOff(), loadWarnings...)
 	if verb == "add" {
-		return routeAdd(inv, projects, matched, rest, warnings)
+		return r.routeAdd(inv, snapshot, workspace, projects, matched, rest, warnings)
 	}
 	var refs []ecoRef
 	var undeclared []string

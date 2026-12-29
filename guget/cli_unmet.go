@@ -94,11 +94,7 @@ func unusableWarnings(refs []model.Ref, to, manifests []string) []string {
 // addUnusable notes that version of name is not for project's platform, when
 // versions, as judged for it, say so.
 func (notes *projectNotes) addUnusable(adapter ecosystem.Adapter, project ecosystem.Project, name, version string, versions []ecosystem.PublishedVersion) {
-	v := adapter.Versioning()
-	i := slices.IndexFunc(versions, func(pv ecosystem.PublishedVersion) bool {
-		c, ok := v.Compare(pv.Version, version)
-		return ok && c == 0
-	})
+	i := indexOfVersion(adapter, version, versions)
 	if i < 0 || versions[i].Compat != ecosystem.Incompatible {
 		return
 	}
@@ -107,6 +103,23 @@ func (notes *projectNotes) addUnusable(adapter ecosystem.Adapter, project ecosys
 		text = version + " does not support " + cmp.Or(model.PlatformLabel(project), "the project's platform")
 	}
 	notes.add(name+" "+text, "", project.Manifest)
+}
+
+// addDropped notes that version of name, new to project, has stopped building
+// for one of its platforms, as versions say: restore falls back to another
+// build (nugetUnusableWarnings).
+func (notes *projectNotes) addDropped(adapter ecosystem.Adapter, project ecosystem.Project, name, version string, versions []ecosystem.PublishedVersion) {
+	if i := indexOfVersion(adapter, version, versions); i >= 0 && versions[i].Compat == ecosystem.Dropped && versions[i].Reason != "" {
+		notes.add(name+" "+version+" has "+strings.TrimSuffix(versions[i].Reason, "."), "", project.Manifest)
+	}
+}
+
+func indexOfVersion(adapter ecosystem.Adapter, version string, versions []ecosystem.PublishedVersion) int {
+	v := adapter.Versioning()
+	return slices.IndexFunc(versions, func(pv ecosystem.PublishedVersion) bool {
+		c, ok := v.Compare(pv.Version, version)
+		return ok && c == 0
+	})
 }
 
 // updateUnusableWarnings are the unusableWarnings of up, for every one of

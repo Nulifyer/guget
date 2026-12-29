@@ -108,12 +108,13 @@ func TestDispatchCLI_AddDryRunAndApply(t *testing.T) {
   <PropertyGroup><TargetFramework>net8.0</TargetFramework></PropertyGroup>
 </Project>
 `)
+	useNuGetFeed(t, root, "Example.Core")
 	original, err := os.ReadFile(project)
 	if err != nil {
 		t.Fatal(err)
 	}
 
-	code, stdout, stderr := runCLIForTest(t, "add", "Example.Core", "--file", project, "--version", "1.4.0", "--project", root, "--dry-run", "--format", "json")
+	code, stdout, stderr := runCLIForTest(t, "add", "Example.Core", "--file", project, "--version", "1.5.0", "--project", root, "--dry-run", "--format", "json")
 	if code != ExitSuccess {
 		t.Fatalf("dry-run code = %d, stderr = %q", code, stderr)
 	}
@@ -129,12 +130,12 @@ func TestDispatchCLI_AddDryRunAndApply(t *testing.T) {
 		t.Fatal("dry-run changed the project")
 	}
 
-	code, stdout, stderr = runCLIForTest(t, "add", "--project", root, "--version", "1.4.0", "Example.Core", "--file", project)
+	code, stdout, stderr = runCLIForTest(t, "add", "--project", root, "--version", "1.5.0", "Example.Core", "--file", project)
 	if code != ExitSuccess {
 		t.Fatalf("apply code = %d, stdout = %q, stderr = %q", code, stdout, stderr)
 	}
 	updated, _ := os.ReadFile(project)
-	if !bytes.Contains(updated, []byte(`PackageReference Include="Example.Core" Version="1.4.0"`)) {
+	if !bytes.Contains(updated, []byte(`PackageReference Include="Example.Core" Version="1.5.0"`)) {
 		t.Fatalf("project was not updated:\n%s", updated)
 	}
 }
@@ -146,7 +147,8 @@ func TestDispatchCLI_AddIgnoresDisabledCentralPackageFile(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	code, stdout, stderr := runCLIForTest(t, "add", "Example.Core", "--file", project, "--version", "1.4.0", "--project", root, "--dry-run", "--format", "json")
+	useNuGetFeed(t, root, "Example.Core")
+	code, stdout, stderr := runCLIForTest(t, "add", "Example.Core", "--file", project, "--version", "1.5.0", "--project", root, "--dry-run", "--format", "json")
 	if code != ExitSuccess {
 		t.Fatalf("code = %d, stderr = %q", code, stderr)
 	}
@@ -154,7 +156,7 @@ func TestDispatchCLI_AddIgnoresDisabledCentralPackageFile(t *testing.T) {
 	if err := json.Unmarshal([]byte(stdout), &plan); err != nil {
 		t.Fatal(err)
 	}
-	if len(plan.Changes) != 1 || plan.Changes[0].Path != project || plan.Changes[0].Version != "1.4.0" {
+	if len(plan.Changes) != 1 || plan.Changes[0].Path != project || plan.Changes[0].Version != "1.5.0" {
 		t.Fatalf("plan = %#v", plan)
 	}
 }
@@ -206,6 +208,7 @@ func TestDispatchCLI_MutationRejectsUnusedInteractiveFlag(t *testing.T) {
 	}
 	// add and update read package metadata, where a credential provider may
 	// ask the user to sign in, so --interactive stands alone for them.
+	useNuGetFeed(t, root, "Other.Package")
 	code, _, stderr = runCLIForTest(t, "add", "Other.Package", "--file", project, "--version", "1.0.0", "--project", root, "--interactive", "--dry-run")
 	if code != ExitSuccess || feed.InteractiveCredentials() {
 		t.Fatalf("add --interactive: code = %d, stderr = %q, interactive after the command = %v", code, stderr, feed.InteractiveCredentials())
@@ -459,12 +462,6 @@ func TestUnsupportedReadAndRestoreFlagsAreRejected(t *testing.T) {
 		if code != ExitUsage || !strings.Contains(diagnostic, "unknown flag") {
 			t.Fatalf("args=%v code=%d diagnostic=%s", args, code, diagnostic)
 		}
-	}
-	// add takes --source for other ecosystems' manifests; a .NET project
-	// still refuses it with exit status 1.
-	code, _, diagnostic := runCLIForTest(t, "add", "Example", "--file", "App.csproj", "--version", "2.0.0", "--source", "nuget.org")
-	if code != ExitUsage || !strings.Contains(diagnostic, "a .NET project takes its packages from its NuGet sources") {
-		t.Fatalf("add --source: code=%d diagnostic=%s", code, diagnostic)
 	}
 }
 

@@ -1963,6 +1963,39 @@ type AddChooser interface {
 	AddVersion(ctx context.Context, project Project, name string, info PackageInfo) (string, []ReadFailure)
 }
 
+// AddLimiter is a PackageManager that says what keeps a new declaration
+// below a version where the project's other declarations decide it, as
+// AddChooser does without a reason.
+type AddLimiter interface {
+	PackageManager
+	// AddLimits are the declarations, of project or of one whose restore
+	// the new one reaches, that a restore with name at version could not
+	// keep: one whose package allows older versions of name only
+	// (Blocker.Limit), and one the package needs above the version u keeps
+	// it at (Blocker.Ceiling), with prereleases as u counts them. It knows
+	// the limits of packages Assess has read, and may ask the registries
+	// about name's dependencies; those it could not read are returned.
+	AddLimits(ctx context.Context, project Project, name, version string, prereleases bool) ([]Blocker, []ReadFailure)
+}
+
+// AddChecker is a PackageManager with its own rules for the version a person
+// gives a new declaration: NuGet takes a range or a floating version there
+// ("[1.0,2.0)", "1.*"), restores from sources guget cannot ask, and can
+// declare a package in a file other projects read.
+type AddChecker interface {
+	PackageManager
+	// ValidSpec reports whether AddDependency takes spec, a version included.
+	ValidSpec(spec string) bool
+	// SpecListed reports whether spec allows one of versions.
+	SpecListed(versions []PublishedVersion, spec string) bool
+	// UnreadSources are the sources project may get name from that Package
+	// does not ask, such as a folder.
+	UnreadSources(project Project, name string) []string
+	// AddProblem says why another project that reads the file kind names
+	// could not restore name at version from there, or "".
+	AddProblem(ctx context.Context, project Project, name, version, kind string) string
+}
+
 // AddAssessor is a PackageManager whose Package does not judge versions
 // against the project's Platforms, because telling takes requests of its
 // own: the go.mod of a Go module version, the Java metadata of a Maven

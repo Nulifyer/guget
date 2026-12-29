@@ -329,7 +329,7 @@ func TestAddWithoutARelease(t *testing.T) {
 			t.Fatal(err)
 		}
 		versions := a.AssessAdd(context.Background(), project, tt.path, "", info)
-		got := model.ChooseAdd(a, []*ecosystem.Assessment{{Versions: versions, Recommended: info.Recommended}}, updates.CompatibleStable)
+		got := model.ChooseAdd(a, []*ecosystem.Assessment{{Versions: versions, Recommended: info.Recommended}}, updates.CompatibleStable, nil)
 		if got.Update != tt.want || got.Latest != tt.latest {
 			t.Errorf("%s under go %s: add takes %q of %q, want %q of %q", tt.path, tt.goLine, got.Update, got.Latest, tt.want, tt.latest)
 		}

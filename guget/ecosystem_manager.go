@@ -370,16 +370,12 @@ func packageFrom(ctx context.Context, p *ecoProject, source, name string) (ecosy
 	return pm.Package(ctx, p.project, name)
 }
 
-// packageForAdd is packageFrom for a new declaration of name in kind in p,
-// with every version judged for p as u judges an update
-// (ecosystem.AddAssessor).
+// packageForAdd is packageJudged with the version a new declaration should
+// get beside those p has (ecosystem.AddChooser).
 func packageForAdd(ctx context.Context, p *ecoProject, source, name, kind string) (ecosystem.PackageInfo, error) {
-	info, err := packageFrom(ctx, p, source, name)
+	info, err := packageJudged(ctx, p, source, name, kind)
 	if err != nil {
 		return info, err
-	}
-	if assessor, ok := p.adapter.(ecosystem.AddAssessor); ok {
-		info.Versions = assessor.AssessAdd(ctx, p.project, name, kind, info)
 	}
 	if chooser, ok := p.adapter.(ecosystem.AddChooser); ok {
 		info.AddVersion, info.AddUnread = chooser.AddVersion(ctx, p.project, name, info)
@@ -387,9 +383,37 @@ func packageForAdd(ctx context.Context, p *ecoProject, source, name, kind string
 	return info, nil
 }
 
-// versionPublished reports whether info lists version, compared by the
-// ecosystem's rules.
-func versionPublished(info ecosystem.PackageInfo, v ecosystem.Versioning, version string) bool {
+// packageJudged is packageFrom for a new declaration of name in kind in p,
+// with every version judged for p as u judges an update
+// (ecosystem.AddAssessor).
+func packageJudged(ctx context.Context, p *ecoProject, source, name, kind string) (ecosystem.PackageInfo, error) {
+	info, err := packageFrom(ctx, p, source, name)
+	if err != nil {
+		return info, err
+	}
+	if assessor, ok := p.adapter.(ecosystem.AddAssessor); ok {
+		info.Versions = assessor.AssessAdd(ctx, p.project, name, kind, info)
+	}
+	return info, nil
+}
+
+// validAddVersion reports whether p can be given version, or a range where
+// its ecosystem takes one (ecosystem.AddChecker).
+func validAddVersion(p *ecoProject, version string) bool {
+	if adder, ok := p.adapter.(ecosystem.AddChecker); ok {
+		return adder.ValidSpec(version)
+	}
+	_, ok := p.adapter.Versioning().Compare(version, version)
+	return ok
+}
+
+// versionPublished reports whether info lists version for p, compared by the
+// ecosystem's rules, or one a range allows.
+func versionPublished(info ecosystem.PackageInfo, p *ecoProject, version string) bool {
+	if adder, ok := p.adapter.(ecosystem.AddChecker); ok {
+		return adder.SpecListed(info.Versions, version)
+	}
+	v := p.adapter.Versioning()
 	for _, published := range info.Versions {
 		if c, ok := v.Compare(published.Version, version); ok && c == 0 || published.Version == version {
 			return true

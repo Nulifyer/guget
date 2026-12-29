@@ -282,6 +282,15 @@ func (m *PackageSourceMapping) Names(index int, packageID string) bool {
 	return slices.ContainsFunc(m.scopes, func(s sourceScope) bool { return s.mapping.Names(packageID) })
 }
 
+// AllowsIn reports whether the scope at index may get packageID from the
+// source; the workspace scope uses the workspace view.
+func (m *PackageSourceMapping) AllowsIn(index int, name, url, packageID string) bool {
+	if m == nil || index < 0 || index >= len(m.scopes) {
+		return m.Allows(name, url, packageID)
+	}
+	return m.scopes[index].allows(name, url, packageID)
+}
+
 // AllowsFor reports whether every project that uses path may get packageID
 // from the source: a project's own scope, or for an imported file the scope
 // of each importing project. A path no project uses gets the workspace view.

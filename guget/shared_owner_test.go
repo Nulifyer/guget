@@ -130,7 +130,7 @@ func TestAddToASharedCentralFileRefusesAVersionATargetCannotGet(t *testing.T) {
 		root, secure, other, _ := sharedCentralWorkspace(t, mapping, true, false)
 		before := centralProps(t, root)
 		code, _, stderr := runHermetic(t, "add", "New.Lib", "--version", "2.0.0", "--file", secure, "--file", other, "--project", root, "--format", "json")
-		if code != ExitRefused || !strings.Contains(stderr, "New.Lib 2.0.0 is not available from the NuGet sources of Other.csproj") || centralProps(t, root) != before {
+		if code != ExitRefused || !strings.Contains(stderr, "New.Lib 2.0.0 is not published in the registries Other.csproj uses") || centralProps(t, root) != before {
 			t.Fatalf("code=%d stderr=%s", code, stderr)
 		}
 		// One target is one scope: the add proceeds as before.

@@ -364,6 +364,7 @@ func TestUnreadDependenciesAreReported(t *testing.T) {
 	if code != ExitPartial || !strings.Contains(stderr, "could not read B") || !strings.Contains(stderr, "NU1605") {
 		t.Errorf("exit %d:\n%s", code, stderr)
 	}
+	mustWriteFile(t, filepath.Join(root, "app", "app.csproj"), droppedProject("net8.0", []string{"C"}))
 	code, _, stderr = runHermetic(t, "add", "A", "--file", filepath.Join(root, "app", "app.csproj"), "--project", root, "--dry-run")
 	if code != ExitPartial || !strings.Contains(stderr, "could not read B") {
 		t.Errorf("add: exit %d:\n%s", code, stderr)
