@@ -24,11 +24,11 @@ type togetherResult struct {
 
 // updateTogether writes update without PACKAGE: it plans every package once,
 // each on top of the ones before, and writes them as Ctrl+U does
-// (writeUpdateBatch), or in a dry run
-// plans the same. doc gets each package's rows, warnings, and lockfiles left
-// behind, in the order of packages, of what was written. show names a path
-// as the document does, and fail takes each package that was refused. After a failed write or an ended ctx the code is
-// not ExitSuccess, and doc still holds what was written.
+// (writeUpdateBatch), or in a dry run plans the same. doc gets each package's
+// rows, warnings, and lockfiles left behind, in the order of packages, of
+// what was written. show names a path as the document does, and fail takes
+// each package that was refused. After a failed write or an ended ctx the
+// code is not ExitSuccess, and doc still holds what was written.
 func (r *cliRuntime) updateTogether(ctx context.Context, inv *cliInvocation, doc *planDocument, packages []*outdatedPackage, projects []*ecoProject, show func(string) string, fail func(*outdatedPackage, ExitCode, string)) (togetherResult, ExitCode, string) {
 	args := inv.args
 	dryRun := args.bools["dry-run"]

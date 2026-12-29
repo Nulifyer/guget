@@ -593,7 +593,9 @@ referenced project that would end newer than one referencing it stays
 pass `--include-pinned`; it then joins the group and keeps its form, so
 `[1.0.0]` becomes `[2.0.0]` and `1.*` becomes `2.*`. A range with an upper
 bound that the group's version is past, such as `[1.0,2.0)` with the group at
-2.0.0, cannot keep its form there and stays out. A pin or range that stays
+2.0.0, cannot keep its form there and stays out. `update` without a package
+refuses the whole package instead, as [pinned ranges](#pinned-ranges)
+describes. A pin or range that stays
 out keeps the projects it references from moving past it, and a note says
 so: `Db: M.csproj stays at 1.0.0: S6.csproj pins Db to 1.*`. A project it
 caps still moves up to its version when it can use that version:
@@ -616,8 +618,8 @@ Guget does not check this.
 
 `--update-target stable` warns about a version that a project's platform
 cannot use, for `update` and `add` in every ecosystem:
-`Microsoft.EntityFrameworkCore 11.0.1 does not support net10.0 (App.csproj);
-restore may fail`. A version that stopped building for a target framework, so
+`Microsoft.EntityFrameworkCore 11.0.1 does not support net10.0 (App.csproj)`.
+Restore may then fail. A version that stopped building for a target framework, so
 that restore falls back to its .NET Standard build, gives `C 11.0.0 has no
 net8.0 build (App.csproj)`.
 
@@ -681,9 +683,9 @@ is kept back, `update` and `add` read the dependencies of the versions they
 are about to write. When a source cannot supply one of them, the command
 writes without that check, warns `could not read Polly.Core to check what the
 versions to write need: …; restore may fail (NU1605)`, and exits 7. A
-reference that a limit keeps from moving at all says so too: `Polly stays at
-8.5.0 in App.csproj, not 8.6.0: it needs Polly.Core >=8.6.0, kept at 8.5.0
-(App.csproj)`.
+reference that a limit keeps from moving at all says so too when you update
+without a package: `Polly (nuget) left unchanged in App.csproj: it needs
+Polly.Core >=8.6.0, kept at 8.5.0 (App.csproj)`.
 
 ### Packages that must move too
 
@@ -805,8 +807,8 @@ guget update Microsoft.EntityFrameworkCore.Relational
 ```
 
 `update --file App.csproj` leaves pins alone, since other projects share them,
-and a package that needs a newer pin stays where it is: `Design left unchanged
-in App.csproj: Update Relational first: 1.0.0 -> >=2.0.0
+and a package that needs a newer pin stays where it is: `Design (nuget) left
+unchanged in App.csproj: Update Relational first: 1.0.0 -> >=2.0.0
 (Directory.Packages.props)`.
 
 Without transitive pinning, an entry no project references has no effect. It
@@ -839,14 +841,15 @@ also in those whose own source did answer.
 The plan is settled one project at a time, as the TUI's `Ctrl+U` settles it:
 a NuGet package whose new version needs another package of the project
 newer goes ahead when the same run moves that package far enough in that
-project. Otherwise it is left unchanged in that project only, with a warning
-such as `Core left unchanged in Locked.csproj: Update Cache first: [1.0.0] ->
->=3.0.0 (Locked.csproj)`, and so are that project's packages that need its
-new version. A [transitive pin](#nuget-transitive-pins) counts too, and moves
-in the same run. A package left unchanged in a project also stays in the
+project. Otherwise it gets the newest version that works without that move.
+When there is none, or with `--update-target stable`, it is left unchanged in
+that project only, with a warning such as `Core (nuget) left unchanged in
+Locked.csproj: Update Cache first: [1.0.0] -> >=3.0.0 (Locked.csproj)`, and so
+are that project's packages that need its new version. A
+[transitive pin](#nuget-transitive-pins) counts too, and moves in the same run. A package left unchanged in a project also stays in the
 projects it references, where moving it would leave that project below the
-version it gets through the reference (NU1605): `Db left unchanged in
-M.csproj: S6.csproj references it and stays at Db 1.0.0`.
+version it gets through the reference (NU1605): `Db (nuget) left
+unchanged in M.csproj: S6.csproj references it and stays at Db 1.0.0`.
 
 Packages that take their version from one definition, such as an MSBuild or
 Maven property or a Gradle catalog version, get the newest version every one of
@@ -871,8 +874,7 @@ the newest one that works in all its projects: `host (npm) stops at 1.5.0 in b,
 not 2.0.0: plugin ^1.0.0 allows host ^1.0.0 only in b`. The reason ends in the
 file name, `(package.json)`, when only one project has a file of that name. The
 package stays when no newer version works, and always with `--update-target
-stable`. `update PACKAGE` first offers to update the other package too. A NuGet
-package that waits for another one stays, as described above.
+stable`. `update PACKAGE` first offers to update the other package too.
 
 npm packages with peer dependencies, and Python projects with a uv, Poetry, or
 PDM lockfile, are settled the same way. See
@@ -891,9 +893,6 @@ and file not written, and the other groups are still written. A package that
 failed in one group is left out of the groups after it. The command then exits
 5, without a restore. A timeout or an interrupt stops the run after the group
 it is writing.
-
-.NET packages are still planned and written one at a time, before the others,
-and their lock files once at the end. A failed write of one stops the run.
 
 With `--restore`, one restore runs at the end, as `guget restore` would, and
 makes the moves inside declared ranges. Without `--file` it restores every
@@ -959,7 +958,8 @@ bound moves instead: `[1.0.0,2.0.0)` becomes `[1.5.0,2.0.0)`.
 
 A version past the range, from `--version` or because nothing newer is
 inside it, is a choice made on purpose. `update` without a package skips the
-range and counts it. `update PACKAGE` treats it as [an exact pin](#exact-pins)
+range and counts it. With `--include-pinned` it goes past the range too, and
+refuses the whole package when the range has an upper bound. `update PACKAGE` treats it as [an exact pin](#exact-pins)
 and asks or exits 4. `--version` inside the range is allowed.
 
 `update PACKAGE` goes past a range only when no project in scope

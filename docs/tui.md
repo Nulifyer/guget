@@ -426,8 +426,7 @@ also stays in the projects that project references, which restore would
 otherwise refuse (NU1605). The other projects still get it. The log names each
 package that stayed and the project, and the summary counts them: `2 kept in
 some projects: Core (needs Cache first)`. The result is what `guget update
---all` writes, except that the command does not look for an older version of a
-NuGet package that waits for another one. It leaves that package unchanged.
+--all` writes.
 
 When another installed package allows only older versions of a package, such as
 AutoFixture.AutoNSubstitute 4.18.1 allowing NSubstitute below 6.0.0, `Ctrl+U`
