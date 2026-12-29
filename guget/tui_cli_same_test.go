@@ -159,7 +159,7 @@ func TestAddOffersNoProjectThatCannotTakeTheName(t *testing.T) {
 		serveAdds(t, nil, ecosystem.PackageInfo{Name: "zod", Versions: []ecosystem.PublishedVersion{{Version: "1.0.0"}}})
 		write := func(dirs ...string) string {
 			root := t.TempDir()
-			mustWriteFile(t, filepath.Join(root, "pom.xml"), pom("", "a 1.0.0"))
+			mustWriteFile(t, filepath.Join(root, "pom.xml"), pom(""))
 			mustWriteFile(t, filepath.Join(root, "srv", "go.mod"), "module example.com/srv\n\ngo 1.21\n")
 			for _, dir := range dirs {
 				mustWriteFile(t, filepath.Join(root, dir, "package.json"), "{\n  \"name\": \""+dir+"\",\n  \"dependencies\": {\n    \"other\": \"1.0.0\"\n  }\n}\n")
