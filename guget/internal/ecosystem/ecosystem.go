@@ -1093,6 +1093,9 @@ type Blocker struct {
 	// which no source has what Minimum asks: "which no source has", or "newest is
 	// 2.0.0". Nothing the run moves clears it.
 	Lack string
+	// Tolerated is set when the project's own tool installs the version all
+	// the same, at most with a warning, such as a peer under yarn.
+	Tolerated bool
 }
 
 // Refresher is an adapter that keeps registry sessions between loads, such
@@ -2009,7 +2012,9 @@ type AddLimiter interface {
 	// dependency no source has is one too (Blocker.Lack). It knows the
 	// limits of packages Assess has read, and may ask the registries about
 	// name's dependencies; those it could not read are returned. kind is
-	// where the declaration goes, as for AddDependency.
+	// where the declaration goes, as for AddDependency. A version whose
+	// requirement, as AddDependency writes it, lets the tool take another
+	// that fits has none.
 	AddLimits(ctx context.Context, project Project, name, version, kind string, prereleases bool) ([]Blocker, []ReadFailure)
 }
 

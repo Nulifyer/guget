@@ -281,8 +281,9 @@ The version picker opens on the update target. For an add, that is the version
 above the list says why: `! 4.1.1: it needs typescript >=5.6.0, declared as
 ~5.1.3 (package.json)`. When no version fits, the line starts with `no version
 fits`, and the picker opens on the newest. You can still choose any version.
-For NuGet, the status line then says what restore may refuse: `X 2.0.0: it needs
-Y >=3.0.0, declared as 2.1.0 (App.csproj); restore may fail`.
+The status line then says what the project's tool would refuse, as
+[`add --version`](cli.md#add-a-package) does: `X 2.0.0: it needs Y >=3.0.0,
+declared as 2.1.0 (App.csproj); restore may fail`.
 From All Projects, the check covers the project the search found the package
 for, not the others you add it to.
 

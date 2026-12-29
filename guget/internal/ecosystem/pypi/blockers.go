@@ -441,7 +441,7 @@ func (a *Adapter) limitsFor(ctx context.Context, read *requirementReader, projec
 			if known || l.skip[name] {
 				continue
 			}
-			if versions, ok := a.declaredVersions(ctx, append([]ecosystem.Project{project}, l.siblings...), name); ok {
+			if versions, ok, _ := a.declaredVersions(ctx, append([]ecosystem.Project{project}, l.siblings...), name); ok {
 				mu.Lock()
 				l.versions[name] = versions
 				mu.Unlock()
@@ -507,8 +507,8 @@ func (a *Adapter) siblingsOf(project ecosystem.Project) []ecosystem.Project {
 
 // declaredVersions are the versions the package with the normalized name has
 // for the first of projects that declares it; ok is false when none does, or
-// its index did not answer.
-func (a *Adapter) declaredVersions(ctx context.Context, projects []ecosystem.Project, name string) (versions []Version, ok bool) {
+// its index did not answer, for which err is why.
+func (a *Adapter) declaredVersions(ctx context.Context, projects []ecosystem.Project, name string) (versions []Version, ok bool, err error) {
 	for _, in := range projects {
 		at := slices.IndexFunc(in.Dependencies, func(d ecosystem.Dependency) bool { return d.Source != "" && normalize(d.Name) == name })
 		if at < 0 {
@@ -516,11 +516,11 @@ func (a *Adapter) declaredVersions(ctx context.Context, projects []ecosystem.Pro
 		}
 		found := a.lookup(ctx, name, a.candidates(in, in.Dependencies[at]), a.rulesFor(in).merge)
 		if found.err != nil {
-			return nil, false
+			return nil, false, found.err
 		}
-		return listedVersions(publishedVersions(found.page)), true
+		return listedVersions(publishedVersions(found.page)), true, nil
 	}
-	return nil, false
+	return nil, false, nil
 }
 
 var _ ecosystem.AddLimiter = (*Adapter)(nil)
@@ -528,8 +528,9 @@ var _ ecosystem.AddLimiter = (*Adapter)(nil)
 // AddLimits are the declarations of project, and of the workspace members it
 // resolves with, that no version satisfies together with what version of name
 // requires, for a project uv, Poetry, or PDM resolves as a whole. As in
-// Blockers, only what is certain counts. It asks the index for the
-// requirements of version.
+// Blockers, only what is certain counts. There are none when the newest
+// version the written requirement allows has none, which the tool then takes.
+// It asks the index for the requirements of both.
 func (a *Adapter) AddLimits(ctx context.Context, project ecosystem.Project, name, version, _ string, _ bool) ([]ecosystem.Blocker, []ecosystem.ReadFailure) {
 	switch toolOf(project) {
 	case "uv", "poetry", "pdm":
@@ -542,24 +543,67 @@ func (a *Adapter) AddLimits(ctx context.Context, project ecosystem.Project, name
 		return nil, nil
 	}
 	l := &projectLimits{python: a.rulesFor(project).python, versions: map[string][]Version{}, skip: skip, siblings: a.siblingsOf(project)}
-	requires, err := newRequirementReader(a).read(ctx, project, name, version, a.indexesFor(project, name))
-	if err != nil {
-		if errors.As(err, new(unpublishedMetadata)) {
-			return nil, nil
+	read := newRequirementReader(a)
+	clashes := func(version string) (out []ecosystem.Blocker, unread []ecosystem.ReadFailure) {
+		requires, err := read.read(ctx, project, name, version, a.indexesFor(project, name))
+		if err != nil {
+			if errors.As(err, new(unpublishedMetadata)) {
+				return nil, nil
+			}
+			return nil, []ecosystem.ReadFailure{{Name: name, Err: err}}
 		}
-		return nil, []ecosystem.ReadFailure{{Name: name, Err: err}}
+		requires = always(requires, l.python)
+		for _, r := range requires {
+			if required := normalize(r.name); l.versions[required] == nil && r.spec != "" && !l.skip[required] {
+				if l.versions[required], _, err = a.declaredVersions(ctx, append([]ecosystem.Project{project}, l.siblings...), required); err != nil {
+					unread = append(unread, ecosystem.ReadFailure{Name: r.name, Err: err})
+				}
+			}
+		}
+		return l.clashes(project, requires), unread
 	}
-	requires = always(requires, l.python)
-	for _, r := range requires {
-		if required := normalize(r.name); l.versions[required] == nil {
-			l.versions[required], _ = a.declaredVersions(ctx, append([]ecosystem.Project{project}, l.siblings...), required)
+	out, unread := clashes(version)
+	if len(out) == 0 {
+		return nil, unread
+	}
+	if newest := a.newestWritten(ctx, project, name, version); newest != "" && newest != version {
+		if later, failed := clashes(newest); len(later) == 0 {
+			return nil, failed
 		}
 	}
-	out := l.clashes(project, requires)
 	for i := range out {
 		out[i].Minimum, out[i].Limit = cmp.Or(out[i].Minimum, out[i].Limit), ""
 	}
-	return out, nil
+	return out, unread
+}
+
+// newestWritten is the newest version of name that the requirement an add of
+// version to project writes allows and the project can use, or "".
+func (a *Adapter) newestWritten(ctx context.Context, project ecosystem.Project, name, version string) string {
+	v, err := ParseVersion(version)
+	if err != nil {
+		return ""
+	}
+	data, err := os.ReadFile(project.Manifest)
+	if err != nil {
+		return ""
+	}
+	written, err := parseConstraint(a.addBound(project, data, v))
+	rules := a.rulesFor(project)
+	found := a.lookup(ctx, name, a.indexesFor(project, name), rules.merge)
+	if err != nil || found.err != nil {
+		return ""
+	}
+	page := limited(found.page, name, rules)
+	if rules.python != nil {
+		page = page.within(supportsPython(page, *rules.python))
+	}
+	for _, other := range listedVersions(publishedVersions(page)) { // newest first
+		if written.allows(other) && (!other.IsPrerelease() || v.IsPrerelease()) {
+			return other.raw
+		}
+	}
+	return ""
 }
 
 // walk reads the requirements of newer, newest first, up to and including

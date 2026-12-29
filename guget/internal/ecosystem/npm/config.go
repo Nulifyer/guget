@@ -430,8 +430,13 @@ func (c *registryClient) config(dir, flavor string) *registryConfig {
 	}
 	// legacy-peer-deps is npm's setting alone: the other tools that read
 	// .npmrc do not act on it.
-	if flavor != flavorNPM {
+	switch flavor {
+	case flavorNPM:
+		cfg.peers.refused = true
+	case flavorPnpm: // its .npmrc may set strict-peer-dependencies
 		cfg.peers.legacy = false
+	default:
+		cfg.peers.legacy, cfg.peers.refused = false, false
 	}
 	switch flavor {
 	case flavorPnpm, flavorPnpmUnpinned:
@@ -772,6 +777,8 @@ func applyNpmrcEntries(cfg *registryConfig, f npmrcFile, creds map[string]*npmrc
 			*minAge = parseCount(e.value, 24*time.Hour)
 		case key == "legacy-peer-deps":
 			cfg.peers.legacy = e.value == "true"
+		case key == "strict-peer-dependencies":
+			cfg.peers.refused = e.value == "true"
 		case strings.HasPrefix(key, "@") && strings.HasSuffix(key, ":registry"):
 			cfg.setScope(strings.TrimSuffix(key, ":registry"), e.value, f.path)
 		case strings.HasPrefix(key, "//"):

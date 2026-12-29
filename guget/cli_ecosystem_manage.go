@@ -161,6 +161,9 @@ func (r *cliRuntime) planEcoAddCommand(ctx context.Context, inv *cliInvocation, 
 	targets = req.targets
 	if named {
 		needsCtx, cancel := metadataContext(ctx, inv)
+		if _, reads := first.adapter.(ecosystem.AddChecker); !reads {
+			(&addLimits{ctx: needsCtx, targets: targets}).read(projects)
+		}
 		warnings = append(warnings, req.unmet(needsCtx, version, projects)...)
 		cancel()
 		if ctx.Err() != nil {

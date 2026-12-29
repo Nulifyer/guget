@@ -1169,11 +1169,21 @@ exits 4: `edit refused: no version of newer fits; 2.0.0: it needs typescript
 With several projects, `add` leaves only those that no version
 fits, and exits 7.
 
-`--version` and `--update-target stable` go past the limit. For NuGet,
-`--version` warns when what the version needs is missing or declared lower:
-`X 2.0.0: it needs Y >=3.0.0, declared as 2.1.0 (App.csproj); restore may
-fail`. To check, `add` asks the registries about the packages the project
-declares, and about those the new version needs.
+`--version` and `--update-target stable` go past the limit. `--version` warns
+when the project's own tool would refuse the result: `X 2.0.0: it needs Y
+>=3.0.0, declared as 2.1.0 (App.csproj); restore may fail`.
+
+| Project | `--version` warns when |
+| --- | --- |
+| NuGet | A package the version needs is missing from every source or declared lower. |
+| npm | A peer dependency is not met, unless `legacy-peer-deps` is set. |
+| pnpm | The same, only with `strictPeerDependencies: true` in `pnpm-workspace.yaml`, or with `strict-peer-dependencies=true` in `.npmrc` for pnpm 10 and earlier. |
+| yarn, bun | Never: they install the package with a warning of their own. |
+| Cargo, uv, Poetry, PDM | The requirements cannot resolve together with yours, and neither can a newer version that the new requirement allows. |
+
+To check, `add` asks the registries about the packages the project declares,
+and about those the new version needs. When one does not answer, `add` writes
+the version and warns `could not read`.
 
 In a CPM workspace, `add` writes a reference without a version, and a new
 `PackageVersion` goes to the central file the project imports. When the package

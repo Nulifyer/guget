@@ -2,6 +2,7 @@ package npm
 
 import (
 	"context"
+	"errors"
 	"maps"
 	"slices"
 
@@ -68,23 +69,37 @@ func (a *Adapter) Blockers(project ecosystem.Project, dep int, to ecosystem.Publ
 var _ ecosystem.AddLimiter = (*Adapter)(nil)
 
 // AddLimits are the Blockers of a new declaration of name at version, as
-// AddDependency writes it, and of the version an install takes for it where no
-// lockfile records version (landsOn). It reads only documents Assess and
-// Package fetched.
+// AddDependency writes it: of the version an install takes for it, where no
+// lockfile records version (landsOn). They are Tolerated under a tool that
+// only warns of an unmet peer (peerRules.refused). It reads only documents
+// Assess and Package fetched, and returns the declared peers it has none of.
 func (a *Adapter) AddLimits(_ context.Context, project ecosystem.Project, name, version, _ string, _ bool) ([]ecosystem.Blocker, []ecosystem.ReadFailure) {
 	cfg := a.client.projectConfig(project)
 	spec := a.client.savePrefix(project) + version
 	d := ecosystem.Dependency{Name: name, Spec: spec, EffectiveSpec: spec, Source: declaredRegistry(project, cfg, name)}
 	at := len(project.Dependencies)
 	project.Dependencies = append(slices.Clip(project.Dependencies), d)
-	out := a.Blockers(project, at, ecosystem.PublishedVersion{Version: version})
-	if doc := a.cachedDocFor(cfg, d.Source, name); doc != nil && len(out) == 0 {
-		if lands := landsOn(cfg, project, d, doc, version); lands != version {
-			out = a.Blockers(project, at, ecosystem.PublishedVersion{Version: lands})
+	doc := a.cachedDocFor(cfg, d.Source, name)
+	if doc == nil {
+		return nil, nil
+	}
+	lands := landsOn(cfg, project, d, doc, version)
+	out := a.Blockers(project, at, ecosystem.PublishedVersion{Version: lands})
+	for i := range out {
+		out[i].Tolerated = !cfg.peers.refused
+	}
+	var unread []ecosystem.ReadFailure
+	peers := doc.Versions[lands].PeerDependencies.strings()
+	for _, peer := range slices.Sorted(maps.Keys(peers)) {
+		i := peerDeclaration(project, peer)
+		if i >= 0 && !cfg.peers.accepts(peer) && a.cachedDocFor(cfg, project.Dependencies[i].Source, peer) == nil {
+			unread = append(unread, ecosystem.ReadFailure{Name: peer, Err: errNoDocument})
 		}
 	}
-	return out, nil
+	return out, unread
 }
+
+var errNoDocument = errors.New("its registry gave no answer")
 
 // peerBlockers are Blockers' declarations whose version to's peers ask to
 // move.

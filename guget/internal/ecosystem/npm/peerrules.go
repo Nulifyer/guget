@@ -21,14 +21,19 @@ import (
 //     "button>react", "button@2>react"). See filter_peer_issues in pnpm's
 //     deps-inspection-peers.
 //
-// The settings that only decide how loudly a mismatch is reported change
-// nothing here: npm's strict-peer-deps and pnpm's strictPeerDependencies.
+// pnpm's strictPeerDependencies does not change what blocks, only whether an
+// install fails over it (refused). npm's strict-peer-deps changes nothing
+// here: npm fails over the project's own declarations without it.
 // Nor do those about peers the project does not declare (pnpm's
 // autoInstallPeers and peerDependencyRules.ignoreMissing), which Blockers
 // does not look at.
 type peerRules struct {
 	// legacy is npm's legacy-peer-deps.
 	legacy bool
+	// refused reports that an install fails over a declared package that
+	// does not match a peer: npm's does, and pnpm's under
+	// strictPeerDependencies. The other tools warn.
+	refused bool
 	// allowAny are pnpm's allowAny patterns.
 	allowAny []string
 	// allowed are pnpm's allowedVersions entries.
@@ -115,6 +120,9 @@ func applyPnpmPeerRules(cfg *registryConfig, dir string, legacy bool) {
 	root := pnpmWorkspaceDir(dir)
 	if data, err := os.ReadFile(filepath.Join(root, "pnpm-workspace.yaml")); err == nil {
 		doc := parseYAMLite(data)
+		if strict := doc.get("strictPeerDependencies"); strict != nil {
+			cfg.peers.refused = strict.scalar == "true"
+		}
 		cfg.peers.allowAny = append(cfg.peers.allowAny, doc.list("peerDependencyRules", "allowAny")...)
 		node := doc.get("peerDependencyRules", "allowedVersions")
 		if node != nil && !node.isMap {

@@ -46,7 +46,7 @@ pnpm 10: no pnpm version is pinned".
 | File | What Guget reads |
 | --- | --- |
 | `package.json` | `name`, `version`, `packageManager`, `devEngines.packageManager`, `engines.node`; `dependencies`, `devDependencies`, `peerDependencies`, and `optionalDependencies`; `workspaces`, as a list or as `{ "packages": [...] }` with `catalog` and `catalogs`; top-level `catalog` and `catalogs` (bun); `overrides` (npm, bun), `resolutions` (yarn, bun), and, for pnpm 10, `pnpm.overrides`, `pnpm.patchedDependencies`, and `pnpm.peerDependencyRules`. pnpm 11 ignores the `pnpm` field, and so does Guget. |
-| `pnpm-workspace.yaml` | `packages`, `catalog`, `catalogs`, `overrides`, `patchedDependencies`, `allowUnusedPatches`, and the settings below: `catalogMode`, `saveCatalogName`, `savePrefix`, `saveExact`, `catalogPrune` or `cleanupUnusedCatalogs`, `minimumReleaseAge`, `minimumReleaseAgeExclude`, `peerDependencyRules`; for pnpm 11, `registry`, `registries`, and `namedRegistries`. |
+| `pnpm-workspace.yaml` | `packages`, `catalog`, `catalogs`, `overrides`, `patchedDependencies`, `allowUnusedPatches`, and the settings below: `catalogMode`, `saveCatalogName`, `savePrefix`, `saveExact`, `catalogPrune` or `cleanupUnusedCatalogs`, `minimumReleaseAge`, `minimumReleaseAgeExclude`, `peerDependencyRules`, `strictPeerDependencies`; for pnpm 11, `registry`, `registries`, and `namedRegistries`. |
 | `.yarnrc.yml` | Yarn 4's registries, scopes, and tokens; catalogs (yarn 4.10 and later); `defaultSemverRangePrefix`; `npmMinimalAgeGate` and `npmPreapprovedPackages`. |
 | `package-lock.json`, `npm-shrinkwrap.json` | The installed version of each package, and the tree. Lockfile version 2 or 3; version 1 has no `packages` map. npm 12 no longer reads `npm-shrinkwrap.json`, and its install writes a `package-lock.json` beside it: rename the file before moving to npm 12. |
 | `pnpm-lock.yaml` | Installed versions and the tree, for lockfile version 6 and later. |
@@ -312,7 +312,9 @@ dependencies the declared ranges cannot meet, and one outside the peer range of
 a package the project has. With `"typescript": "~5.1.3"`, `guget add pinia`
 writes 3.0.4 and warns that 4.1.1 needs `typescript` >=5.6.0. With `^5.1.3` it
 writes 4.1.1, as an install can move `typescript` inside that range. The
-[settings that accept a peer](#update-a-package) count here too.
+[settings that accept a peer](#update-a-package) count here too. `--version`
+writes the version you name. npm refuses that tree (`ERESOLVE`), so Guget warns;
+see [which tools it warns for](../cli.md#add-a-package).
 
 Guget writes what the project's tool writes for a bare add, such as
 `pnpm add zod` when 3.23.8 is the latest version: the tool's save prefix

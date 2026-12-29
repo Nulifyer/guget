@@ -3,6 +3,7 @@ package main
 import (
 	"encoding/json"
 	"io"
+	"maps"
 	"net/http"
 	"net/http/httputil"
 	"net/url"
@@ -70,6 +71,7 @@ var piniaDocs = peerDocs{
 	"plugin": {{"1.0.0", `"host":"^1.0.0"`}},
 	"host":   {{"1.0.0", ""}, {"1.5.0", ""}, {"2.0.0", ""}},
 	// An install of ^4.0.0 takes 4.1.0, so 4.0.0 is no way out of its peer.
+	"eased": {{"1.0.0", `"typescript":">=5.6.0"`}, {"1.1.0", ""}},
 	"lands": {{"3.0.0", ""}, {"4.0.0", ""}, {"4.1.0", `"typescript":">=5.6.0"`}},
 }
 
@@ -102,7 +104,14 @@ func TestAddTakesTheNewestVersionThatInstalls(t *testing.T) {
 		{"no version fits", "newer", older, nil, "", ExitRefused,
 			"edit refused: no version of newer fits; 2.0.0: it needs typescript >=5.9.0, declared as ~5.1.3 (package.json); --version 2.0.0 adds it anyway",
 			"no version fits; 2.0.0: it needs typescript >=5.9.0, declared as ~5.1.3 (package.json)"},
-		{"a version named", "pinia", older, []string{"--version", "4.1.1"}, "^4.1.1", ExitSuccess, "", ""},
+		{"a version named", "pinia", older, []string{"--version", "4.1.1"}, "^4.1.1", ExitSuccess,
+			"guget: warning: pinia 4.1.1: it needs typescript >=5.6.0, declared as ~5.1.3 (package.json); restore may fail", ""},
+		{"a version named that a package here is past", "host", older, []string{"--version", "2.0.0"}, "^2.0.0", ExitSuccess,
+			"guget: warning: host 2.0.0: plugin ^1.0.0 allows host ^1.0.0 only (package.json); restore may fail", ""},
+		{"a version named that fits", "pinia", older, []string{"--version", "3.0.2"}, "^3.0.2", ExitSuccess, "", ""},
+		{"an install past the version named", "lands", older, []string{"--version", "4.0.0"}, "^4.0.0", ExitSuccess,
+			"guget: warning: lands 4.0.0: it needs typescript >=5.6.0, declared as ~5.1.3 (package.json); restore may fail", ""},
+		{"an install past a version named to one that fits", "eased", older, []string{"--version", "1.0.0"}, "^1.0.0", ExitSuccess, "", ""},
 		{"the stable target", "pinia", older, []string{"--update-target", "stable"}, "^4.1.1", ExitSuccess, "", ""},
 	} {
 		t.Run(tc.name, bubble(func(t *testing.T) {
@@ -175,6 +184,85 @@ func TestAddTakesPeersTheProjectAccepts(t *testing.T) {
 	code, _, stderr := runHermetic(t, "add", "pinia", "--project", root)
 	if got := readFile(t, filepath.Join(root, "package.json")); code != ExitSuccess || !strings.Contains(got, `"pinia":"^4.1.1"`) || strings.Contains(stderr, "stops at") {
 		t.Errorf("exit %d, %s\n%s", code, got, stderr)
+	}
+}
+
+// A version named with an unmet peer is written with a warning only where the
+// project's tool refuses the tree: npm, and pnpm told to. The others install
+// it. A peer whose registry gave no answer is said to be unchecked.
+func TestAddWarnsOfAPeerOnlyWhereTheToolRefusesIt(t *testing.T) {
+	const strict = "strictPeerDependencies: true\n"
+	for _, tc := range []struct {
+		name, manager, file, text string
+		warns                     bool
+	}{
+		{"npm", "npm@11.0.0", "", "", true},
+		{"npm that ignores peers", "npm@11.0.0", ".npmrc", "legacy-peer-deps=true\n", false},
+		{"pnpm", "pnpm@11.0.0", "", "", false},
+		{"pnpm 11, strict", "pnpm@11.0.0", "pnpm-workspace.yaml", strict, true},
+		{"pnpm 10, strict", "pnpm@10.0.0", "pnpm-workspace.yaml", strict, true},
+		{"pnpm 10, strict in .npmrc", "pnpm@10.0.0", ".npmrc", "strict-peer-dependencies=true\n", true},
+		{"pnpm 11 does not read it there", "pnpm@11.0.0", ".npmrc", "strict-peer-dependencies=true\n", false},
+		{"yarn 1", "yarn@1.22.22", "", "", false},
+		{"yarn 4", "yarn@4.1.0", "", "", false},
+		{"bun", "bun@1.3.0", "", "", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			serveNpmAdds(t, piniaDocs)
+			root := t.TempDir()
+			manifest := filepath.Join(root, "package.json")
+			mustWriteFile(t, manifest, strings.Replace(webWith("~5.1.3"), "{", `{"packageManager":"`+tc.manager+`",`, 1))
+			// pnpm 11 and yarn 4 read the registry from files of their own.
+			registry := os.Getenv("npm_config_registry")
+			files := map[string]string{}
+			switch {
+			case strings.HasPrefix(tc.manager, "pnpm"):
+				files["pnpm-workspace.yaml"] = "registry: " + registry + "\n"
+			case strings.HasPrefix(tc.manager, "yarn@4"):
+				files[".yarnrc.yml"] = "npmRegistryServer: \"" + registry + "\"\nunsafeHttpWhitelist: [\"127.0.0.1\"]\n"
+			}
+			if tc.file != "" {
+				files[tc.file] += tc.text
+			}
+			for file, text := range files {
+				mustWriteFile(t, filepath.Join(root, file), text)
+			}
+			code, _, stderr := runHermetic(t, "add", "pinia", "--version", "4.1.1", "--project", root)
+			if got := readFile(t, manifest); code != ExitSuccess || !strings.Contains(got, `4.1.1"`) || strings.Contains(stderr, "pinia 4.1.1: it needs typescript >=5.6.0, declared as ~5.1.3 (package.json); restore may fail") != tc.warns {
+				t.Errorf("exit %d, warns should be %v:\n%s\n%s", code, tc.warns, got, stderr)
+			}
+		})
+	}
+	docs := maps.Clone(piniaDocs)
+	delete(docs, "typescript")
+	serveNpmAdds(t, docs)
+	root := t.TempDir()
+	mustWriteFile(t, filepath.Join(root, "package.json"), webWith("~5.1.3"))
+	code, _, stderr := runHermetic(t, "add", "pinia", "--version", "4.1.1", "--project", root)
+	if code != ExitSuccess || strings.Count(stderr, "could not read typescript to check") != 1 {
+		t.Errorf("without typescript's versions: exit %d:\n%s", code, stderr)
+	}
+}
+
+// / writes a version picked past what the project declares with the same
+// warning as add --version.
+func TestPickingAVersionWithAnUnmetPeer(t *testing.T) {
+	serveNpmAdds(t, piniaDocs)
+	root := t.TempDir()
+	mustWriteFile(t, filepath.Join(root, "package.json"), webWith("~5.1.3"))
+	g := versionsToAdd(t, root, "package.json", "pinia", "")
+	g.press("up")
+	g.press("enter")
+	g.settle()
+	if g.m.ecoChoice.active { // the section
+		g.press("enter")
+		g.settle()
+	}
+	if got := readFile(t, filepath.Join(root, "package.json")); !strings.Contains(got, `"pinia": "^4.1.1"`) && !strings.Contains(got, `"pinia":"^4.1.1"`) {
+		t.Errorf("/ wrote %s", got)
+	}
+	if said := g.m.ctx.StatusLine + g.m.lastWriteNotice; !strings.Contains(said, "pinia 4.1.1: it needs typescript >=5.6.0, declared as ~5.1.3 (package.json)") {
+		t.Errorf("/ says %q", said)
 	}
 }
 

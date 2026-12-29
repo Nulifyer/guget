@@ -59,6 +59,8 @@ func TestAddLeavesACrateThatCannotResolve(t *testing.T) {
 		"rt":   {{"0.9.0", ""}, {"1.20.0", ""}, {"1.51.0", ""}},
 		"util": {{"0.6.0", "^1.0"}, {"0.7.0", "^1.51.0"}},
 		"only": {{"1.0.0", "^1.51.0"}},
+		// A build takes the newest version "1.0.0" allows.
+		"eased": {{"1.0.0", "^1.51.0"}, {"1.1.0", "^1.0"}},
 	}
 	index := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/index/config.json" {
@@ -87,7 +89,9 @@ func TestAddLeavesACrateThatCannotResolve(t *testing.T) {
 		{"util", limitedAdd{"a requirement a build can move in", "1.20", nil, `util = "0.7.0"`, ExitSuccess, ""}},
 		{"util", limitedAdd{"another series", "=0.9.0", nil, `util = "0.7.0"`, ExitSuccess, ""}},
 		{"only", limitedAdd{"no version fits", "=1.20.0", nil, "", ExitRefused, "edit refused: no version of only fits; 1.0.0: it needs rt ^1.51.0, declared as =1.20.0 (Cargo.toml); --version 1.0.0 adds it anyway"}},
-		{"util", limitedAdd{"a version named", "=1.20.0", []string{"--version", "0.7.0"}, `util = "0.7.0"`, ExitSuccess, ""}},
+		{"util", limitedAdd{"a version named", "=1.20.0", []string{"--version", "0.7.0"}, `util = "0.7.0"`, ExitSuccess, "util 0.7.0: it needs rt ^1.51.0, declared as =1.20.0 (Cargo.toml); restore may fail"}},
+		{"util", limitedAdd{"a version named that fits", "=1.20.0", []string{"--version", "0.6.0"}, `util = "0.6.0"`, ExitSuccess, ""}},
+		{"eased", limitedAdd{"a build past the version named", "=1.20.0", []string{"--version", "1.0.0"}, `eased = "1.0.0"`, ExitSuccess, ""}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			isolateEcosystemHome(t)
@@ -107,6 +111,7 @@ func TestAddLeavesAPythonReleaseThatCannotResolve(t *testing.T) {
 		"clicky": {{"8.0.4", ""}, {"8.1.7", ""}},
 		"flasky": {{"2.0.0", "clicky>=8.0"}, {"3.0.0", "clicky>=8.1.3"}},
 		"only":   {{"1.0.0", "clicky>=8.1.3"}},
+		"eased":  {{"1.0.0", "clicky>=8.1.3"}, {"1.1.0", "clicky>=8.0"}},
 		"extra":  {{"1.0.0", "clicky>=8.1.3; extra == 'cli'"}},
 		"broken": {{"1.0.0", "!"}},
 	}
@@ -159,7 +164,10 @@ func TestAddLeavesAPythonReleaseThatCannotResolve(t *testing.T) {
 			{"extra", limitedAdd{"only an extra needs it", narrow, nil, "1.0.0", ExitSuccess, ""}},
 			{"only", limitedAdd{"no version fits", narrow, nil, "", ExitRefused, "edit refused: no version of only fits; 1.0.0: it needs clicky >=8.1.3, declared as " + narrow + " (pyproject.toml); --version 1.0.0 adds it anyway"}},
 			{"broken", limitedAdd{"its requirements cannot be read", narrow, nil, "1.0.0", ExitPartial, ""}},
-			{"flasky", limitedAdd{"a version named", narrow, []string{"--version", "3.0.0"}, "3.0.0", ExitSuccess, ""}},
+			{"flasky", limitedAdd{"a version named", narrow, []string{"--version", "3.0.0"}, "3.0.0", ExitSuccess, "flasky 3.0.0: it needs clicky >=8.1.3, declared as " + narrow + " (pyproject.toml); restore may fail"}},
+			{"flasky", limitedAdd{"a version named that fits", narrow, []string{"--version", "2.0.0"}, "2.0.0", ExitSuccess, ""}},
+			{"eased", limitedAdd{"a resolution past the version named", narrow, []string{"--version", "1.0.0"}, "1.0.0", ExitSuccess, ""}},
+			{"broken", limitedAdd{"a version named that cannot be read", narrow, []string{"--version", "1.0.0"}, "1.0.0", ExitSuccess, "could not read broken to check"}},
 		} {
 			t.Run(tool+"/"+tc.name, func(t *testing.T) {
 				isolateEcosystemHome(t)

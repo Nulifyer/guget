@@ -400,6 +400,20 @@ func poetryCaret(v Version) string {
 	return ">=" + withoutLocal(v) + ",<" + upper
 }
 
+// addBound is the specifier an add of v to project, whose manifest is data,
+// writes.
+func (a *Adapter) addBound(project ecosystem.Project, data []byte, v Version) string {
+	switch project.Tool {
+	case "poetry":
+		return poetryCaret(v)
+	case "uv":
+		return uvBound(a.addBounds(project, data), v)
+	}
+	// pdm add writes name>=version, its default "minimum" strategy; pip has
+	// no add command, and the same form is the common one.
+	return ">=" + withoutLocal(v)
+}
+
 // addBounds is the add-bounds setting uv applies to project: its own
 // [tool.uv] or uv.toml, the workspace root's, then the user's and the
 // system's uv.toml.
@@ -478,21 +492,16 @@ func (a *Adapter) addToPyproject(project ecosystem.Project, data []byte, name st
 		line := keyTOML(normalize(name)) + " = " + quoteTOML("^"+withoutLocal(v))
 		return insertKV(l.doc, t.table, line, styleTomlkit, t.table[len(t.table)-1] == "dependencies" && len(t.table) == 5)
 	}
-	var req, bare string
-	style := styleTomlEdit
+	bare, bound, style := name, a.addBound(project, data, v), styleTomlEdit
+	req := bare + bound
 	switch {
 	case poetry:
 		bare = normalize(name)
-		req = bare + " (" + poetryCaret(v) + ")"
+		req = bare + " (" + bound + ")"
 		style = styleTomlkit
 	case project.Tool == "uv":
 		bare = normalize(name)
-		req = bare + uvBound(a.addBounds(project, data), v)
-	default:
-		// pdm add writes name>=version, its default "minimum" strategy;
-		// pip has no add command, and the same form is the common one.
-		bare = name
-		req = name + ">=" + withoutLocal(v)
+		req = bare + bound
 	}
 	return addToArray(l.doc, t.array, bare, req, style)
 }

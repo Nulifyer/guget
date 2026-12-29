@@ -352,12 +352,18 @@ func (a *addRequest) unmet(ctx context.Context, version string, projects []*ecoP
 		}
 	}
 	for i, p := range a.targets {
-		checker, ok := p.adapter.(ecosystem.AddChecker)
-		if !ok {
-			continue
+		var blockers []ecosystem.Blocker
+		var failures []ecosystem.ReadFailure
+		switch adapter := p.adapter.(type) {
+		case ecosystem.AddChecker:
+			blockers, failures = adapter.AddUnmet(ctx, p.project, a.name, version, a.kinds[i])
+		case ecosystem.AddLimiter:
+			blockers, failures = adapter.AddLimits(ctx, p.project, a.name, version, a.kinds[i], true)
 		}
-		blockers, failures := checker.AddUnmet(ctx, p.project, a.name, version, a.kinds[i])
 		for _, b := range blockers {
+			if b.Tolerated {
+				continue
+			}
 			warn(fmt.Sprintf("%s %s: %s; restore may fail", a.name, version, addConflict(projects, p, b)))
 		}
 		for _, failure := range failures {
