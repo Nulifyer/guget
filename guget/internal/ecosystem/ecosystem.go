@@ -558,6 +558,12 @@ type LockMove struct {
 	// Version. Without it, only the project's own dependency moves: the
 	// manifest edit's.
 	Refresh bool
+	// Picked is the manifest whose declaration the user picked Version for
+	// (v, update --version), "" for a version guget chose. The lockfile then
+	// holds what the tool's command for that very version locks, also when
+	// it holds another one the edited manifest admits: npm install
+	// NAME@VERSION, cargo update --precise.
+	Picked string
 }
 
 // LockWriter is an adapter that writes its lockfiles itself, so an update

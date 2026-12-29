@@ -291,6 +291,7 @@ func updateOne(projects []*ecoProject, req singleRequest, rel func(string) strin
 	}
 	one := singleUpdate{ecoUpdate: settleEcoPackage(projects, req.refs, model.SettleRequest{Pick: exactPick(req.version),
 		Options: model.UpdateOptions{Exact: true, Downgrade: true}, Needs: model.IgnoreNeeds, EveryProject: req.everyProject})}
+	one.picked = req.refs
 	one.refusal = cmp.Or(unwritable(req), one.holdRefusal(rel))
 	return one
 }

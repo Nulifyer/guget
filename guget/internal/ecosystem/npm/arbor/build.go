@@ -20,6 +20,11 @@ type Request struct {
 	// name to a version, when their spec allows it, without npm update's
 	// refresh of the name elsewhere: a manifest edit to that version.
 	Pin map[string]string
+	// Install has the packages npm install NAME@VERSION -w DIR names: the
+	// version by name for each top directory ("" for the root). Its own
+	// dependency on the name takes exactly that version, whatever the
+	// lockfile holds.
+	Install map[string]map[string]string
 	// Lockfile is the lockfile's file name, for Held.
 	Lockfile string
 }
@@ -60,6 +65,9 @@ type builder struct {
 	virtualRoots  map[*Node]*Node
 	peerSetSource map[*Node]*Node
 	links         []*Node
+	// explicit are the edges of req.Install, with the spec each has in its
+	// manifest.
+	explicit map[*Edge]string
 }
 
 // Build resolves what tree's manifests and req ask for, as npm install
@@ -68,8 +76,9 @@ type builder struct {
 func Build(ctx context.Context, reg Registry, tree *Tree, req Request, f Format) (Result, error) {
 	b := &builder{ctx: ctx, reg: reg, tree: tree, req: req, seen: map[*Node]bool{},
 		docs: map[string]*docResult{}, manifests: map[string]*manifestResult{}, failed: map[string]bool{}, aheadSem: make(chan struct{}, 16),
-		virtualRoots: map[*Node]*Node{}, peerSetSource: map[*Node]*Node{}}
+		virtualRoots: map[*Node]*Node{}, peerSetSource: map[*Node]*Node{}, explicit: map[*Edge]string{}}
 	before := Stringify(tree.commit(), swKeyOrder, f)
+	b.request()
 	b.initQueue()
 	err := b.run()
 	b.ahead.Wait()
@@ -80,6 +89,7 @@ func Build(ctx context.Context, reg Registry, tree *Tree, req Request, f Format)
 		return Result{}, err
 	}
 	b.fixDepFlags()
+	b.save()
 	if err := tree.overrideTrouble(); err != nil {
 		return Result{}, err
 	}
@@ -87,6 +97,53 @@ func Build(ctx context.Context, reg Registry, tree *Tree, req Request, f Format)
 	res := Result{Lockfile: out, Changed: string(out) != string(before) || tree.topEntriesChanged(f)}
 	res.Held = b.held()
 	return res, nil
+}
+
+// request makes each edge of req.Install ask for its version alone, as npm
+// install NAME@VERSION does until it saves the range. An edge that does not
+// come from a registry, or whose spec leaves the version out, stays as it is.
+func (b *builder) request() {
+	for _, n := range inventory(b.tree.Root) {
+		if !n.isTop() || n.Link {
+			continue
+		}
+		for name, version := range b.req.Install[n.Location()] {
+			e := n.EdgesOut[name]
+			if e == nil || e.Type == edgeWorkspace || e.Spec != e.rawSpec {
+				continue
+			}
+			p := parseSpec(name, e.rawSpec)
+			probe := newNode(name, NewObject())
+			probe.Pkg.Set("version", version)
+			if p.kind != specRange || !depValid(probe, e.rawSpec, n) {
+				continue
+			}
+			b.explicit[e] = e.rawSpec
+			e.rawSpec = version
+			if p.alias {
+				e.rawSpec = "npm:" + p.name + "@" + version
+			}
+			e.Spec = e.rawSpec
+		}
+	}
+	if len(b.explicit) > 0 {
+		reload(b.tree.Root)
+	}
+}
+
+// save gives the edges request changed the spec their manifest has.
+func (b *builder) save() {
+	for e, spec := range b.explicit {
+		e.Spec, e.rawSpec = spec, spec
+	}
+	if len(b.explicit) > 0 {
+		reload(b.tree.Root)
+	}
+}
+
+func (b *builder) isExplicit(e *Edge) bool {
+	_, ok := b.explicit[e]
+	return ok
 }
 
 // initQueue queues every node a missing or invalid edge leaves wanting, as
@@ -202,7 +259,7 @@ func (b *builder) step(n *Node) error {
 			dep = vrEdge.To
 		}
 		if dep == nil && e.Type == edgePeerOptional {
-			if _, named := b.req.Update[e.Name]; !named {
+			if _, named := b.req.Update[e.Name]; !named && !b.isExplicit(e) {
 				start := e.From.resolveParent()
 				if start == nil {
 					start = e.From
@@ -310,7 +367,7 @@ func (b *builder) problemEdges(n *Node) []*Edge {
 		if e.To == nil {
 			// A missing optional dependency is valid, but npm install
 			// still fetches it; only an optional peer is left out.
-			if e.Type != edgePeerOptional {
+			if e.Type != edgePeerOptional || b.isExplicit(e) {
 				out = append(out, e)
 			}
 			continue
@@ -322,7 +379,7 @@ func (b *builder) problemEdges(n *Node) []*Edge {
 		if e.To.Link && e.To.Target != nil && e.To.Target.dir != "" {
 			continue // a workspace
 		}
-		if _, ok := b.req.Update[e.Name]; ok {
+		if _, ok := b.req.Update[e.Name]; ok || b.isExplicit(e) {
 			out = append(out, e)
 		}
 	}

@@ -221,6 +221,10 @@ type scenario struct {
 	after          string
 	afterWorkspace map[string]string
 	update         []string
+	// install has the packages npm install NAME@VERSION names by directory
+	// ("" for the root), one command for each; after is then what npm
+	// leaves in package.json.
+	install map[string][]string
 	// lockfileVersion makes npm write that version at stage 0.
 	lockfileVersion int
 	// refuses is the why the builder gives for leaving stage 1 to npm.

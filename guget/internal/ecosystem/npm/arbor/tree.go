@@ -290,8 +290,9 @@ func (n *Node) canReplace(o *Node, ignorePeers []string) bool {
 }
 
 // canDedupe is Node.canDedupe: whether n can go, because what its
-// grandparent resolves to meets every dependent of n.
-func (n *Node) canDedupe(preferDedupe bool) bool {
+// grandparent resolves to meets every dependent of n. explicit is set while
+// npm install places a package it names, which wins over a newer copy.
+func (n *Node) canDedupe(preferDedupe, explicit bool) bool {
 	if n.InBundle {
 		return false
 	}
@@ -315,7 +316,7 @@ func (n *Node) canDedupe(preferDedupe bool) bool {
 	if preferDedupe || versionCompare(other.Version(), n.Version()) == 0 {
 		return true
 	}
-	return versionCompare(other.Version(), n.Version()) > 0 && !n.isOverridden()
+	return explicit || versionCompare(other.Version(), n.Version()) > 0 && !n.isOverridden()
 }
 
 // loadDeps makes n's edges from its manifest, in Arborist's order: peers,

@@ -23,6 +23,7 @@ type canPlaceDep struct {
 	parent               *canPlaceDep
 	peerPath             []*Node
 	preferDedupe         bool
+	explicit             bool // npm install names the package
 	edgeOverride         bool
 	children             []*canPlaceDep
 	canPlace             placement
@@ -32,9 +33,9 @@ type canPlaceDep struct {
 	peersResult          placement
 }
 
-func newCanPlaceDep(dep *Node, edge *Edge, target *Node, parent *canPlaceDep, peerPath []*Node, preferDedupe bool) *canPlaceDep {
+func newCanPlaceDep(dep *Node, edge *Edge, target *Node, parent *canPlaceDep, peerPath []*Node, preferDedupe, explicit bool) *canPlaceDep {
 	c := &canPlaceDep{dep: dep, target: target, edge: edge, parent: parent, peerPath: peerPath,
-		preferDedupe: preferDedupe || edge.peer(), current: target.Children[edge.Name], targetEdge: target.EdgesOut[edge.Name]}
+		preferDedupe: preferDedupe || edge.peer(), explicit: explicit, current: target.Children[edge.Name], targetEdge: target.EdgesOut[edge.Name]}
 	c.edgeOverride = !dep.satisfies(edge)
 	c.canPlace = c.check()
 	if !c.selfSet {
@@ -68,6 +69,9 @@ func (c *canPlaceDep) check() placement {
 func (c *canPlaceDep) checkCurrent() placement {
 	current, dep, edge, target := c.current, c.dep, c.edge, c.target
 	if dep.matches(current) && (current.satisfies(edge) || c.edgeOverride) {
+		if c.explicit {
+			return canReplace
+		}
 		return canKeep
 	}
 	curVer, newVer := current.Version(), dep.Version()
@@ -77,7 +81,7 @@ func (c *canPlaceDep) checkCurrent() placement {
 			return cpp
 		}
 	}
-	if current.satisfies(edge) {
+	if current.satisfies(edge) && (!c.explicit || c.preferDedupe) {
 		return canKeep
 	}
 	if c.preferDedupe && !tryReplace && dep.canReplace(current, nil) {
@@ -195,7 +199,7 @@ func (c *canPlaceDep) canPlacePeers(state placement) placement {
 		}
 		peer := pe.To
 		target := deepestNestingTarget(c.target, peer.Name)
-		cpp := newCanPlaceDep(peer, pe, target, c, peerPath, true)
+		cpp := newCanPlaceDep(peer, pe, target, c, peerPath, true, false)
 		c.children = append(c.children, cpp)
 		if cpp.canPlace == canConflict {
 			saw = true
@@ -271,12 +275,14 @@ type placeDep struct {
 	placeType      placement
 	children       []*placeDep
 	needEvaluation []*Node
+	// explicit is set for a package npm install names, and its peers.
+	explicit bool
 }
 
 func (b *builder) placeDep(edge *Edge, dep *Node, parent *placeDep) (*placeDep, error) {
-	pd := &placeDep{b: b, edge: edge, dep: dep, parent: parent}
+	pd := &placeDep{b: b, edge: edge, dep: dep, parent: parent, explicit: b.isExplicit(edge) || parent != nil && parent.explicit}
 	_, named := b.req.Update[edge.Name]
-	if edge.To != nil && edge.valid() && !named {
+	if edge.To != nil && edge.valid() && !named && !pd.explicit {
 		return pd, nil
 	}
 	start := pd.startNode()
@@ -288,7 +294,7 @@ func (b *builder) placeDep(edge *Edge, dep *Node, parent *placeDep) (*placeDep, 
 		if te := target.EdgesOut[edge.Name]; !target.isTop() && te != nil && te.peer() {
 			continue
 		}
-		cpd := newCanPlaceDep(dep, edge, target, parentCheck, nil, false)
+		cpd := newCanPlaceDep(dep, edge, target, parentCheck, nil, false, pd.explicit)
 		if cpd.canPlaceSelf != canConflict {
 			pd.canPlaceSelf = cpd
 		}
@@ -543,7 +549,7 @@ func (pd *placeDep) pruneDedupable(node *Node, descend bool) {
 	if node.gone {
 		return
 	}
-	if node.canDedupe(false) {
+	if node.canDedupe(false, pd.explicit) {
 		for n := range gatherDepSet([]*Node{node}, func(e *Edge) bool { return e.To != node && e.valid() }) {
 			if !n.gone {
 				remove(n)

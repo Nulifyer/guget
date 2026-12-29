@@ -1,0 +1,31 @@
+{
+  "name": "app",
+  "version": "1.0.0",
+  "lockfileVersion": 3,
+  "requires": true,
+  "packages": {
+    "": {
+      "name": "app",
+      "version": "1.0.0",
+      "dependencies": {
+        "a": "^2.0.0"
+      }
+    },
+    "node_modules/a": {
+      "version": "2.0.0",
+      "resolved": "http://registry.test/a/-/a-2.0.0.tgz",
+      "integrity": "sha512-Ivr2tikXlhJmC/YaVswz3G/G+Elw9gp7UphsSs7r0at8dEyRPM4fQTVr3wzt3Ltsojgl3VEJgBVDaUoViJomKA==",
+      "license": "MIT",
+      "peerDependencies": {
+        "p": "^2.0.0"
+      }
+    },
+    "node_modules/p": {
+      "version": "2.0.0",
+      "resolved": "http://registry.test/p/-/p-2.0.0.tgz",
+      "integrity": "sha512-/Z7z/NsoVya1nSyCJJk/KSLMGZ73MyYqt2nxp126YbimPYahhI2gfYXTxur57tPnAdZIFpe5N0/DOAHQp4JAyg==",
+      "license": "MIT",
+      "peer": true
+    }
+  }
+}

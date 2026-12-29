@@ -107,7 +107,8 @@ func (a *Adapter) WriteLock(ctx context.Context, lockfile string, changes []edit
 
 // writePackageLock writes package-lock.json (or npm-shrinkwrap.json) as
 // npm install --package-lock-only would, with moves made as npm update
-// makes them (arbor). It asks the registries .npmrc configures, for each
+// makes them, or for a version picked as npm install NAME@VERSION does
+// (arbor). It asks the registries .npmrc configures, for each
 // package's document and the manifest of each version it picks, and runs
 // no npm. A lockfile older than version 2, a dependency from git, a
 // tarball, or a directory that has to be resolved again, overrides whose
@@ -167,13 +168,27 @@ func writePackageLock(ctx context.Context, a *Adapter, lockfile string, content 
 		return nil, nil, false, "", fmt.Errorf("%s: %w", lockfile, err)
 	}
 	tree.Folder = folderName(dir)
-	req := arbor.Request{Update: map[string]string{}, Pin: map[string]string{}, Lockfile: filepath.Base(lockfile)}
+	req := arbor.Request{Update: map[string]string{}, Pin: map[string]string{}, Install: map[string]map[string]string{}, Lockfile: filepath.Base(lockfile)}
 	for _, m := range moves {
 		if m.Refresh {
 			req.Update[m.Name] = m.Version
 		} else {
 			req.Pin[m.Name] = m.Version
 		}
+		if m.Picked == "" || m.Refresh {
+			continue
+		}
+		at, err := filepath.Rel(dir, filepath.Dir(m.Picked))
+		if err != nil {
+			continue
+		}
+		if at = filepath.ToSlash(at); at == "." {
+			at = ""
+		}
+		if req.Install[at] == nil {
+			req.Install[at] = map[string]string{}
+		}
+		req.Install[at][m.Name] = m.Version
 	}
 	cfg := a.client.config(dir, flavorNPM)
 	if cfg.peers.legacy {

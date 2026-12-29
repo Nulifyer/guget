@@ -15,6 +15,9 @@ import (
 func RecordedLocks(handler func(func(name string) []byte) http.Handler) []locktest.Recorded {
 	var out []locktest.Recorded
 	for _, sc := range scenarios {
+		if sc.install != nil {
+			continue // an estimate does not know the version picked
+		}
 		read := func(name string) string {
 			data, _ := os.ReadFile(filepath.Join("testdata", sc.name, name))
 			return string(data)

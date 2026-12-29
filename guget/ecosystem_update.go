@@ -32,6 +32,8 @@ type ecoUpdate struct {
 	// version from too (a shared Directory.Packages.props). Nil writes
 	// the edited projects' lockfiles only.
 	sharers []*ecoProject
+	// picked are the declarations the user picked a version for.
+	picked []ecoRef
 	// with are the declarations of other packages among edited, which the
 	// update needs moved too.
 	with []ecoRef
@@ -416,6 +418,11 @@ func (up *ecoUpdate) makeChanges(ctx context.Context, files *filePlan) (err erro
 			up.changes = append(up.changes, change)
 			up.changeRefs = append(up.changeRefs, ref)
 			up.changeVersions = append(up.changeVersions, up.versions[i])
+		}
+		if slices.Contains(up.picked, ref) {
+			for j := range update.Lock {
+				update.Lock[j].Picked = ref.project.project.Manifest
+			}
 		}
 		hasCommands := len(update.Commands) > 0 && len(update.Commands[0].Argv) > 0
 		if writer, ok := ref.project.adapter.(ecosystem.LockWriter); ok && len(update.Lock) > 0 && ref.project.project.Lockfile != "" && writer.WritesLock(ref.project.project.Lockfile) {

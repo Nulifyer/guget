@@ -614,14 +614,13 @@ update inside the declared range is `npm update`'s own move, and changes
 only the lockfile. `node_modules` waits for `r`: `✓ Updated alpha to 2.0.0
 (2 files); r restores`.
 
-A version you pick below the range moves only the range when
-`package-lock.json` or `bun.lock` holds a higher version it still allows, as
-`npm install` and `bun install` leave it after such an edit. With `^7.6.0`
-locked at 7.8.6, `guget update semver --version 7.3.0` writes `^7.3.0` and
-warns `semver stays at 7.8.6 in package-lock.json: ^7.3.0 admits it`. When
-another package needs the higher version, the warning names that package.
-`npm install semver@7.3.0` lowers the lockfile too. `pnpm-lock.yaml` and
-`yarn.lock` take the version you pick.
+A version you pick with `v` or `--version` is also the version the lockfile
+takes, lower or higher than the one it holds. With `^7.6.0` locked at 7.8.6,
+`guget update semver --version 7.3.0` writes `^7.3.0` and locks 7.3.0, with
+the transitive packages that move with it, as `npm install semver@7.3.0`
+does. A package that needs the higher version gets its own copy of it.
+`bun.lock` keeps a higher version that the new range still allows, and a
+warning says so.
 
 Guget leaves `package-lock.json` to the restore when:
 

@@ -89,6 +89,16 @@ func TestScenariosMatchNpm(t *testing.T) {
 				for _, name := range sc.update {
 					req.Update[name] = ""
 				}
+				for dir, specs := range sc.install {
+					if req.Install == nil {
+						req.Install = map[string]map[string]string{}
+					}
+					req.Install[dir] = map[string]string{}
+					for _, spec := range specs {
+						name, _, _ := strings.Cut(spec, "@")
+						req.Install[dir][name] = spec[strings.LastIndex(spec, "@")+1:]
+					}
+				}
 				res, err = Build(context.Background(), reg, tree, req, DetectFormat([]byte(after)))
 			}
 			if sc.refuses != "" {

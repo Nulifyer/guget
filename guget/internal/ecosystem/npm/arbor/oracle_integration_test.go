@@ -4,12 +4,15 @@ package arbor
 
 import (
 	"encoding/json"
+	"maps"
 	"net"
 	"net/http"
 	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -132,8 +135,22 @@ func recordScenario(t *testing.T, sc scenario) {
 	if after == "" {
 		after = sc.pkg
 	}
-	writeProject(t, dir, after, sc.afterWorkspace)
 	args := []string{"install"}
+	if sc.install == nil {
+		writeProject(t, dir, after, sc.afterWorkspace)
+	}
+	var dirs []string
+	for _, dir := range slices.Sorted(maps.Keys(sc.install)) {
+		dirs, args = append(dirs, dir), append([]string{"install"}, sc.install[dir]...)
+	}
+	for _, dir := range dirs {
+		// npm installs the same packages in every directory named.
+		if dir == "" && len(dirs) > 1 {
+			args = append(args, "--include-workspace-root")
+		} else if dir != "" {
+			args = append(args, "-w", dir)
+		}
+	}
 	if len(sc.update) > 0 {
 		args = append([]string{"update"}, sc.update...)
 		args = append(args, "--no-save")
@@ -146,4 +163,21 @@ func recordScenario(t *testing.T, sc scenario) {
 		return
 	}
 	copyLock("lock1.json")
+	if sc.install == nil {
+		return
+	}
+	// after is what npm saved.
+	saved := map[string]string{"": after}
+	maps.Copy(saved, sc.workspaces)
+	maps.Copy(saved, sc.afterWorkspace)
+	for ws, want := range saved {
+		got, err := os.ReadFile(filepath.Join(dir, ws, "package.json"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		var g, w any
+		if json.Unmarshal(got, &g) != nil || json.Unmarshal([]byte(want), &w) != nil || !reflect.DeepEqual(g, w) {
+			t.Errorf("npm leaves %s/package.json as\n%s\nthe scenario has\n%s", ws, got, want)
+		}
+	}
 }

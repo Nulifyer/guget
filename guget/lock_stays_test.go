@@ -209,9 +209,9 @@ func TestUpdateToALowerVersionSaysWhatTheLockHolds(t *testing.T) {
 		{"uv in range", "idna", "3.7", idna("uv", ">=3.6", "3.22", "3.6", "3.7", "3.22"), "3.7 uv.lock", "", "version = \"3.7\""},
 		{"uv past the range", "idna", "3.7", idna("uv", ">=3.8", "3.22", "3.7", "3.8", "3.22"), "", "idna stays at 3.22 in uv.lock: >=3.7 admits it", "version = \"3.22\""},
 		{"cargo", "log", "0.4.17", logProject, "", "log stays at 0.4.35 in Cargo.lock: 0.4.17 admits it", "version = \"0.4.35\""},
-		{"npm", "semver", "7.3.0", semver("package-lock.json"), "", "semver stays at 7.8.6 in package-lock.json: ^7.3.0 admits it", "semver-7.8.6.tgz"},
-		{"npm-shrinkwrap", "semver", "7.3.0", semver("npm-shrinkwrap.json"), "", "semver stays at 7.8.6 in npm-shrinkwrap.json: ^7.3.0 admits it", "semver-7.8.6.tgz"},
-		{"npm, needed by another", "semver", "7.3.0", needsSemver, "", "semver stays at 7.8.6 in package-lock.json: lib needs ^7.5.0", "semver-7.8.6.tgz"},
+		{"npm", "semver", "7.3.0", semver("package-lock.json"), "7.3.0 package-lock.json", "", "semver-7.3.0.tgz"},
+		{"npm-shrinkwrap", "semver", "7.3.0", semver("npm-shrinkwrap.json"), "7.3.0 npm-shrinkwrap.json", "", "semver-7.3.0.tgz"},
+		{"npm, needed by another", "semver", "7.3.0", needsSemver, "7.3.0 package-lock.json", "", "node_modules/lib/node_modules/semver\""},
 		{"pnpm", "semver", "7.3.0", semver("pnpm-lock.yaml"), "7.3.0 pnpm-lock.yaml", "", "semver@7.3.0"},
 		{"bun", "semver", "7.3.0", semver("bun.lock"), "", "semver stays at 7.8.6 in bun.lock: bun resolves ^7.3.0 to it", "semver@7.8.6"},
 		{"bun past the pick", "semver", "7.3.0", lowerBun, "7.8.6 bun.lock", "semver goes to 7.8.6 in bun.lock: bun resolves ^7.3.0 to it", "semver@7.8.6"},
@@ -239,4 +239,47 @@ func TestUpdateToALowerVersionSaysWhatTheLockHolds(t *testing.T) {
 			}
 		})
 	}
+}
+
+// A version picked for one workspace leaves the others, whose range admits it
+// too, at the version the lockfile holds, as npm install NAME@VERSION -w a
+// does.
+func TestPickedVersionLowersOneWorkspace(t *testing.T) {
+	root, lockfile := semverProject(t, "package-lock.json")
+	tarball := lockedTarball(t, lockfile)
+	member := func(name, spec string) string {
+		return "{\n  \"name\": \"" + name + "\",\n  \"version\": \"1.0.0\",\n  \"dependencies\": {\n    \"semver\": \"" + spec + "\"\n  }\n}\n"
+	}
+	mustWriteFile(t, filepath.Join(root, "package.json"), "{\n  \"name\": \"app\",\n  \"version\": \"1.0.0\",\n  \"workspaces\": [\n    \"a\",\n    \"b\"\n  ]\n}\n")
+	mustWriteFile(t, filepath.Join(root, "a", "package.json"), member("a", "^7.6.0"))
+	mustWriteFile(t, filepath.Join(root, "b", "package.json"), member("b", "^7.0.0"))
+	mustWriteFile(t, lockfile, `{"name":"app","version":"1.0.0","lockfileVersion":3,"requires":true,"packages":{"":{"name":"app","version":"1.0.0","workspaces":["a","b"]},`+
+		`"a":{"version":"1.0.0","dependencies":{"semver":"^7.6.0"}},"b":{"version":"1.0.0","dependencies":{"semver":"^7.0.0"}},`+
+		`"node_modules/a":{"resolved":"a","link":true},"node_modules/b":{"resolved":"b","link":true},`+
+		`"node_modules/semver":{"version":"7.8.6","resolved":"`+tarball+`","integrity":"sha512-7.8.6"}}}`)
+	code, _, stderr := runHermetic(t, "update", "semver", "--version", "7.3.0", "--project", root, "--file", filepath.Join(root, "a", "package.json"), "--format", "json")
+	if code != ExitSuccess {
+		t.Fatalf("code %d: %s", code, stderr)
+	}
+	var lock struct {
+		Packages map[string]struct{ Version string }
+	}
+	if err := json.Unmarshal([]byte(readFile(t, lockfile)), &lock); err != nil {
+		t.Fatal(err)
+	}
+	if a, b := lock.Packages["a/node_modules/semver"].Version, lock.Packages["node_modules/semver"].Version; a != "7.3.0" || b != "7.8.6" {
+		t.Errorf("a takes %q and b %q, want 7.3.0 and 7.8.6", a, b)
+	}
+}
+
+// lockedTarball is the tarball URL semver has in the package-lock.json at
+// lockfile.
+func lockedTarball(t *testing.T, lockfile string) string {
+	t.Helper()
+	_, rest, _ := strings.Cut(readFile(t, lockfile), `"resolved":"`)
+	url, _, ok := strings.Cut(rest, `"`)
+	if !ok {
+		t.Fatal("package-lock.json has no tarball")
+	}
+	return url
 }

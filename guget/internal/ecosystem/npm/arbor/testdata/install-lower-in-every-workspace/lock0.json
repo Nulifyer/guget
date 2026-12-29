@@ -1,0 +1,54 @@
+{
+  "name": "app",
+  "version": "1.0.0",
+  "lockfileVersion": 3,
+  "requires": true,
+  "packages": {
+    "": {
+      "name": "app",
+      "version": "1.0.0",
+      "workspaces": [
+        "w",
+        "x"
+      ],
+      "dependencies": {
+        "a": "^1.4.0"
+      }
+    },
+    "node_modules/a": {
+      "version": "1.5.0",
+      "resolved": "http://registry.test/a/-/a-1.5.0.tgz",
+      "integrity": "sha512-D6jynTKnTC/1EkMoRaEkY6ScmrKvSuWTyM7nhn1hYzg5LFmEUF8B1bqNlQJPv3h/Gn4+27uMgFWzn1EPMSl4uQ==",
+      "license": "MIT",
+      "dependencies": {
+        "b": "^2.0.0"
+      }
+    },
+    "node_modules/b": {
+      "version": "2.0.0",
+      "resolved": "http://registry.test/b/-/b-2.0.0.tgz",
+      "integrity": "sha512-VevXnQYAIoT6MWBpX6MvlK01a4c6ilVk5j5D5XT/+M/At1mAGPd/Y25WGFRUVEgx7nWrySMURc28bURY3meQrg==",
+      "license": "MIT"
+    },
+    "node_modules/w": {
+      "resolved": "w",
+      "link": true
+    },
+    "node_modules/x": {
+      "resolved": "x",
+      "link": true
+    },
+    "w": {
+      "version": "1.0.0",
+      "dependencies": {
+        "a": "^1.4.0"
+      }
+    },
+    "x": {
+      "version": "1.0.0",
+      "dependencies": {
+        "a": "^1.0.0"
+      }
+    }
+  }
+}
