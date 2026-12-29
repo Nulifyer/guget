@@ -1402,7 +1402,9 @@ const (
 	moveNone     moveBy = iota // nothing newer
 	moveReadOnly               // guget cannot edit the declaration
 	moveUnknown                // its versions are not known
+	moveByHand                 // past a range guget cannot rewrite
 	movePick                   // only v, with a version the user picks
+	moveAsk                    // u, which asks to move a pin or go past a hold
 	moveUpdate                 // u
 )
 
@@ -1445,7 +1447,12 @@ func moveOf(row *model.Row) moveBy {
 	switch {
 	case !slices.ContainsFunc(row.Refs, func(ref model.Ref) bool { return ref.Dependency().Edit.Supported }):
 		return moveReadOnly
-	case row.UpdateTo() != "" || row.PastHold != "":
+	case row.UpdateTo() == "" && row.PastHold != "" && row.BoundHold():
+		return moveByHand
+	case row.UpdateTo() == "" && row.PastHold != "",
+		row.UpdateTo() != "" && slices.ContainsFunc(row.Refs, func(ref model.Ref) bool { return ref.Dependency().Pinned }):
+		return moveAsk
+	case row.UpdateTo() != "":
 		return moveUpdate
 	case row.Stable != "" || row.HeldBack:
 		return movePick

@@ -295,6 +295,10 @@ func (gv *graphView) declaredAdvice(node int) string {
 	switch {
 	case !known || by == moveUpdate:
 		return "u in the package list updates it"
+	case by == moveAsk:
+		return "u in the package list asks to move its pin"
+	case by == moveByHand:
+		return "edit its range by hand"
 	case by == movePick:
 		return "v in the package list picks a newer version"
 	case by == moveUnknown:
