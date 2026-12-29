@@ -701,6 +701,34 @@ var denoProbes = []lockScenario{
 		moves:    []ecosystem.LockMove{pin("t1", "1.1.0")},
 	},
 	{
+		// e 2 needs the x the lockfile had for e 1, with what x needs:
+		// express 5 brings back the proxy-addr of express 4.
+		name: "locked-package-returns",
+		registry: []fakePkg{fpkg("e", rel("1.0.0", 0).with("x", "~1.0.0"), rel("2.0.0", 1).with("x", "^1.0.0")),
+			fpkg("x", rel("1.0.0", 0).with("y", "1.0.0")), fpkg("y", rel("1.0.0", 0), rel("1.1.0", 1))},
+		files: map[string]string{"package.json": pkgJSON(`"dependencies":{"e":"^1.0.0"}`)},
+		after: map[string]string{"package.json": pkgJSON(`"dependencies":{"e":"^2.0.0"}`)},
+		moves: []ecosystem.LockMove{pin("e", "2.0.0")},
+	},
+	{
+		// As above, where y has a newer version x allows: deno takes it.
+		name: "locked-package-returns-with-a-range",
+		registry: []fakePkg{fpkg("e", rel("1.0.0", 0).with("x", "~1.0.0"), rel("2.0.0", 1).with("x", "^1.0.0")),
+			fpkg("x", rel("1.0.0", 0).with("y", "^1.0.0")), fpkg("y", rel("1.0.0", 0), rel("1.1.0", 1))},
+		files: map[string]string{"package.json": pkgJSON(`"dependencies":{"e":"^1.0.0"}`)},
+		after: map[string]string{"package.json": pkgJSON(`"dependencies":{"e":"^2.0.0"}`)},
+		moves: []ecosystem.LockMove{pin("e", "2.0.0")},
+	},
+	{
+		// As above, where x has a peer.
+		name: "locked-package-returns-with-peers",
+		registry: []fakePkg{fpkg("e", rel("1.0.0", 0).with("x", "~1.0.0", "y", "^1.0.0"), rel("2.0.0", 1).with("x", "^1.0.0", "y", "^1.0.0")),
+			fpkg("x", fakeRelease{v: "1.0.0", peer: map[string]string{"y": "^1.0.0"}}), fpkg("y", rel("1.0.0", 0), rel("1.1.0", 1))},
+		files: map[string]string{"package.json": pkgJSON(`"dependencies":{"e":"^1.0.0"}`)},
+		after: map[string]string{"package.json": pkgJSON(`"dependencies":{"e":"^2.0.0"}`)},
+		moves: []ecosystem.LockMove{pin("e", "2.0.0")},
+	},
+	{
 		name:     "probe-ranges",
 		registry: []fakePkg{fpkg("s", rel("1.1.0", 0), rel("1.2.0", 0), rel("2.0.0", 0))},
 		files:    map[string]string{"package.json": pkgJSON(`"dependencies":{"s":"^1.0.0"}`)},
@@ -743,6 +771,8 @@ func denoScenarios() []lockScenario {
 		case "peers-optional-joins":
 			// x joins as op's optional peer: op@1.0.0 becomes op@1.0.0_x@1.0.0.
 			sc.why = "deno resolves the peers of x again"
+		case "locked-package-returns-with-peers":
+			sc.why = "x@1.0.0 has peer dependencies"
 		case "peers-target-moves":
 			// r moves, and with it every id that names it.
 			sc.why = "deno resolves the peers of r again"

@@ -237,7 +237,8 @@ func buildDenoLock(ctx context.Context, a *Adapter, lockfile string, read func(s
 		locked[id] = &denoPackage{name: name, version: version, fields: npm.Obj(id)}
 		byName[name] = append(byName[name], id)
 	}
-	for _, p := range locked {
+	for _, id := range slices.Sorted(maps.Keys(locked)) {
+		p := locked[id]
 		for _, field := range []string{"dependencies", "optionalDependencies", "optionalPeers"} {
 			list, _ := p.fields.Get(field).([]any)
 			for _, x := range list {
@@ -326,7 +327,8 @@ func buildDenoLock(ctx context.Context, a *Adapter, lockfile string, read func(s
 	peerFixed := map[string]bool{}
 	peerPkgs := map[string]bool{}    // names of packages with peers
 	peerIDs := map[string][]string{} // name -> its ids, as locked
-	for _, p := range inGraph {
+	for _, id := range slices.Sorted(maps.Keys(inGraph)) {
+		p := inGraph[id]
 		peers, err := reg.reg.peers(ctx, p.name, denoBase(p.version))
 		if err != nil {
 			return nil, nil, err
@@ -413,7 +415,7 @@ func buildDenoLock(ctx context.Context, a *Adapter, lockfile string, read func(s
 			}
 			adds = append(adds, addition{n, v})
 			id := n.name + "@" + v
-			if fresh[id] == nil && locked[id] == nil && !slices.Contains(keys, id) {
+			if fresh[id] == nil && inGraph[id] == nil && !slices.Contains(keys, id) {
 				keys = append(keys, id)
 			}
 		}
@@ -428,11 +430,8 @@ func buildDenoLock(ctx context.Context, a *Adapter, lockfile string, read func(s
 			if fresh[id] != nil || inGraph[id] != nil {
 				continue
 			}
-			if p := locked[id]; p != nil {
-				// A version the lockfile had, no longer reached until now.
-				reach(id)
-				continue
-			}
+			// deno forgets a locked version nothing reaches: one that
+			// returns is resolved as a new one, its dependencies too.
 			p, err := denoFreshPackage(mans[id])
 			if err != nil {
 				return nil, nil, err
@@ -477,7 +476,8 @@ func buildDenoLock(ctx context.Context, a *Adapter, lockfile string, read func(s
 		return found, found != ""
 	}
 	var manifestNeeded []string
-	for id, p := range inGraph {
+	for _, id := range slices.Sorted(maps.Keys(inGraph)) {
+		p := inGraph[id]
 		if p.fields == nil {
 			continue
 		}
@@ -559,7 +559,8 @@ func buildDenoLock(ctx context.Context, a *Adapter, lockfile string, read func(s
 	}
 	resolved := map[string]string{}
 	var held []string
-	for req, r := range roots {
+	for _, req := range slices.Sorted(maps.Keys(roots)) {
+		r := roots[req]
 		rng, fixed := r.rng, ""
 		if peerPkgs[r.name] {
 			rng, fixed = "", lockedTo(req, r.name)
@@ -588,19 +589,21 @@ func buildDenoLock(ctx context.Context, a *Adapter, lockfile string, read func(s
 		}
 	}
 	// Packages with peers, and those they are locked with, keep their ids.
-	for id, p := range final {
+	for _, id := range slices.Sorted(maps.Keys(final)) {
+		p := final[id]
 		if peerFixed[p.name] && !slices.Contains(peerIDs[p.name], id) {
 			return nil, nil, refuse("deno resolves the peers of %s again", p.name)
 		}
 	}
 	// deprecated as the registry has it now.
-	for _, p := range final {
+	for _, id := range slices.Sorted(maps.Keys(final)) {
+		p := final[id]
 		if p.fields == nil {
 			continue
 		}
 		doc := docs[p.name]
 		if doc == nil {
-			return nil, nil, refuse("%s is no longer in the registry", p.id())
+			return nil, nil, refuse("guget did not read %s from the registry", p.name)
 		}
 		found := false
 		for _, pv := range doc.Versions {
