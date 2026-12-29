@@ -1112,9 +1112,10 @@ only older versions, `add` writes the newest version it allows and warns:
 `Sub stops at 1.5.0, not 2.0.0: Auto 1.0.0 allows Sub < 2.0.0 only
 (T.csproj)`. An npm version whose peer dependencies the project's declared
 ranges cannot meet is passed over too: `pinia stops at 3.0.4, not 4.1.1: it
-needs typescript >=5.6.0, declared as ~5.1.3 (package.json)`. When
-no version fits, `add` writes nothing and exits 4: `edit refused: no version of
-newer fits; 2.0.0: it needs typescript >=5.9.0, declared as ~5.1.3
+needs typescript >=5.6.0, declared as ~5.1.3 (package.json)`. So is a NuGet
+version that needs a package [no source has](#let-guget-choose-the-version).
+When no version fits, `add` writes nothing and exits 4: `edit refused: no
+version of newer fits; 2.0.0: it needs typescript >=5.9.0, declared as ~5.1.3
 (package.json); --version 2.0.0 adds it anyway`. `--version` goes past the
 limit, and so does `--update-target stable`, without this warning. To check,
 `add` asks the registries about the packages the project declares.

@@ -1977,9 +1977,10 @@ type AddLimiter interface {
 	// keep: one whose package allows older versions of name only
 	// (Blocker.Limit), one that has no version the package works with
 	// (Blocker.Minimum), and one the package needs above the version u keeps
-	// it at (Blocker.Ceiling), with prereleases as u counts them. It knows
-	// the limits of packages Assess has read, and may ask the registries
-	// about name's dependencies; those it could not read are returned.
+	// it at (Blocker.Ceiling), with prereleases as u counts them. A
+	// dependency no source has is one too (Blocker.Lack). It knows the
+	// limits of packages Assess has read, and may ask the registries about
+	// name's dependencies; those it could not read are returned.
 	AddLimits(ctx context.Context, project Project, name, version string, prereleases bool) ([]Blocker, []ReadFailure)
 }
 

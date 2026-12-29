@@ -274,9 +274,43 @@ func (a *Adapter) addCompanions(ctx context.Context, project ecosystem.Project, 
 	return s.ceilings.Limits(p, name, to), failures
 }
 
+// addLacks are the dependencies a new reference of packageID at to in p would
+// bring that no source has (Need.Lack), reading what it takes to know.
+func (a *Adapter) addLacks(ctx context.Context, p *msbuild.ParsedProject, packageID string, to nugetversion.SemVer) ([]ecosystem.Blocker, []ecosystem.ReadFailure) {
+	indirect := func() (*Indirect, nugetconfig.Workspace) {
+		a.mu.Lock()
+		graph, sources, gen := a.graph, a.sources, a.metadataGen
+		a.mu.Unlock()
+		if graph == nil {
+			return nil, sources
+		}
+		a.limitMu.Lock()
+		defer a.limitMu.Unlock()
+		return a.indirectLocked(a.limitMemoLocked(graph, gen), sources), sources
+	}
+	failures := a.readDependencies(ctx, func() (out []dependencyRequest) {
+		if x, sources := indirect(); x != nil {
+			for _, id := range x.Unread(p, packageID, to) {
+				out = a.addRequest(out, sources, id, x.Name(id), p)
+			}
+		}
+		return out
+	})
+	var out []ecosystem.Blocker
+	if x, _ := indirect(); x != nil {
+		for _, need := range x.Needs(p, packageID, to) {
+			if need.Lack != "" {
+				out = append(out, ecosystem.Blocker{Dep: -1, Project: need.Project, Name: need.Name, Minimum: need.Minimum, Lack: need.Lack})
+			}
+		}
+	}
+	return out, failures
+}
+
 // AddLimits are the installed packages whose dependency ranges a new
 // reference of name at version would break (Limits), or else those it needs
-// above the version u keeps them at (Companions).
+// above the version u keeps them at (Companions), or else what it needs that
+// no source has.
 func (a *Adapter) AddLimits(ctx context.Context, project ecosystem.Project, name, version string, prereleases bool) ([]ecosystem.Blocker, []ecosystem.ReadFailure) {
 	to := nugetversion.ParseSemVer(version)
 	a.mu.Lock()
@@ -291,7 +325,11 @@ func (a *Adapter) AddLimits(ctx context.Context, project ecosystem.Project, name
 		return limits, nil
 	}
 	needs, failures := a.addCompanions(ctx, project, name, to, prereleases)
-	return referenceBlockers(project, self, func(*msbuild.ParsedProject) []Need { return needs }), failures
+	if held := referenceBlockers(project, self, func(*msbuild.ParsedProject) []Need { return needs }); len(held) > 0 {
+		return held, failures
+	}
+	lacks, unread := a.addLacks(ctx, p, name, to)
+	return lacks, append(failures, unread...)
 }
 
 // ValidSpec accepts the version forms a PackageReference takes: a version, a

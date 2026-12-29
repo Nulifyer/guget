@@ -178,3 +178,75 @@ func TestAddTakesPeersTheProjectAccepts(t *testing.T) {
 		t.Errorf("exit %d, %s\n%s", code, got, stderr)
 	}
 }
+
+// A NuGet version that needs a package no source has, or a version of one that
+// none has, is passed over by add as by update. --version writes it.
+func TestAddLeavesAVersionWhoseDependencyIsMissing(t *testing.T) {
+	for _, tc := range []struct {
+		name, pkg string
+		args      []string
+		want      string
+		says      string
+	}{
+		{"no source has it", "Ghosted", nil, "1.0.0", "Ghosted stops at 1.0.0, not 2.0.0: " + lacksGhost},
+		{"no source has the version", "Future", nil, "1.0.0", "Future stops at 1.0.0, not 2.0.0: " + lacksFuture},
+		{"missing deeper in the chain", "Deep", nil, "1.0.0", "Deep stops at 1.0.0, not 2.0.0: " + lacksGhost},
+		{"nothing is missing", "CmpA", nil, "2.0.0", ""},
+		{"no version fits", "Kept", nil, "", "edit refused: no version of Kept fits; 2.0.0: " + lacksGhost + "; --version 2.0.0 adds it anyway"},
+		{"a version named", "Ghosted", []string{"--version", "2.0.0"}, "2.0.0", ""},
+		{"the stable target", "Ghosted", []string{"--update-target", "stable"}, "2.0.0", ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			work := bulkCase{file: "one/one.csproj", feeds: oneFeed(lackingFeed...), files: map[string]string{"one/one.csproj": netProject("G", "1.0.0")}}
+			work.serve(t)
+			root := work.write(t)
+			project := filepath.Join(root, "one", "one.csproj")
+			code, _, stderr := runHermetic(t, append([]string{"add", tc.pkg, "--file", project, "--project", root}, tc.args...)...)
+			t.Logf("add exits %d, says:\n%s", code, stderr)
+			want, wantCode := "G 1.0.0", ExitRefused
+			if tc.want != "" {
+				want, wantCode = want+", "+tc.pkg+" "+tc.want, ExitSuccess
+			}
+			got := strings.Split(versionsIn(t, project), ", ")
+			slices.Sort(got)
+			wanted := strings.Split(want, ", ")
+			slices.Sort(wanted)
+			if code != wantCode || !slices.Equal(got, wanted) {
+				t.Errorf("exit %d, %q, want %d, %q", code, got, wantCode, wanted)
+			}
+			if tc.says != "" && strings.Count(stderr, tc.says) != 1 || tc.says == "" && strings.Contains(stderr, "stops at") {
+				t.Errorf("add does not say %q once:\n%s", tc.says, stderr)
+			}
+			if tc.want == "" || len(tc.args) > 0 {
+				return
+			}
+			root = work.write(t)
+			g := newGoldenApp(t, root, 200, 40)
+			info, err := packageForAdd(t.Context(), g.m.eco.projects[0], "", tc.pkg, "")
+			if err != nil || info.AddVersion != tc.want {
+				t.Errorf("/ opens on %q: %v", info.AddVersion, err)
+			}
+		})
+	}
+}
+
+// A dependency that cannot be read keeps nothing out: add writes the newest
+// version, says so, and exits 7. Each package is read once.
+func TestAddSaysWhichDependencyItCouldNotRead(t *testing.T) {
+	isolateNuGetUser(t)
+	feed := newGoldenFeed(t, []goldenFeedPackage{nugetPackage("G", "1.0.0"), nugetPackage("Deep", "1.0.0", "2.0.0 Mid=[1.0.0,)"),
+		nugetPackage("Mid", "1.0.0 Ghost=[1.0.0,)"), {id: "Ghost", fail: "broken"}}, false)
+	root := t.TempDir()
+	mustWriteFile(t, filepath.Join(root, "NuGet.Config"), `<configuration><packageSources><clear/><add key="local" value="`+feed.indexURL()+`"/></packageSources></configuration>`)
+	project := filepath.Join(root, "one.csproj")
+	mustWriteFile(t, project, netProject("G", "1.0.0"))
+	code, _, stderr := runHermetic(t, "add", "Deep", "--project", root)
+	if got := versionsIn(t, project); code != ExitPartial || !strings.Contains(got, "Deep 2.0.0") || strings.Count(stderr, "could not read Ghost to check") != 1 {
+		t.Errorf("exit %d, %s:\n%s", code, got, stderr)
+	}
+	for _, id := range []string{"Deep", "Mid"} {
+		if n := feed.registrationReadsOf(id); n != 1 {
+			t.Errorf("add reads %s %d times", id, n)
+		}
+	}
+}
