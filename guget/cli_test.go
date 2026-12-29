@@ -424,6 +424,7 @@ func (failingCLIWriter) Write([]byte) (int, error) { return 0, errors.New("close
 func TestMutationReportingFailureExplainsCommittedChanges(t *testing.T) {
 	root := t.TempDir()
 	project := writeCLIProject(t, root, "App", `<Project><ItemGroup><PackageReference Include="Example" Version="1.0.0" /></ItemGroup></Project>`)
+	useNuGetFeed(t, root, "Example")
 	var stderr bytes.Buffer
 	runtime := cliRuntime{stdout: failingCLIWriter{}, stderr: &stderr}
 	code := runtime.dispatch(context.Background(), []string{"update", "Example", "--project", root, "--file", project, "--version", "2.0.0", "--format", "json"})
@@ -436,6 +437,7 @@ func TestMutationReportingFailureExplainsCommittedChanges(t *testing.T) {
 func TestMutationRestoreFailureHasMachineResult(t *testing.T) {
 	root := t.TempDir()
 	project := writeCLIProject(t, root, "App", `<Project><ItemGroup><PackageReference Include="Example" Version="1.0.0" /></ItemGroup></Project>`)
+	useNuGetFeed(t, root, "Example")
 	var stdout, stderr bytes.Buffer
 	runtime := cliRuntime{stdout: &stdout, stderr: &stderr, runCommand: func(context.Context, string, []string, io.Reader, io.Writer, io.Writer) error {
 		return errors.New("restore unavailable")

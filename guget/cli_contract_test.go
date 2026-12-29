@@ -740,6 +740,7 @@ func TestPathsMatchAcrossListAndPlan(t *testing.T) {
 		t.Skipf("symlinks unavailable: %v", err)
 	}
 	writeCLIProject(t, real, "App", `<Project><ItemGroup><PackageReference Include="Example" Version="1.0.0" /></ItemGroup></Project>`)
+	useNuGetFeed(t, real, "Example")
 	_, listOutput, _ := runHermetic(t, "list", "--project", alias, "--format", "{{.projectPath}}")
 	_, planOutput, _ := runHermetic(t, "update", "Example", "--all", "--version", "2.0.0", "--project", alias, "--dry-run", "--format", "{{.path}}")
 	want := filepath.Join(alias, "App", "App.csproj") + "\n"
