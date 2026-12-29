@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"maps"
+	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
@@ -400,13 +401,23 @@ func (a *Adapter) getters(project ecosystem.Project, p *msbuild.ParsedProject, k
 // project that gets it: project, or those that read the file kind names.
 func (a *Adapter) addBlockers(ctx context.Context, project ecosystem.Project, p *msbuild.ParsedProject, name, kind string, to nugetversion.SemVer) ([]ecosystem.Blocker, []ecosystem.ReadFailure) {
 	a.mu.Lock()
-	workspace := a.workspace
+	workspace, graph := a.workspace, a.graph
 	a.mu.Unlock()
 	var out []ecosystem.Blocker
 	var failures []ecosystem.ReadFailure
 	for _, p := range a.getters(project, p, kind) {
 		needs, unread := a.addNeeds(ctx, p, name, to)
-		out, failures = append(out, blockersFor(workspace, project, needs)...), append(failures, unread...)
+		failures = append(failures, unread...)
+		for _, need := range needs {
+			restores := p
+			if q := graph.byKey[OwnerKey(filepath.Clean(need.Project))]; q != nil {
+				restores = q
+			}
+			for _, b := range blockersFor(workspace, project, []Need{need}) {
+				b.Tolerated = need.Lack == "" && restores.AllowsDowngrade(need.Name)
+				out = append(out, b)
+			}
+		}
 	}
 	return out, failures
 }
@@ -461,7 +472,7 @@ func (a *Adapter) AddUnmet(ctx context.Context, project ecosystem.Project, name,
 		if p.FilePath != project.Manifest {
 			own = ecosystem.Project{Ecosystem: ecosystem.NuGet, Manifest: p.FilePath}
 		}
-		if newer { // or nothing can ask for one
+		if newer && !p.AllowsDowngrade(name) { // or nothing can ask for one
 			floors, unread := a.addFloors(ctx, own, p, name, to)
 			out, failures = append(out, floors...), append(failures, unread...)
 		}

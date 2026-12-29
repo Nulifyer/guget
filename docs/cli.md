@@ -757,7 +757,10 @@ the project already declares:
 A package that the same command moves far enough gives no warning. NuGet restore
 installs a version above the range that another package allows, with a warning
 of its own (NU1608), so Guget warns about that only where the project makes it
-an error.
+an error, or where a project that references yours has that other package,
+since its restore fails (NU1107). A project whose `NoWarn` lists NU1605, or
+whose reference to the package does, accepts a version below what another
+package needs, so Guget does not warn there.
 When a registry does not answer for what the version needs, Guget writes the
 version and warns `could not read`. That does not change the exit code either.
 
@@ -1217,7 +1220,7 @@ when the project's own tool would refuse the result: `X 2.0.0: it needs Y
 
 | Project | `--version` warns when |
 | --- | --- |
-| NuGet | A package the version needs is missing from every source or declared lower. Or a package your project declares, or one of a project it references, needs a newer version than the one you name (NU1605). A version above what a declared package allows (NU1608) counts only where the project makes that an error, with `TreatWarningsAsErrors` or `WarningsAsErrors`. |
+| NuGet | A package the version needs is missing from every source or declared lower. Or a package your project declares, or one of a project it references, needs a newer version than the one you name (NU1605, unless `NoWarn` lists it). A version above what a declared package allows (NU1608) counts only where the project makes that an error, with `TreatWarningsAsErrors` or `WarningsAsErrors`, or when the package that sets the limit is in a project that references yours (NU1107). |
 | npm | A peer dependency is not met, unless `legacy-peer-deps` or `force` is set. |
 | pnpm | The same, only with `strictPeerDependencies: true` in `pnpm-workspace.yaml`, or with `strict-peer-dependencies=true` in `.npmrc` for pnpm 10 and earlier. |
 | yarn, bun | Never: they install the package with a warning of their own. |

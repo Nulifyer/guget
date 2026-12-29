@@ -506,6 +506,7 @@ func (e *evaluator) finish(lists map[string][]*item) {
 			Conditional: reference.conditional || referenceUncertain[reference], Duplicate: referenceDuplicates[reference],
 			PrivateAssets:      reference.metadata("PrivateAssets").Text,
 			PrivateAssetsKnown: reference.metadata("PrivateAssets").Known && !reference.metadata("PrivateAssets").conditional,
+			NoWarn:             reference.metadata("NoWarn").Text,
 			Implicit:           strings.EqualFold(reference.metadata("IsImplicitlyDefined").Text, "true"),
 		}
 		if sdk, ok := result.SDKOf(reference.file); ok {

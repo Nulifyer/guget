@@ -139,26 +139,56 @@ func (a *Adapter) addFloors(ctx context.Context, project ecosystem.Project, p *m
 	return referenceBlockers(project, []*msbuild.ParsedProject{p}, func(*msbuild.ParsedProject) []Need { return needs }), failures
 }
 
-// caps are the references of p that allow packageID only below to, where the
-// project has restore refuse that (ParsedProject.RangeErrors). It reads the
-// packages p references.
+// caps are the references that allow packageID only below to, where restore
+// refuses that. In p's own restore it does when the project says so
+// (ParsedProject.RangeErrors): they are p's, and those of the projects p builds
+// against. In the restore of a project that builds against p and has no
+// reference to packageID, it always does (NU1107): they are that project's. It
+// reads the packages they name.
 func (a *Adapter) caps(ctx context.Context, project ecosystem.Project, p *msbuild.ParsedProject, packageID string, to nugetversion.SemVer) ([]ecosystem.Blocker, []ecosystem.ReadFailure) {
-	if !p.RangeErrors {
-		return nil, nil
-	}
 	a.mu.Lock()
-	sources := a.sources
+	sources, graph := a.sources, a.graph
 	a.mu.Unlock()
+	var holders []*msbuild.ParsedProject
+	if p.RangeErrors {
+		holders = append(holders, p)
+		if graph != nil {
+			for _, path := range graph.references[p.FilePath] {
+				if q := graph.byKey[OwnerKey(filepath.Clean(path))]; q != nil && q != p {
+					holders = append(holders, q)
+				}
+			}
+		}
+	}
+	below := len(holders) // holders[1:below] are projects p builds against
+	if graph != nil && !privateReference(p, strings.ToLower(packageID)) {
+		for _, q := range graph.referencedBy[OwnerKey(filepath.Clean(p.FilePath))] {
+			if !ReferencesPackage(q, packageID) {
+				holders = append(holders, q)
+			}
+		}
+	}
+	counts := func(at int, id string) bool {
+		return !strings.EqualFold(id, packageID) && (at == 0 || at >= below || !privateReference(holders[at], strings.ToLower(id)))
+	}
 	info := a.cachedInfo(sources)
 	failures := a.readDependencies(ctx, func() (requests []dependencyRequest) {
-		for ref := range p.Packages {
-			if !strings.EqualFold(ref.Name, packageID) && info(p, ref.Name) == nil {
-				requests = a.addRequest(requests, sources, strings.ToLower(ref.Name), ref.Name, p)
+		for at, q := range holders {
+			for ref := range q.Packages {
+				if counts(at, ref.Name) && info(q, ref.Name) == nil {
+					requests = a.addRequest(requests, sources, strings.ToLower(ref.Name), ref.Name, q)
+				}
 			}
 		}
 		return requests
 	})
-	return referenceBlockers(project, []*msbuild.ParsedProject{p}, func(p *msbuild.ParsedProject) []Need {
-		return Limits(p, packageID, to, func(id string) *feed.PackageInfo { return info(p, id) })
-	}), failures
+	var needs []Need
+	for at, q := range holders {
+		for _, need := range Limits(q, packageID, to, func(id string) *feed.PackageInfo { return info(q, id) }) {
+			if counts(at, need.Name) {
+				needs = append(needs, need)
+			}
+		}
+	}
+	return referenceBlockers(project, []*msbuild.ParsedProject{p}, func(*msbuild.ParsedProject) []Need { return needs }), failures
 }

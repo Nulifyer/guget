@@ -32,6 +32,7 @@ func TestANamedNuGetVersionAnotherPackageRulesOutWarns(t *testing.T) {
 		return map[string]string{"one/one.csproj": droppedProject("net8.0", []string{"Log 5.0.0"}, "lib"), "lib/lib.csproj": netProject(refs...)}
 	}
 	const all, sink = "<TreatWarningsAsErrors>true</TreatWarningsAsErrors>", "Log 3.0.0: Sink 2.0.0 allows Log >= 4.0.0 only (one.csproj)" + fails
+	const quiet = "<NoWarn>$(NoWarn);NU1605</NoWarn>"
 	const cap = "Log 4.0.0: Capper 1.0.0 allows Log < 4.0.0 only (one.csproj)" + fails
 	shared := with("<V>5.0.0</V>", shapeProject(`<ItemGroup><PackageReference Include="Log" Version="$(V)"/><PackageReference Include="Sink" Version="2.0.0"/></ItemGroup>`))
 	for _, tc := range []struct {
@@ -49,6 +50,17 @@ func TestANamedNuGetVersionAnotherPackageRulesOutWarns(t *testing.T) {
 		{"update, as needed", "update", "4.0.0", one(netProject("Sink", "2.0.0", "Log", "5.0.0")), ""},
 		{"update, a package of a referenced project", "update", "3.0.0", lib("Sink", "2.0.0"), "Log 3.0.0: Sink 2.0.0 allows Log >= 4.0.0 only (lib.csproj)" + fails},
 		{"update, a referenced project's own", "update", "3.0.0", lib("Log", "4.0.0"), "Log 3.0.0: lib/lib.csproj pins Log to 4.0.0" + fails},
+		{"update, a project that accepts downgrades", "update", "3.0.0", with(quiet, netProject("Sink", "2.0.0", "Log", "5.0.0")), ""},
+		{"update, a reference that accepts them", "update", "3.0.0", one(strings.Replace(netProject("Sink", "2.0.0", "Log", "5.0.0"), `Version="5.0.0"`, `Version="5.0.0" NoWarn="NU1605"`, 1)), ""},
+		{"update, a referenced project that accepts them for itself", "update", "3.0.0", map[string]string{
+			"one/one.csproj": droppedProject("net8.0", []string{"Log 5.0.0"}, "lib"), "lib/lib.csproj": strings.Replace(netProject("Sink", "2.0.0"), "<PropertyGroup>", "<PropertyGroup>"+quiet, 1)},
+			"Log 3.0.0: Sink 2.0.0 allows Log >= 4.0.0 only (lib.csproj)" + fails},
+		{"update, a cap of a referenced project's package", "update", "4.0.0", map[string]string{
+			"one/one.csproj": strings.Replace(droppedProject("net8.0", []string{"Log 3.0.0"}, "lib"), "<PropertyGroup>", "<PropertyGroup>"+all, 1), "lib/lib.csproj": netProject("Capper", "1.0.0")},
+			strings.Replace(cap, "one.csproj", "lib.csproj", 1)},
+		{"update, a cap in a project that builds against it", "update", "4.0.0", map[string]string{
+			"one/one.csproj": netProject("Log", "3.0.0"), "app/app.csproj": droppedProject("net8.0", []string{"Capper 1.0.0"}, "one")},
+			strings.Replace(cap, "one.csproj", "app.csproj", 1)},
 		{"add, a cap restore warns of", "add", "4.0.0", one(netProject("Capper", "1.0.0")), ""},
 		{"add, a cap that is an error", "add", "4.0.0", with(all, netProject("Capper", "1.0.0")), cap},
 		{"update, a cap that is an error", "update", "4.0.0", with("<WarningsAsErrors>$(WarningsAsErrors);NU1608</WarningsAsErrors>", netProject("Capper", "1.0.0", "Log", "3.0.0")), cap},
@@ -87,6 +99,19 @@ func TestANamedNuGetVersionAnotherPackageRulesOutWarns(t *testing.T) {
 				t.Errorf("v says:\n%s", log)
 			}
 		})
+	}
+}
+
+// A project whose NoWarn lists NU1605 gets a named version that needs a declared
+// package newer without a word too, and one without it a warning.
+func TestAProjectThatAcceptsDowngradesGetsNoWarningOfOne(t *testing.T) {
+	for _, quiet := range []string{"", "<NoWarn>NU1605</NoWarn>"} {
+		work := bulkCase{feeds: oneFeed(floorFeed...), files: map[string]string{"one/one.csproj": strings.Replace(netProject("Log", "3.0.0"), "<PropertyGroup>", "<PropertyGroup>"+quiet, 1)}}
+		work.serve(t)
+		code, _, stderr := runHermetic(t, "add", "Sink", "--version", "2.0.0", "--project", work.write(t))
+		if warns := strings.Contains(stderr, "it needs Log >=4.0.0, declared as 3.0.0 (one.csproj); restore may fail"); code != ExitSuccess || warns != (quiet == "") {
+			t.Errorf("%q: exit %d: %s", quiet, code, stderr)
+		}
 	}
 }
 

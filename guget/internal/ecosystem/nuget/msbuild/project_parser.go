@@ -310,6 +310,10 @@ type ParsedProject struct {
 	// package allows (NU1608), which it otherwise only warns of.
 	RangeErrors bool
 
+	// downgrades has the lower-cased packages, "" for all, of which restore
+	// accepts a reference below what another package needs (AllowsDowngrade).
+	downgrades map[string]bool
+
 	// SDKs are the SDKs from NuGet packages static evaluation read, whose
 	// files declare packages the project does not own (Evaluation.SDKs).
 	SDKs []SDK
@@ -535,6 +539,11 @@ func parseCsprojWith(filePath string, options Options) (*ParsedProject, error) {
 	result.RestoreSources, result.RestoreAdditionalProjectSources = restoreSourceProperties(filePath, evaluation)
 	result.Audit = AuditSettings(filePath, evaluation)
 	result.RangeErrors = warningIsError(evaluation, "NU1608")
+	property, _, _ := evaluation.Property("NoWarn") // "$(NoWarn);NU1605" is not known whole
+	result.downgrades = map[string]bool{"": listsWarning(property, downgradeWarning)}
+	for _, pkg := range evaluation.References {
+		result.downgrades[strings.ToLower(pkg.ID)] = listsWarning(pkg.NoWarn, downgradeWarning)
+	}
 	result.AddTargets = addTargets(evaluation, result.FileName)
 	result.SDKs = evaluation.SDKs
 	for _, e := range inner {
@@ -558,10 +567,27 @@ func parseCsprojWith(filePath string, options Options) (*ParsedProject, error) {
 func warningIsError(evaluation *Evaluation, code string) bool {
 	lists := func(property string) bool {
 		text, _, _ := evaluation.Property(property) // "$(NoWarn);NU1608" is not known whole
-		return slices.ContainsFunc(strings.FieldsFunc(text, func(r rune) bool { return strings.ContainsRune(";, \t\r\n", r) }), func(item string) bool { return strings.EqualFold(item, code) })
+		return listsWarning(text, code)
 	}
 	all, known, _ := evaluation.Property("TreatWarningsAsErrors")
 	return !lists("NoWarn") && !lists("WarningsNotAsErrors") && (lists("WarningsAsErrors") || known && strings.EqualFold(strings.TrimSpace(all), "true"))
+}
+
+// downgradeWarning is restore's code for a reference below what another package
+// needs, an error unless NoWarn lists it.
+const downgradeWarning = "NU1605"
+
+// AllowsDowngrade reports whether restore of the project accepts a reference of
+// its own to packageID below what another package needs: NoWarn lists NU1605, in
+// the project or on the reference. A referenced project's NoWarn does not count.
+func (pp *ParsedProject) AllowsDowngrade(packageID string) bool {
+	return pp.downgrades[""] || pp.downgrades[strings.ToLower(packageID)]
+}
+
+// listsWarning reports whether text, a list such as NoWarn's, has the warning
+// code.
+func listsWarning(text, code string) bool {
+	return slices.ContainsFunc(strings.FieldsFunc(text, func(r rune) bool { return strings.ContainsRune(";, \t\r\n", r) }), func(item string) bool { return strings.EqualFold(item, code) })
 }
 
 // addTargets lists where a new reference can go: the project, the

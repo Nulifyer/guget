@@ -144,6 +144,7 @@ type Package struct {
 	// PrivateAssetsKnown is false when PrivateAssets depends on what
 	// static evaluation could not decide.
 	PrivateAssetsKnown bool
+	NoWarn             string
 	Global             bool // from a GlobalPackageReference
 	Implicit           bool // IsImplicitlyDefined
 	Conditional        bool // depends on a condition the evaluator could not decide
