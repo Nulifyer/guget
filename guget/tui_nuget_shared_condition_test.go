@@ -37,7 +37,7 @@ func TestUpdateMarksWhatSharesAFrameworksEntry(t *testing.T) {
 		marked           []string
 	}{
 		{"from a project", "One.csproj", "Shared.props", shared, "2 projects", []string{"One.csproj A", "Two.csproj A"}},
-		{"from the imported file", "Shared.props", "Shared.props", shared, "", []string{"Shared.props A"}},
+		{"from the imported file", "Shared.props", "Shared.props", shared, "", []string{"One.csproj A", "Two.csproj A", "Shared.props A"}},
 		{"in a project file", "One.csproj", "One.csproj", map[string]string{"One.csproj": both + items + "</Project>"}, "", []string{"One.csproj A"}},
 		{"one property for each framework", "One.csproj", "Shared.props", map[string]string{"Shared.props": property("V8", "V9"), "One.csproj": both + end}, "2 uses", []string{"One.csproj A", "One.csproj B"}},
 		{"one property defined for each framework", "One.csproj", "Shared.props", map[string]string{"Shared.props": property("V", "V"), "One.csproj": both + end}, "2 uses", []string{"One.csproj A", "One.csproj B"}},

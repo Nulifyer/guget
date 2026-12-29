@@ -781,7 +781,7 @@ func touchedByUpdate(edited []ecoRef, projects []*ecoProject, mark func(*ecoProj
 			}
 			for i, other := range p.project.Dependencies {
 				sameEntry := !p.project.Imported && dep.VersionRef != "" && other.Via == dep.Via && other.VersionRef == dep.VersionRef && other.VersionOwner == dep.VersionOwner
-				if sameEntry || (p == ref.project && i == ref.index) {
+				if sameEntry || readsFileEntry(ref, p, other) || (p == ref.project && i == ref.index) {
 					if mark != nil {
 						mark(p, i)
 					}
@@ -793,6 +793,16 @@ func touchedByUpdate(edited []ecoRef, projects []*ecoProject, mark func(*ecoProj
 		}
 	}
 	return touched
+}
+
+// readsFileEntry reports whether other, a declaration of p, takes its version
+// from ref, an entry an imported file writes itself. Such an entry has no Via,
+// and a VersionRef only when the file has several for the package.
+func readsFileEntry(ref ecoRef, p *ecoProject, other ecosystem.Dependency) bool {
+	file, dep := ref.project.project, ref.project.project.Dependencies[ref.index]
+	return file.Imported && dep.Via == "" && !p.project.Imported && p.project.Ecosystem == file.Ecosystem &&
+		other.Via != ecosystem.ViaProperty && other.VersionOwner == dep.VersionOwner &&
+		samePackage(file.Ecosystem, other.Name, dep.Name) && (dep.VersionRef == "" || other.VersionRef == dep.VersionRef)
 }
 
 // sharedDefinitions says which other packages the update moves by writing a

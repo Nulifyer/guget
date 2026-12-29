@@ -91,18 +91,14 @@ func editedDeclarations(m *App) []string {
 // u on an imported file's own row marks the projects that read what it
 // wrote.
 func TestUpdateOfAnImportedFileMarksItsReaders(t *testing.T) {
-	const pinned = "TestUpdateMarksWhatSharesAFrameworksEntry expects the file alone to be marked for a version written on the reference; not decided"
-	for _, tc := range []struct{ name, shared, skip string }{
-		{"a property for each framework", sharedProperties("V8", "V9", "A"), ""},
-		{"a property defined for each framework", sharedProperties("V", "V", "A"), ""},
-		{"a property", `<Project><PropertyGroup><V>1.0.0</V></PropertyGroup><ItemGroup><PackageReference Include="A" Version="$(V)"/></ItemGroup></Project>`, ""},
-		{"a version for each framework", `<Project><ItemGroup><PackageReference Include="A" Version="1.0.0" Condition="'$(TargetFramework)' == 'net8.0'"/><PackageReference Include="A" Version="1.1.0" Condition="'$(TargetFramework)' == 'net9.0'"/></ItemGroup></Project>`, pinned},
-		{"a version", `<Project><ItemGroup><PackageReference Include="A" Version="1.0.0"/></ItemGroup></Project>`, pinned},
+	for _, tc := range []struct{ name, shared string }{
+		{"a property for each framework", sharedProperties("V8", "V9", "A")},
+		{"a property defined for each framework", sharedProperties("V", "V", "A")},
+		{"a property", `<Project><PropertyGroup><V>1.0.0</V></PropertyGroup><ItemGroup><PackageReference Include="A" Version="$(V)"/></ItemGroup></Project>`},
+		{"a version for each framework", `<Project><ItemGroup><PackageReference Include="A" Version="1.0.0" Condition="'$(TargetFramework)' == 'net8.0'"/><PackageReference Include="A" Version="1.1.0" Condition="'$(TargetFramework)' == 'net9.0'"/></ItemGroup></Project>`},
+		{"a version", `<Project><ItemGroup><PackageReference Include="A" Version="1.0.0"/></ItemGroup></Project>`},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			if tc.skip != "" {
-				t.Skip(tc.skip)
-			}
 			m, messages, root := newActionTestAppFiles(t, map[string]string{
 				"Shared.props": tc.shared, "One.csproj": bothFrameworks + importsShared, "Two.csproj": net8Framework + importsShared,
 			}, actionTestPackages())
