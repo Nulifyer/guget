@@ -1984,8 +1984,9 @@ type AddLimiter interface {
 	// it at (Blocker.Ceiling), with prereleases as u counts them. A
 	// dependency no source has is one too (Blocker.Lack). It knows the
 	// limits of packages Assess has read, and may ask the registries about
-	// name's dependencies; those it could not read are returned.
-	AddLimits(ctx context.Context, project Project, name, version string, prereleases bool) ([]Blocker, []ReadFailure)
+	// name's dependencies; those it could not read are returned. kind is
+	// where the declaration goes, as for AddDependency.
+	AddLimits(ctx context.Context, project Project, name, version, kind string, prereleases bool) ([]Blocker, []ReadFailure)
 }
 
 // AddChecker is a PackageManager with its own rules for the version a person
@@ -2004,6 +2005,11 @@ type AddChecker interface {
 	// AddProblem says why another project that reads the file kind names
 	// could not restore name at version from there, or "".
 	AddProblem(ctx context.Context, project Project, name, version, kind string) string
+	// AddUnmet is what the version spec resolves to needs that a restore
+	// would refuse, as AddLimits finds it: a declared package newer
+	// (Blocker.Minimum), or one no source has (Blocker.Lack). It asks the
+	// registries, and returns the packages it could not read.
+	AddUnmet(ctx context.Context, project Project, name, spec, kind string) ([]Blocker, []ReadFailure)
 }
 
 // AddAssessor is a PackageManager whose Package does not judge versions

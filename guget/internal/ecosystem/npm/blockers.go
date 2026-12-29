@@ -71,7 +71,7 @@ var _ ecosystem.AddLimiter = (*Adapter)(nil)
 // AddDependency writes it, and of the version an install takes for it where no
 // lockfile records version (landsOn). It reads only documents Assess and
 // Package fetched.
-func (a *Adapter) AddLimits(_ context.Context, project ecosystem.Project, name, version string, _ bool) ([]ecosystem.Blocker, []ecosystem.ReadFailure) {
+func (a *Adapter) AddLimits(_ context.Context, project ecosystem.Project, name, version, _ string, _ bool) ([]ecosystem.Blocker, []ecosystem.ReadFailure) {
 	cfg := a.client.projectConfig(project)
 	spec := a.client.savePrefix(project) + version
 	d := ecosystem.Dependency{Name: name, Spec: spec, EffectiveSpec: spec, Source: declaredRegistry(project, cfg, name)}

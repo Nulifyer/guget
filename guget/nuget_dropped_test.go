@@ -287,23 +287,23 @@ func TestUpdateKeyChecksDependenciesFirst(t *testing.T) {
 	}
 }
 
-// add and the version picker's default follow the same rule, and the
-// picker shows no check mark beside a dropped version.
+// add and the version picker's default leave C where the project declares it:
+// 10.0.0 of the others needs a newer one too, though u could move C there.
 func TestAddPassesOverDroppedVersions(t *testing.T) {
 	files := map[string]string{"app/app.csproj": droppedProject("net8.0", []string{"C"})}
 	feed := []goldenFeedPackage{needsB, needsC, droppedC}
 	for _, id := range []string{"A", "B"} {
 		root := linkedCLIRoot(t, files, feed)
 		code, _, stderr := runHermetic(t, "add", id, "--file", filepath.Join(root, "app", "app.csproj"), "--project", root)
-		if got := writtenVersions(t, root, files); code != ExitSuccess || got != "app: "+id+" 10.0.0, C 9.0.0" {
+		if got := writtenVersions(t, root, files); code != ExitSuccess || got != "app: "+id+" 9.0.0, C 9.0.0" {
 			t.Errorf("add %s: exit %d, wrote %s\n%s", id, code, got, stderr)
 		}
-		if !strings.Contains(stderr, "kept at 10.0.0") {
+		if !strings.Contains(stderr, id+" stops at 9.0.0, not 11.0.0: it needs C >=11.0.0, declared as 9.0.0 (app.csproj)") {
 			t.Errorf("add %s does not say why:\n%s", id, stderr)
 		}
 		m, _, _ := newActionTestAppFiles(t, files, feed)
 		info, err := packageForAdd(t.Context(), m.eco.projects[0], "", id, "")
-		if err != nil || info.AddVersion != "10.0.0" {
+		if err != nil || info.AddVersion != "9.0.0" {
 			t.Errorf("the picker starts at %s of %s: %v", info.AddVersion, id, err)
 		}
 	}

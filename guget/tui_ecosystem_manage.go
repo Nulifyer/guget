@@ -855,6 +855,7 @@ func (m *App) addEcoPackageKinds(name, version string, kinds []string, targets [
 		if err != nil {
 			return ecoWrite{problem: err.Error()}
 		}
+		unasked = append(unasked, req.unmet(ctx, version, projects)...)
 		plan, err := req.plan(ctx, version, projects)
 		if err != nil {
 			return ecoWrite{problem: err.Error()}

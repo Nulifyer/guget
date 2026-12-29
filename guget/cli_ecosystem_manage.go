@@ -61,6 +61,7 @@ func (r *cliRuntime) planEcoAddCommand(ctx context.Context, inv *cliInvocation, 
 	args := inv.args
 	targets, projects, warnings := route.targets, route.projects, route.warnings
 	name, version := args.positionals[0], args.value("version", "")
+	named := version != ""
 	first := targets[0]
 	if index, ok := adoptable(first, name); ok {
 		if len(targets) > 1 {
@@ -115,11 +116,15 @@ func (r *cliRuntime) planEcoAddCommand(ctx context.Context, inv *cliInvocation, 
 		// every target.
 		policy := cliUpdateTarget(args)
 		doc.UpdateTarget = stringPtr(string(policy))
-		limits := addLimits{ctx: metaCtx, name: name, targets: targets, prereleases: policy.AlwaysPrerelease()}
+		limits := addLimits{ctx: metaCtx, name: name, targets: targets, kinds: req.kinds, prereleases: policy.AlwaysPrerelease()}
 		if policy.ChecksCompatibility() {
 			limits.read(projects)
 		}
 		offer, passed, reason := limits.choose(infos, policy)
+		if offer.Update == "" && reason != "" && req.leaveUnfit(&limits, policy) {
+			targets, infos = req.targets, req.infos
+			offer, passed, reason = limits.choose(infos, policy)
+		}
 		version = offer.Update
 		switch {
 		case ctx.Err() != nil:
@@ -150,6 +155,14 @@ func (r *cliRuntime) planEcoAddCommand(ctx context.Context, inv *cliInvocation, 
 	}
 	warnings = append(warnings, unasked...)
 	targets = req.targets
+	if named {
+		needsCtx, cancel := metadataContext(ctx, inv)
+		warnings = append(warnings, req.unmet(needsCtx, version, projects)...)
+		cancel()
+		if ctx.Err() != nil {
+			return mutationPlan{}, ExitInterrupted
+		}
+	}
 	var marked versionMarks
 	for i, p := range targets {
 		marked.add(req.infos[i], p, name, version)
@@ -237,6 +250,7 @@ type addLimits struct {
 	ctx         context.Context
 	name        string
 	targets     []*ecoProject
+	kinds       []string      // where each target gets it, as addRequest has them
 	projects    []*ecoProject // the workspace's, to name one of them, once read
 	prereleases bool
 	// reasons are the answers by version, and limited is set once one of
@@ -306,23 +320,19 @@ func (l *addLimits) reason(version string) string {
 		return known
 	}
 	why := ""
-	for _, p := range l.targets {
+	for i, p := range l.targets {
 		limiter, ok := p.adapter.(ecosystem.AddLimiter)
 		if !ok {
 			continue
 		}
-		blockers, failures := limiter.AddLimits(l.ctx, p.project, l.name, version, l.prereleases)
+		blockers, failures := limiter.AddLimits(l.ctx, p.project, l.name, version, l.kinds[i], l.prereleases)
 		for _, failure := range failures {
 			if warning := unreadNeedWarning(failure.Name, failure.Err); !slices.Contains(l.unread, warning) {
 				l.unread = append(l.unread, warning)
 			}
 		}
 		if len(blockers) > 0 {
-			b := blockers[0]
-			if b.Dep >= 0 {
-				b.Name, b.Project = p.project.Dependencies[b.Dep].Name, p.project.Manifest
-			}
-			why = addConflict(l.projects, model.Blocker{Name: b.Name, Project: b.Project, Requested: b.Requested, Minimum: b.Minimum, Limit: b.Limit, Ceiling: b.Ceiling, Lack: b.Lack})
+			why = addConflict(l.projects, p, blockers[0])
 			break
 		}
 	}
@@ -334,10 +344,14 @@ func (l *addLimits) reason(version string) string {
 	return why
 }
 
-// addConflict is conflictIn for a new package. Where an update would have b's
+// addConflict is conflictIn for a new package in p. Where an update would have b's
 // package move first, add writes the new package alone, so it says what the
 // project declares: "it needs B >=2.0.0, declared as ~1.0.0 (package.json)".
-func addConflict(projects []*ecoProject, b model.Blocker) string {
+func addConflict(projects []*ecoProject, p *ecoProject, blocker ecosystem.Blocker) string {
+	b := model.Blocker{Name: blocker.Name, Project: blocker.Project, Requested: blocker.Requested, Minimum: blocker.Minimum, Limit: blocker.Limit, Ceiling: blocker.Ceiling, Lack: blocker.Lack}
+	if blocker.Dep >= 0 {
+		b.Name, b.Project = p.project.Dependencies[blocker.Dep].Name, p.project.Manifest
+	}
 	if b.Minimum == "" || b.Ceiling != "" || b.Lack != "" {
 		return conflictIn(projects, b)
 	}

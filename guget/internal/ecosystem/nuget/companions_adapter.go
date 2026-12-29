@@ -3,6 +3,7 @@ package nuget
 import (
 	"context"
 	"errors"
+	"maps"
 	"slices"
 	"strings"
 	"sync"
@@ -10,9 +11,11 @@ import (
 	"github.com/nulifyer/guget/internal/ecosystem"
 	nugetconfig "github.com/nulifyer/guget/internal/ecosystem/nuget/config"
 	"github.com/nulifyer/guget/internal/ecosystem/nuget/feed"
+	"github.com/nulifyer/guget/internal/ecosystem/nuget/framework"
 	"github.com/nulifyer/guget/internal/ecosystem/nuget/msbuild"
 	"github.com/nulifyer/guget/internal/ecosystem/nuget/projectedit"
 	nugetversion "github.com/nulifyer/guget/internal/ecosystem/nuget/version"
+	"github.com/nulifyer/guget/internal/set"
 )
 
 // companionState is what one answer of Companions or Unread reads: the
@@ -274,44 +277,128 @@ func (a *Adapter) addCompanions(ctx context.Context, project ecosystem.Project, 
 	return s.ceilings.Limits(p, name, to), failures
 }
 
-// addLacks are the dependencies a new reference of packageID at to in p would
-// bring that no source has (Need.Lack), reading what it takes to know.
-func (a *Adapter) addLacks(ctx context.Context, p *msbuild.ParsedProject, packageID string, to nugetversion.SemVer) ([]ecosystem.Blocker, []ecosystem.ReadFailure) {
-	indirect := func() (*Indirect, nugetconfig.Workspace) {
+// addNeeds are what a restore with a new reference of packageID at to in p
+// would refuse: a package that p, a central pin, or a project linked to p
+// declares lower than to needs it (NU1605), and a dependency no source has
+// (Need.Lack). It reads what it takes to know, once to's own dependency groups
+// name none. Each Need names its project or central file.
+func (a *Adapter) addNeeds(ctx context.Context, p *msbuild.ParsedProject, packageID string, to nugetversion.SemVer) ([]Need, []ecosystem.ReadFailure) {
+	state := func() (*Indirect, *ProjectGraph, nugetconfig.Workspace, []*msbuild.ParsedProject) {
 		a.mu.Lock()
 		graph, sources, gen := a.graph, a.sources, a.metadataGen
 		a.mu.Unlock()
 		if graph == nil {
-			return nil, sources
+			return nil, nil, sources, nil
 		}
 		a.limitMu.Lock()
 		defer a.limitMu.Unlock()
-		return a.indirectLocked(a.limitMemoLocked(graph, gen), sources), sources
+		memo := a.limitMemoLocked(graph, gen)
+		if memo.views[p] == nil {
+			memo.views[p] = frameworkViews(p)
+		}
+		return a.indirectLocked(memo, sources), graph, sources, memo.views[p]
 	}
-	failures := a.readDependencies(ctx, func() (out []dependencyRequest) {
-		if x, sources := indirect(); x != nil {
-			for _, id := range x.Unread(p, packageID, to) {
-				out = a.addRequest(out, sources, id, x.Name(id), p)
+	x, graph, sources, views := state()
+	if x == nil {
+		return nil, nil
+	}
+	var out []Need
+	add := func(needs []Need) {
+		for _, need := range needs {
+			if need.Project == "" {
+				need.Project = p.FilePath
+			}
+			out = MergeNeeds(out, []Need{need})
+		}
+	}
+	if info := a.cachedInfo(sources)(p, packageID); info != nil {
+		if at := info.IndexOf(to); at >= 0 {
+			for _, view := range views {
+				add(Needs(view, packageID, info.Versions[at].DependencyGroups))
 			}
 		}
-		return out
+	}
+	if len(out) > 0 {
+		return out, nil
+	}
+	failures := a.readDependencies(ctx, func() (requests []dependencyRequest) {
+		x, graph, sources, views = state()
+		if x == nil {
+			return nil
+		}
+		for _, view := range views {
+			for _, id := range x.Unread(view, packageID, to) {
+				requests = a.addRequest(requests, sources, id, x.Name(id), p)
+			}
+		}
+		for id, roots := range x.LinkedUnread(graph, p, packageID, to) {
+			for _, root := range roots {
+				requests = a.addRequest(requests, sources, id, x.Name(id), root)
+			}
+		}
+		return requests
 	})
-	var out []ecosystem.Blocker
-	if x, _ := indirect(); x != nil {
-		for _, need := range x.Needs(p, packageID, to) {
-			if need.Lack != "" {
-				out = append(out, ecosystem.Blocker{Dep: -1, Project: need.Project, Name: need.Name, Minimum: need.Minimum, Lack: need.Lack})
+	if x, graph, _, views = state(); x == nil {
+		return nil, failures
+	}
+	for _, view := range views {
+		add(x.Needs(view, packageID, to))
+	}
+	add(x.LinkedNeeds(graph, p, packageID, to))
+	return out, failures
+}
+
+// frameworkViews are p as the restore of each of its target frameworks sees
+// it, when they do not all declare the same versions, or else p alone.
+func frameworkViews(p *msbuild.ParsedProject) []*msbuild.ParsedProject {
+	targets := sortedFrameworks(p)
+	views := make([]*msbuild.ParsedProject, len(targets))
+	same := true
+	for i, target := range targets {
+		view := *p
+		view.TargetFrameworks, view.Packages = set.New[framework.TargetFramework](), set.New[msbuild.PackageReference]()
+		view.TargetFrameworks.Add(target)
+		for _, use := range p.Uses {
+			if use.Framework == "" {
+				return []*msbuild.ParsedProject{p} // one evaluation for all
+			}
+			if !use.Implicit && framework.ParseTargetFramework(use.Framework) == target {
+				view.Packages.Add(msbuild.PackageReference{Name: use.ID, Version: nugetversion.RequestedVersion(use.Version), Requested: use.Version, PrivateAssets: use.PrivateAssets, Global: use.Global})
 			}
 		}
+		views[i] = &view
+		same = same && maps.Equal(view.Packages, views[0].Packages)
+	}
+	if same {
+		return []*msbuild.ParsedProject{p}
+	}
+	return views
+}
+
+// addBlockers are the addNeeds of a new reference of name at to in every
+// project that gets it: project, or those that read the file kind names.
+func (a *Adapter) addBlockers(ctx context.Context, project ecosystem.Project, p *msbuild.ParsedProject, name, kind string, to nugetversion.SemVer) ([]ecosystem.Blocker, []ecosystem.ReadFailure) {
+	a.mu.Lock()
+	workspace := a.workspace
+	a.mu.Unlock()
+	gets := []*msbuild.ParsedProject{p}
+	if file := sharedAddFile(project, p, kind); file != "" {
+		gets = consumersOf(workspace, file)
+	}
+	var out []ecosystem.Blocker
+	var failures []ecosystem.ReadFailure
+	for _, p := range gets {
+		needs, unread := a.addNeeds(ctx, p, name, to)
+		out, failures = append(out, blockersFor(workspace, project, needs)...), append(failures, unread...)
 	}
 	return out, failures
 }
 
 // AddLimits are the installed packages whose dependency ranges a new
-// reference of name at version would break (Limits), or else those it needs
-// above the version u keeps them at (Companions), or else what it needs that
-// no source has.
-func (a *Adapter) AddLimits(ctx context.Context, project ecosystem.Project, name, version string, prereleases bool) ([]ecosystem.Blocker, []ecosystem.ReadFailure) {
+// reference of name at version would break (Limits), or else what it needs
+// that a restore would refuse (addNeeds), or else the references it needs
+// above the version u keeps them at (Companions).
+func (a *Adapter) AddLimits(ctx context.Context, project ecosystem.Project, name, version, kind string, prereleases bool) ([]ecosystem.Blocker, []ecosystem.ReadFailure) {
 	to := nugetversion.ParseSemVer(version)
 	a.mu.Lock()
 	p, graph, sources, err, gen := a.parsed[project.Manifest], a.graph, a.sources, a.sourcesErr, a.metadataGen
@@ -324,12 +411,31 @@ func (a *Adapter) AddLimits(ctx context.Context, project ecosystem.Project, name
 	if len(limits) > 0 {
 		return limits, nil
 	}
-	needs, failures := a.addCompanions(ctx, project, name, to, prereleases)
-	if held := referenceBlockers(project, self, func(*msbuild.ParsedProject) []Need { return needs }); len(held) > 0 {
-		return held, failures
+	unmet, failures := a.addBlockers(ctx, project, p, name, kind, to)
+	if len(unmet) > 0 {
+		return unmet, failures
 	}
-	lacks, unread := a.addLacks(ctx, p, name, to)
-	return lacks, append(failures, unread...)
+	needs, unread := a.addCompanions(ctx, project, name, to, prereleases)
+	return referenceBlockers(project, self, func(*msbuild.ParsedProject) []Need { return needs }), append(failures, unread...)
+}
+
+// AddUnmet is addNeeds for the version restore takes for spec.
+func (a *Adapter) AddUnmet(ctx context.Context, project ecosystem.Project, name, spec, kind string) ([]ecosystem.Blocker, []ecosystem.ReadFailure) {
+	a.mu.Lock()
+	p, sources, err := a.parsed[project.Manifest], a.sources, a.sourcesErr
+	a.mu.Unlock()
+	if p == nil || err != nil {
+		return nil, nil
+	}
+	info := a.cachedInfo(sources)(p, name)
+	if info == nil {
+		return nil, nil
+	}
+	to, ok := feed.ResolveRequestedVersion(spec, info.Versions)
+	if !ok {
+		return nil, nil
+	}
+	return a.addBlockers(ctx, project, p, name, kind, to)
 }
 
 // ValidSpec accepts the version forms a PackageReference takes: a version, a
@@ -372,18 +478,10 @@ func (s scope) unread(name string) []string {
 // central file reaches only the projects that reference the package.
 func (a *Adapter) AddProblem(ctx context.Context, project ecosystem.Project, name, version, kind string) string {
 	parsed, err := a.parsedProject(project)
-	if err != nil || ProjectCPMTarget(parsed) != "" {
+	if err != nil {
 		return ""
 	}
-	file := ""
-	if project.Imported {
-		file = project.Manifest
-	}
-	for _, target := range addTargets(parsed) {
-		if !project.Imported && strings.EqualFold(placeKind(parsed, target), kind) && !sameFile(target.FilePath, parsed.FilePath) {
-			file = target.FilePath
-		}
-	}
+	file := sharedAddFile(project, parsed, kind)
 	if file == "" {
 		return ""
 	}
@@ -402,4 +500,22 @@ func (a *Adapter) AddProblem(ctx context.Context, project ecosystem.Project, nam
 		return ""
 	}
 	return a.versionSourceProblem(ctx, consumers, file, name, version, true)
+}
+
+// sharedAddFile is the imported file an add in kind to project, read as
+// parsed, puts the reference in, or "" for the project's own. Under central
+// package management it is always the project's own.
+func sharedAddFile(project ecosystem.Project, parsed *msbuild.ParsedProject, kind string) string {
+	if ProjectCPMTarget(parsed) != "" {
+		return ""
+	}
+	if project.Imported {
+		return project.Manifest
+	}
+	for _, target := range addTargets(parsed) {
+		if strings.EqualFold(placeKind(parsed, target), kind) && !sameFile(target.FilePath, parsed.FilePath) {
+			return target.FilePath
+		}
+	}
+	return ""
 }

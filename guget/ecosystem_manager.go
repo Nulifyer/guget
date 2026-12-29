@@ -17,6 +17,7 @@ import (
 	"github.com/nulifyer/guget/internal/edit"
 	"github.com/nulifyer/guget/internal/logging"
 	"github.com/nulifyer/guget/internal/model"
+	"github.com/nulifyer/guget/internal/updates"
 )
 
 // The CLI and the TUI search, add, remove, list versions, and read
@@ -330,6 +331,52 @@ func (a *addRequest) check(ctx context.Context, version string) (warnings []stri
 	return warnings, err
 }
 
+// leaveUnfit leaves out the targets that no version fits because of what
+// limits, read for all of them, says of each alone, when that leaves another.
+func (a *addRequest) leaveUnfit(limits *addLimits, policy updates.Policy) bool {
+	unfit := make([]error, len(a.targets))
+	for i, p := range a.targets {
+		own := addLimits{ctx: limits.ctx, name: a.name, targets: []*ecoProject{p}, kinds: a.kinds[i : i+1], projects: limits.projects, prereleases: limits.prereleases}
+		if offer, passed, reason := own.choose(a.infos[i:i+1], policy); offer.Update == "" && reason != "" {
+			unfit[i] = fmt.Errorf("no version of %s fits; %s: %s", a.name, passed, reason)
+		}
+	}
+	if !slices.Contains(unfit, nil) || !slices.ContainsFunc(unfit, func(err error) bool { return err != nil }) {
+		return false
+	}
+	a.leave(func(i int) error { return unfit[i] })
+	limits.targets, limits.kinds, limits.reasons, limits.limited = a.targets, a.kinds, nil, false
+	return true
+}
+
+// unmet warns of what version, which the user named or picked, needs that a
+// restore of the targets would refuse, and of what could not be read to tell.
+// It is written all the same.
+func (a *addRequest) unmet(ctx context.Context, version string, projects []*ecoProject) (warnings []string) {
+	warn := func(text string) {
+		if !slices.Contains(warnings, text) {
+			warnings = append(warnings, text)
+		}
+	}
+	for i, p := range a.targets {
+		checker, ok := p.adapter.(ecosystem.AddChecker)
+		if !ok {
+			continue
+		}
+		blockers, failures := checker.AddUnmet(ctx, p.project, a.name, version, a.kinds[i])
+		for _, b := range blockers {
+			warn(fmt.Sprintf("%s %s: %s; restore may fail", a.name, version, addConflict(projects, p, b)))
+		}
+		for _, failure := range failures {
+			warn(unreadNeedWarning(failure.Name, failure.Err))
+		}
+	}
+	if ctx.Err() != nil {
+		warn(fmt.Sprintf("could not check what %s %s needs: the sources took too long; restore may fail", a.name, version))
+	}
+	return warnings
+}
+
 // plan is planEcoAddFrom for the targets that remain, with those left out
 // among the refused.
 func (a *addRequest) plan(ctx context.Context, version string, sharers []*ecoProject) (ecoChangePlan, error) {
@@ -553,7 +600,7 @@ func packageForAdd(ctx context.Context, p *ecoProject, source, name, kind string
 	if err != nil {
 		return info, err
 	}
-	limits := addLimits{ctx: ctx, name: name, targets: []*ecoProject{p}, prereleases: p.updateTarget.AlwaysPrerelease()}
+	limits := addLimits{ctx: ctx, name: name, targets: []*ecoProject{p}, kinds: []string{kind}, prereleases: p.updateTarget.AlwaysPrerelease()}
 	offer, passed, reason := limits.choose([]ecosystem.PackageInfo{info}, p.updateTarget)
 	if info.AddVersion = offer.Update; reason != "" {
 		info.AddLimit = passed + ": " + reason

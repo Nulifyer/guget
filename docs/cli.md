@@ -1120,12 +1120,22 @@ only older versions, `add` writes the newest version it allows and warns:
 (T.csproj)`. An npm version whose peer dependencies the project's declared
 ranges cannot meet is passed over too: `pinia stops at 3.0.4, not 4.1.1: it
 needs typescript >=5.6.0, declared as ~5.1.3 (package.json)`. So is a NuGet
-version that needs a package [no source has](#let-guget-choose-the-version).
-When no version fits, `add` writes nothing and exits 4: `edit refused: no
-version of newer fits; 2.0.0: it needs typescript >=5.9.0, declared as ~5.1.3
-(package.json); --version 2.0.0 adds it anyway`. `--version` goes past the
-limit, and so does `--update-target stable`, without this warning. To check,
-`add` asks the registries about the packages the project declares.
+version that needs a package [no source has](#let-guget-choose-the-version),
+or one your project declares at a lower version, which restore refuses
+(NU1605): `X stops at 1.5.0, not 2.0.0: it needs Y >=3.0.0, declared as 2.1.0
+(App.csproj)`. A project that references yours through `ProjectReference`
+counts too, and so does a central version when
+`CentralPackageTransitivePinningEnabled` is on. When no version fits, `add`
+writes nothing and exits 4: `edit refused: no version of newer fits; 2.0.0: it
+needs typescript >=5.9.0, declared as ~5.1.3 (package.json); --version 2.0.0
+adds it anyway`. With several projects, `add` leaves only those that no version
+fits, and exits 7.
+
+`--version` and `--update-target stable` go past the limit. For NuGet,
+`--version` warns when what the version needs is missing or declared lower:
+`X 2.0.0: it needs Y >=3.0.0, declared as 2.1.0 (App.csproj); restore may
+fail`. To check, `add` asks the registries about the packages the project
+declares, and about those the new version needs.
 
 In a CPM workspace, `add` writes a reference without a version, and a new
 `PackageVersion` goes to the central file the project imports. When the package

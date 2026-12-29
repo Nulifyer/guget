@@ -60,7 +60,7 @@ press `v` and pick a version.
 | `add PACKAGE` with no `--file` | Exit 1 | Adds to the project in the directory, or the only one below it; asks when several could take it |
 | `remove PACKAGE` with no `--file` or `--all` | Exit 1 | Removes it from the project that has it; asks first when several do |
 | `update` with no package | Exit 1 | Updates [every outdated package](cli.md#update-every-outdated-package) |
-| `add PACKAGE` with no version flag, or with `--latest` | Exit 1 | Adds the update target |
+| `add PACKAGE` with no version flag, or with `--latest` | Exit 1 | Adds the update target. It [passes over a version](cli.md#add-a-package) that needs a package the project declares lower, or one no source has |
 | `add PACKAGE --latest-compatible` | Exit 4 | Adds the update target |
 | `update` of a version that a property sets, such as one in `Directory.Build.props` | Exit 4 | Edits the property |
 | `remove` of a package whose version a property sets | Exit 4 | Removes the reference and leaves the property |
@@ -144,6 +144,7 @@ ecosystem, and as in the TUI. For a script written against v1.12.0:
 | `package` in a `changes` row of `remove` | As you typed it | As the project spells it |
 | `add --version` with a version no source has, or a range none is in | Written without asking the sources | Exit 4, nothing written |
 | `add --version` with an unlisted version | Written | Written, with a warning that the version is unlisted |
+| `add --version` with a version that needs a package the project declares lower, or one no source has | Written | Written, with a warning that restore may fail |
 | `add --version` when no source answers or none has the package | Written without asking the sources | Exit 3, nothing written |
 | `add --version` to several projects, where the sources of one do not have the version | Written to all of them, except when they share a central file | Adds it to the others, names each project it left in `warnings`, and exits 7 |
 | `add --version` when a source is a folder and no other source has the version | Written | Written, with a warning that Guget cannot look in the folder |

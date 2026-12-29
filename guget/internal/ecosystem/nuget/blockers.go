@@ -183,6 +183,8 @@ type limitMemo struct {
 	indirectNeeds map[[3]string][]Need
 	// linkedNeeds is each answer of LinkedBlockers, by the same.
 	linkedNeeds map[[3]string][]Need
+	// views is each answer of frameworkViews.
+	views map[*msbuild.ParsedProject][]*msbuild.ParsedProject
 }
 
 // sharerMemo remembers sharersOf for one graph's workspace: it reads only
@@ -351,7 +353,7 @@ var pastEveryBound = nugetversion.ParseSemVer("2147483647.0.0")
 // started afresh when either changed. The caller holds limitMu.
 func (a *Adapter) limitMemoLocked(graph *ProjectGraph, gen uint64) *limitMemo {
 	if a.limits == nil || a.limits.graph != graph || a.limits.gen != gen {
-		a.limits = &limitMemo{graph: graph, gen: gen, bounded: map[[2]string]bool{}, needs: map[[3]string][]Need{}, companions: map[companionAsked][]ecosystem.Blocker{}, indirectNeeds: map[[3]string][]Need{}, linkedNeeds: map[[3]string][]Need{}}
+		a.limits = &limitMemo{graph: graph, gen: gen, bounded: map[[2]string]bool{}, needs: map[[3]string][]Need{}, companions: map[companionAsked][]ecosystem.Blocker{}, indirectNeeds: map[[3]string][]Need{}, linkedNeeds: map[[3]string][]Need{}, views: map[*msbuild.ParsedProject][]*msbuild.ParsedProject{}}
 	}
 	return a.limits
 }
