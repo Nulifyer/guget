@@ -368,7 +368,7 @@ func (a *addRequest) unmet(ctx context.Context, version string, projects []*ecoP
 			warn(fmt.Sprintf("%s %s: %s; restore may fail", a.name, version, addConflict(projects, p, b)))
 		}
 		for _, failure := range failures {
-			warn(unreadNeedWarning(failure.Name, failure.Err))
+			warn(unreadNeedWarning(p.project.Ecosystem, failure.Name, failure.Err))
 		}
 	}
 	if ctx.Err() != nil {

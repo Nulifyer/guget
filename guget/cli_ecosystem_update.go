@@ -128,7 +128,7 @@ func (r *cliRuntime) planEcoUpdateCommand(ctx context.Context, inv *cliInvocatio
 		}
 		for _, failure := range failures {
 			partial = true
-			warnings = append(warnings, unreadNeedWarning(failure.Name, failure.Err))
+			warnings = append(warnings, unreadNeedWarning(ecosystem.NuGet, failure.Name, failure.Err))
 		}
 	}
 	if !latest && len(up.reads) > 0 {
@@ -148,7 +148,7 @@ func (r *cliRuntime) planEcoUpdateCommand(ctx context.Context, inv *cliInvocatio
 			warnings = append(warnings, "could not check what linked projects need: the sources took too long")
 		}
 		for _, failure := range failures {
-			warnings = append(warnings, unreadNeedWarning(failure.Name, failure.Err))
+			warnings = append(warnings, unreadNeedWarning(ecosystem.NuGet, failure.Name, failure.Err))
 		}
 	}
 	switch {

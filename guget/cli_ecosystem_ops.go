@@ -384,9 +384,13 @@ func readListNeeds(ctx context.Context, projects []*ecoProject, listed []ecoList
 }
 
 // unreadNeedWarning says that what the versions about to be written need of
-// name was not checked.
-func unreadNeedWarning(name string, err error) string {
-	return fmt.Sprintf("could not read %s to check what the versions to write need: %v; restore may fail (NU1605)", name, err)
+// name, in id, was not checked.
+func unreadNeedWarning(id ecosystem.ID, name string, err error) string {
+	fails := "restore may fail"
+	if id == ecosystem.NuGet {
+		fails += " (NU1605)"
+	}
+	return fmt.Sprintf("could not read %s to check what the versions to write need: %v; %s", name, err, fails)
 }
 
 // settleListed gives the assessed rows of listed, the declarations of

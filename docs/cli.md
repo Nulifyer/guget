@@ -1125,10 +1125,12 @@ or one your project declares at a lower version, which restore refuses
 (NU1605): `X stops at 1.5.0, not 2.0.0: it needs Y >=3.0.0, declared as 2.1.0
 (App.csproj)`. A project that references yours through `ProjectReference`
 counts too, and so does a central version when
-`CentralPackageTransitivePinningEnabled` is on. When no version fits, `add`
-writes nothing and exits 4: `edit refused: no version of newer fits; 2.0.0: it
-needs typescript >=5.9.0, declared as ~5.1.3 (package.json); --version 2.0.0
-adds it anyway`. With several projects, `add` leaves only those that no version
+`CentralPackageTransitivePinningEnabled` is on. For Cargo, uv, Poetry, and PDM,
+`add` passes over a version whose requirements cannot resolve together with the
+ones your project declares. When no version fits, `add` writes nothing and
+exits 4: `edit refused: no version of newer fits; 2.0.0: it needs typescript
+>=5.9.0, declared as ~5.1.3 (package.json); --version 2.0.0 adds it anyway`.
+With several projects, `add` leaves only those that no version
 fits, and exits 7.
 
 `--version` and `--update-target stable` go past the limit. For NuGet,

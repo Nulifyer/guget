@@ -3,6 +3,7 @@ package pypi
 import (
 	"cmp"
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"slices"
@@ -414,14 +415,7 @@ func (a *Adapter) limitsFor(ctx context.Context, read *requirementReader, projec
 	if l.skip, ok = overridden(cmp.Or(project.WorkspaceRoot, project.Manifest)); !ok {
 		return nil
 	}
-	a.mu.Lock()
-	for _, other := range a.loaded {
-		if other.Lockfile == project.Lockfile && other.Manifest != project.Manifest && fileExists(other.Manifest) {
-			l.siblings = append(l.siblings, other)
-		}
-	}
-	a.mu.Unlock()
-	slices.SortFunc(l.siblings, func(a, b ecosystem.Project) int { return strings.Compare(a.Manifest, b.Manifest) })
+	l.siblings = a.siblingsOf(project)
 	packages, err := read.locked(ctx, project)
 	if err != nil {
 		return nil
@@ -447,17 +441,10 @@ func (a *Adapter) limitsFor(ctx context.Context, read *requirementReader, projec
 			if known || l.skip[name] {
 				continue
 			}
-			for _, in := range append([]ecosystem.Project{project}, l.siblings...) {
-				at := slices.IndexFunc(in.Dependencies, func(d ecosystem.Dependency) bool { return d.Source != "" && normalize(d.Name) == name })
-				if at < 0 {
-					continue
-				}
-				if found := a.lookup(ctx, name, a.candidates(in, in.Dependencies[at]), a.rulesFor(in).merge); found.err == nil {
-					mu.Lock()
-					l.versions[name] = listedVersions(publishedVersions(found.page))
-					mu.Unlock()
-				}
-				break
+			if versions, ok := a.declaredVersions(ctx, append([]ecosystem.Project{project}, l.siblings...), name); ok {
+				mu.Lock()
+				l.versions[name] = versions
+				mu.Unlock()
 			}
 		}
 	}
@@ -502,6 +489,77 @@ func (a *Adapter) limitsFor(ctx context.Context, read *requirementReader, projec
 		slices.SortFunc(caps, func(a, b lockCap) int { return strings.Compare(a.name, b.name) })
 	}
 	return l
+}
+
+// siblingsOf are the other projects that resolve into project's lockfile.
+func (a *Adapter) siblingsOf(project ecosystem.Project) []ecosystem.Project {
+	var out []ecosystem.Project
+	a.mu.Lock()
+	for _, other := range a.loaded {
+		if project.Lockfile != "" && other.Lockfile == project.Lockfile && other.Manifest != project.Manifest && fileExists(other.Manifest) {
+			out = append(out, other)
+		}
+	}
+	a.mu.Unlock()
+	slices.SortFunc(out, func(a, b ecosystem.Project) int { return strings.Compare(a.Manifest, b.Manifest) })
+	return out
+}
+
+// declaredVersions are the versions the package with the normalized name has
+// for the first of projects that declares it; ok is false when none does, or
+// its index did not answer.
+func (a *Adapter) declaredVersions(ctx context.Context, projects []ecosystem.Project, name string) (versions []Version, ok bool) {
+	for _, in := range projects {
+		at := slices.IndexFunc(in.Dependencies, func(d ecosystem.Dependency) bool { return d.Source != "" && normalize(d.Name) == name })
+		if at < 0 {
+			continue
+		}
+		found := a.lookup(ctx, name, a.candidates(in, in.Dependencies[at]), a.rulesFor(in).merge)
+		if found.err != nil {
+			return nil, false
+		}
+		return listedVersions(publishedVersions(found.page)), true
+	}
+	return nil, false
+}
+
+var _ ecosystem.AddLimiter = (*Adapter)(nil)
+
+// AddLimits are the declarations of project, and of the workspace members it
+// resolves with, that no version satisfies together with what version of name
+// requires, for a project uv, Poetry, or PDM resolves as a whole. As in
+// Blockers, only what is certain counts. It asks the index for the
+// requirements of version.
+func (a *Adapter) AddLimits(ctx context.Context, project ecosystem.Project, name, version, _ string, _ bool) ([]ecosystem.Blocker, []ecosystem.ReadFailure) {
+	switch toolOf(project) {
+	case "uv", "poetry", "pdm":
+	default:
+		return nil, nil
+	}
+	project = a.whole(project)
+	skip, ok := overridden(cmp.Or(project.WorkspaceRoot, project.Manifest))
+	if !ok {
+		return nil, nil
+	}
+	l := &projectLimits{python: a.rulesFor(project).python, versions: map[string][]Version{}, skip: skip, siblings: a.siblingsOf(project)}
+	requires, err := newRequirementReader(a).read(ctx, project, name, version, a.indexesFor(project, name))
+	if err != nil {
+		if errors.As(err, new(unpublishedMetadata)) {
+			return nil, nil
+		}
+		return nil, []ecosystem.ReadFailure{{Name: name, Err: err}}
+	}
+	requires = always(requires, l.python)
+	for _, r := range requires {
+		if required := normalize(r.name); l.versions[required] == nil {
+			l.versions[required], _ = a.declaredVersions(ctx, append([]ecosystem.Project{project}, l.siblings...), required)
+		}
+	}
+	out := l.clashes(project, requires)
+	for i := range out {
+		out[i].Minimum, out[i].Limit = cmp.Or(out[i].Minimum, out[i].Limit), ""
+	}
+	return out, nil
 }
 
 // walk reads the requirements of newer, newest first, up to and including

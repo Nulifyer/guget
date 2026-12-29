@@ -158,7 +158,7 @@ func (r *cliRuntime) runUpdateOutdated(ctx context.Context, inv *cliInvocation, 
 	problems, partial := ecoAssessmentProblems(ecoTargets, listedRows(listed))
 	warnings = append(warnings, problems...)
 	for _, failure := range notRead {
-		warnings = append(warnings, unreadNeedWarning(failure.Name, failure.Err))
+		warnings = append(warnings, unreadNeedWarning(ecosystem.NuGet, failure.Name, failure.Err))
 	}
 	outdated := settleEcoUpdate(settled, projects, ecoTargets, listed, all, !policy.ChecksCompatibility())
 	packages := outdated.packages

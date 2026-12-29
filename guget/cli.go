@@ -1473,7 +1473,7 @@ func (r *cliRuntime) runList(ctx context.Context, inv *cliInvocation) ExitCode {
 			return metadataTimeout(inv, metaCtx, ecoWaiting(asked)...)
 		}
 		for _, failure := range unread {
-			warnings, partial = append(warnings, unreadNeedWarning(failure.Name, failure.Err)), true
+			warnings, partial = append(warnings, unreadNeedWarning(ecosystem.NuGet, failure.Name, failure.Err)), true
 		}
 		settleListed(loaded, listed)
 		dotnetRows = placed.assessed(rows, listed)

@@ -375,7 +375,7 @@ func (a *Adapter) coreMetadata(ctx context.Context, index string, page *projectP
 		}
 	}
 	if pick == nil {
-		return nil, fmt.Errorf("%s does not publish the metadata of %s (PEP 658), and Guget does not download whole distributions to read it", displayIndex(index), version.raw)
+		return nil, unpublishedMetadata{fmt.Errorf("%s does not publish the metadata of %s (PEP 658), and Guget does not download whole distributions to read it", displayIndex(index), version.raw)}
 	}
 	req := fetch.Request{URL: pick.url + ".metadata", MaxBody: maxMetadataSize}
 	if fetch.Host(pick.url) == fetch.Host(index) {
@@ -407,6 +407,10 @@ func (a *Adapter) coreMetadata(ctx context.Context, index string, page *projectP
 	m.repository, m.homepage = links(h.get("Home-page"), labeled)
 	return m, nil
 }
+
+// unpublishedMetadata is an index that does not serve a version's metadata,
+// rather than one that did not answer.
+type unpublishedMetadata struct{ error }
 
 // metadataHeaders are core metadata fields by lower-case name.
 type metadataHeaders map[string][]string

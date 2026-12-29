@@ -275,6 +275,12 @@ group, or `optional:<extra>` for an extra. A requirements file takes
 and names it on stderr. It refuses a new name that reads as a fixed one, such
 as `dependancies` or `devDependencies`.
 
+Without `--version`, `add` in a uv, Poetry, or PDM project passes over a
+version whose requirements conflict with the ones you declare: with
+`click>=8.0,<8.1`, `flask` stops at 2.2.5. It does not check pip projects.
+A `pyproject.toml` with no lockfile and no `[tool.uv]`, `[tool.poetry]`, or
+`[tool.pdm]` table counts as pip.
+
 Guget writes what the project's tool writes for the same command:
 
 | Tool | Command it matches | What Guget writes |

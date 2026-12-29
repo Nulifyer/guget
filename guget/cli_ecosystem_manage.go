@@ -327,7 +327,7 @@ func (l *addLimits) reason(version string) string {
 		}
 		blockers, failures := limiter.AddLimits(l.ctx, p.project, l.name, version, l.kinds[i], l.prereleases)
 		for _, failure := range failures {
-			if warning := unreadNeedWarning(failure.Name, failure.Err); !slices.Contains(l.unread, warning) {
+			if warning := unreadNeedWarning(p.project.Ecosystem, failure.Name, failure.Err); !slices.Contains(l.unread, warning) {
 				l.unread = append(l.unread, warning)
 			}
 		}

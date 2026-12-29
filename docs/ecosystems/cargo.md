@@ -242,6 +242,11 @@ serde = "1.0.210"
 Cargo reads a bare version as a caret requirement, so this allows any
 `1.x` version from `1.0.210` up.
 
+Without `--version`, `add` passes over a version that needs a crate at a
+version your `Cargo.toml` rules out: with `tokio = "=1.20.0"`, `tokio-util`
+stops at 0.7.3. It does not check optional dependencies, crates from another
+registry, or what other workspace members declare.
+
 - **From a registry other than crates.io**, whether you chose it or it is
   the default, Guget writes what `cargo add --registry corp serde@1.0.210`
   writes:
