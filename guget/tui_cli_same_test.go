@@ -125,6 +125,33 @@ func TestSkippedCountsNameLimitsAndMissingDependencies(t *testing.T) {
 	}
 }
 
+// / from All Projects checks the version in every project chosen, as add does.
+func TestAddFromAllProjectsChecksEveryTarget(t *testing.T) {
+	files := map[string]string{"one/one.csproj": netProject("Y", "3.0.0"), "two/two.csproj": netProject("Y", "2.1.0"), "zed/zed.csproj": netProject("Y", "1.0.0")}
+	const wrote = "one: X 2.0.0, Y 3.0.0 | two: X 2.0.0, Y 2.1.0 | zed: X 2.0.0, Y 1.0.0"
+	for _, path := range []string{"/", "add"} {
+		root := linkedCLIRoot(t, files, downgradeFeed)
+		said := ""
+		if path == "/" {
+			said = addsTo(t, root, "X", "2.0.0", "PackageReference")
+		} else {
+			args := []string{"add", "X", "--version", "2.0.0", "--project", root}
+			for _, name := range []string{"one", "two", "zed"} {
+				args = append(args, "--file", filepath.Join(root, name, name+".csproj"))
+			}
+			_, _, said = runHermetic(t, args...)
+		}
+		if got := writtenVersions(t, root, files); got != wrote {
+			t.Errorf("%s wrote %s", path, got)
+		}
+		for _, why := range []string{"declared as 2.1.0 (two.csproj)", "declared as 1.0.0 (zed.csproj)"} {
+			if !strings.Contains(strings.Join(strings.Fields(said), " "), "X 2.0.0: it needs Y >=3.0.0, "+why) {
+				t.Errorf("%s does not say %q:\n%s", path, why, said)
+			}
+		}
+	}
+}
+
 // A POM takes no package whose name has no group, nor a Go module one with no
 // host: neither is offered for npm's.
 func TestAddOffersNoProjectThatCannotTakeTheName(t *testing.T) {

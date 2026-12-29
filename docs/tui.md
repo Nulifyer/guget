@@ -300,8 +300,9 @@ fits`, and the picker opens on the newest. You can still choose any version.
 The status line then says what the project's tool would refuse, as
 [`add --version`](cli.md#add-a-package) does: `X 2.0.0: it needs Y >=3.0.0,
 declared as 2.1.0 (App.csproj); restore may fail`.
-From All Projects, the check covers the project the search found the package
-for, not the others you add it to.
+From All Projects, that status line checks every project you add to. The
+picker opens before you choose them, so its target and its line cover only the
+project the search found the package for.
 
 A shared file such as `Directory.Packages.props` can hold the version for
 projects with different NuGet sources. Guget then refuses a version that the
