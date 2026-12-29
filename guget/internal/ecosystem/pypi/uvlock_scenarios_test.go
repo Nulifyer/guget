@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -74,6 +75,18 @@ func stage1(base map[string][]lockRelease, add map[string][]lockRelease) map[str
 	}
 	for k, v := range add {
 		out[k] = append(append([]lockRelease(nil), out[k]...), v...)
+	}
+	return out
+}
+
+// yankedNow is base with version of name yanked.
+func yankedNow(base map[string][]lockRelease, name, version string) map[string][]lockRelease {
+	out := stage1(base, nil)
+	out[name] = slices.Clone(out[name])
+	for i := range out[name] {
+		if out[name][i].version == version {
+			out[name][i].yanked = true
+		}
 	}
 	return out
 }
@@ -214,6 +227,11 @@ func uvScenarios() []lockScenario {
 		{name: "newest is yanked or a pre-release", stages: []map[string][]lockRelease{b, stage1(b, map[string][]lockRelease{
 			"idna": {{version: "3.8", day: 70}, {version: "3.9", yanked: true, day: 80}, {version: "4.0b1", day: 81}},
 		})}, manifest: deps("rich"), after: deps("idna", "rich"), moves: []ecosystem.LockMove{{Name: "idna", Version: "3.8"}}},
+		// uv keeps a yanked version the lockfile has.
+		{name: "locked version is yanked", stages: []map[string][]lockRelease{b, stage1(yankedNow(b, "idna", "3.7"), map[string][]lockRelease{
+			"idna":    {{version: "3.8", day: 70}},
+			"certifi": {{version: "2024.6.2", day: 72}},
+		})}, manifest: deps("requests"), moves: []ecosystem.LockMove{{Name: "certifi", Version: "2024.6.2", Refresh: true}}},
 		{name: "fork on a python marker", stages: two, manifest: deps("rich"), after: deps("rich", "idna; python_version >= '3.10'"),
 			refuse: "needs a split resolution: idna is required on newer Pythons only"},
 		{name: "included groups", stages: two,

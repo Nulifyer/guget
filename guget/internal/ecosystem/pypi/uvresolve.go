@@ -966,10 +966,13 @@ func (r *uvResolver) choose(name string, page *projectPage) (*uvNode, string) {
 	// try reports the version's files when the fork can take it; why is
 	// set when guget cannot follow uv from here.
 	try := func(v Version) (*uvNode, string) {
-		if _, yanked := page.yanked[v.String()]; yanked {
+		// uv keeps a yanked version the lock has, unless it upgrades the
+		// package.
+		keep := !upgraded && slices.ContainsFunc(r.locked[name], func(p uvPref) bool { return CompareVersions(p.v, v) == 0 })
+		if _, yanked := page.yanked[v.String()]; yanked && !keep {
 			return nil, ""
 		}
-		files, why := r.files(name, page, v)
+		files, why := r.files(name, page, v, keep)
 		if why != "" {
 			return nil, why
 		}
@@ -1050,12 +1053,8 @@ func (r *uvResolver) choose(name string, page *projectPage) (*uvNode, string) {
 	return nil, "needs a full resolution: no version of " + name + " fits"
 }
 
-// onIndex reports whether the index still has files of v, yanked or not
-// aside.
+// onIndex reports whether the index still has files of v, yanked ones too.
 func onIndex(page *projectPage, v Version) bool {
-	if _, yanked := page.yanked[v.String()]; yanked {
-		return false
-	}
 	for _, f := range page.files {
 		if f.version == v.String() {
 			return true
@@ -1074,8 +1073,9 @@ type uvFiles struct {
 }
 
 // files lists version v's sdist and the wheels uv keeps under
-// requires-python. why is set for a version guget cannot list as uv does.
-func (r *uvResolver) files(name string, page *projectPage, v Version) (uvFiles, string) {
+// requires-python, yanked ones too with yanked. why is set for a version guget
+// cannot list as uv does.
+func (r *uvResolver) files(name string, page *projectPage, v Version, yanked bool) (uvFiles, string) {
 	var out uvFiles
 	first := true
 	type wheel struct {
@@ -1093,7 +1093,7 @@ func (r *uvResolver) files(name string, page *projectPage, v Version) (uvFiles, 
 		if !cutoff.IsZero() && (f.uploaded.IsZero() || f.uploaded.UnixMilli() >= cutoff.UnixMilli()) {
 			continue
 		}
-		if f.yanked {
+		if f.yanked && !yanked {
 			return out, name + " " + v.String() + " has yanked files"
 		}
 		if first {
