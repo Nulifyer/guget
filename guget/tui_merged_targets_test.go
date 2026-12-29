@@ -315,7 +315,7 @@ func TestCtrlUSummarySaysWhyItFailed(t *testing.T) {
 		since:   m.timeNow().Add(-2 * time.Second),
 		total:   23,
 		updated: map[ecosystem.ID]int{ecosystem.NuGet: 6, ecosystem.Go: 4, ecosystem.Cargo: 3},
-		pinned:  3,
+		skipped: skippedCounts{pinned: 3},
 		touched: m.eco.projects,
 	}
 	var failed []string
@@ -406,7 +406,7 @@ func TestCtrlUSummaryKeepsFailedNamesOverEcosystemCounts(t *testing.T) {
 		since:   m.timeNow().Add(-2 * time.Second),
 		total:   11,
 		updated: map[ecosystem.ID]int{ecosystem.NuGet: 4, ecosystem.Go: 5},
-		pinned:  1,
+		skipped: skippedCounts{pinned: 1},
 		touched: m.eco.projects,
 	}
 	run.failed = addProblem(nil, "EPERM: operation not permitted, rename 'C:\\work\\fx1\\client\\node_modules\\.package-lock.json'", "express", "typescript")

@@ -458,7 +458,9 @@ Press `y`, or move to `Update` with the arrow keys or `Tab` and press `Enter`.
 Exact pins and read-only rows are skipped, and the log gives the reason for each
 read-only one. A pinned range moves only inside
 itself and counts as pinned when nothing newer is inside it: a pin moves only
-with `u`, `U`, or `v`, which ask first. A package still loading is skipped too,
+with `u`, `U`, or `v`, which ask first. Pins, such ranges, and read-only rows
+count once for each project and section that declares them, as the warnings of
+`guget update` count them. A package still loading is skipped too,
 and so is one that [a source did not answer
 for](#when-one-source-does-not-answer), counted as `not fully checked`, and the
 summary starts with `▲`. `guget update --all` skips it too, and exits 7.
@@ -526,7 +528,8 @@ moves that wait are noted there too: `Nothing ran yet; inside their
 requested ranges, only the lockfiles move, with r: …`. When the run ends,
 the status line has one summary: how many packages it updated, how many of
 them wait for `r`, how many lockfiles are behind, the packages that failed
-or were not updated and why, and the one key that restores:
+or were not updated and why, what the question said it skips, and the one key
+that restores:
 
 ```text
 ✓ Updated 6 packages (npm 6) · 4 wait for r · 2 lockfiles behind; r restores

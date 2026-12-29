@@ -72,6 +72,7 @@ func settleEcoUpdate(s bulkSettlement, projects, targets []*ecoProject, listed [
 		}
 	}
 
+	out.pinned, out.held = s.heldBack()
 	var movedRefs []model.Ref
 	var movedTo []string
 	byRef := map[ecoRef]model.SettledMove{}
@@ -96,14 +97,7 @@ func settleEcoUpdate(s bulkSettlement, projects, targets []*ecoProject, listed [
 					out.boundIn = append(out.boundIn, name)
 				}
 			}
-			switch move.Why {
-			case model.WhyPinned:
-				out.pinned++
-			case model.WhyHeld:
-				if !move.Bound {
-					out.held++
-				}
-			case model.WhyUnanswered:
+			if move.Why == model.WhyUnanswered {
 				if !slices.Contains(out.unanswered, name) {
 					out.unanswered = append(out.unanswered, name)
 				}

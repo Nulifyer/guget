@@ -229,7 +229,7 @@ func TestCtrlUSummaryFitsAt80Columns(t *testing.T) {
 		since:   m.timeNow().Add(-15 * time.Second),
 		total:   24,
 		updated: map[ecosystem.ID]int{ecosystem.NuGet: 6, ecosystem.NPM: 11, ecosystem.Go: 3, ecosystem.Cargo: 3, ecosystem.PyPI: 1},
-		pinned:  3,
+		skipped: skippedCounts{pinned: 3},
 		touched: m.eco.projects,
 	}
 	for _, width := range []int{140, 80} {
@@ -254,7 +254,7 @@ func TestCtrlUSummaryFitsAt80Columns(t *testing.T) {
 		}
 	}
 	// Packages still loading when the run began are skipped too.
-	run.pinned, run.loading = 0, 5
+	run.skipped = skippedCounts{loading: 5}
 	m.HandleEvent(ui.ResizeEvent{Width: 80, Height: 30})
 	if got, full, _ := m.shownSummary(run); !strings.Contains(got, "skipped") || !strings.Contains(full, "skipped 5 still loading") {
 		t.Errorf("80 columns: %q, the log %q", got, full)
@@ -290,7 +290,7 @@ func TestCtrlUSummaryKeepsSkipsBesideALongHint(t *testing.T) {
 		since:   m.timeNow().Add(-11 * time.Second),
 		total:   24,
 		updated: map[ecosystem.ID]int{ecosystem.NuGet: 6, ecosystem.NPM: 18},
-		pinned:  3,
+		skipped: skippedCounts{pinned: 3},
 		touched: m.eco.projects,
 	}
 	if hint := m.shownHint(run); hint != "; r restores" {

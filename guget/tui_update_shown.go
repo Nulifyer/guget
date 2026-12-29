@@ -41,17 +41,7 @@ type shownUpdatePlan struct {
 	rows []packageRow
 	// counts are the packages per ecosystem, in ecosystemOrder.
 	counts []ecoCount
-	// pinned and readOnly are the outdated rows left alone; loading the
-	// rows whose data has not arrived; waiting the rows whose every move
-	// needs another package first, which the run does not move far
-	// enough (model.Settle).
-	pinned, readOnly, loading, waiting int
-	// limited are the rows whose every move another installed package
-	// caps with a limit no version of it lifts (Blocker.Limit).
-	limited int
-	// unanswered are the outdated rows left alone because one of their
-	// sources did not answer: the target was chosen without its versions.
-	unanswered int
+	skippedCounts
 	// unread says what was not read to check what the updates need
 	// (readFailureNote), or is empty.
 	unread string
@@ -61,9 +51,6 @@ type shownUpdatePlan struct {
 	// platforms ("net8.0").
 	majors, unusable int
 	platforms        []string
-	// shared counts the rows that take their version from one definition
-	// with another package, and have no newer version in common with it.
-	shared int
 	// platformsOf is the ecosystem the platforms belong to, and mixed is
 	// set when they belong to several: a Go version and a Python range
 	// side by side say nothing.
@@ -85,6 +72,13 @@ func (m *App) planShownUpdate() shownUpdatePlan {
 	byEco := map[ecosystem.ID]int{}
 	shown, packages := updatePackages(m.packages.rows)
 	plan.settled = settleEcoPackages(m.eco.projects, packages, false, m.updatesEveryProject(scopeSelected))
+	pinned, held := plan.settled.heldBack()
+	plan.pinned = pinned + held
+	for _, move := range plan.settled.withoutFollowers().Moves {
+		if move.Why == model.WhyReadOnly && move.Own != "" {
+			plan.readOnly++
+		}
+	}
 	for i, row := range shown {
 		moves := plan.settled.packages[i]
 		if !writes(moves) {
@@ -122,7 +116,8 @@ func (m *App) planShownUpdate() shownUpdatePlan {
 }
 
 // skip counts a package none of whose moves goes ahead by why it stays; one
-// already at its target is not counted.
+// already at its target is not counted, nor one that only pins, holds and
+// read-only declarations keep, which are counted one by one.
 func (p *shownUpdatePlan) skip(moves []model.SettledMove) {
 	waits, limited, shared := false, true, true
 	for _, move := range moves {
@@ -143,10 +138,6 @@ func (p *shownUpdatePlan) skip(moves []model.SettledMove) {
 		p.waiting++
 	case waits, anyStays(moves, model.WhyEntry):
 		p.shared++
-	case anyStays(moves, model.WhyPinned, model.WhyHeld):
-		p.pinned++
-	case anyStays(moves, model.WhyReadOnly):
-		p.readOnly++
 	}
 }
 
@@ -191,33 +182,6 @@ func wrapParts(s string, width int) []string {
 		lines = append(lines, strings.Split(wordWrap(part, width), "\n")...)
 	}
 	return lines
-}
-
-// skippedText is "3 pinned, 2 read-only", or "".
-func (p shownUpdatePlan) skippedText() string {
-	var parts []string
-	if p.pinned > 0 {
-		parts = append(parts, fmt.Sprintf("%d pinned", p.pinned))
-	}
-	if p.readOnly > 0 {
-		parts = append(parts, fmt.Sprintf("%d read-only", p.readOnly))
-	}
-	if p.unanswered > 0 {
-		parts = append(parts, fmt.Sprintf("%d not fully checked", p.unanswered))
-	}
-	if p.waiting > 0 {
-		parts = append(parts, fmt.Sprintf("%d %s another package first", p.waiting, map[bool]string{true: "needs", false: "need"}[p.waiting == 1]))
-	}
-	if p.limited > 0 {
-		parts = append(parts, fmt.Sprintf("%d capped by another package", p.limited))
-	}
-	if p.shared > 0 {
-		parts = append(parts, fmt.Sprintf("%d sharing a version with no newer one in common", p.shared))
-	}
-	if p.loading > 0 {
-		parts = append(parts, fmt.Sprintf("%d still loading", p.loading))
-	}
-	return strings.Join(parts, ", ")
 }
 
 // countsText is "NuGet 6 · npm 11 · Go 4".
@@ -297,10 +261,10 @@ type shownUpdate struct {
 	// refuse them.
 	linked []string
 	// passed are what other linked projects need newer for the run's moves.
-	passed                    []string
-	pinned, readOnly, loading int
-	unanswered                int
-	unread                    string
+	passed []string
+	// skipped is what the question said the run leaves alone.
+	skipped skippedCounts
+	unread  string
 	// touched are the projects whose manifests the run edited, and moves
 	// the moves it left waiting: the lockfiles behind, which r restores.
 	touched []*ecoProject
@@ -376,7 +340,7 @@ func (m *App) startShownUpdate(plan shownUpdatePlan) ui.Effect {
 	m.appendLogEntry(logEntry{action: action})
 	m.actionStarted(action)
 	s := &shownUpdate{action: action, since: m.timeNow(), total: len(plan.rows),
-		updated: map[ecosystem.ID]int{}, pinned: plan.pinned, readOnly: plan.readOnly, loading: plan.loading, unanswered: plan.unanswered, unread: plan.unread}
+		updated: map[ecosystem.ID]int{}, skipped: plan.skippedCounts, unread: plan.unread}
 	m.shown = s
 	if skipped := plan.skippedText(); skipped != "" {
 		action.Note(logging.LevelInfo, "skipped: "+skipped)
@@ -737,21 +701,9 @@ func (m *App) shownSummary(s *shownUpdate) (fit, full string, isErr bool) {
 	if len(s.heldBack) > 0 {
 		parts = append(parts, fmt.Sprintf("%d kept in some projects: %s", problemCount(s.heldBack), problemsText(s.heldBack)))
 	}
-	var skipped []string
-	if s.pinned > 0 {
-		skipped = append(skipped, fmt.Sprintf("%d pinned", s.pinned))
-	}
-	if s.readOnly > 0 {
-		skipped = append(skipped, fmt.Sprintf("%d read-only", s.readOnly))
-	}
-	if s.unanswered > 0 {
-		skipped = append(skipped, fmt.Sprintf("%d not fully checked", s.unanswered))
-	}
-	if s.loading > 0 {
-		skipped = append(skipped, fmt.Sprintf("%d still loading", s.loading))
-	}
-	if len(skipped) > 0 {
-		parts = append(parts, "skipped "+strings.Join(skipped, ", "))
+	skipped := s.skipped.skippedText()
+	if skipped != "" {
+		parts = append(parts, "skipped "+skipped)
 	}
 	if s.unread != "" && updated > 0 {
 		parts = append(parts, s.unread)
@@ -760,7 +712,7 @@ func (m *App) shownSummary(s *shownUpdate) (fit, full string, isErr bool) {
 	switch {
 	case len(s.failed) > 0:
 		glyph, isErr = "✗ ", true
-	case len(s.refused) > 0 || len(s.heldBack) > 0 || len(s.linked)+len(s.passed) > 0 || s.unanswered > 0 || s.unread != "" && updated > 0:
+	case len(s.refused) > 0 || len(s.heldBack) > 0 || len(s.linked)+len(s.passed) > 0 || s.skipped.unanswered > 0 || s.unread != "" && updated > 0:
 		// Something was left, or written without a check: not a plain ✓.
 		glyph = "▲ "
 	}
@@ -824,9 +776,9 @@ func (m *App) shownSummary(s *shownUpdate) (fit, full string, isErr bool) {
 	}
 	// What was skipped, then just how many: the question said which.
 	var skippedLong, skippedShort []string
-	if len(skipped) > 0 {
-		skippedLong = []string{"skipped " + strings.Join(skipped, ", ")}
-		skippedShort = []string{fmt.Sprintf("skipped %d", s.pinned+s.readOnly+s.loading+s.unanswered)}
+	if skipped != "" {
+		skippedLong = []string{"skipped " + skipped}
+		skippedShort = []string{fmt.Sprintf("skipped %d", s.skipped.total())}
 	}
 	// The fewest words for the count, before what was skipped goes:
 	// "Updated 24 · skipped 3; R restores".
