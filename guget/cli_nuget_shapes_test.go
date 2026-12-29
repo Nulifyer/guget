@@ -128,7 +128,7 @@ func TestRemoveWritesTheTargetsItCan(t *testing.T) {
 	})
 	code, stdout, stderr := runHermetic(t, "remove", "example.com/x", "--all", "--project", root, "--format", "json")
 	doc := decodePlan(t, stdout)
-	if code != ExitPartial || doc.Status != "changed" || len(doc.Changed) != 1 || !strings.Contains(strings.Join(doc.Warnings, "\n"), "example.com/x not removed from "+filepath.Join("a", "go.mod")+": ") {
+	if code != ExitPartial || doc.Status != "changed" || len(doc.Changed) != 1 || !strings.Contains(strings.Join(doc.Warnings, "\n"), "example.com/x not removed from a/go.mod: ") {
 		t.Errorf("code %d, %+v: %s", code, doc, stderr)
 	}
 	if got, _ := os.ReadFile(filepath.Join(root, "b", "go.mod")); strings.Contains(string(got), "example.com/x") {
@@ -265,7 +265,7 @@ func TestAddWritesTheTargetsItCan(t *testing.T) {
 	})
 	code, stdout, stderr := runHermetic(t, "add", "is-odd", "--version", "3.0.1", "--file", "a/package.json", "--file", "b/package.json", "--project", root, "--format", "json")
 	doc := decodePlan(t, stdout)
-	if code != ExitPartial || len(doc.Changed) != 1 || !strings.Contains(strings.Join(doc.Warnings, "\n"), "is-odd not added to "+filepath.Join("a", "package.json")+": ") {
+	if code != ExitPartial || len(doc.Changed) != 1 || !strings.Contains(strings.Join(doc.Warnings, "\n"), "is-odd not added to a/package.json: ") {
 		t.Errorf("code %d, %+v: %s", code, doc, stderr)
 	}
 	if !strings.Contains(readFile(t, filepath.Join(root, "b", "package.json")), "is-odd") {

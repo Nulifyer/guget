@@ -259,7 +259,7 @@ func checkOnlyWritten(t *testing.T, root, done, left string, doc planDocument, s
 	}
 	own := map[string]string{"one": "beta", "two": "gamma"}[left]
 	for _, name := range []string{"alpha", own} {
-		if text := name + " (npm) not written in " + filepath.Join(left, "package.json") + ", " + filepath.Join(left, "package-lock.json") + ": "; !slices.ContainsFunc(doc.Warnings, func(w string) bool { return strings.HasPrefix(w, text) }) || !strings.Contains(stderr, text) {
+		if text := name + " (npm) not written in " + left + "/package.json, " + left + "/package-lock.json: "; !slices.ContainsFunc(doc.Warnings, func(w string) bool { return strings.HasPrefix(w, text) }) || !strings.Contains(stderr, text) {
 			t.Errorf("no %q in %q:\n%s", text, doc.Warnings, stderr)
 		}
 	}
