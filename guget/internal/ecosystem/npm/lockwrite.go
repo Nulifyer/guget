@@ -41,6 +41,19 @@ var lockFormats = map[string]lockFormat{
 	"npm-shrinkwrap.json": writePackageLock,
 }
 
+// LockedVersion is the version data, the content of project's bun.lock,
+// holds for project.Dependencies[index], or "" for another lockfile.
+func (a *Adapter) LockedVersion(project ecosystem.Project, index int, spec string, data []byte) string {
+	if filepath.Base(project.Lockfile) != "bun.lock" {
+		return ""
+	}
+	l, err := parseBunLock(data)
+	if err != nil {
+		return ""
+	}
+	return l.resolved("", project.Name, project.Dependencies[index].Name, spec)
+}
+
 // WriteLock writes an existing lockfile after changes, with moves made
 // (lockFormats). It never creates one: a lockfile that is not there is
 // left to the tool.

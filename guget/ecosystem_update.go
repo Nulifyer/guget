@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/nulifyer/guget/internal/ecosystem"
+	"github.com/nulifyer/guget/internal/ecosystem/npm"
 	"github.com/nulifyer/guget/internal/ecosystem/nuget"
 	"github.com/nulifyer/guget/internal/ecosystem/pypi"
 	"github.com/nulifyer/guget/internal/edit"
@@ -677,7 +678,10 @@ type lockReader interface {
 	LockedVersion(project ecosystem.Project, index int, spec string, data []byte) string
 }
 
-var _ lockReader = (*pypi.Adapter)(nil)
+var (
+	_ lockReader = (*npm.Adapter)(nil)
+	_ lockReader = (*pypi.Adapter)(nil)
+)
 
 // lockedAt is the version e's lockfile moves its package to in change, or
 // "" when the package stays where it is. note says why that is not the
