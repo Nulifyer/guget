@@ -348,15 +348,17 @@ func (a *addRequest) leaveUnfit(limits *addLimits, policy updates.Policy) bool {
 func (a *addRequest) unmet(ctx context.Context, version string, projects []*ecoProject) (warnings []string) {
 	named := make([]namedVersion, len(a.targets))
 	for i, p := range a.targets {
-		named[i] = namedVersion{p, a.name, version, a.kinds[i]}
+		named[i] = namedVersion{p, a.name, version, a.kinds[i], -1}
 	}
 	return unmetBy(ctx, named, projects, nil)
 }
 
-// namedVersion is a version of name the user chose for project, in kind.
+// namedVersion is a version of name the user chose for project, in kind: for its
+// dependency dep, or for a new one when dep is -1.
 type namedVersion struct {
 	project             *ecoProject
 	name, version, kind string
+	dep                 int
 }
 
 // unmetBy is addRequest.unmet for named, versions to write in projects,
@@ -377,12 +379,20 @@ func unmetBy(ctx context.Context, named []namedVersion, projects []*ecoProject, 
 			blockers, failures = adapter.AddUnmet(ctx, p.project, n.name, n.version, n.kind)
 		case ecosystem.AddLimiter:
 			blockers, failures = adapter.AddLimits(ctx, p.project, n.name, n.version, n.kind, true)
+		case ecosystem.HighestTaker:
+			needs, _, notes := higherNeeds(ctx, n, projects, met)
+			for _, note := range notes {
+				warn(note)
+			}
+			if len(needs) > 0 { // the highest decides
+				blockers = append(blockers, needs[0].blocker)
+			}
 		}
 		for _, b := range blockers {
 			if b.Tolerated || met != nil && met(p, b) {
 				continue
 			}
-			warn(fmt.Sprintf("%s %s: %s; restore may fail", n.name, n.version, addConflict(projects, p, b)))
+			warn(fmt.Sprintf("%s %s: %s; %s", n.name, n.version, addConflict(projects, p, b), unmetEnd(b)))
 		}
 		for _, failure := range failures {
 			warn(unreadNeedWarning(p.project.Ecosystem, failure.Name, failure.Err))
@@ -407,27 +417,35 @@ func (up *ecoUpdate) unmet(ctx context.Context, projects []*ecoProject) []string
 	var named []namedVersion
 	for i, ref := range refs {
 		dep := ref.project.project.Dependencies[ref.index]
-		n := namedVersion{ref.project, dep.Name, versions[i], dep.Kind}
-		if !model.FromRegistry(dep) || ref.project.project.Imported && inProject || slices.Contains(named, n) {
+		n := namedVersion{ref.project, dep.Name, versions[i], dep.Kind, ref.index}
+		if !model.FromRegistry(dep) || ref.project.project.Imported && inProject || slices.ContainsFunc(named, func(o namedVersion) bool {
+			o.dep = n.dep
+			return o == n
+		}) {
 			continue
 		}
 		named = append(named, n)
 	}
-	return unmetBy(ctx, named, projects, func(p *ecoProject, b ecosystem.Blocker) bool {
-		manifest, name := b.Project, b.Name
-		if b.Dep >= 0 {
-			manifest, name = p.project.Manifest, p.project.Dependencies[b.Dep].Name
+	return unmetBy(ctx, named, projects, up.meets)
+}
+
+// meets reports whether the declaration b, of p or of b.Project, moves with the
+// version picked, far enough for it.
+func (up *ecoUpdate) meets(p *ecoProject, b ecosystem.Blocker) bool {
+	refs, versions := slices.Concat(up.edited, up.along), slices.Concat(up.versions, up.alongVersions)
+	manifest, name := b.Project, b.Name
+	if b.Dep >= 0 {
+		manifest, name = p.project.Manifest, p.project.Dependencies[b.Dep].Name
+	}
+	for i, ref := range refs {
+		dep := ref.project.project.Dependencies[ref.index]
+		if samePackage(ref.project.project.Ecosystem, dep.Name, name) && (samePath(ref.project.project.Manifest, manifest) || samePath(dep.VersionOwner, manifest)) &&
+			// What it allows at its new version is checked as its own needs.
+			(b.Minimum == "" || model.MeetsMinimum(ref.project.adapter.Versioning(), versions[i], b.Minimum)) {
+			return true
 		}
-		for i, ref := range refs {
-			dep := ref.project.project.Dependencies[ref.index]
-			if samePackage(ref.project.project.Ecosystem, dep.Name, name) && (samePath(ref.project.project.Manifest, manifest) || samePath(dep.VersionOwner, manifest)) &&
-				// What it allows at its new version is checked as its own needs.
-				(b.Minimum == "" || model.MeetsMinimum(ref.project.adapter.Versioning(), versions[i], b.Minimum)) {
-				return true
-			}
-		}
-		return false
-	})
+	}
+	return false
 }
 
 // foundVersion is whether a project's registries have a version the user

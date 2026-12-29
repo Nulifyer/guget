@@ -1098,6 +1098,9 @@ type Blocker struct {
 	// which no source has what Minimum asks: "which no source has", or "newest is
 	// 2.0.0". Nothing the run moves clears it.
 	Lack string
+	// Outcome is what the project's tool does instead of refusing a restore,
+	// such as "Gradle installs 1.2.0" (HighestTaker), or "".
+	Outcome string
 	// Tolerated is set when the project's own tool installs the version all
 	// the same, at most with a warning, such as a peer under yarn.
 	Tolerated bool
@@ -1923,13 +1926,23 @@ type LowOverrider interface {
 	OverrideBelow(project Project) LowOverride
 }
 
-// An OverrideMarker is a LowOverrider that lists its overrides among a
-// project's dependencies: a Gradle dependency constraint.
-type OverrideMarker interface {
+// A HighestTaker is a PackageManager whose tool can install the highest version
+// anything in the graph asks for (LowOverrideIgnored), whatever a declaration
+// says.
+type HighestTaker interface {
+	PackageManager
 	LowOverrider
 	// IsOverride reports whether project.Dependencies[dep] only sets the
-	// version of a package that others bring in.
+	// version of a package that others bring in: a Gradle dependency constraint.
 	IsOverride(project Project, dep int) bool
+	// Takes reports whether other resolves with project.Dependencies[dep]:
+	// project itself, or for a Gradle root script's subprojects and allprojects
+	// blocks the projects they configure.
+	Takes(project Project, dep int, other Project) bool
+	// BelowNeed is what the tool does with project.Dependencies[dep], or with a
+	// new declaration in kind when dep is -1, written below needed, which
+	// another package asks for. It is "" when the declaration decides.
+	BelowNeed(project Project, dep int, kind, needed string) string
 }
 
 // An OverrideReader is a PackageManager whose projects override packages they

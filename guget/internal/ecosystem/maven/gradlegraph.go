@@ -59,6 +59,9 @@ type gradleGraphInput struct {
 	// constraints are the indexes in deps of those in a constraints block,
 	// which set a version without bringing the module in.
 	constraints map[int]bool
+	// every has the deps and constraints a root script gives the subprojects,
+	// nil without one.
+	every *gradleGraphInput
 }
 
 // forOthers reports whether the declaration at token i of a root script is
@@ -625,6 +628,7 @@ func (gr *gradleResolver) resolve(ctx context.Context, roots []gradleEdge, proje
 		if strings.HasPrefix(key, ":") {
 			index[key] = b.node(key, "")
 			b.g.Nodes[index[key]].Local = true
+			b.g.Nodes[index[key]].Manifest = gr.a.gradleManifest(gr.project, key)
 			continue
 		}
 		if v := selected[key]; v != "" {

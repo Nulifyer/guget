@@ -339,6 +339,12 @@ func (a *Adapter) loadGradle(root string, files []string, warnings *[]string) []
 				for _, d := range s.decls() {
 					for _, dep := range a.gradleDependencies(b, gp, s, d) {
 						project.Dependencies = append(project.Dependencies, dep)
+						if gp.path == ":" && !d.plugin && s.forEvery(d.at) {
+							if graphIn.every == nil {
+								graphIn.every = &gradleGraphInput{constraints: map[int]bool{}}
+							}
+							graphIn.every.add(dep, s.inBlock(d.at, "constraints"))
+						}
 						if gp.path == ":" && s.forOthers(d.at) {
 							continue
 						}

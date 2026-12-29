@@ -181,6 +181,20 @@ func (a *Adapter) setGradleProject(manifest, dir, path string) {
 	a.gradle[manifest] = gradleRef{dir: dir, path: path}
 }
 
+// gradleManifest is the build script of the project at path in project's build,
+// or "".
+func (a *Adapter) gradleManifest(project ecosystem.Project, path string) string {
+	dir := a.gradleTarget(project).dir
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	for manifest, ref := range a.gradle {
+		if ref == (gradleRef{dir: dir, path: path}) {
+			return manifest
+		}
+	}
+	return ""
+}
+
 // googleGroups are the group prefixes Google's Maven repository hosts.
 var googleGroups = []string{
 	"androidx", "android.arch", "com.android", "com.google.android", "com.google.firebase",

@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	"fmt"
-	"maps"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -31,20 +30,67 @@ func (a *Adapter) OverrideBelow(project ecosystem.Project) ecosystem.LowOverride
 	return ecosystem.LowOverrideWins
 }
 
+var _ ecosystem.HighestTaker = (*Adapter)(nil)
+
 // IsOverride reports whether a Gradle declaration is a constraint.
 func (a *Adapter) IsOverride(project ecosystem.Project, dep int) bool {
 	if project.Tool != "gradle" {
 		return false
 	}
+	own, given := a.gradleUses(project, dep)
+	return slices.Contains(append(own, given...), true)
+}
+
+// Takes reports whether the Gradle project other resolves with a declaration of
+// project: its own, or one of a root script's subprojects or allprojects block.
+func (a *Adapter) Takes(project ecosystem.Project, dep int, other ecosystem.Project) bool {
+	if project.Tool != "gradle" || other.Tool != "gradle" {
+		return false
+	}
+	own, given := a.gradleUses(project, dep)
+	if other.Manifest == project.Manifest {
+		return len(own) > 0 || len(given) == 0
+	}
+	from, to := a.gradleTarget(project), a.gradleTarget(other)
+	return len(given) > 0 && from.dir == to.dir && to.path != ":"
+}
+
+// gradleUses are the declarations project.Dependencies[dep] can be, each true
+// for a constraint: own those of the project itself, given those of a root
+// script's blocks for the subprojects.
+func (a *Adapter) gradleUses(project ecosystem.Project, dep int) (own, given []bool) {
 	ref, d := a.gradleTarget(project), project.Dependencies[dep]
 	in := a.gradleInputsOf(ref.dir)[ref.path]
 	if in == nil {
-		return false
+		return nil, nil
 	}
-	return slices.ContainsFunc(slices.Collect(maps.Keys(in.constraints)), func(i int) bool {
-		c := in.deps[i]
+	same := func(c ecosystem.Dependency) bool {
 		return c.Name == d.Name && c.Kind == d.Kind && c.EffectiveSpec == d.EffectiveSpec
-	})
+	}
+	for i, c := range in.deps {
+		if same(c) {
+			own = append(own, in.constraints[i])
+		}
+	}
+	if in.every != nil {
+		for i, c := range in.every.deps {
+			if same(c) {
+				given = append(given, in.every.constraints[i])
+			}
+		}
+	}
+	return own, given
+}
+
+// BelowNeed: Gradle installs the higher version, unless the declaration is
+// strict. Only the runtime classpath and the test ones, which extend it, are
+// what the graph has.
+func (a *Adapter) BelowNeed(project ecosystem.Project, dep int, kind, needed string) string {
+	if !gradleRuntimeKind(kind, true) && kind != "testImplementation" && kind != "testRuntimeOnly" ||
+		dep >= 0 && project.Dependencies[dep].Pinned {
+		return ""
+	}
+	return "Gradle installs " + needed
 }
 
 // LockMove refuses. Maven keeps no lockfile; Gradle's dependency locks

@@ -333,6 +333,7 @@ func (t *gradleTree) addLocked(b *graphBuilder, modules []*lockedModule, declare
 	local := func(path string) int {
 		i := b.node(path, "")
 		b.g.Nodes[i].Local = true
+		b.g.Nodes[i].Manifest = t.a.gradleManifest(t.project, path)
 		return i
 	}
 	for _, e := range roots {
@@ -392,6 +393,7 @@ func (b *graphBuilder) merge(g ecosystem.Graph) {
 		at[i] = b.node(n.Name, n.Version)
 		b.g.Nodes[at[i]].Direct = b.g.Nodes[at[i]].Direct || n.Direct
 		b.g.Nodes[at[i]].Local = b.g.Nodes[at[i]].Local || n.Local
+		b.g.Nodes[at[i]].Manifest = cmp.Or(b.g.Nodes[at[i]].Manifest, n.Manifest)
 	}
 	for i, n := range g.Nodes {
 		for _, e := range n.Requires {

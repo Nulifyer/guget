@@ -333,6 +333,7 @@ func planExact(req Request) (fixes []Fix, notes []string) {
 		})
 	}
 	above := above(v, g, req.Node, parents, fix.To)
+	needs := strings.Join(needsText(target.Name, above), ", ")
 	// The parents that rule the version out.
 	var blockers []string
 	for _, p := range parents {
@@ -363,7 +364,7 @@ func planExact(req Request) (fixes []Fix, notes []string) {
 		return fixes, notes
 	}
 	if len(above) > 0 && req.Below == ecosystem.LowOverrideIgnored {
-		return fixes, append(notes, highestWins(above))
+		return fixes, append(notes, HighestWins(target.Name, above))
 	}
 	fix.Kind = ecosystem.FixOverride
 	if len(target.Frameworks) < len(g.Frameworks()) {
@@ -373,35 +374,46 @@ func planExact(req Request) (fixes []Fix, notes []string) {
 		fix.Note = "forces a version " + strings.Join(blockers, ", ") + " does not ask for"
 	}
 	if len(above) > 0 && req.Below == ecosystem.LowOverrideRefused {
-		fix.Warning = strings.Join(above, ", ") + "; restore may fail"
+		fix.Warning = needs + "; restore may fail"
 	}
 	return append(fixes, fix), notes
 }
 
+// Requirer is a node of a graph that asks for a version of another, Spec.
+type Requirer struct {
+	ecosystem.GraphNode
+	Spec string
+}
+
 // above are the parents of g.Nodes[node] that need a version newer than to.
-func above(v ecosystem.Versioning, g ecosystem.Graph, node int, parents []parent, to string) []string {
-	var out []string
+func above(v ecosystem.Versioning, g ecosystem.Graph, node int, parents []parent, to string) []Requirer {
+	var out []Requirer
 	for _, p := range parents {
 		match, ok := admits(v, p.spec, to)
 		if c, plain := v.Compare(p.spec, to); plain && c > 0 || !plain && !(p.known && ok && match) && ecosystem.Newer(v, g.Nodes[node].Version, to) {
-			out = append(out, strings.TrimSpace(label(g.Nodes[p.node])+" needs "+g.Nodes[node].Name+" "+p.spec))
+			out = append(out, Requirer{g.Nodes[p.node], p.spec})
 		}
 	}
 	return out
 }
 
-func highestWins(above []string) string {
-	return strings.Join(above, ", ") + ", and the highest version asked for wins"
+func needsText(name string, above []Requirer) []string {
+	out := make([]string, len(above))
+	for i, r := range above {
+		out[i] = strings.TrimSpace(label(r.GraphNode) + " needs " + name + " " + r.Spec)
+	}
+	return out
 }
 
-// Outranked is why g.Nodes[node] would not be at version, set by an override
-// that does not win over a higher one asked for (ecosystem.LowOverrideIgnored),
-// or "".
-func Outranked(v ecosystem.Versioning, g ecosystem.Graph, node int, version string, same func(a, b string) bool) string {
-	if by := above(v, g, node, requirers(Request{Graph: g, V: v, Node: node}, nil, same), version); len(by) > 0 {
-		return highestWins(by)
-	}
-	return ""
+// HighestWins is why a tool that takes the highest version asked for
+// (ecosystem.LowOverrideIgnored) installs a newer name than an override sets.
+func HighestWins(name string, above []Requirer) string {
+	return strings.Join(needsText(name, above), ", ") + ", and the highest version asked for wins"
+}
+
+// Above are what in g needs a version of g.Nodes[node] newer than version.
+func Above(v ecosystem.Versioning, g ecosystem.Graph, node int, version string, same func(a, b string) bool) []Requirer {
+	return above(v, g, node, requirers(Request{Graph: g, V: v, Node: node}, nil, same), version)
 }
 
 // bumpParent finds a version of parent p whose requirement of the
