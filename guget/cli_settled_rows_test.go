@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/nulifyer/guget/internal/ecosystem"
+	nugetversion "github.com/nulifyer/guget/internal/ecosystem/nuget/version"
 )
 
 // listedAs are the rows that args print for root.
@@ -73,8 +74,26 @@ func TestListHasNoTargetWhenNothingFits(t *testing.T) {
 }
 
 // writtenTo is the version that moves, as singleOutcome has them, give row's
-// package in row's project.
-func writtenTo(moves []string, row cliPackageRow) string {
+// package in row's project: in the folder it names, or for .NET in the file
+// or the property that has the version.
+func writtenTo(moves []string, row cliPackageRow, property string) string {
+	if row.Ecosystem == string(ecosystem.NuGet) {
+		name := row.Package
+		if property != "" {
+			name = property
+		}
+		of := filepath.Base(deref(row.VersionOwner)) + " " + name + " "
+		var written []string
+		for _, move := range moves {
+			if version, ok := strings.CutPrefix(move, of); ok {
+				written = append(written, version)
+			}
+		}
+		if len(written) != 1 {
+			return strings.Join(written, " and ")
+		}
+		return nugetWritten(written[0], deref(row.UpdateTarget))
+	}
 	declared := filepath.Base(filepath.Dir(row.ProjectPath)) + " " + row.Package + " "
 	waiting := "waits " + row.Package + " "
 	for _, move := range moves {
@@ -88,17 +107,87 @@ func writtenTo(moves []string, row cliPackageRow) string {
 	return ""
 }
 
+// nugetWritten is the version update wrote as spec: a pin's and a range's
+// lowest. A float names none, so it is target when target is inside it.
+func nugetWritten(spec, target string) string {
+	if !strings.Contains(spec, "*") {
+		return strings.Trim(strings.Split(spec, ",")[0], "[]() ")
+	}
+	if inside, ok := (nugetversion.Versioning{}).Matches(spec, target); ok && inside {
+		return target
+	}
+	return spec
+}
+
+// listNuGetCases are more .NET declarations list has a target for, beside
+// nugetCases, with the feed listNuGetFeed.
+var listNuGetCases = []singleCase{
+	{pkg: "A", bulkCase: bulkCase{name: "bounded range with nothing newer inside",
+		files: map[string]string{"one/one.csproj": netProject("A", "[1.5.0,2.0.0)")}}},
+	{pkg: "A", bulkCase: bulkCase{name: "package another one limits",
+		files: map[string]string{"one/one.csproj": netProject("A", "1.0.0", "C", "1.0.0")}}},
+	{pkg: "A", bulkCase: bulkCase{name: "linked projects, one of them limited",
+		files: map[string]string{"lib/lib.csproj": netProject("A", "1.0.0"),
+			"app/app.csproj": shapeProject(`<ItemGroup><ProjectReference Include="../lib/lib.csproj"/><PackageReference Include="A" Version="1.0.0"/><PackageReference Include="C" Version="1.0.0"/></ItemGroup>`)}}},
+	{pkg: "D", bulkCase: bulkCase{name: "needs what no version gives, through a package nothing declares",
+		files: map[string]string{"one/one.csproj": netProject("D", "1.0.0", "A", "1.0.0")}}},
+	{pkg: "F", bulkCase: bulkCase{name: "version for each target framework",
+		files: map[string]string{"one/one.csproj": `<Project Sdk="Microsoft.NET.Sdk"><PropertyGroup><TargetFrameworks>net8.0;net9.0</TargetFrameworks></PropertyGroup>` +
+			`<ItemGroup Condition="'$(TargetFramework)' == 'net8.0'"><PackageReference Include="F" Version="1.0.0"/></ItemGroup>` +
+			`<ItemGroup Condition="'$(TargetFramework)' == 'net9.0'"><PackageReference Include="F" Version="1.0.1"/></ItemGroup></Project>`}}},
+	{pkg: "A", bulkCase: bulkCase{name: "GlobalPackageReference",
+		files: map[string]string{"Directory.Packages.props": `<Project>` + testCPMOn + `<ItemGroup><GlobalPackageReference Include="A" Version="1.0.0"/></ItemGroup></Project>`,
+			"one/one.csproj": shapeProject(""), "two/two.csproj": shapeProject("")}}},
+	{pkg: "A", bulkCase: bulkCase{name: "version an expression computes",
+		files: map[string]string{"one/one.csproj": netProject("A", "$([System.String]::Copy('1.0.0'))")}}},
+	{pkg: "A", bulkCase: bulkCase{name: "restored at a newer version",
+		files: map[string]string{"one/one.csproj": netProject("A", "1.0.0"),
+			"one/obj/project.assets.json": `{"version":3,"targets":{"net8.0":{"A/2.0.0":{"type":"package"}}},"projectFileDependencyGroups":{"net8.0":["A >= 1.0.0"]},` +
+				`"project":{"frameworks":{"net8.0":{"targetAlias":"net8.0","dependencies":{"A":{"target":"Package","version":"[1.0.0, )"}}}}}}`}}},
+}
+
+// listNuGetFeed is the feed of listNuGetCases. C keeps A below 2.0.0, D 2.0.0
+// needs an A there is none of, and F 2.0.0 is for net9.0 alone.
+var listNuGetFeed = func() []goldenFeedPackage {
+	of := func(id string, versions ...goldenFeedVersion) goldenFeedPackage {
+		for i := range versions {
+			if versions[i].frameworks == nil {
+				versions[i].frameworks = []string{"netstandard2.0"}
+			}
+		}
+		return goldenFeedPackage{id: id, versions: versions}
+	}
+	return []goldenFeedPackage{
+		of("A", goldenFeedVersion{version: "1.0.0"}, goldenFeedVersion{version: "1.5.0"}, goldenFeedVersion{version: "2.0.0"}),
+		of("C", goldenFeedVersion{version: "1.0.0", deps: map[string]string{"A": "[1.0.0, 2.0.0)"}}),
+		of("D", goldenFeedVersion{version: "1.0.0"}, goldenFeedVersion{version: "2.0.0", deps: map[string]string{"E": "[1.0.0, )"}}),
+		of("E", goldenFeedVersion{version: "1.0.0", deps: map[string]string{"A": "[9.0.0, )"}}),
+		of("F", goldenFeedVersion{version: "1.0.0"}, goldenFeedVersion{version: "1.0.1"}, goldenFeedVersion{version: "1.5.0"},
+			goldenFeedVersion{version: "2.0.0", frameworks: []string{"net9.0"}}),
+	}
+}()
+
 // The updateTarget of every row is what update PACKAGE then writes there,
 // and list --outdated has exactly the rows with one.
 func TestListTargetsWhatUpdateWrites(t *testing.T) {
 	targets := 0
-	for _, tc := range singleCases {
+	cases := slices.Clone(singleCases)
+	nuget := len(cases)
+	cases = append(cases, nugetCases...)
+	for _, tc := range listNuGetCases {
+		tc.feeds = map[string][]goldenFeedPackage{"feed": listNuGetFeed}
+		cases = append(cases, tc)
+	}
+	for i, tc := range cases {
 		if tc.version != "" {
 			continue // the user's pick, not the update target
 		}
 		tc.file, tc.all = "", false // list covers every project
 		t.Run(tc.name, func(t *testing.T) {
 			tc.serve(t)
+			if i >= nuget && tc.feeds == nil {
+				tc.serveNuGet(t)
+			}
 			root := tc.write(t)
 			policy := []string{}
 			if tc.policy != "" {
@@ -115,9 +204,19 @@ func TestListTargetsWhatUpdateWrites(t *testing.T) {
 				t.Fatalf("no row of %s", tc.pkg)
 			}
 			moves := tc.commanded(t).moves
+			property := ""
+			if strings.Contains(tc.files["Directory.Build.props"], "<V>") {
+				property = "V"
+			}
 			var outdated []string
 			for _, row := range rows {
-				got, want := deref(row.UpdateTarget), writtenTo(moves, row)
+				got, want := deref(row.UpdateTarget), writtenTo(moves, row, property)
+				if len(row.TargetFrameworks) == 1 && tc.pkg == "F" {
+					want = map[string]string{"net8.0": "1.5.0", "net9.0": "2.0.0"}[row.TargetFrameworks[0]]
+					if !slices.Contains(moves, "one.csproj F "+want) {
+						t.Errorf("update writes %q, not %s", moves, want)
+					}
+				}
 				// A read-only row keeps its own target, which update leaves. A
 				// hold with nothing newer inside has none: update PACKAGE goes
 				// past it only once its question is answered.

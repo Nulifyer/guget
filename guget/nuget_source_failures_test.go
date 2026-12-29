@@ -45,34 +45,21 @@ func sourceFailureWorkspace(t *testing.T, status int, extra string) string {
 	return root
 }
 
-// A source that fails is reported once, by its key, with a next step; the
-// package it serves says that source failed rather than "not found"; the
-// JSON rows carry the failure.
+// A source that fails is named once for each thing it leaves unknown, with
+// the packages; none of them is "not found"; the JSON rows carry the failure.
 func TestCLIReportsAFailedSourceOnce(t *testing.T) {
 	root := sourceFailureWorkspace(t, http.StatusUnauthorized, "")
 	code, stdout, stderr := runCLIWith(t, &cliRuntime{}, "list", "--project", root, "--metadata", "--format", "json")
 	if code != ExitPartial {
 		t.Fatalf("code %d, want %d\n%s", code, ExitPartial, stderr)
 	}
-	var sourceLines, packageLines int
-	for _, line := range strings.Split(stderr, "\n") {
-		switch {
-		case strings.Contains(line, "source company wants credentials"):
-			sourceLines++
-			if !strings.Contains(line, "credential provider") || !strings.Contains(line, "vulnerabilities not checked") {
-				t.Errorf("the source's line lacks its cost or next step: %q", line)
-			}
-		case strings.Contains(line, "metadata for Acme.Widgets unavailable"):
-			packageLines++
-			if !strings.Contains(line, "source company failed") || strings.Contains(line, "not found") {
-				t.Errorf("the package's line: %q", line)
-			}
-		case strings.Contains(line, "company"):
-			t.Errorf("another line names company: %q", line)
+	for _, want := range []string{"metadata unavailable: source company wants credentials", "vulnerabilities not checked: source company wants credentials"} {
+		if strings.Count(stderr, want) != 1 {
+			t.Errorf("%q is not said once:\n%s", want, stderr)
 		}
 	}
-	if sourceLines != 1 || packageLines != 1 {
-		t.Fatalf("%d source lines and %d package lines, want 1 each:\n%s", sourceLines, packageLines, stderr)
+	if strings.Contains(stderr, "not found") {
+		t.Errorf("a source that failed is not a package it lacks:\n%s", stderr)
 	}
 	for _, row := range decodeList(t, stdout).Packages {
 		switch row.Package {

@@ -1,7 +1,7 @@
 exit code: 7
 stderr:
-guget: warning: metadata for Broken.Pkg unavailable: source golden failed: invalid character 'h' in literal true (expecting 'r')
-guget: warning: metadata for Missing.Pkg unavailable: package "Missing.Pkg" not found
+guget: warning: nuget: metadata unavailable: source golden failed: invalid character 'h' in literal true (expecting 'r') (Broken.Pkg)
+guget: warning: nuget: metadata unavailable: package "Missing.Pkg" not found (Missing.Pkg)
 guget: warning: vulnerabilities not checked: 2 packages (Broken.Pkg, Missing.Pkg)
 stdout:
 {
@@ -113,8 +113,8 @@ stdout:
     }
   ],
   "warnings": [
-    "metadata for Broken.Pkg unavailable: source golden failed: invalid character 'h' in literal true (expecting 'r')",
-    "metadata for Missing.Pkg unavailable: package \"Missing.Pkg\" not found",
+    "nuget: metadata unavailable: source golden failed: invalid character 'h' in literal true (expecting 'r') (Broken.Pkg)",
+    "nuget: metadata unavailable: package \"Missing.Pkg\" not found (Missing.Pkg)",
     "vulnerabilities not checked: 2 packages (Broken.Pkg, Missing.Pkg)"
   ]
 }

@@ -19,10 +19,10 @@ import (
 )
 
 // The CLI's list, show, update, and restore cover every ecosystem the
-// ecosystems setting turns on, as the TUI does. list and
-// show keep a pipeline of their own for NuGet (MSBuild evaluation, NuGet
-// sources). Everything else comes from the adapters, through the same rows and
-// planners as the TUI.
+// ecosystems setting turns on, as the TUI does, from the adapters and through
+// the same rows and planners as the TUI. list and show print a .NET package
+// once for each target framework (packageRows), with the assessment of the
+// shared rows (cli_list_nuget.go).
 
 // cliEcosystemScope is the --ecosystem selection of one invocation.
 type cliEcosystemScope struct {
@@ -296,8 +296,7 @@ func samePackage(id ecosystem.ID, name, want string) bool {
 	return false
 }
 
-// ecoListed is one list row of an ecosystem other than NuGet and the model
-// row it maps.
+// ecoListed is one list row and the model row it maps.
 type ecoListed struct {
 	row cliPackageRow
 	// model is the row the assessment fields come from; nil when the row
@@ -339,18 +338,21 @@ func ecoListRows(projects []*ecoProject, onlyPackage string, assessed bool) []ec
 	return listed
 }
 
-// settleListed gives the assessed rows of listed, the declarations of
-// projects, the version update PACKAGE writes for them in all projects, as u
-// does from All Projects (settleRow). Central NuGet versions keep their own
-// target until the CLI's NuGet rows settle too.
-func settleListed(projects []*ecoProject, listed []ecoListed) {
-	rowsOf := map[string][]int{}
-	var outdated []string // the packages with something to settle
+// ownsRow reports whether list has a row for ref: an imported file's
+// declarations are its projects' rows, but for its pins.
+func ownsRow(ref ecoRef) bool {
+	return !ref.project.project.Imported || len(ref.project.project.Dependencies[ref.index].PinsFor) > 0
+}
+
+// outdatedOf are the packages of listed, rows of projects, with an update to
+// settle, by key, and for each package its rows and its declarations.
+func outdatedOf(projects []*ecoProject, listed []ecoListed) (outdated []string, rowsOf map[string][]int, refsOf map[string][]ecoRef) {
+	rowsOf, refsOf = map[string][]int{}, map[string][]ecoRef{}
 	key := func(ref ecoRef) string {
 		return model.PackageKey(ref.project.project.Ecosystem, ref.project.project.Dependencies[ref.index].Name)
 	}
 	for i, l := range listed {
-		if l.model == nil || l.ref.Project.Ecosystem == ecosystem.NuGet {
+		if l.model == nil {
 			continue
 		}
 		k := key(l.declared)
@@ -359,13 +361,62 @@ func settleListed(projects []*ecoProject, listed []ecoListed) {
 			outdated = append(outdated, k)
 		}
 	}
-	refsOf := map[string][]ecoRef{}
 	for _, p := range projects {
 		for i := range p.project.Dependencies {
-			k := key(ecoRef{p, i})
-			refsOf[k] = append(refsOf[k], ecoRef{p, i})
+			if ref := (ecoRef{p, i}); ownsRow(ref) {
+				refsOf[key(ref)] = append(refsOf[key(ref)], ref)
+			}
 		}
 	}
+	return outdated, rowsOf, refsOf
+}
+
+// readListNeeds reads what the updates of listed need through packages
+// nothing declares, as update PACKAGE does for one (readNeeded), so that
+// settleListed counts it. It returns the packages no source supplied.
+func readListNeeds(ctx context.Context, projects []*ecoProject, listed []ecoListed, policy UpdateTarget) []ecosystem.ReadFailure {
+	outdated, _, refsOf := outdatedOf(projects, listed)
+	outdated = slices.DeleteFunc(outdated, func(k string) bool {
+		_, reads := refsOf[k][0].project.adapter.(ecosystem.UpdateReader)
+		return !reads
+	})
+	if len(outdated) == 0 {
+		return nil
+	}
+	settled := func(k string) ecoUpdate {
+		up := settleEcoPackage(projects, refsOf[k], keyRequest(true, false))
+		return up.toRead()[0]
+	}
+	prereleases := policy.AlwaysPrerelease()
+	// Together first, which asks for a dependency of several once. Each then
+	// reads what it needs without the others' updates.
+	failures := make([][]ecosystem.ReadFailure, len(outdated)+1)
+	failures[len(outdated)] = readNeeded(ctx, prereleases, func() ecoUpdate {
+		ups := make([]ecoUpdate, len(outdated))
+		parallel.For(len(outdated), func(n int) { ups[n] = settled(outdated[n]) })
+		var all ecoUpdate
+		for _, up := range ups {
+			all.edited, all.versions = append(all.edited, up.edited...), append(all.versions, up.versions...)
+		}
+		return all
+	})
+	parallel.For(len(outdated), func(n int) {
+		failures[n] = readNeeded(ctx, prereleases, func() ecoUpdate { return settled(outdated[n]) })
+	})
+	var unread []ecosystem.ReadFailure
+	for _, failure := range slices.Concat(failures...) {
+		if !slices.ContainsFunc(unread, func(f ecosystem.ReadFailure) bool { return f.Name == failure.Name }) {
+			unread = append(unread, failure)
+		}
+	}
+	return unread
+}
+
+// settleListed gives the assessed rows of listed, the declarations of
+// projects, the version update PACKAGE writes for them in all projects, as u
+// does from All Projects (settleRow).
+func settleListed(projects []*ecoProject, listed []ecoListed) {
+	outdated, rowsOf, refsOf := outdatedOf(projects, listed)
 	// Each package settles from what is known alone, so they go side by side.
 	parallel.For(len(outdated), func(n int) {
 		k := outdated[n]
@@ -458,6 +509,14 @@ func ecoListRowOf(r *model.Row, ref model.Ref, project string, assessed bool) ec
 	if deprecated {
 		row.DeprecationReasons = []string{r.Deprecated}
 	}
+	row.AdvisoryVersion = a.AdvisoryVersion
+	row.setAdvisories(r, a.AdvisoryErr)
+	return ecoListed{row: row, model: r, ref: ref}
+}
+
+// setAdvisories lists r's advisories in the row; failed says why they could
+// not all be checked, or is empty.
+func (row *cliPackageRow) setAdvisories(r *model.Row, failed string) {
 	for _, advisory := range r.Advisories {
 		aliases := advisory.Aliases
 		if aliases == nil {
@@ -467,16 +526,14 @@ func ecoListRowOf(r *model.Row, ref model.Ref, project string, assessed bool) ec
 			Severity: advisory.Severity, URL: advisory.URL, Range: stringPtr(advisory.Range), Fixed: stringPtr(advisory.Fixed),
 			Informational: stringPtr(advisory.Informational)})
 	}
-	row.AdvisoryVersion = a.AdvisoryVersion
-	if a.AdvisoryErr != "" && len(r.Advisories) == 0 {
-		row.AdvisoryError = stringPtr(logging.RedactCredentials(a.AdvisoryErr))
-	} else {
-		// An informational advisory, such as an unmaintained crate, is
-		// listed but does not make the row vulnerable.
-		vulnerable := r.Vulnerable()
-		row.Vulnerable = &vulnerable
+	if failed != "" && len(r.Advisories) == 0 {
+		row.AdvisoryError = stringPtr(logging.RedactCredentials(failed))
+		return
 	}
-	return ecoListed{row: row, model: r, ref: ref}
+	// An informational advisory, such as an unmaintained crate, is
+	// listed but does not make the row vulnerable.
+	vulnerable := r.Vulnerable()
+	row.Vulnerable = &vulnerable
 }
 
 // ecoCompatibilityLabel is the updateTargetCompatibility of another

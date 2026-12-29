@@ -169,7 +169,7 @@ func TestListMetadataFailuresExitCodes(t *testing.T) {
 		feeds.mu.Unlock()
 		code, stdout, stderr := runCLIWith(t, &cliRuntime{}, "list", "--project", root, "--deprecated", "--outdated", "--format", "json")
 		document := decodeList(t, stdout)
-		if code != ExitPartial || document.Status != "partial" || !strings.Contains(stderr, "metadata for Old unavailable") {
+		if code != ExitPartial || document.Status != "partial" || !strings.Contains(stderr, "metadata unavailable") || !strings.Contains(stderr, "(Old)") {
 			t.Fatalf("code=%d stdout=%s stderr=%s", code, stdout, stderr)
 		}
 		if got := rowSummary(document.Packages); strings.Contains(got, "Old") {

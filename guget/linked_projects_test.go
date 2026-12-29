@@ -232,7 +232,8 @@ func TestLinkedProjectsStayLinkedOnTheNextUpdate(t *testing.T) {
 // project does not move past the pinned version, since restore would
 // refuse that (NU1605), and the result says so. S6 pins Db to [1.0.0] and
 // references M, so M stays at 1.0.0 while S8, linked to M too, takes the
-// version M could share. update Db asks whether the exact pin should move.
+// version M could share. update Db asks whether the exact pin should move,
+// and list gives M the version it takes when the pin does.
 func TestPinCapsTheProjectsItReferences(t *testing.T) {
 	for _, pin := range []string{"[1.0.0]", "[1.0.0,2.0.0)", "1.0.*"} {
 		t.Run(pin, func(t *testing.T) { testPinCaps(t, pin) })
@@ -264,8 +265,12 @@ func testPinCaps(t *testing.T, pin string) {
 			}
 			code, stdout, _ = runHermetic(t, "list", "--outdated", "--project", root, "--format", "json")
 			for _, row := range decodeList(t, stdout).Packages {
-				if row.Package == "Db" && row.Project == "M.csproj" && row.UpdateTarget != nil {
-					t.Fatalf("list --outdated offers M %s (code %d)", *row.UpdateTarget, code)
+				offered := ""
+				if pin == "[1.0.0]" {
+					offered = "2.0.0"
+				}
+				if row.Package == "Db" && row.Project == "M.csproj" && deref(row.UpdateTarget) != offered {
+					t.Fatalf("list --outdated offers M %q, want %q (code %d)", deref(row.UpdateTarget), offered, code)
 				}
 			}
 		})
@@ -420,11 +425,10 @@ func TestUKeepsAHoldsReferencesBelowIt(t *testing.T) {
 	}
 }
 
-// list --outdated links projects by the version in use, as it judges each
-// row: M, S6, and S8 declare Db 1.0.0 but restore recorded 2.0.0, the
-// newest version all three can use, so none of them is outdated. T8,
-// with no restore, still is.
-func TestListOutdatedLinksByTheRestoredVersion(t *testing.T) {
+// list --outdated goes by the declared version, as update does: M, S6, and
+// S8 declare Db 1.0.0, and update writes 2.0.0 there although restore
+// already recorded it. M has a row for each of its frameworks.
+func TestListOutdatedGoesByTheDeclaredVersion(t *testing.T) {
 	root := linkedCLIRoot(t, linkedFiles(), linkedFeed())
 	frameworks := map[string][]string{"M": {"netstandard2.0", "net8.0"}, "S6": {"net6.0"}, "S8": {"net8.0"}}
 	for name, list := range frameworks {
@@ -442,7 +446,7 @@ func TestListOutdatedLinksByTheRestoredVersion(t *testing.T) {
 	for _, row := range decodeList(t, stdout).Packages {
 		outdated = append(outdated, row.Project+" "+*row.UpdateTarget)
 	}
-	if got := strings.Join(outdated, ", "); got != "T8.csproj 4.0.0" {
+	if got := strings.Join(outdated, ", "); got != "M.csproj 2.0.0, M.csproj 2.0.0, S6.csproj 2.0.0, S8.csproj 2.0.0, T8.csproj 4.0.0" {
 		t.Fatalf("outdated: %s\nstdout=%s", got, stdout)
 	}
 }

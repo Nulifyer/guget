@@ -1,10 +1,10 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"slices"
-	"strings"
 	"time"
 
 	"github.com/nulifyer/guget/internal/ecosystem"
@@ -92,19 +92,31 @@ type versionRow struct {
 	Source string `json:"source"`
 }
 
-// publishedVersions are the versions of onlyPackage the sources of the
-// projects that declare it publish, newest first within each ecosystem:
-// NuGet's from its sources, the other ecosystems' through their adapters,
-// once for each distinct set of registries. failed counts the lookups that
-// failed, each with a warning; asked counts every lookup.
-func (r *cliRuntime) publishedVersions(ctx context.Context, snapshot *workspaceSnapshot, rows []cliPackageRow, projects []*ecoProject, onlyPackage string) (versions []versionRow, warnings []string, asked, failed int, incomplete bool) {
-	versions = []versionRow{}
-	var nugetProjects []string
-	for _, row := range rows {
-		if row.Ecosystem == string(ecosystem.NuGet) && !slices.Contains(nugetProjects, row.ProjectPath) {
-			nugetProjects = append(nugetProjects, row.ProjectPath)
+// versionProjects are the projects whose sources list the versions of name:
+// those that declare it, and of .NET's the ones that rows show it for, which
+// may get it transitively.
+func versionProjects(projects, dotnet []*ecoProject, rows []cliPackageRow, name string) []*ecoProject {
+	out := slices.DeleteFunc(slices.Clone(projects), func(p *ecoProject) bool { return !declares(p, name) })
+	for _, p := range dotnet {
+		if slices.ContainsFunc(rows, func(row cliPackageRow) bool { return row.ProjectPath == p.project.Manifest }) {
+			out = append(out, p)
 		}
 	}
+	return out
+}
+
+// versionSourcer is an adapter that knows which of a project's sources listed
+// a version, where several may.
+type versionSourcer interface {
+	VersionSource(project ecosystem.Project, name, version string) string
+}
+
+// showVersions are the versions of onlyPackage the sources of projects
+// publish, newest first within each ecosystem, asked once for each distinct
+// set of registries. failed counts the lookups that failed, each with a
+// warning; asked counts every lookup.
+func showVersions(ctx context.Context, projects []*ecoProject, onlyPackage string) (versions []versionRow, warnings []string, asked, failed int, incomplete bool) {
+	versions = []versionRow{}
 	seen := map[string]bool{}
 	add := func(row versionRow) {
 		key := row.Ecosystem + "\x00" + row.Version + "\x00" + row.Source
@@ -113,44 +125,8 @@ func (r *cliRuntime) publishedVersions(ctx context.Context, snapshot *workspaceS
 			versions = append(versions, row)
 		}
 	}
-	if len(nugetProjects) > 0 {
-		asked++
-		metadata := r.fetchCLIMetadata(ctx, snapshot, []metadataRequest{{ID: onlyPackage, Projects: nugetProjects}})
-		warnings = append(warnings, metadata.warnings...)
-		found := false
-		for _, path := range nugetProjects {
-			info := metadata.forProject(onlyPackage, path).Info
-			if info == nil {
-				continue
-			}
-			found = true
-			for _, v := range info.Versions {
-				row := versionRow{Ecosystem: string(ecosystem.NuGet), Version: v.SemVer.String(), Prerelease: v.SemVer.IsPreRelease(), Source: v.Source}
-				if !v.Published.IsZero() {
-					row.Published = stringPtr(v.Published.UTC().Format(time.RFC3339))
-				}
-				if v.Deprecation != nil {
-					reason := v.Deprecation.Message
-					if reason == "" {
-						reason = strings.Join(v.Deprecation.Reasons, ", ")
-					}
-					if reason == "" {
-						reason = "deprecated"
-					}
-					row.Deprecated = stringPtr(reason)
-				}
-				add(row)
-			}
-		}
-		if !found {
-			failed++
-		}
-	}
 	checked := map[string]bool{}
 	for _, p := range projects {
-		if !declares(p, onlyPackage) {
-			continue
-		}
 		pm, err := packageManagerOf(p.adapter)
 		if err != nil {
 			asked++
@@ -178,6 +154,9 @@ func (r *cliRuntime) publishedVersions(ctx context.Context, snapshot *workspaceS
 			row := versionRow{Ecosystem: string(p.project.Ecosystem), Version: v.Version, Prerelease: v.Prerelease, Source: model.SourceLabel(p.adapter, ecosystem.Dependency{Source: source})}
 			if source == "" {
 				row.Source = ""
+			}
+			if sourcer, ok := p.adapter.(versionSourcer); ok {
+				row.Source = cmp.Or(sourcer.VersionSource(p.project, onlyPackage, v.Version), row.Source)
 			}
 			if !v.Published.IsZero() {
 				row.Published = stringPtr(v.Published.UTC().Format(time.RFC3339))

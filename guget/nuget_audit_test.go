@@ -283,7 +283,7 @@ func TestListWarnsAboutMissingOrFailedVulnerabilityData(t *testing.T) {
 	code, _, warnings, _ := runAuditList(t, root, "--metadata")
 	joined := strings.Join(warnings, "\n")
 	if code != ExitPartial || !strings.Contains(joined, "audit source empty provides no vulnerability data") ||
-		!strings.Contains(joined, "source broken answered with a server error (500): vulnerabilities not checked") {
+		!strings.Contains(joined, "vulnerabilities not checked: source broken answered with a server error (500)") {
 		t.Fatalf("code %d, warnings:\n%s\nwant exit 7 with both sources named", code, joined)
 	}
 

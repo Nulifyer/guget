@@ -207,23 +207,28 @@ func TestStablePolicyAndPickTakeDroppedVersions(t *testing.T) {
 	}
 }
 
-// Nothing is read for the list: only an update about to be written asks
-// for a package no project declares, once, and a dry run does too, so it
-// shows what the update writes.
-func TestDependenciesAreReadOnlyForAnUpdate(t *testing.T) {
+// A list, a dry run and an update each ask once for a package no project
+// declares that an update needs, so list and the dry run show what the
+// update writes. A plain list asks for nothing.
+func TestAnUndeclaredDependencyIsReadOnce(t *testing.T) {
 	isolateNuGetUser(t)
 	feed := newGoldenFeed(t, []goldenFeedPackage{needsB, needsC, droppedC}, false)
 	root := t.TempDir()
 	mustWriteFile(t, filepath.Join(root, "app.csproj"), droppedProject("net8.0", []string{"A", "C"}))
 	mustWriteFile(t, filepath.Join(root, "NuGet.Config"), `<configuration><packageSources><clear/><add key="local" value="`+feed.indexURL()+`"/></packageSources></configuration>`)
 
-	_, stdout, _ := runHermetic(t, "list", "--outdated", "--project", root)
-	if !strings.Contains(stdout, "11.0.0") || feed.registrationReadsOf("B") != 0 {
+	runHermetic(t, "list", "--project", root)
+	if feed.registrationReadsOf("B") != 0 {
+		t.Errorf("a plain list read B %d times", feed.registrationReadsOf("B"))
+	}
+	_, stdout, _ := runHermetic(t, "list", "--outdated", "--project", root, "--format", "json")
+	rows := decodeList(t, stdout).Packages
+	if len(rows) != 2 || deref(rows[0].UpdateTarget) != "10.0.0" || deref(rows[1].UpdateTarget) != "10.0.0" || feed.registrationReadsOf("B") != 1 {
 		t.Errorf("list read B %d times:\n%s", feed.registrationReadsOf("B"), stdout)
 	}
 	_, stdout, stderr := runHermetic(t, "update", "--all", "--dry-run", "--project", root)
-	if strings.Contains(stdout, "11.0.0") || feed.registrationReadsOf("B") != 1 {
-		t.Errorf("the dry run read B %d times:\n%s", feed.registrationReadsOf("B"), stdout)
+	if strings.Contains(stdout, "11.0.0") || feed.registrationReadsOf("B") != 2 {
+		t.Errorf("the list and the dry run read B %d times:\n%s", feed.registrationReadsOf("B"), stdout)
 	}
 	if want := "A (nuget) stops at 10.0.0 in app.csproj, not 11.0.0: it needs C >=11.0.0, kept at 10.0.0 (app.csproj)"; !strings.Contains(stderr, want) {
 		t.Errorf("the dry run does not say %q:\n%s", want, stderr)

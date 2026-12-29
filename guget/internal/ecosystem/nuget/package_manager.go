@@ -271,6 +271,7 @@ func (a *Adapter) Package(ctx context.Context, project ecosystem.Project, name s
 		return ecosystem.PackageInfo{}, err
 	}
 	metadata := s.metadata(ctx, name)
+	a.remember(project, name, metadata)
 	info := metadata.Info
 	if info == nil {
 		if metadata.Err != nil {

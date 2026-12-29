@@ -910,7 +910,7 @@ type cliPackageRow struct {
 	// Source is the registry a dependency of another ecosystem comes from;
 	// null for NuGet, whose sources depend on each project's configuration.
 	Source *string `json:"source"`
-	// Assessment fields (update_target.go). They are null (or []) until
+	// Assessment fields (ecoListRowOf, nugetAssessed). They are null (or []) until
 	// package metadata is fetched (--metadata, --outdated, --vulnerable,
 	// --deprecated), and stay so for PackageDownload rows and packages whose
 	// metadata could not be fetched.
@@ -932,8 +932,7 @@ type cliPackageRow struct {
 	AlternatePackage   *string       `json:"alternatePackage"`
 	// MetadataError says the registry could not answer for this row;
 	// AdvisoryError says advisories could not be checked (vulnerable is
-	// then null). Other ecosystems only; NuGet reports failed sources in
-	// warnings.
+	// then null).
 	MetadataError *string `json:"metadataError"`
 	AdvisoryError *string `json:"advisoryError"`
 	// AdvisoryVersion is the version advisories and vulnerable are of when
@@ -1040,44 +1039,35 @@ func restoreCommand(root, project string) string {
 // edited.
 const nugetTransitiveEditReason = "transitive packages are resolved, not directly editable"
 
-// nugetGraphs are the graphs of the snapshot's projects, by project file,
-// and for each project without one, why. They are the restored ones, from
-// the project.assets.json files the last restore wrote: a project whose
-// file is missing or out of date has none (nuget.NotRestoredError). With
-// resolve, guget resolves such a project's graph itself, as T and why do.
-func nugetGraphs(ctx context.Context, snapshot *workspaceSnapshot, resolve bool) (map[string]ecosystem.Graph, map[string]error) {
+// nugetGraphs are the graphs of projects, by project file, and for each
+// project without one, why. They are the restored ones, from the
+// project.assets.json files the last restore wrote: a project whose file is
+// missing or out of date has none (nuget.NotRestoredError). With resolve,
+// guget resolves such a project's graph itself, as T and why do.
+func nugetGraphs(ctx context.Context, projects []*ecoProject, resolve bool) (map[string]ecosystem.Graph, map[string]error) {
 	graphs := make(map[string]ecosystem.Graph)
 	failures := make(map[string]error)
-	if len(snapshot.ParsedProjects) == 0 {
-		return graphs, failures
-	}
-	adapter := nuget.New(nuget.Options{})
-	adapter.UseParsed(snapshot.nugetSources(), snapshot.ParsedProjects...)
-	files := make([]string, len(snapshot.ParsedProjects))
-	for i, project := range snapshot.ParsedProjects {
-		files[i] = project.FilePath
-	}
-	loaded, _ := loadAdapter(adapter, snapshot.ProjectDir, files)
-	read := adapter.RestoredGraph
-	if resolve {
-		read = adapter.Graph
-	}
 	var mu sync.Mutex
 	var wg sync.WaitGroup
-	for _, project := range loaded {
-		if project.Imported {
+	for _, p := range projects {
+		adapter, ok := p.adapter.(*nuget.Adapter)
+		if !ok || p.project.Imported {
 			continue
+		}
+		read := adapter.RestoredGraph
+		if resolve {
+			read = adapter.Graph
 		}
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			g, err := read(ctx, project)
+			g, err := read(ctx, p.project)
 			mu.Lock()
 			defer mu.Unlock()
 			if err == nil {
-				graphs[project.Manifest] = g
+				graphs[p.project.Manifest] = g
 			} else {
-				failures[project.Manifest] = err
+				failures[p.project.Manifest] = err
 			}
 		}()
 	}
@@ -1129,13 +1119,14 @@ func nugetTransitiveRows(project *msbuild.ParsedProject, g ecosystem.Graph, matc
 // wrote. A project that was never restored, or whose restore is out of
 // date, has no resolved versions, or with includeTransitive those of the
 // graph guget resolves itself. It runs no process. partial reports that
-// some requested data could not be produced.
-func (r *cliRuntime) packageRows(ctx context.Context, snapshot *workspaceSnapshot, onlyPackage string, includeTransitive bool) (rows []cliPackageRow, warnings []string, partial bool) {
+// some requested data could not be produced. projects are the snapshot's, as
+// loadCLINuGetFiles loads them.
+func (r *cliRuntime) packageRows(ctx context.Context, snapshot *workspaceSnapshot, projects []*ecoProject, onlyPackage string, includeTransitive bool) (rows []cliPackageRow, warnings []string, partial bool) {
 	rows = make([]cliPackageRow, 0)
 	warnings = make([]string, 0)
 	paths := newPathDisplay(snapshot)
 	matches := func(id string) bool { return onlyPackage == "" || strings.EqualFold(id, onlyPackage) }
-	graphs, graphErrs := nugetGraphs(ctx, snapshot, includeTransitive)
+	graphs, graphErrs := nugetGraphs(ctx, projects, includeTransitive)
 	var resolved []*ecoProject
 	var resolvedGraphs []ecosystem.Graph
 	for _, project := range snapshot.ParsedProjects {
@@ -1324,15 +1315,17 @@ func restoredOnlyRows(project *msbuild.ParsedProject, g ecosystem.Graph, framewo
 	return rows
 }
 
+// deref is what s points to, or "" for none, as a row's fields have it.
+func deref(s *string) string {
+	if s == nil {
+		return ""
+	}
+	return *s
+}
+
 // sortPackageRows orders rows by package ID (case-folded), project path, and
 // target framework, with direct references before transitive ones.
 func sortPackageRows(rows []cliPackageRow) {
-	text := func(value *string) string {
-		if value == nil {
-			return ""
-		}
-		return *value
-	}
 	sort.SliceStable(rows, func(i, j int) bool {
 		a, b := rows[i], rows[j]
 		if !strings.EqualFold(a.Package, b.Package) {
@@ -1341,7 +1334,7 @@ func sortPackageRows(rows []cliPackageRow) {
 		if a.ProjectPath != b.ProjectPath {
 			return a.ProjectPath < b.ProjectPath
 		}
-		if fa, fb := strings.ToLower(text(a.TargetFramework)), strings.ToLower(text(b.TargetFramework)); fa != fb {
+		if fa, fb := strings.ToLower(deref(a.TargetFramework)), strings.ToLower(deref(b.TargetFramework)); fa != fb {
 			return fa < fb
 		}
 		if a.Direct != b.Direct {
@@ -1372,10 +1365,12 @@ func (r *cliRuntime) runList(ctx context.Context, inv *cliInvocation) ExitCode {
 	policy := cliUpdateTarget(args)
 	warnings := scope.turnedOff()
 	var rows []cliPackageRow
+	var dotnet []*ecoProject // with the files they import
 	partial := false
 	if scope.wants(ecosystem.NuGet) && len(snapshot.ParsedProjects) > 0 {
+		dotnet = r.loadCLINuGetFiles(snapshot, policy)
 		var nugetWarnings []string
-		rows, nugetWarnings, partial = r.packageRows(ctx, snapshot, only, args.bools["include-transitive"])
+		rows, nugetWarnings, partial = r.packageRows(ctx, snapshot, dotnet, only, args.bools["include-transitive"])
 		// The packages an SDK adds are missing until the SDK is fetched.
 		if gaps := nuget.SDKGapWarnings(snapshot.ParsedProjects); len(gaps) > 0 {
 			warnings, partial = append(warnings, gaps...), true
@@ -1438,81 +1433,54 @@ func (r *cliRuntime) runList(ctx context.Context, inv *cliInvocation) ExitCode {
 			transitive = append(transitive, set.project)
 		}
 	}
-	// The central versions that pin a package for projects that do not
-	// reference it are no project's row.
-	var pins []*ecoProject
-	if scope.wants(ecosystem.NuGet) && len(frameworks) == 0 {
-		pins = r.loadCLINuGetPins(snapshot, policy)
-	}
 	assess := filter.Active() || args.bools["metadata"]
-	var assessed []cliPackageRow // NuGet's rows before the filter
+	loaded := slices.Concat(ecoProjects, dotnet)
+	asked := loaded
+	var listed, dotnetRows []ecoListed
+	declaredRows := func() []ecoListed {
+		return slices.DeleteFunc(ecoListRows(loaded, only, assess), func(l ecoListed) bool { return !ownsRow(l.declared) })
+	}
 	if assess {
 		doc.UpdateTarget = stringPtr(string(policy))
+		placed := placeNuGetRows(rows, dotnet, policy)
+		asked = slices.Concat(loaded, transitive, placed.undeclared)
 		metaCtx, cancel := metadataContext(ctx, inv)
-		// The other ecosystems' registries answer while NuGet's sources do.
-		var ecoDone sync.WaitGroup
-		if len(ecoProjects)+len(pins) > 0 {
-			ecoDone.Add(1)
-			go func() {
-				defer ecoDone.Done()
-				var keep func(ecosystem.ID, ecosystem.Dependency) bool
-				if only != "" {
-					keep = func(id ecosystem.ID, dep ecosystem.Dependency) bool { return samePackage(id, dep.Name, only) }
-				}
-				assessCLIEcoProjects(metaCtx, slices.Concat(ecoProjects, transitive, pins), keep)
-			}()
+		assessCLIEcoProjects(metaCtx, asked, func(_ ecosystem.ID, dep ecosystem.Dependency) bool {
+			return dep.Role != ecosystem.RoleDownload // not a dependency: its row has no assessment
+		})
+		listed = declaredRows()
+		var unread []ecosystem.ReadFailure
+		if metaCtx.Err() == nil {
+			unread = readListNeeds(metaCtx, loaded, listed, policy)
 		}
-		var requests []metadataRequest
-		index := make(map[string]int)
-		for _, row := range rows {
-			if !assessableRow(row) {
-				continue
-			}
-			key := strings.ToLower(row.Package)
-			i, seen := index[key]
-			if !seen {
-				i = len(requests)
-				index[key] = i
-				requests = append(requests, metadataRequest{ID: row.Package})
-			}
-			if !slices.Contains(requests[i].Projects, row.ProjectPath) {
-				requests[i].Projects = append(requests[i].Projects, row.ProjectPath)
-			}
-		}
-		metadata := r.fetchCLIMetadata(metaCtx, snapshot, requests)
-		ecoDone.Wait()
 		timedOut := metadataTimedOut(ctx, metaCtx)
 		cancel()
 		if ctx.Err() != nil {
 			return ExitInterrupted
 		}
 		if timedOut {
-			return metadataTimeout(inv, metaCtx, ecoWaiting(append(slices.Clone(ecoProjects), transitive...))...)
+			return metadataTimeout(inv, metaCtx, ecoWaiting(asked)...)
 		}
-		warnings = append(warnings, metadata.warnings...)
-		if metadata.allSourcesFailed() && len(ecoProjects) == 0 {
-			doc.Warnings = redactAll(warnings)
-			r.emitWarnings(warnings)
-			return inv.fail(ExitSource, "every source failed to supply package metadata")
+		for _, failure := range unread {
+			warnings, partial = append(warnings, unreadNeedWarning(failure.Name, failure.Err)), true
 		}
-		partial = partial || metadata.failed > 0 || metadata.incomplete
-		usePackages(pins, metadata)
-		warnings = append(warnings, assessListRows(rows, snapshot, metadata, policy)...)
-		assessed = slices.Clone(rows)
-		if filter.Active() {
-			filtered := rows[:0]
-			for _, row := range rows {
-				if nugetRowMatches(filter, row) {
-					filtered = append(filtered, row)
-				}
-			}
-			rows = filtered
+		settleListed(loaded, listed)
+		dotnetRows = placed.assessed(rows, listed)
+		warnings = append(warnings, nugetNotes(dotnetRows)...)
+	} else {
+		listed = declaredRows()
+		for _, row := range rows {
+			dotnetRows = append(dotnetRows, ecoListed{row: row})
 		}
 	}
-	listed := ecoListRows(slices.Concat(ecoProjects, pins), only, assess)
-	if assess {
-		settleListed(ecoProjects, listed)
-	}
+	// A .NET project's own rows are those of packageRows, one for each target
+	// framework. The central versions that pin a package for projects that do
+	// not reference it are no framework's.
+	listed = slices.DeleteFunc(listed, func(l ecoListed) bool {
+		p := l.declared.project.project
+		return p.Ecosystem == ecosystem.NuGet && (!p.Imported || len(frameworks) > 0)
+	})
+	rows, listed = nil, append(slices.Clip(dotnetRows), listed...)
 	if args.bools["direct"] {
 		filtered := listed[:0]
 		for _, l := range listed {
@@ -1524,14 +1492,19 @@ func (r *cliRuntime) runList(ctx context.Context, inv *cliInvocation) ExitCode {
 	}
 	if assess {
 		// Every row's registry problems are reported, filtered out or not.
-		problems, ecoPartial := ecoAssessmentProblems(slices.Concat(ecoProjects, pins), listedRows(listed))
+		problems, ecoPartial := ecoAssessmentProblems(asked, listedRows(listed))
 		warnings = append(warnings, problems...)
+		if len(ecoProjects) == 0 && everySourceFailed(dotnetRows, !slices.ContainsFunc(snapshot.Sources, nugetconfig.Source.IsHTTP)) {
+			doc.Warnings = redactAll(warnings)
+			r.emitWarnings(warnings)
+			return inv.fail(ExitSource, "every source failed to supply package metadata")
+		}
 		partial = partial || ecoPartial
 		warnings = append(warnings, unlockedNotes(doc.Workspace, ecoProjects, listedRows(listed))...)
 		if filter.Vulnerable {
 			// A listing of vulnerable packages that left some unchecked
 			// is not a clean one: count them, filtered out or not.
-			if unchecked := vulnerabilitiesNotChecked(append(assessed, listedRows(listed)...)); unchecked != "" {
+			if unchecked := vulnerabilitiesNotChecked(listedRows(listed)); unchecked != "" {
 				warnings = append(warnings, unchecked)
 			}
 		}
@@ -1560,7 +1533,7 @@ func (r *cliRuntime) runList(ctx context.Context, inv *cliInvocation) ExitCode {
 	}
 	if verb == "show" && args.bools["versions"] {
 		metaCtx, cancel := metadataContext(ctx, inv)
-		versions, versionWarnings, asked, failed, incomplete := r.publishedVersions(metaCtx, snapshot, rows, ecoProjects, only)
+		versions, versionWarnings, asked, failed, incomplete := showVersions(metaCtx, versionProjects(ecoProjects, dotnet, rows, only), only)
 		timedOut := metadataTimedOut(ctx, metaCtx)
 		cancel()
 		if ctx.Err() != nil {

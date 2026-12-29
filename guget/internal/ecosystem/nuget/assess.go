@@ -133,6 +133,7 @@ func (a *Adapter) Assess(ctx context.Context, projects []ecosystem.Project, emit
 					for _, u := range r.uses {
 						metadata := feed.IntersectScopedMetadata(u.scopes, byScope)
 						dep := projects[u.project].Dependencies[u.dep]
+						a.remember(projects[u.project], dep.Name, metadata)
 						out := assessment(metadata, u.sharers, dep, sources.Sources, shared)
 						out.AdvisoriesPending = pending && out.Err == ""
 						send(u.project, u.dep, out)

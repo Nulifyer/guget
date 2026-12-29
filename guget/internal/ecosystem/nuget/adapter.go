@@ -75,6 +75,9 @@ type Adapter struct {
 	// scope configuration (metadataKey). Only answers are kept: a failure
 	// is asked again next time.
 	metadata map[string]feed.PackageMetadata
+	// answers are what the sources last said of each package a project
+	// asked about, failures included (VersionFacts).
+	answers map[answered]feed.PackageMetadata
 	// flights are the metadata fetches on their way, by metadataKey.
 	flights map[string]*metadataFlight
 	// metadataGen counts changes to metadata, so remembered limits
@@ -140,7 +143,7 @@ func (a *Adapter) Refresh() {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	a.services, a.servicesKey, a.metadata, a.flights = nil, "", nil, nil
-	a.dependencies, a.dependenciesAsked = nil, nil
+	a.dependencies, a.dependenciesAsked, a.answers = nil, nil, nil
 	a.metadataGen++
 	feed.ForgetServiceIndexes()
 }
