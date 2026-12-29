@@ -22,13 +22,6 @@ type settledKey struct {
 	all bool
 }
 
-// settledRow is what u writes for a row: to[i] into its i-th declaration,
-// empty where it stays, and what must move with it (model.BlockersOf).
-type settledRow struct {
-	to    []string
-	needs []model.Blocker
-}
-
 // settledRows are the rows settled since what is known of the packages last
 // changed, and the run that settles more.
 type settledRows struct {
@@ -172,31 +165,6 @@ func (m *App) settleRows() {
 			send(msg)
 		}
 	}()
-}
-
-// settleRow is what u writes for the row of refs, among projects, as req asks
-// for it; pastHold is set when it goes past the row's hold, which the detail
-// panel says can take an edit by hand.
-func settleRow(projects []*ecoProject, refs []ecoRef, req model.SettleRequest, pastHold bool) (settledRow, bool) {
-	s := settleEco(projects, [][]ecoRef{refs}, req)
-	up := s.single(projects, refs, req)
-	row := settledRow{to: make([]string, len(refs))}
-	if up.waiting != "" || up.loading > 0 || len(s.Moves) != len(refs) {
-		return row, false
-	}
-	if up.unanswered != "" || !pastHold && up.holdRefusal(func(path string) string { return path }) != "" {
-		return row, true
-	}
-	for i, move := range s.Moves {
-		row.to[i] = move.To
-	}
-	if len(up.with) > 0 {
-		own := model.NewRow(s.of(s.Moves), "")
-		if shown, changed := own.Settled(row.to, nil); changed {
-			row.needs = model.BlockersOf(s.workspace, &shown, req.EveryProject)
-		}
-	}
-	return row, true
 }
 
 // rowsSettled shows what a run found. The rows keep their places as the sort

@@ -283,7 +283,7 @@ and deprecation fields of each row:
 
 | Flag | Rows kept |
 | --- | --- |
-| `--outdated` | Rows with an `updateTarget`: a newer version under the update target. |
+| `--outdated` | Rows with an `updateTarget`: a newer version that `update PACKAGE` would write. |
 | `--vulnerable` | Rows whose version has a known vulnerability. An informational advisory, such as an unmaintained crate, does not count. |
 | `--deprecated` | Rows whose version is deprecated. |
 | `--metadata` | Every row; only fills the fields. |
@@ -380,9 +380,9 @@ These fields are `null`, or `[]` for arrays, until metadata is fetched:
 
 | Field | Meaning |
 | --- | --- |
-| `updateTarget` | Version an update would write under the update target, or `null` when the row is up to date. It is judged against the version in use: the restored one when the project is restored. For projects [linked by `ProjectReference`](#let-guget-choose-the-version) it is the version they share, judged the same way. |
+| `updateTarget` | Version an update would write under the update target, or `null` when it would write nothing. Outside NuGet it takes the other packages and projects [into account](#other-ecosystems). It is judged against the version in use: the restored one when the project is restored. For projects [linked by `ProjectReference`](#let-guget-choose-the-version) it is the version they share, judged the same way. |
 | `updateTargetCompatibility` | `compatible`, `fallback` (usable through AssetTargetFallback, restore warns NU1701), `dropped` (usable, but the package [stopped building for the project's .NET](settings.md#versions-without-a-build-for-your-net); only under `stable`, or when the project is already on such a version), `incompatible` (only under `stable`), `unknown` (Guget does not know the project's target framework, so it cannot check; only under `stable`), or `null` without an update target. Other ecosystems fill it when the registry says which platform the version needs, and leave it `null` when it does not. |
-| `updateTargetLimit` | Why `updateTarget` is older than `latestStable`, or why there is none while `latestStable` is newer: `platform` (the newer versions need a newer `platform`, or have no build for the project's .NET), `unchecked` (their platform was not checked), `hold` (a [pinned range](#pinned-ranges) keeps the update inside it), `dependency` (another installed package allows only older versions, or the newer versions need a package that the update target keeps back), `constraints` (a pip constraints file rules them out), or `range` (Go stays on the module's major version). `null` when nothing holds the update back, and under the `stable` update target. The same in every ecosystem. |
+| `updateTargetLimit` | Why `updateTarget` is older than `latestStable`, or why there is none while `latestStable` is newer: `platform` (the newer versions need a newer `platform`, or have no build for the project's .NET), `unchecked` (their platform was not checked, or outside NuGet a source failed for a package or project that has a say in the version), `hold` (a [pinned range](#pinned-ranges) keeps the update inside it), `dependency` (another installed package allows only older versions, or the newer versions need a package that the update target keeps back; outside NuGet also a package or project that shares the version, or a linked project), `constraints` (a pip constraints file rules them out), or `range` (Go stays on the module's major version). `null` when nothing holds the update back. Under the `stable` update target it is `null` too, except outside NuGet for `dependency` and `unchecked`. |
 | `latestStable` | Newest listed stable version, ignoring frameworks. |
 | `latestVersion` | Newest listed version, including prereleases. |
 | `vulnerable` | `true` when the row's version has known vulnerabilities. Informational advisories do not count. |
@@ -637,8 +637,10 @@ keeps at a [version with a build for the project's
 .NET](settings.md#versions-without-a-build-for-your-net):
 `Microsoft.Extensions.Http.Polly stops at 10.0.16 in App.csproj, not 11.0.1: it
 needs Microsoft.Extensions.Http >=11.0.1, kept at 10.0.16 (App.csproj)`. Guget
-follows the dependencies of the versions it is about to write for this, so
-`update` can write an older version than `list` shows as `updateTarget`.
+follows the dependencies of the versions it is about to write for this, so for
+NuGet `update` can write an older version than `list` shows as `updateTarget`, or
+refuse to write one. In every other ecosystem `updateTarget` is the version
+`update PACKAGE` writes.
 
 A version written to a shared file, such as `Directory.Packages.props` or an
 imported props file, applies to every project that takes the package's
@@ -808,10 +810,11 @@ guget update --project ./src --restore
 ```
 
 `update` without a package moves every outdated package the projects of the
-workspace, or the `--file` targets, declare to its update target. These are the
-packages `list --outdated` lists, and the ones the TUI's `Ctrl+U` covers on All
-Projects. Go's `// indirect` requirements are among them. `--ecosystem` limits
-the run to some ecosystems. Exact pins are skipped with a warning unless you
+workspace, or the `--file` targets, declare to its update target: the ones the
+TUI's `Ctrl+U` covers on All Projects. Go's `// indirect` requirements are
+among them. A package is outdated when a newer version is allowed under the
+update target. `--ecosystem` limits the run to some ecosystems. Exact pins are
+skipped with a warning unless you
 pass `--include-pinned`, a [pinned range](#pinned-ranges) moves only inside
 itself and is skipped and counted when nothing newer is inside it, and
 read-only declarations are skipped with a warning. A package that a source
@@ -1368,15 +1371,23 @@ rows too:
 - `updateTarget` is the version `update` writes without a selector, under the
   [update target](settings.md#other-ecosystems): the newest version the
   project's platform can use, past the declared range if need be, or under
-  `stable` the latest version. It is `null`
-  when nothing newer qualifies. `--outdated` keeps rows that have one, as for
-  NuGet.
+  `stable` the latest version. When another package or project allows only an
+  older version, it is that one, as in the TUI: with `plugin` allowing
+  `host ^1.0.0`, `host` has the `updateTarget` `1.5.0` and the `latestStable`
+  `2.0.0`. It is `null` when `update PACKAGE` would write nothing, also for a
+  read-only row and when a source failed for a project that shares the version.
+  `--outdated` keeps rows that have one.
+- `updateTarget` covers every project, as `update PACKAGE` without `--file`
+  does. For an exact pin it is the version `--include-pinned` writes, and for a
+  package that needs others moved, the one `--include-needed` writes.
+- Transitive rows show the newest version their project can use. `update
+  PACKAGE` [plans a fix](#fix-a-vulnerable-transitive-package) for those
+  instead.
 - `latestStable` and `latestVersion` are both the version the registry
   recommends, such as npm's `latest` tag. For a Python package that has
   published only prereleases, both are its newest prerelease, as pip
-  installs it. `updateTargetLimit` says why
-  `updateTarget` stops below it, as for NuGet, and the TUI's detail panel
-  gives the same reason.
+  installs it. `updateTargetLimit` says why `updateTarget` stops below it or is
+  `null`. For a read-only row `editReason` says why instead.
 - `updateTargetCompatibility` is `compatible` when the registry states the
   platform the version needs and the project's `platform` meets it (npm's
   `engines.node`, Python's `Requires-Python`, Cargo's `rust-version`, Go's

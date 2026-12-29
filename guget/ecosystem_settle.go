@@ -121,6 +121,49 @@ func (s bulkSettlement) single(projects []*ecoProject, refs []ecoRef, req model.
 	return up
 }
 
+// settledRow is what u, and update PACKAGE, write for a row: to[i] into its
+// i-th declaration, empty where it stays, and what must move with it
+// (model.BlockersOf).
+type settledRow struct {
+	to    []string
+	needs []model.Blocker
+	// why and compat are, for each declaration, what keeps it below its own
+	// target and how its project takes to.
+	why    []model.Why
+	compat []ecosystem.Compatibility
+	// unanswered is what a source said that failed; nothing is written then.
+	unanswered string
+}
+
+// settleRow is what u writes for the row of refs, among projects, as req asks
+// for it; pastHold is set when it goes past the row's hold, which the detail
+// panel says can take an edit by hand. The TUI's rows and those of list and
+// show come from here. It reports false when an answer is still missing.
+func settleRow(projects []*ecoProject, refs []ecoRef, req model.SettleRequest, pastHold bool) (settledRow, bool) {
+	s := settleEco(projects, [][]ecoRef{refs}, req)
+	up := s.single(projects, refs, req)
+	row := settledRow{to: make([]string, len(refs)), why: make([]model.Why, len(refs)), compat: make([]ecosystem.Compatibility, len(refs)), unanswered: up.unanswered}
+	if up.waiting != "" || up.loading > 0 || len(s.Moves) != len(refs) {
+		return row, false
+	}
+	for i, move := range s.Moves {
+		row.why[i] = move.Why
+	}
+	if up.unanswered != "" || !pastHold && up.holdRefusal(func(path string) string { return path }) != "" {
+		return row, true
+	}
+	for i, move := range s.Moves {
+		row.to[i], row.compat[i] = move.To, move.Compat()
+	}
+	if len(up.with) > 0 {
+		own := model.NewRow(s.of(s.Moves), "")
+		if shown, changed := own.Settled(row.to, nil); changed {
+			row.needs = model.BlockersOf(s.workspace, &shown, req.EveryProject)
+		}
+	}
+	return row, true
+}
+
 // passedNote says what a project linked to the ones updated has against the
 // update, which leaves it alone: "Auto 1.0.0 in L.csproj needs >=2.0.0".
 func passedNote(projects []*ecoProject, need model.Blocker) string {

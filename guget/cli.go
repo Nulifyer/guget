@@ -954,8 +954,9 @@ type cliPackageRow struct {
 	// UpdateTargetLimit says why updateTarget is older than latestStable,
 	// or why there is none while latestStable is newer, in every
 	// ecosystem (updates.Limit): platform, unchecked, hold, constraints,
-	// or range. Null when nothing holds the update back, and under the
-	// stable update target.
+	// or range; dependency also stands for another user of a shared version
+	// (ecoListed.settle). Null when nothing holds the update back, and under
+	// the stable update target unless settling lowered it.
 	UpdateTargetLimit  *string       `json:"updateTargetLimit"`
 	LatestStable       *string       `json:"latestStable"`
 	LatestVersion      *string       `json:"latestVersion"`
@@ -1544,6 +1545,9 @@ func (r *cliRuntime) runList(ctx context.Context, inv *cliInvocation) ExitCode {
 		}
 	}
 	listed := ecoListRows(slices.Concat(ecoProjects, pins), only, assess)
+	if assess {
+		settleListed(ecoProjects, listed)
+	}
 	if args.bools["direct"] {
 		filtered := listed[:0]
 		for _, l := range listed {

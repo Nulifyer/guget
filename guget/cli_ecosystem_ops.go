@@ -14,6 +14,8 @@ import (
 	"github.com/nulifyer/guget/internal/ecosystem/nuget"
 	"github.com/nulifyer/guget/internal/logging"
 	"github.com/nulifyer/guget/internal/model"
+	"github.com/nulifyer/guget/internal/parallel"
+	"github.com/nulifyer/guget/internal/updates"
 )
 
 // The CLI's list, show, update, and restore cover every ecosystem the
@@ -298,8 +300,10 @@ type ecoListed struct {
 	// pinned is the declaration's exact pin (Dependency.Pinned), which
 	// update without a package leaves alone unless --include-pinned.
 	pinned bool
-	// ref is the declaration the row lists.
-	ref model.Ref
+	// ref is the declaration the row lists, and declared the same one as the
+	// loaded projects have it (ecoListRows).
+	ref      model.Ref
+	declared ecoRef
 }
 
 // stays reports whether update without a package leaves the row where it
@@ -342,11 +346,78 @@ func ecoListRows(projects []*ecoProject, onlyPackage string, assessed bool) []ec
 				continue
 			}
 			for _, ref := range r.Refs {
-				listed = append(listed, ecoListRowOf(&r, ref, name, assessed))
+				l := ecoListRowOf(&r, ref, name, assessed)
+				l.declared = ecoRef{p, ref.Dep}
+				listed = append(listed, l)
 			}
 		}
 	}
 	return listed
+}
+
+// settleListed gives the assessed rows of listed, the declarations of
+// projects, the version update PACKAGE writes for them in all projects, as u
+// does from All Projects (settleRow). Central NuGet versions keep their own
+// target until the CLI's NuGet rows settle too.
+func settleListed(projects []*ecoProject, listed []ecoListed) {
+	rowsOf := map[string][]int{}
+	var outdated []string // the packages with something to settle
+	key := func(ref ecoRef) string {
+		return model.PackageKey(ref.project.project.Ecosystem, ref.project.project.Dependencies[ref.index].Name)
+	}
+	for i, l := range listed {
+		if l.model == nil || l.ref.Project.Ecosystem == ecosystem.NuGet {
+			continue
+		}
+		k := key(l.declared)
+		rowsOf[k] = append(rowsOf[k], i)
+		if l.model.Update != "" && !slices.Contains(outdated, k) {
+			outdated = append(outdated, k)
+		}
+	}
+	refsOf := map[string][]ecoRef{}
+	for _, p := range projects {
+		for i := range p.project.Dependencies {
+			k := key(ecoRef{p, i})
+			refsOf[k] = append(refsOf[k], ecoRef{p, i})
+		}
+	}
+	// Each package settles from what is known alone, so they go side by side.
+	parallel.For(len(outdated), func(n int) {
+		k := outdated[n]
+		settled, ok := settleRow(projects, refsOf[k], keyRequest(true, false), false)
+		for _, i := range rowsOf[k] {
+			listed[i].settle(settled, slices.Index(refsOf[k], listed[i].declared), ok)
+		}
+	})
+}
+
+// settle shows in the row what settled, of its package, writes into its
+// declaration, the at-th; ok is false when an answer is missing. What keeps
+// the update below the row's own target is its limit then.
+func (l *ecoListed) settle(settled settledRow, at int, ok bool) {
+	own, to := l.model.Update, settled.to[at]
+	if to == own {
+		return
+	}
+	row := *l.model
+	row.Update, row.UpdateCompat = to, settled.compat[at]
+	l.model = &row
+	l.row.UpdateTarget, l.row.UpdateTargetCompatibility = stringPtr(to), nil
+	if to != "" {
+		l.row.UpdateTargetCompatibility = ecoCompatibilityLabel(row.UpdateCompat)
+	}
+	switch why := settled.why[at]; {
+	case own == "" || to != "" && ecosystem.Newer(row.Versioning(), to, own):
+	case !ok || settled.unanswered != "" || why == model.WhyUnanswered:
+		l.row.UpdateTargetLimit = stringPtr(string(updates.LimitUnchecked))
+	case why == model.WhyReadOnly:
+		// editReason says it.
+	default:
+		// Another package, another project's declaration on the same entry,
+		// or a linked project.
+		l.row.UpdateTargetLimit = stringPtr(string(updates.LimitDependency))
+	}
 }
 
 // listedRows are the list rows of listed.
