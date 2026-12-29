@@ -198,6 +198,9 @@ an older version. When `u` has nothing newer, the status line says one of
 these:
 
 - `Polly is up to date`: it is at the target, or past it.
+- `Polly stays in one.csproj, not 8.5.0: it shares its version with
+  two.csproj`: the sources of a project with the same central version lack the
+  newer one.
 - `Polly 99.0.0 is not listed by any source; v picks a version`.
 - `Nothing newer for Polly; v shows the versions this project can use`: a
   newer version exists, and the project cannot use it.

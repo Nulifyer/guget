@@ -128,6 +128,10 @@ func (m *App) updateEcoPackageAsked(row packageRow, scope actionScope, asked []p
 		return m.nothingNewer(row.name, why)
 	}
 	if version == "" && scope != scopeAll {
+		// The sources of another declaration can keep a shared version.
+		if up := m.settleKey(e, refs, scope); len(up.edited) == 0 && len(up.stays) > 0 {
+			return m.errorStatus(row.name + " " + strings.Join(up.stays, "; "))
+		}
 		rest := " is up to date" + m.moreUpdatesNote(row.name)
 		return m.noticeStatus(m.statusName(row.name, rest) + rest)
 	}

@@ -44,3 +44,15 @@ func TestSingleUpdatesOfProjectsWhoseSourcesShareNoVersion(t *testing.T) {
 		{pkg: "a", pinned: true, bulkCase: bulkCase{name: "one pinned", files: cratesOf("=1.0.0", "1.5.0"), answers: apart, moves: []string{"one a =2.0.0", "two a 1.6.0"}}},
 	}, nil)
 }
+
+// u says whose sources keep a central version, as U and update PACKAGE do.
+func TestUSaysWhoseSourcesKeepACentralVersion(t *testing.T) {
+	files := map[string]string{"one/NuGet.Config": nugetConfig, "two/NuGet.Config": strings.ReplaceAll(nugetConfig, "FEED:feed", "FEED:old"),
+		"NuGet.Config": "<configuration/>", "Directory.Packages.props": strings.Replace(nugetCentral, "1.0.0", "1.5.0", 1),
+		"one/one.csproj": shapeProject(shapeCentralReference), "two/two.csproj": shapeProject(shapeCentralReference)}
+	const why = "A stays in one.csproj, not 2.0.0: it shares its version with two.csproj"
+	testSingleCases(t, []singleCase{
+		{pkg: "A", says: why, bulkCase: bulkCase{name: "one project", files: files, file: "one/one.csproj"}},
+		{pkg: "A", says: why, bulkCase: bulkCase{name: "All Projects", files: files}},
+	}, (*singleCase).serveNuGet)
+}
