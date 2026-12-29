@@ -269,18 +269,20 @@ func (a *Adapter) Load(root string, files []string) ([]ecosystem.Project, []stri
 		p.References = references[project.FilePath]
 		projects = append(projects, p)
 	}
-	numberEntries(projects, parsed)
 	for _, file := range imported {
 		projects = append(projects, a.importedProject(file, parsed, sources, err == nil))
 	}
+	numberEntries(projects, slices.Concat(parsed, imported))
 	return projects, warnings
 }
 
-// numberEntries tells apart the entries one shared file has for a package
-// under different conditions, when the projects, read from parsed, or the
-// target frameworks of one do not all take its version from the same place:
-// their VersionRefs get a number in
-// file order ("A #1", "A #2"), so an update of one is no update of the others.
+// numberEntries tells apart the entries one file has for a package, or its
+// definitions of a property, under different conditions, when the projects,
+// read from parsed, or the target frameworks of one do not all take the
+// version from the same place: their VersionRefs get a number in file order
+// ("A #1", "A #2"), so an update of one is no update of the others. The
+// entries of a project's own file, and an imported file's own
+// declarations, get one when only some frameworks read them.
 func numberEntries(projects []ecosystem.Project, parsed []*msbuild.ParsedProject) {
 	type entry struct {
 		places string
@@ -291,8 +293,8 @@ func numberEntries(projects []ecosystem.Project, parsed []*msbuild.ParsedProject
 	for i := range projects {
 		for j := range projects[i].Dependencies {
 			dep := &projects[i].Dependencies[j]
-			if dep.Via != ecosystem.ViaCentral && (dep.Via != ecosystem.ViaImport || dep.Condition != "") {
-				continue // references named each framework's entry in an imported file
+			if dep.Via != ecosystem.ViaCentral && dep.Via != ecosystem.ViaImport && (dep.Via != "" || dep.Condition == "") {
+				continue
 			}
 			name := strings.ToLower(dep.Name)
 			sites := groupSites(parsed[i], name, declarationFrameworks(parsed[i], *dep))
@@ -304,7 +306,7 @@ func numberEntries(projects []ecosystem.Project, parsed []*msbuild.ParsedProject
 				places[k], start = site.Key(), min(start, site.Start)
 			}
 			slices.Sort(places)
-			key, at := OwnerKey(dep.VersionOwner)+"\x00"+name, strings.Join(places, "\x01")
+			key, at := OwnerKey(dep.VersionOwner)+"\x00"+strings.ToLower(dep.VersionRef), strings.Join(places, "\x01")
 			found := slices.IndexFunc(shared[key], func(e *entry) bool { return e.places == at })
 			if found < 0 {
 				found = len(shared[key])
@@ -322,10 +324,21 @@ func numberEntries(projects []ecosystem.Project, parsed []*msbuild.ParsedProject
 		})
 		for n, e := range entries {
 			for _, dep := range e.deps {
-				dep.VersionRef = fmt.Sprintf("%s #%d", dep.Name, n+1)
+				dep.VersionRef = fmt.Sprintf("%s #%d", dep.VersionRef, n+1)
 			}
 		}
 	}
+}
+
+// entryName is the VersionRef of an entry only some frameworks read, before
+// numberEntries: the property it takes its version from, which other
+// packages may use too, or the package.
+func entryName(packageID string, sites []msbuild.VersionSite) string {
+	property := sites[0].Property
+	if property == "" || slices.ContainsFunc(sites, func(s msbuild.VersionSite) bool { return !strings.EqualFold(s.Property, property) }) {
+		return packageID
+	}
+	return property
 }
 
 // importedFiles parses the .props files that own a package version of one
@@ -456,7 +469,7 @@ func (a *Adapter) importedProject(file *msbuild.ParsedProject, projects []*msbui
 			own.Spec, own.EffectiveSpec, own.Pinned = text, text, msbuild.IsExactLock(text)
 			own.Held = !own.Pinned && nugetversion.Held(text)
 			own.Condition = frameworkCondition(group.Frameworks)
-			own.VersionRef = own.Condition
+			own.VersionRef = entryName(own.Name, group.Sites)
 			out.Dependencies = append(out.Dependencies, own)
 		}
 	}
@@ -609,7 +622,7 @@ func (a *Adapter) references(p *msbuild.ParsedProject, ref msbuild.PackageRefere
 		dep.VersionOwner = site.File
 		if dep.Via == "" || dep.Via == ecosystem.ViaImport {
 			// Each framework's declaration is its own entry in the file.
-			dep.VersionRef = dep.Condition
+			dep.VersionRef = entryName(dep.Name, group.Sites)
 		}
 		deps = append(deps, dep)
 	}

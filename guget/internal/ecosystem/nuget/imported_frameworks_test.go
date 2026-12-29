@@ -84,3 +84,20 @@ func loadShared(t *testing.T, items string) []ecosystem.Project {
 	}
 	return projects
 }
+
+// An entry only some frameworks read is named for its package, numbered in
+// file order, in the projects' rows and in the file's own.
+func TestFrameworkEntriesAreNamedForTheirPackage(t *testing.T) {
+	const items = `<ItemGroup Condition="'$(TargetFramework)' == 'net9.0'"><PackageReference Include="A" Version="2.0.0" /><PackageReference Include="B" Version="2.0.0" /></ItemGroup>` +
+		`<ItemGroup Condition="'$(TargetFramework)' == 'net8.0'"><PackageReference Include="A" Version="1.0.0" /><PackageReference Include="B" Version="1.0.0" /></ItemGroup>`
+	want := []string{"A 1.0.0 A #2", "A 2.0.0 A #1", "B 1.0.0 B #2", "B 2.0.0 B #1"}
+	for _, project := range loadShared(t, items) {
+		var got []string
+		for _, dep := range project.Dependencies {
+			got = append(got, dep.Name+" "+dep.Spec+" "+dep.VersionRef)
+		}
+		if !slices.Equal(got, want) {
+			t.Errorf("%s: %q, want %q", project.Name, got, want)
+		}
+	}
+}
