@@ -161,7 +161,7 @@ func (r *cliRuntime) planEcoUpdateCommand(ctx context.Context, inv *cliInvocatio
 		return mutationPlan{}, neededRefusal(inv, projects, packageID, up.stop, up.waiting)
 	case one.refusal != "":
 		return mutationPlan{}, inv.fail(ExitRefused, "edit refused: %s", one.refusal)
-	case len(up.edited) == 0 && len(up.stays) > 0:
+	case len(up.edited) == 0 && len(up.stays) > up.sourceless:
 		return mutationPlan{}, inv.fail(ExitRefused, "edit refused: %s %s", packageID, strings.Join(up.stays, "; "))
 	}
 	for _, note := range slices.Concat(up.stays, up.stops) {

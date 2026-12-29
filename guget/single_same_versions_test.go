@@ -587,6 +587,16 @@ func TestUFromAnUpToDateProjectGoesPastTheOthersHold(t *testing.T) {
 			moves: []string{"one a ~2.0.0"}}}}, nil)
 }
 
+// U and update PACKAGE say whose sources keep a central version.
+func TestSingleUpdatesSayWhoseSourcesKeepACentralVersion(t *testing.T) {
+	testSingleCases(t, []singleCase{
+		{pkg: "A", all: true, says: "stays in one.csproj, not 2.0.0: it shares its version with two.csproj",
+			bulkCase: bulkCase{name: "a central version with nothing newer all sources have",
+				files: map[string]string{"one/NuGet.Config": fmt.Sprintf(mappedConfig, "feed", "old"), "two/NuGet.Config": fmt.Sprintf(mappedConfig, "old", "feed"),
+					"Directory.Packages.props": strings.Replace(nugetCentral, "1.0.0", "1.5.0", 1), "one/one.csproj": shapeProject(shapeCentralReference), "two/two.csproj": shapeProject(shapeCentralReference)}}},
+	}, (*singleCase).serveNuGet)
+}
+
 // testSingleCases runs cases through the key and the command. feeds, when set,
 // starts what a case reads besides the other ecosystems' registries.
 func testSingleCases(t *testing.T, cases []singleCase, feeds func(*singleCase, *testing.T)) {

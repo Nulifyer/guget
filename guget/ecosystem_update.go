@@ -54,7 +54,10 @@ type ecoUpdate struct {
 	stays, stops, passed []string
 	limited              []string
 	kept                 int
-	unanswered           string
+	// sourceless counts the stays that say whose sources lack a newer version
+	// (bulkSettlement.sourceless).
+	sourceless int
+	unanswered string
 	// scope are the projects of the declarations asked for.
 	scope []*ecoProject
 	// reads[i] moving to readVersions[i] is what may have to be read before

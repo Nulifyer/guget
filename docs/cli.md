@@ -886,6 +886,12 @@ is left unchanged, a warning names that project, and the command exits 7. With
 `--update-target stable`, an entry stays when its newest version does not work
 with what one of these projects has installed.
 
+A version in `Directory.Packages.props` moves only to one that the NuGet sources
+of every project using it have. When there is nothing newer in all of them, it
+stays, the command exits 0, and a warning names a project whose sources lack the
+newer version: `A (nuget) left unchanged in App.csproj, not 2.0.0: it shares its
+version with Lib.csproj`.
+
 Another package of a project can also keep a package below its newest version.
 The package then gets the newest version that works with it, and a shared entry
 the newest one that works in all its projects: `host (npm) stops at 1.5.0 in b,

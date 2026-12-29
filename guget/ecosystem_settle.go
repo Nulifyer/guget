@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/nulifyer/guget/internal/ecosystem"
+	"github.com/nulifyer/guget/internal/ecosystem/nuget"
 	"github.com/nulifyer/guget/internal/logging"
 	"github.com/nulifyer/guget/internal/model"
 )
@@ -21,6 +22,10 @@ type bulkSettlement struct {
 	projects  []*ecoProject
 	// packages are Moves by package, in the order settleEcoPackages got them.
 	packages [][]model.SettledMove
+	// sourceless are the declarations that stay because the sources of another
+	// project sharing their version lack a newer one (noteSources). There is no
+	// update of them, so nothing is refused for it.
+	sourceless map[model.Ref]bool
 }
 
 // settleEcoPackages settles an update of packages, each the declarations in
@@ -49,10 +54,53 @@ func settleEco(projects []*ecoProject, packages [][]ecoRef, req model.SettleRequ
 		}
 	}
 	s.Settlement = model.Settle(ws, req)
+	if req.Needs != model.IgnoreNeeds {
+		s.noteSources()
+	}
 	for _, move := range s.Moves {
 		s.packages[move.Of] = append(s.packages[move.Of], move)
 	}
 	return s
+}
+
+// noteSources gives the declarations that are up to date only because another
+// project's sources lack the newer version theirs have that reason: they share
+// its entry, such as a central NuGet version (WhyEntry). The assessments list
+// only what every such project can restore.
+func (s *bulkSettlement) noteSources() {
+	type entry struct{ owner, ref, condition, name string }
+	type reason struct {
+		version string
+		lacks   model.Ref
+	}
+	known := map[entry]reason{}
+	for i := range s.Moves {
+		m := &s.Moves[i]
+		p, d := m.Ref.Project, m.Ref.Dependency()
+		adapter, ok := p.Adapter.(*nuget.Adapter)
+		if !ok || m.Why != model.WhyNothing || m.To != "" || m.Own != "" || d.Pinned || d.Held || p.Imported || d.VersionOwner == "" || d.VersionOwner == p.Manifest {
+			continue
+		}
+		key := entry{d.VersionOwner, d.VersionRef, d.Condition, d.Name}
+		why, seen := known[key]
+		if !seen {
+			version, lacks := adapter.NotInEverySource(p.Project, d, m.At)
+			for _, other := range s.workspace.Projects {
+				if at := slices.IndexFunc(other.Dependencies, func(o ecosystem.Dependency) bool { return samePackage(other.Ecosystem, o.Name, d.Name) }); at >= 0 && other.Manifest == lacks {
+					why = reason{version, model.Ref{Project: other, Dep: at}}
+				}
+			}
+			known[key] = why
+		}
+		if why.version == "" || why.lacks.Project.Manifest == p.Manifest {
+			continue
+		}
+		if s.sourceless == nil {
+			s.sourceless = map[model.Ref]bool{}
+		}
+		m.Why, m.Own, m.With = model.WhyEntry, why.version, why.lacks
+		s.sourceless[m.Ref] = true
+	}
 }
 
 // settleEcoPackage settles an update of one package, whose declarations in
@@ -68,7 +116,12 @@ func (s bulkSettlement) single(projects []*ecoProject, refs []ecoRef, req model.
 	up.scope, up.capped = ecoProjectsIn(refs), capNotes(capsOf(s.Moves), s.owners, false)
 	up.stop, up.waiting = s.Stop, s.Waiting
 	up.linked = slices.DeleteFunc(slices.Clone(s.Linked), func(v string) bool { return !slices.Contains(up.targets, v) })
+	var sourceless []model.SettledMove
 	for _, move := range s.Moves {
+		if s.sourceless[move.Ref] {
+			sourceless = append(sourceless, move)
+			continue
+		}
 		if move.NeedsYes() && !move.Along {
 			up.asks = append(up.asks, s.ref(move))
 		}
@@ -103,6 +156,10 @@ func (s bulkSettlement) single(projects []*ecoProject, refs []ecoRef, req model.
 			}
 		}
 	}
+	for _, stop := range s.stopReasons(sourceless, "stays") {
+		up.stays, up.sourceless = append(up.stays, stop.text), up.sourceless+1
+	}
+	up.kept += len(sourceless)
 	for _, move := range s.Also {
 		ref := s.ref(move)
 		if req.Needs == model.AddNeeded && !move.SameEntry {

@@ -107,7 +107,6 @@ ecosystem, and as in the TUI. For a script written against v1.12.0, besides
 | Several `--file` projects, where one does not have the package | Updates the others, exit 0 | Exit 4, `A is not declared in two/two.csproj`, nothing written |
 | A package a project has only as a `PackageDownload` | Exit 4, `package "A" is not installed in the selected scope` | Exit 4, `A is read-only here` |
 | `--file` for one of several projects that share a central version | One row for `Directory.Packages.props` | Also a row for each other project, with `projectPath` |
-| Nothing newer that the sources of every project sharing a central version have | An `unchanged` row and a warning | An `unchanged` row, no warning |
 | `--version` with the version the project has | No row | An `unchanged` row |
 | `skipped` | Counts exact pins left where they are | Counts declarations with nothing newer |
 | `--version` with an unlisted or deprecated version | Written | Written, with a warning |

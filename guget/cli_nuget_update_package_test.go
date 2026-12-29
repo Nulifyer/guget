@@ -130,3 +130,67 @@ func TestUpdateVersionWritesARange(t *testing.T) {
 		}
 	}
 }
+
+// A central version stays when the sources of one of its projects have nothing
+// newer, and one line names both, for one package and for all. A version no
+// project can use, and one the package's own project lacks, are no news.
+func TestUpdateSaysWhoseSourcesKeepACentralVersion(t *testing.T) {
+	const why = " in one.csproj, not 2.0.0: it shares its version with two.csproj"
+	for _, tc := range []struct {
+		name string
+		args []string
+		// newest are the frameworks of 2.0.0, which two's source lacks.
+		newest []string
+		want   string
+	}{
+		{"one package", []string{"A"}, nil, "A stays" + why},
+		{"its project alone", []string{"A", "--file", "one/one.csproj"}, nil, "A stays" + why},
+		{"every package", nil, nil, "A (nuget) left unchanged" + why},
+		{"the project whose source lacks it", []string{"A", "--file", "two/two.csproj"}, nil, ""},
+		{"a version neither can use", []string{"A"}, []string{"net9.0"}, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			isolateNuGetUser(t)
+			feeds := newTestFeeds(t)
+			feeds.add("feed", "A", testLeaf{Version: "1.0.0"}, testLeaf{Version: "2.0.0", Frameworks: tc.newest})
+			feeds.add("old", "A", testLeaf{Version: "1.0.0"})
+			root := t.TempDir()
+			mustWriteFile(t, filepath.Join(root, "Directory.Packages.props"), nugetCentral)
+			for project, feed := range map[string]string{"one": "feed", "two": "old"} {
+				mustWriteFile(t, filepath.Join(root, project, "NuGet.Config"), feeds.config([]string{feed}, nil))
+				mustWriteFile(t, filepath.Join(root, project, project+".csproj"), shapeProject(shapeCentralReference))
+			}
+			code, stdout, stderr := runHermetic(t, append(append([]string{"update"}, tc.args...), "--project", root, "--format", "json")...)
+			doc := decodePlan(t, stdout)
+			if code != ExitSuccess || centralProps(t, root) != nugetCentral {
+				t.Fatalf("exit %d: %s", code, stderr)
+			}
+			if len(tc.args) > 0 && (len(doc.Changes) != 1 || doc.Changes[0].Operation != "unchanged") {
+				t.Errorf("changes %+v", doc.Changes)
+			}
+			if got := strings.Join(doc.Warnings, "\n"); got != tc.want || strings.Count(stderr, "shares its version") != strings.Count(tc.want, "shares") {
+				t.Errorf("warnings %q, want %q\n%s", got, tc.want, stderr)
+			}
+		})
+	}
+}
+
+// Projects that stay for the same reason share the line.
+func TestUpdateGroupsProjectsAnothersSourcesKeep(t *testing.T) {
+	isolateNuGetUser(t)
+	feeds := newTestFeeds(t)
+	feeds.add("feed", "A", testLeaf{Version: "1.0.0"}, testLeaf{Version: "2.0.0"})
+	feeds.add("old", "A", testLeaf{Version: "1.0.0"})
+	root := t.TempDir()
+	mustWriteFile(t, filepath.Join(root, "Directory.Packages.props"), nugetCentral)
+	for project, feed := range map[string]string{"p1": "feed", "p2": "feed", "p3": "feed", "p4": "old"} {
+		mustWriteFile(t, filepath.Join(root, project, "NuGet.Config"), feeds.config([]string{feed}, nil))
+		mustWriteFile(t, filepath.Join(root, project, project+".csproj"), shapeProject(shapeCentralReference))
+	}
+	for _, args := range [][]string{{"update", "A"}, {"update"}} {
+		_, stdout, stderr := runHermetic(t, append(args, "--project", root, "--format", "json")...)
+		if got := decodePlan(t, stdout).Warnings; len(got) != 1 || !strings.Contains(got[0], "in p1.csproj and 2 other projects, not 2.0.0: it shares its version with p4.csproj") {
+			t.Errorf("%v: warnings %q\n%s", args, got, stderr)
+		}
+	}
+}

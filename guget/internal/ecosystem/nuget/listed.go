@@ -7,8 +7,10 @@ import (
 
 	"github.com/nulifyer/guget/internal/ecosystem"
 	"github.com/nulifyer/guget/internal/ecosystem/nuget/feed"
+	"github.com/nulifyer/guget/internal/ecosystem/nuget/framework"
 	"github.com/nulifyer/guget/internal/ecosystem/nuget/msbuild"
 	nugetversion "github.com/nulifyer/guget/internal/ecosystem/nuget/version"
+	"github.com/nulifyer/guget/internal/set"
 )
 
 // answered names a package the sources were asked about for one project.
@@ -100,6 +102,56 @@ func (a *Adapter) AuditSourcesWithoutData() []string {
 	}
 	slices.Sort(names)
 	return names
+}
+
+// NotInEverySource is the newest stable version newer than at, a version in
+// use, that the sources of some project taking dep's version have and those of
+// another, lacks, do not: the reason a shared version cannot move to it. It
+// counts versions every one of those projects can use, from what the sources
+// answered last, and is "" when there is none.
+func (a *Adapter) NotInEverySource(project ecosystem.Project, dep ecosystem.Dependency, at string) (version, lacks string) {
+	a.mu.Lock()
+	p, workspace, graph, sources, err := a.parsed[project.Manifest], a.workspace, a.graph, a.sources, a.sourcesErr
+	a.mu.Unlock()
+	newest := nugetversion.ParseSemVer(at)
+	if p == nil || err != nil || !newest.IsValid() {
+		return "", ""
+	}
+	sharers := a.sharers(graph, workspace, p, project, dep)
+	paths, targets := make([]string, len(sharers)), set.New[framework.TargetFramework]()
+	for i, sharer := range sharers {
+		paths[i] = sharer.FilePath
+		for target := range sharer.TargetFrameworks {
+			targets.Add(target)
+		}
+	}
+	scopes := sources.Mapping.ScopesForPaths(paths...)
+	if len(scopes) < 2 {
+		return "", ""
+	}
+	infos := make(map[int]*feed.PackageInfo, len(scopes))
+	for _, scope := range scopes {
+		metadata, ok := a.cachedMetadata(sources.Mapping, dep.Name, []int{scope})
+		if !ok || metadata.Info == nil {
+			return "", ""
+		}
+		infos[scope] = metadata.Info
+	}
+	for _, scope := range scopes {
+		for i, v := range infos[scope].Versions {
+			if !v.Unlisted && !v.SemVer.IsPreRelease() && v.SemVer.IsNewerThan(newest) && !Compatibility(infos[scope].CompatibilityAt(i, targets)).Disqualifies() {
+				version, newest = v.SemVer.String(), v.SemVer
+			}
+		}
+	}
+	for _, path := range paths {
+		for _, scope := range sources.Mapping.ScopesForPaths(path) {
+			if version != "" && !slices.ContainsFunc(infos[scope].Versions, func(v feed.PackageVersion) bool { return !v.Unlisted && v.SemVer.Equal(newest) }) {
+				return version, path
+			}
+		}
+	}
+	return "", ""
 }
 
 // DefinedFor are the target frameworks of project that dep, one of several
