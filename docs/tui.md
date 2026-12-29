@@ -1248,7 +1248,7 @@ others, such as a workspace link, a replaced Go module, or a vendored library,
 | Key | Scope and version |
 | --- | --- |
 | `u` | The newest version the project can use, for the selected project, past the range and across major versions if need be. From All Projects, for every project in the row. Under the `stable` [update target](settings.md#other-ecosystems), the latest stable version. |
-| `U` | The same, for every declaration of the package in that ecosystem with the same kind, such as `devDependencies`, across projects. |
+| `U` | The same, for every declaration of the package in that ecosystem, in every project and every section, such as `dependencies` and `devDependencies`. |
 | `Ctrl+U` | Every outdated package shown, as `u`, after one question. See [update every package shown](#update-every-package-shown). |
 
 What the project can use follows the ecosystem's own check: npm compares a
