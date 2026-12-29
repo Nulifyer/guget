@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"io"
 	"net/http"
-	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -28,7 +27,7 @@ import (
 func allLockWorkspace(t *testing.T, refused bool) (root, lock, before string) {
 	t.Helper()
 	isolateEcosystemHome(t)
-	registry := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	registry := serveHTTP(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		if r.Method == http.MethodPost {
 			io.Copy(io.Discard, r.Body)
@@ -131,7 +130,7 @@ func stopWorkspace(t *testing.T) (root, lock, before string) {
 // 2.0.0, and returns its URL.
 func serveTwoVersions(t *testing.T, names ...string) string {
 	t.Helper()
-	registry := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	registry := serveHTTP(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		if r.Method == http.MethodPost {
 			io.Copy(io.Discard, r.Body)
@@ -501,7 +500,7 @@ func TestCLIUpdateAllMovesIndirectRequirementsOfAMovedModule(t *testing.T) {
 // one package that imports the modules its go.mod requires.
 func serveGoModules(t *testing.T, mods, latest map[string]string) {
 	t.Helper()
-	proxy := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	proxy := serveHTTP(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		mod, rest, _ := strings.Cut(strings.TrimPrefix(r.URL.Path, "/example.com/"), "/@")
 		file := strings.TrimPrefix(rest, "v/")
 		version, ext := strings.TrimSuffix(file, filepath.Ext(file)), strings.TrimPrefix(filepath.Ext(file), ".")

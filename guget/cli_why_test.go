@@ -3,7 +3,6 @@ package main
 import (
 	"encoding/json"
 	"net/http"
-	"net/http/httptest"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -165,7 +164,7 @@ func TestWhyNuGetSaysRestoreFirst(t *testing.T) {
 func TestEstimatedGradleTreeIsMarkedApproximate(t *testing.T) {
 	t.Setenv("HOME", t.TempDir())
 	resetEcosystemsAfter(t)
-	repo := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	repo := serveHTTP(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		pom := func(artifact, deps string) string {
 			return "<project><groupId>com.example</groupId><artifactId>" + artifact + "</artifactId><version>1.0</version>" + deps + "</project>"
 		}

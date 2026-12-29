@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
-	"net/http/httptest"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -24,7 +23,7 @@ func sourceFailureWorkspace(t *testing.T, status int, extra string) string {
 	isolateNuGetUser(t)
 	feeds := newTestFeeds(t)
 	feeds.add("feed", "Current", testLeaf{Version: "1.0.0"}, testLeaf{Version: "2.0.0"})
-	company := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	company := serveHTTP(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if status == 0 {
 			<-r.Context().Done()
 			return

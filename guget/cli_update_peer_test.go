@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"io"
 	"net/http"
-	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
@@ -23,7 +22,7 @@ func TestCLIUpdateOutdatedWaitsForAnNpmPeer(t *testing.T) {
 		"vitest":              `{"name":"vitest","dist-tags":{"latest":"4.0.18"},"versions":{"3.2.4":{},"4.0.18":{}}}`,
 		"@vitest/coverage-v8": `{"name":"@vitest/coverage-v8","dist-tags":{"latest":"4.0.18"},"versions":{"3.2.4":{"peerDependencies":{"vitest":"3.2.4"}},"4.0.18":{"peerDependencies":{"vitest":"4.0.18"}}}}`,
 	}
-	registry := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	registry := serveHTTP(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method == http.MethodPost {
 			io.WriteString(w, `{}`)
 			return
@@ -74,7 +73,7 @@ func TestCLIUpdateOutdatedWaitsForAnNpmPeer(t *testing.T) {
 func npmRegistryWith(t *testing.T, docs peerDocs) {
 	t.Helper()
 	t.Setenv("HOME", t.TempDir())
-	registry := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	registry := serveHTTP(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method == http.MethodPost {
 			io.WriteString(w, `{}`)
 			return

@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"io"
 	"net/http"
-	"net/http/httptest"
 	"path/filepath"
 	"runtime"
 	"slices"
@@ -27,7 +26,7 @@ type peerDocs map[string][][2]string
 // with every row loaded and All Projects shown. It returns the manifest.
 func newPeerApp(t *testing.T, manifestText string, docs peerDocs) (*App, string) {
 	t.Helper()
-	registry := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	registry := serveHTTP(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method == http.MethodPost {
 			io.WriteString(w, `{}`)
 			return

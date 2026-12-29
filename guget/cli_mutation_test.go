@@ -19,7 +19,7 @@ import (
 func npmRegistry(t *testing.T, packuments map[string]string) (*httptest.Server, *int32) {
 	t.Helper()
 	var asked int32
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	srv := serveHTTP(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method == http.MethodPost {
 			io.WriteString(w, `{}`)
 			return

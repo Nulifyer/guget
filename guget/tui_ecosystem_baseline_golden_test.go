@@ -21,7 +21,6 @@ import (
 	"fmt"
 	"io"
 	"net/http"
-	"net/http/httptest"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -94,7 +93,7 @@ func writeGoldenNPMWorkspace(t *testing.T, root string) {
 		"axios":    `{"name":"axios","dist-tags":{"latest":"1.7.0"},"versions":{"0.21.1":{},"0.21.4":{},"1.7.0":{}}}`,
 		"left-pad": `{"name":"left-pad","dist-tags":{"latest":"1.3.0"},"versions":{"1.1.3":{"deprecated":"use String.prototype.padStart()"},"1.3.0":{"deprecated":"use String.prototype.padStart()"}}}`,
 	}
-	registry := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	registry := serveHTTP(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		if r.URL.Path == "/-/npm/v1/security/advisories/bulk" {
 			io.Copy(io.Discard, r.Body)
@@ -176,7 +175,7 @@ func writeGoldenCargoWorkspace(t *testing.T, root string) {
 		"regex":  {"1.5.4", "1.10.0"},
 		"anyhow": {"1.0.40", "1.0.86"},
 	}
-	index := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	index := serveHTTP(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/index/config.json" {
 			fmt.Fprintf(w, `{"dl":"http://%s/dl","api":"http://%s"}`, r.Host, r.Host)
 			return

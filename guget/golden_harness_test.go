@@ -406,7 +406,7 @@ func newGoldenFeed(t *testing.T, packages []goldenFeedPackage, hang bool) *golde
 	for _, p := range packages {
 		f.packages[strings.ToLower(p.id)] = p
 	}
-	f.Server = httptest.NewServer(http.HandlerFunc(f.serve))
+	f.Server = serveHTTP(http.HandlerFunc(f.serve))
 	// Cleanups run last first: release blocked handlers, then close.
 	t.Cleanup(f.Close)
 	t.Cleanup(func() { close(f.release) })

@@ -36,7 +36,7 @@ type auditServer struct {
 func newAuditServer(t *testing.T) *auditServer {
 	t.Helper()
 	s := &auditServer{leaves: map[string]map[string]map[string][]string{}, pages: map[string]map[string]string{}, failing: map[string]bool{}}
-	s.server = httptest.NewServer(http.HandlerFunc(s.serve))
+	s.server = serveHTTP(http.HandlerFunc(s.serve))
 	t.Cleanup(s.server.Close)
 	return s
 }

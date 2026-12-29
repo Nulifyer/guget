@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"io"
 	"net/http"
-	"net/http/httptest"
 	"path/filepath"
 	"slices"
 	"sort"
@@ -99,7 +98,7 @@ func TestDetectFindsEveryEcosystemWithoutTools(t *testing.T) {
 func TestListShowsReactAndClientLibrariesBesideDotnet(t *testing.T) {
 	t.Setenv("HOME", t.TempDir())
 	var bulkBody string
-	registry := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	registry := serveHTTP(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch {
 		case r.URL.Path == "/-/npm/v1/security/advisories/bulk":
 			body, _ := io.ReadAll(r.Body)
@@ -215,7 +214,7 @@ func TestListWorksWithoutDotnetProjects(t *testing.T) {
 // row the selection leaves out.
 func TestListSelectionsFollowTheRowModel(t *testing.T) {
 	t.Setenv("HOME", t.TempDir())
-	registry := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	registry := serveHTTP(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case "/-/npm/v1/security/advisories/bulk":
 			io.WriteString(w, `{}`)

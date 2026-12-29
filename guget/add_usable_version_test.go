@@ -4,7 +4,6 @@ import (
 	"encoding/json"
 	"io"
 	"net/http"
-	"net/http/httptest"
 	"net/http/httputil"
 	"net/url"
 	"os"
@@ -35,7 +34,7 @@ func serveNpmAdds(t *testing.T, docs peerDocs) *addRegistry {
 		t.Fatal(err)
 	}
 	asked, proxy := &addRegistry{}, httputil.NewSingleHostReverseProxy(target)
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	server := serveHTTP(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/-/v1/search" {
 			name, _ := json.Marshal(r.URL.Query().Get("text"))
 			io.WriteString(w, `{"total":1,"objects":[{"package":{"name":`+string(name)+`,"version":"1.0.0"}}]}`)

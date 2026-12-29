@@ -43,7 +43,7 @@ type testFeeds struct {
 func newTestFeeds(t *testing.T) *testFeeds {
 	t.Helper()
 	feeds := &testFeeds{packages: map[string]map[string][]testLeaf{}, failing: map[string]bool{}, blocking: map[string]bool{}, requests: map[string]int{}}
-	feeds.server = httptest.NewServer(http.HandlerFunc(feeds.serve))
+	feeds.server = serveHTTP(http.HandlerFunc(feeds.serve))
 	t.Cleanup(feeds.server.Close)
 	return feeds
 }

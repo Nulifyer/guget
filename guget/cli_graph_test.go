@@ -3,7 +3,6 @@ package main
 import (
 	"encoding/json"
 	"net/http"
-	"net/http/httptest"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -128,7 +127,7 @@ func TestGraphEstimatesAnUnrestoredProject(t *testing.T) {
 // unreachablePyPI points Python projects at an index that has nothing, so
 // an estimated graph fails without asking the real PyPI.
 func unreachablePyPI(t *testing.T) {
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	srv := serveHTTP(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "unavailable", http.StatusServiceUnavailable)
 	}))
 	t.Cleanup(srv.Close)
