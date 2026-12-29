@@ -777,10 +777,19 @@ func (m *App) addEcoPackageKinds(name, version string, kinds []string, targets [
 	m.editKey, m.editTitle = "/", "add "+name
 	source, sourceName, projects, dir := m.eco.addSource, m.eco.addSourceName, m.eco.projects, m.projectDir
 	return m.writeEcoChanges("Not added", start, name, func(ctx context.Context) ecoWrite {
-		if problem := ecoAddSourceProblem(targets, source, sourceName, name, version); problem != "" {
-			return ecoWrite{problem: problem}
+		req := addRequest{name: name, source: from, targets: targets, kinds: kinds}
+		req.leave(func(i int) error { return ecoAddSourceProblem(targets[i], source, sourceName, name, version) })
+		if len(req.targets) == 0 {
+			return ecoWrite{problem: req.left[0].err.Error()}
 		}
-		plan, err := planEcoAddFrom(ctx, targets, kinds, name, version, from, projects)
+		if _, err := req.read(ctx, version); err != nil {
+			return ecoWrite{problem: err.Error()}
+		}
+		unasked, err := req.check(ctx, version)
+		if err != nil {
+			return ecoWrite{problem: err.Error()}
+		}
+		plan, err := req.plan(ctx, version, projects)
 		if err != nil {
 			return ecoWrite{problem: err.Error()}
 		}
@@ -793,6 +802,7 @@ func (m *App) addEcoPackageKinds(name, version string, kinds []string, targets [
 		}
 		hint := ecoLockfileHint(plan.touched, plan.locked...)
 		refused, refusal, touched, lockLeft := plan.refused, plan.refusal, plan.touched, lockNotesAt(dir, plan.lockLeft, plan.lockLeftFiles)
+		lockLeft = append(unasked, lockLeft...)
 		raises := raisesNote(targets[0].adapter, changes, name)
 		return ecoWrite{changes: changes, selects: name, restores: slices.ContainsFunc(touched, workspaceRestore), eco: targets[0].project.Ecosystem, touched: touched, summary: func(changed int) string {
 			summary := mutationSummary("add", name, written, changed, 0)
@@ -818,19 +828,12 @@ func (m *App) addEcoPackageKinds(name, version string, kinds []string, targets [
 // the configuration calls sourceName (ecosystem.SourceGate). Search from
 // All Projects offers what any project may use, so each target is checked.
 // It reads configuration only.
-func ecoAddSourceProblem(targets []*ecoProject, source, sourceName, name, version string) string {
-	if source == "" {
-		return ""
+func ecoAddSourceProblem(p *ecoProject, source, sourceName, name, version string) error {
+	gate, ok := p.adapter.(ecosystem.SourceGate)
+	if source == "" || !ok || gate.MaySupply(p.project, source, name) {
+		return nil
 	}
-	if sourceName == "" {
-		sourceName = logging.RedactURL(source)
-	}
-	for _, p := range targets {
-		if gate, ok := p.adapter.(ecosystem.SourceGate); ok && !gate.MaySupply(p.project, source, name) {
-			return fmt.Sprintf("%s may not use source %s for %s %s; see its %s configuration", ecoProjectName(p), sourceName, name, version, p.adapter.Info().DisplayName)
-		}
-	}
-	return ""
+	return fmt.Errorf("%s may not use source %s for %s %s; see its %s configuration", ecoProjectName(p), cmp.Or(sourceName, logging.RedactURL(source)), name, version, p.adapter.Info().DisplayName)
 }
 
 // addName records a dependency guget declared in manifest, for the next

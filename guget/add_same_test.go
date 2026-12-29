@@ -1,7 +1,10 @@
 package main
 
 import (
+	"context"
+	"fmt"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -17,7 +20,7 @@ func serveAdds(t *testing.T, wrap func(*fakeManager) ecosystem.Adapter, packages
 	isolateNuGetUser(t)
 	isolateEcosystemHome(t)
 	resetEcosystemsAfter(t)
-	npmRegistryWith(t, nil)
+	npmRegistryWith(t, peerDocs{"other": {{"1.0.0", ""}}, "x": {{"1.0.0", ""}, {"2.0.0", ""}}, "y": {{"2.0.0", ""}}})
 	useFakeManagers(t, func(a ecosystem.Adapter) ecosystem.Adapter {
 		if a.ID() != ecosystem.NPM {
 			return a
@@ -83,6 +86,104 @@ func TestThePickerStartsOnTheVersionAddWrites(t *testing.T) {
 		picker := versionsToAdd(t, root, "web/package.json", tc.name, tc.policy).m.ecoPicker
 		if starts := picker.info.Versions[picker.cursor].Version; written != tc.want || starts != tc.want {
 			t.Errorf("%s under %s: add writes %q, the picker starts on %s, want %s: %s", tc.name, tc.policy, written, starts, tc.want, strings.TrimSpace(stderr))
+		}
+	}
+}
+
+// addsTo picks version of name in /, then every project offered, and returns
+// what the log says.
+func addsTo(t *testing.T, root, name, version, section string) string {
+	t.Helper()
+	g := versionsToAdd(t, root, "", name, "")
+	captureAppLog(t, g)
+	for i, v := range g.m.ecoPicker.info.Versions {
+		if v.Version == version {
+			g.m.ecoPicker.cursor = i
+		}
+	}
+	g.press("enter")
+	g.settle()
+	for range 3 {
+		if !g.m.ecoChoice.active {
+			break
+		}
+		if g.m.ecoChoice.multi {
+			for i := range g.m.ecoChoice.items {
+				g.m.ecoChoice.items[i].selected = true
+			}
+		}
+		for i, item := range g.m.ecoChoice.items {
+			if item.label == section {
+				g.m.ecoChoice.cursor = i
+			}
+		}
+		g.press("enter")
+		g.settle()
+	}
+	return g.logged()
+}
+
+// onlyInOne is a registry whose "x" 2.0.0, and whole "y", the project "two"
+// does not see.
+type onlyInOne struct{ *fakeManager }
+
+func (f onlyInOne) Registries(p ecosystem.Project) []ecosystem.Registry {
+	return []ecosystem.Registry{{URL: "https://" + p.Name + ".example/"}}
+}
+
+func (f onlyInOne) Search(ctx context.Context, p ecosystem.Project, query string, limit int) ([]ecosystem.SearchResult, error) {
+	if p.Name == "two" {
+		return nil, nil
+	}
+	return f.fakeManager.Search(ctx, p, query, limit)
+}
+
+func (f onlyInOne) Package(ctx context.Context, p ecosystem.Project, name string) (ecosystem.PackageInfo, error) {
+	info, err := f.fakeManager.Package(ctx, p, name)
+	if p.Name == "two" {
+		if name == "y" {
+			return ecosystem.PackageInfo{}, fmt.Errorf("y: %w", ecosystem.ErrPackageNotFound)
+		}
+		info.Versions = slices.DeleteFunc(slices.Clone(info.Versions), func(v ecosystem.PublishedVersion) bool { return v.Version == "2.0.0" })
+	}
+	return info, err
+}
+
+// A target whose registries lack the version, or the package, is left and
+// named with the reason. The others get it, from / on All Projects and add.
+func TestAddLeavesATargetWhoseRegistriesLackTheVersion(t *testing.T) {
+	versions := []ecosystem.PublishedVersion{{Version: "2.0.0"}, {Version: "1.0.0"}}
+	serveAdds(t, func(f *fakeManager) ecosystem.Adapter { return onlyInOne{f} },
+		ecosystem.PackageInfo{Name: "x", Versions: versions}, ecosystem.PackageInfo{Name: "y", Versions: versions})
+	for _, tc := range []struct{ name, version, reason string }{
+		{"x", "2.0.0", "x 2.0.0 is not published in the registries two uses; the newest is 1.0.0"},
+		{"y", "2.0.0", "y 2.0.0 is not published in the registries two uses"},
+		{"x", "1.0.0", ""},
+	} {
+		for _, path := range []string{"/", "add"} {
+			root := t.TempDir()
+			for _, dir := range []string{"one", "two"} {
+				mustWriteFile(t, filepath.Join(root, dir, "package.json"), "{\n  \"name\": \""+dir+"\",\n  \"dependencies\": {\n    \"other\": \"1.0.0\"\n  }\n}\n")
+			}
+			said, want, wantCode := "", "one two", ExitSuccess
+			if tc.reason != "" {
+				want, wantCode = "one", ExitPartial
+			}
+			if path == "/" {
+				said = addsTo(t, root, tc.name, tc.version, "dependencies")
+				if tc.reason != "" && !strings.Contains(said, "1 not added: two: "+tc.reason) {
+					t.Errorf("/ of %s %s says %q", tc.name, tc.version, said)
+				}
+			} else {
+				var code ExitCode
+				code, _, said = runHermetic(t, "add", tc.name, "--version", tc.version, "--project", root, "--file", "one/package.json", "--file", "two/package.json")
+				if code != wantCode || tc.reason != "" && !strings.Contains(said, tc.name+" not added to two/package.json: "+tc.reason) {
+					t.Errorf("add %s %s: code %d: %s", tc.name, tc.version, code, said)
+				}
+			}
+			if got := manifestsWith(t, root, `"`+tc.name+`"`, "one", "two"); got != want {
+				t.Errorf("%s of %s %s adds to %q, want %q: %s", path, tc.name, tc.version, got, want, said)
+			}
 		}
 	}
 }

@@ -1071,8 +1071,13 @@ target's frameworks can use, from the versions every target's sources list.
 `--update-target` and `--latest-compatible` work as for
 [update](#let-guget-choose-the-version).
 The document's `updateTarget` names the policy. When no source supplies the
-package, `add` exits 3. When no version qualifies, or only some targets' sources
-have the package, it exits 4.
+package, `add` exits 3. When no version qualifies, it exits 4.
+
+With several projects, `add` leaves one that cannot take the package, such as a
+project whose sources do not have the version, or that already declares the
+package. The others get it, `warnings` names each project left with the reason,
+and the command exits 7. When no project can take it, `add` exits 4 and writes
+nothing.
 
 In other ecosystems `add` picks the version `update` would: the newest one the
 project's platform can use, judged by `engines.node`, `rust-version`,

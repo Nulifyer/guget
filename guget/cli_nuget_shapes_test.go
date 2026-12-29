@@ -273,9 +273,9 @@ func TestAddWritesTheTargetsItCan(t *testing.T) {
 	}
 }
 
-// Registries that answer and do not have the package refuse the add, as for
-// NuGet, when another target's registry has it. With no registry that has it
-// the command fails for want of a source.
+// A target whose registries answer and do not have the package is left and
+// named when another target's registry has it. With no registry that has it,
+// or one that does not answer, nothing is written.
 func TestAddNamesTheTargetWhoseRegistryLacksThePackage(t *testing.T) {
 	isolateEcosystemHome(t)
 	has, _ := npmRegistry(t, map[string]string{"is-odd": `{"name":"is-odd","dist-tags":{"latest":"3.0.1"},"versions":{"3.0.1":{}}}`})
@@ -286,7 +286,7 @@ func TestAddNamesTheTargetWhoseRegistryLacksThePackage(t *testing.T) {
 		code       ExitCode
 		says       string
 	}{
-		{"one lacks it", has.URL, lacks.URL, ExitRefused, "edit refused: is-odd 3.0.1 is not published in the registries b uses"},
+		{"one lacks it", has.URL, lacks.URL, ExitPartial, "is-odd not added to b/package.json: is-odd 3.0.1 is not published in the registries b uses"},
 		{"both lack it", lacks.URL, lacks.URL, ExitSource, "no registry supplied metadata for is-odd: "},
 		{"one does not answer", has.URL, down.URL, ExitSource, "no registry supplied metadata for is-odd: "},
 	} {
@@ -299,8 +299,8 @@ func TestAddNamesTheTargetWhoseRegistryLacksThePackage(t *testing.T) {
 			if code != tc.code || !strings.Contains(filepath.ToSlash(stderr), tc.says) {
 				t.Errorf("code %d, want %d: %s", code, tc.code, stderr)
 			}
-			if strings.Contains(readFile(t, filepath.Join(root, "a", "package.json")), "is-odd") {
-				t.Error("a/package.json was written")
+			if got := manifestsWith(t, root, "is-odd", "a", "b"); (got == "a") != (code == ExitPartial) || strings.Contains(got, "b") {
+				t.Errorf("written to %q", got)
 			}
 		})
 	}

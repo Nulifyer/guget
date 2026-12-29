@@ -123,17 +123,21 @@ func TestUpdateVersionInOneScopeNeedsNoMetadata(t *testing.T) {
 	}
 }
 
-func TestAddToASharedCentralFileRefusesAVersionATargetCannotGet(t *testing.T) {
+// The target that cannot get the version is left. The other one's version goes
+// to the central file, as when it is the only target.
+func TestAddToASharedCentralFileLeavesATargetThatCannotGetTheVersion(t *testing.T) {
 	forEachSourceScoping(t, func(t *testing.T, mapping bool) {
 		root, secure, other, _ := sharedCentralWorkspace(t, mapping, true, false)
 		before := centralProps(t, root)
 		code, _, stderr := runHermetic(t, "add", "New.Lib", "--version", "2.0.0", "--file", secure, "--file", other, "--project", root, "--format", "json")
-		if code != ExitRefused || !strings.Contains(stderr, "New.Lib 2.0.0 is not published in the registries Other.csproj uses") || centralProps(t, root) != before {
+		if code != ExitPartial || !strings.Contains(stderr, "New.Lib 2.0.0 is not published in the registries Other.csproj uses") || strings.Contains(readFile(t, other), "New.Lib") {
 			t.Fatalf("code=%d stderr=%s", code, stderr)
 		}
-		// One target is one scope: the add proceeds as before.
-		code, _, stderr = runHermetic(t, "add", "New.Lib", "--version", "2.0.0", "--file", secure, "--dry-run", "--project", root, "--format", "json")
-		if code != ExitSuccess {
+		both := centralProps(t, root)
+		mustWriteFile(t, filepath.Join(root, "Directory.Packages.props"), before)
+		mustWriteFile(t, secure, strings.Replace(readFile(t, secure), "New.Lib", "Old.Lib", 1))
+		code, _, stderr = runHermetic(t, "add", "New.Lib", "--version", "2.0.0", "--file", secure, "--project", root, "--format", "json")
+		if code != ExitSuccess || centralProps(t, root) != both || both == before {
 			t.Fatalf("single-project add: code=%d stderr=%s", code, stderr)
 		}
 	})

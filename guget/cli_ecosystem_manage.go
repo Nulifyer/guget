@@ -2,7 +2,6 @@ package main
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -72,83 +71,50 @@ func (r *cliRuntime) planEcoAddCommand(ctx context.Context, inv *cliInvocation, 
 	if version != "" && !validAddVersion(first, version) {
 		return mutationPlan{}, inv.fail(ExitUsage, "invalid --version %q: not a %s version", version, displayName)
 	}
-	kinds := make([]string, len(targets))
-	managers := make([]ecosystem.PackageManager, len(targets))
-	source := ""
-	var newSections []string
+	req := addRequest{name: name, targets: targets, kinds: make([]string, len(targets))}
+	newSections := map[*ecoProject]string{}
 	for i, p := range targets {
 		chosen, err := chooseSource(p, args.value("source", ""))
 		if err != nil {
 			return mutationPlan{}, inv.fail(ExitUsage, "invalid --source: %v", err)
 		}
-		source = chosen
+		req.source = chosen
 		pm, err := packageManagerOf(p.adapter)
 		if err != nil {
 			return mutationPlan{}, inv.fail(ExitRefused, "edit refused: %v", err)
 		}
-		managers[i] = pm
 		kind, created, err := addKind(pm, p, args.value("kind", ""))
 		if err != nil {
 			return mutationPlan{}, inv.fail(ExitUsage, "invalid --kind: %v", err)
 		}
-		kinds[i] = kind
+		req.kinds[i] = kind
 		if created {
-			newSections = append(newSections, fmt.Sprintf("%s: new section %s", ecoProjectName(p), kind))
+			newSections[p] = fmt.Sprintf("%s: new section %s", ecoProjectName(p), kind)
 		}
 	}
 
 	metaCtx, cancel := metadataContext(ctx, inv)
 	defer cancel()
-	infos := make([]ecosystem.PackageInfo, len(targets))
-	missing := make([]error, len(targets))   // the package is in none of the target's registries
-	unread := make([][]string, len(targets)) // sources that may have it and cannot be asked
-	fetched := map[string]int{}
-	var unanswered []string
-	for i, p := range targets {
-		key := registriesKey(p.project.Ecosystem, managers[i].Registries(p.project)) + "\x00" + source
-		if checker, ok := p.adapter.(ecosystem.AddChecker); ok && version != "" {
-			unread[i] = checker.UnreadSources(p.project, name)
+	// A source failed while another answered: the version is chosen from what
+	// answered, and the result is partial.
+	unanswered, err := req.read(metaCtx, version)
+	switch {
+	case ctx.Err() != nil:
+		return mutationPlan{}, ExitInterrupted
+	case metadataTimedOut(ctx, metaCtx):
+		var hosts []string
+		for _, p := range targets {
+			if pm, err := packageManagerOf(p.adapter); err == nil {
+				hosts = append(hosts, registryHosts(pm.Registries(p.project))...)
+			}
 		}
-		if at, ok := fetched[key]; ok && version != "" {
-			infos[i], missing[i] = infos[at], missing[at]
-			continue
-		}
-		fetched[key] = i
-		var err error
-		if version == "" {
-			infos[i], err = packageJudged(metaCtx, p, source, name, kinds[i])
-		} else {
-			infos[i], err = packageFrom(metaCtx, p, source, name)
-		}
-		switch {
-		case ctx.Err() != nil:
-			return mutationPlan{}, ExitInterrupted
-		case metadataTimedOut(ctx, metaCtx):
-			return mutationPlan{}, metadataTimeout(inv, metaCtx, registryHosts(managers[i].Registries(p.project))...)
-		case errors.Is(err, ecosystem.ErrPackageNotFound) && len(targets) > 1,
-			len(unread[i]) > 0 && (errors.Is(err, ecosystem.ErrPackageNotFound) || errors.Is(err, ecosystem.ErrNoSource)):
-			missing[i] = err
-		case err != nil:
-			return mutationPlan{}, inv.fail(ExitSource, "no registry supplied metadata for %s: %s", name, logging.RedactCredentials(err.Error()))
-		}
-		// A source failed while another answered: the version is chosen
-		// from what answered, and the result is partial.
-		if warning := unansweredWarning(name, infos[i].Unanswered); warning != "" && !slices.Contains(unanswered, warning) {
-			unanswered = append(unanswered, warning)
-		}
+		slices.Sort(hosts)
+		return mutationPlan{}, metadataTimeout(inv, metaCtx, slices.Compact(hosts)...)
+	case err != nil:
+		return mutationPlan{}, inv.fail(ExitSource, "%v", err)
 	}
 	warnings = append(warnings, unanswered...)
-	for i := range missing {
-		if len(unread[i]) > 0 {
-			missing[i] = nil // the version check says what was not asked
-		}
-	}
-	if i := slices.IndexFunc(missing, func(err error) bool { return err != nil }); i >= 0 {
-		if !slices.Contains(missing, nil) {
-			return mutationPlan{}, inv.fail(ExitSource, "no registry supplied metadata for %s: %s", name, logging.RedactCredentials(missing[i].Error()))
-		}
-		return mutationPlan{}, inv.fail(ExitRefused, "edit refused: %s is not published in the registries %s uses", strings.TrimSpace(name+" "+version), ecoProjectName(targets[i]))
-	}
+	targets, infos := req.targets, req.infos
 	if version == "" {
 		// Without --version: what update would move a declaration to in
 		// every target.
@@ -188,44 +154,19 @@ func (r *cliRuntime) planEcoAddCommand(ctx context.Context, inv *cliInvocation, 
 			warnings = append(warnings, notes.lines(ecoManifests(projects))...)
 		}
 	}
-	// The version must exist where each target installs from.
+	unasked, err := req.check(metaCtx, version)
+	if err != nil {
+		return mutationPlan{}, inv.fail(ExitSource, "%v", err)
+	}
+	warnings = append(warnings, unasked...)
+	targets = req.targets
 	var marked versionMarks
 	for i, p := range targets {
-		info := infos[i]
-		if !versionPublished(info, p, version) {
-			if len(info.Unanswered) > 0 {
-				return mutationPlan{}, inv.fail(ExitSource, "cannot check that %s %s is published: %s", name, version, unansweredWarning(name, info.Unanswered))
-			}
-			if len(unread[i]) > 0 {
-				warning := fmt.Sprintf("%s %s was not found, and guget cannot look in %s; restore may fail", name, version, strings.Join(unread[i], ", "))
-				if !slices.Contains(warnings, warning) {
-					warnings = append(warnings, warning)
-				}
-				continue
-			}
-			newest := ""
-			if listed := listedVersions(info); len(listed) > 0 {
-				newest = "; the newest is " + listed[0].Version
-			}
-			where := "the registries " + ecoProjectName(p) + " uses"
-			if source != "" {
-				where = source
-			}
-			return mutationPlan{}, inv.fail(ExitRefused, "edit refused: %s %s is not published in %s%s", name, version, where, newest)
-		}
-		marked.add(info, p, name, version)
+		marked.add(req.infos[i], p, name, version)
 	}
 	warnings = append(warnings, marked...)
 
-	for i, p := range targets {
-		if checker, ok := p.adapter.(ecosystem.AddChecker); ok {
-			if problem := checker.AddProblem(metaCtx, p.project, name, version, kinds[i]); problem != "" {
-				return mutationPlan{}, inv.fail(ExitRefused, "edit refused: %s", logging.RedactCredentials(problem))
-			}
-		}
-	}
-
-	plan, err := planEcoAddFrom(ctx, targets, kinds, name, version, source, projects)
+	plan, err := req.plan(ctx, version, projects)
 	if err != nil {
 		return mutationPlan{}, inv.fail(ExitRefused, "edit refused: %v", err)
 	}
@@ -235,14 +176,15 @@ func (r *cliRuntime) planEcoAddCommand(ctx context.Context, inv *cliInvocation, 
 	}
 	warnings = append(warnings, left...)
 	doc.Changes = append(doc.Changes, plan.rows...)
-	for _, note := range newSections {
-		doc.Notes = append(doc.Notes, note)
-		fmt.Fprintln(r.stderr, "guget: "+note)
-	}
 	pending := pendingChanges{}
 	for i, p := range targets {
-		if !slices.ContainsFunc(plan.refusals, func(r ecoRefusal) bool { return r.project == p }) {
-			pending.addName(p.project.Manifest, name, kinds[i])
+		if slices.ContainsFunc(plan.refusals, func(r ecoRefusal) bool { return r.project == p }) {
+			continue
+		}
+		pending.addName(p.project.Manifest, name, req.kinds[i])
+		if note := newSections[p]; note != "" {
+			doc.Notes = append(doc.Notes, note)
+			fmt.Fprintln(r.stderr, "guget: "+note)
 		}
 	}
 	done := r.finishEcoEdit(inv, doc, plan, projects, warnings, pending)

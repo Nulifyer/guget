@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"cmp"
 	"context"
+	"errors"
 	"fmt"
 	"net/url"
 	"slices"
@@ -186,6 +187,140 @@ func (c *ecoChangePlan) refuse(p *ecoProject, err error, shown string) {
 	if c.refusal == "" {
 		c.refusal = shown
 	}
+}
+
+// addRequest is an add of a package to targets, in kinds[i] for targets[i],
+// from source or, empty, the default. / and add both make it: read asks each
+// target's registries, check leaves out the targets that cannot take the
+// version, and plan plans the rest.
+type addRequest struct {
+	name, source string
+	targets      []*ecoProject
+	kinds        []string
+	// infos are what each target's registries list, and unread the sources
+	// that may have the package and cannot be asked.
+	infos  []ecosystem.PackageInfo
+	unread [][]string
+	// left are the targets left out, and why.
+	left []ecoRefusal
+}
+
+// leave leaves out the targets why gives a reason for.
+func (a *addRequest) leave(why func(i int) error) {
+	kept := addRequest{name: a.name, source: a.source, left: a.left}
+	for i, p := range a.targets {
+		if err := why(i); err != nil {
+			kept.left = append(kept.left, ecoRefusal{p, err})
+			continue
+		}
+		kept.targets, kept.kinds = append(kept.targets, p), append(kept.kinds, a.kinds[i])
+		if len(a.infos) > 0 {
+			kept.infos, kept.unread = append(kept.infos, a.infos[i]), append(kept.unread, a.unread[i])
+		}
+	}
+	*a = kept
+}
+
+// read asks the registries of each target, once where several use the same,
+// and leaves out a target whose registries do not have the package. Without
+// version, each version is judged for the target. It warns of sources that
+// failed, and fails when no registry has the package or one cannot answer.
+func (a *addRequest) read(ctx context.Context, version string) (unanswered []string, err error) {
+	missing := make([]error, len(a.targets))
+	a.infos, a.unread = make([]ecosystem.PackageInfo, len(a.targets)), make([][]string, len(a.targets))
+	fetched := map[string]int{}
+	failed := func(err error) error {
+		return fmt.Errorf("no registry supplied metadata for %s: %s", a.name, logging.RedactCredentials(err.Error()))
+	}
+	for i, p := range a.targets {
+		pm, err := packageManagerOf(p.adapter)
+		if err != nil {
+			return nil, err
+		}
+		if checker, ok := p.adapter.(ecosystem.AddChecker); ok && version != "" {
+			a.unread[i] = checker.UnreadSources(p.project, a.name)
+		}
+		key := registriesKey(p.project.Ecosystem, pm.Registries(p.project))
+		if at, ok := fetched[key]; ok && version != "" {
+			a.infos[i], missing[i] = a.infos[at], missing[at]
+			continue
+		}
+		fetched[key] = i
+		if version == "" {
+			a.infos[i], err = packageJudged(ctx, p, a.source, a.name, a.kinds[i])
+		} else {
+			a.infos[i], err = packageFrom(ctx, p, a.source, a.name)
+		}
+		notFound := errors.Is(err, ecosystem.ErrPackageNotFound)
+		if err != nil && !notFound && !(len(a.unread[i]) > 0 && errors.Is(err, ecosystem.ErrNoSource)) {
+			return nil, failed(err)
+		}
+		missing[i] = err
+		if warning := unansweredWarning(a.name, a.infos[i].Unanswered); warning != "" && !slices.Contains(unanswered, warning) {
+			unanswered = append(unanswered, warning)
+		}
+	}
+	for i := range missing {
+		if len(a.unread[i]) > 0 {
+			missing[i] = nil // check says what was not asked
+		}
+	}
+	if !slices.Contains(missing, nil) {
+		return nil, failed(missing[0])
+	}
+	a.leave(func(i int) error {
+		if missing[i] == nil {
+			return nil
+		}
+		return fmt.Errorf("%s is not published in the registries %s uses", strings.TrimSpace(a.name+" "+version), ecoProjectName(a.targets[i]))
+	})
+	return unanswered, nil
+}
+
+// check leaves out the targets that cannot get version from where they
+// install, or whose file other projects read that cannot. It warns of what
+// guget cannot look up, and fails when a source that may have it did not
+// answer.
+func (a *addRequest) check(ctx context.Context, version string) (warnings []string, err error) {
+	a.leave(func(i int) error {
+		p, info := a.targets[i], a.infos[i]
+		checker, checks := p.adapter.(ecosystem.AddChecker)
+		switch {
+		case versionPublished(info, p, version):
+		case len(info.Unanswered) > 0:
+			err = cmp.Or(err, fmt.Errorf("cannot check that %s %s is published: %s", a.name, version, unansweredWarning(a.name, info.Unanswered)))
+		case len(a.unread[i]) > 0:
+			if warning := fmt.Sprintf("%s %s was not found, and guget cannot look in %s; restore may fail", a.name, version, strings.Join(a.unread[i], ", ")); !slices.Contains(warnings, warning) {
+				warnings = append(warnings, warning)
+			}
+		default:
+			where, newest := cmp.Or(a.source, "the registries "+ecoProjectName(p)+" uses"), ""
+			if listed := listedVersions(info); len(listed) > 0 {
+				newest = "; the newest is " + listed[0].Version
+			}
+			return fmt.Errorf("%s %s is not published in %s%s", a.name, version, where, newest)
+		}
+		if checks {
+			if problem := checker.AddProblem(ctx, p.project, a.name, version, a.kinds[i]); problem != "" {
+				return errors.New(logging.RedactCredentials(problem))
+			}
+		}
+		return nil
+	})
+	return warnings, err
+}
+
+// plan is planEcoAddFrom for the targets that remain, with those left out
+// among the refused.
+func (a *addRequest) plan(ctx context.Context, version string, sharers []*ecoProject) (ecoChangePlan, error) {
+	plan, err := planEcoAddFrom(ctx, a.targets, a.kinds, a.name, version, a.source, sharers)
+	refused := plan.refusals
+	plan.refused, plan.refusal, plan.refusals = 0, "", nil
+	for _, r := range slices.Concat(a.left, refused) {
+		said := ecoProjectName(r.project)
+		plan.refuse(r.project, r.err, said+": "+strings.TrimPrefix(r.err.Error(), said+" "))
+	}
+	return plan, err
 }
 
 // planEcoAddFrom plans declaring name at version in each target, in

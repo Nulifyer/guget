@@ -545,10 +545,11 @@ incompatible.
 
 Search follows the [NuGet sources](sources.md#how-guget-finds-configuration)
 of the selected project. From All Projects it offers what any project's sources
-have, so an add can still be refused for one destination: `▲ Not added:
-App.csproj may not use source nuget.org for Serilog 4.0.0; see its NuGet
-configuration`. Nothing is written; choose a version from a source that
-project lists, or change its NuGet configuration.
+have, so an add can still leave one destination: `1 not added: App.csproj may
+not use source nuget.org for Serilog 4.0.0; see its NuGet configuration`, or
+`1 not added: App.csproj: Serilog 4.0.0 is not published in the registries
+App.csproj uses`. The others get the package, as with `guget add`. Choose a
+version from a source that project lists, or change its NuGet configuration.
 
 Each source's results show as soon as it answers, so a slow private feed
 does not hold back nuget.org's. While other sources are still searching, the

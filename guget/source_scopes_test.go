@@ -261,10 +261,10 @@ func TestSearchAddRefusesASourceTheTargetProjectCannotUse(t *testing.T) {
 		m := loadTestApp(t, root, BuiltFlags{SortBy: "status:asc", NoUpdateCheck: true})
 		private := feeds.source("private")
 		otherProject, secureProject := ecoProjectFile(t, m, other), ecoProjectFile(t, m, secure)
-		if ecoAddSourceProblem([]*ecoProject{secureProject}, private.URL, private.Name, "Contoso.Lib", "1.1.0") != "" {
+		if ecoAddSourceProblem(secureProject, private.URL, private.Name, "Contoso.Lib", "1.1.0") != nil {
 			t.Fatal("add to Secure from its own source refused")
 		}
-		if ecoAddSourceProblem([]*ecoProject{secureProject, otherProject}, private.URL, private.Name, "Contoso.Lib", "1.1.0") == "" {
+		if ecoAddSourceProblem(otherProject, private.URL, private.Name, "Contoso.Lib", "1.1.0") == nil {
 			t.Fatal("add to Other from a source its configuration does not list allowed")
 		}
 		before, _ := os.ReadFile(other)
