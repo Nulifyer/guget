@@ -1157,6 +1157,10 @@ Add is-odd to which project?
 Number, or several such as 1,2:
 ```
 
+A POM or a Gradle build is not listed for a name without a group, such as
+`is-odd`, nor a `go.mod` for one that does not start with a host.
+`--ecosystem` or `--file` still chooses one.
+
 It asks only when stdin and stderr are a terminal, and never with
 `--format json` or `jsonl`. Otherwise it exits 1 at once and lists the
 projects, and `--file` or `--ecosystem` chooses.

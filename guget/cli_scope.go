@@ -12,6 +12,8 @@ import (
 
 	"github.com/nulifyer/guget/internal/ecosystem"
 	"github.com/nulifyer/guget/internal/ecosystem/nuget/msbuild"
+
+	"golang.org/x/mod/module"
 )
 
 // This file is what update, add, remove, and restore work on when neither
@@ -34,7 +36,8 @@ func (inv *cliInvocation) defaultScope() error {
 
 // addTargets are the manifests add writes to without --file: the one in the
 // workspace directory itself, or else the only one below it. Only those of
-// the ecosystem that name's form or package source mapping gives it count.
+// the ecosystem that name's form or package source mapping gives it count, or
+// else those whose ecosystem can have the name (cannotHave).
 // A package.json or the like at the root of a repository with projects of
 // other ecosystems does not say which is meant: the name may be another
 // registry's, or private to one. A .NET project file does, as it is never
@@ -63,6 +66,9 @@ func (r *cliRuntime) addTargets(ctx context.Context, inv *cliInvocation, doc *pl
 		only = ecosystem.NuGet
 	}
 	unread = thatTake(unread, only)
+	if only == "" && len(scope.selected) == 0 {
+		manifests = slices.DeleteFunc(manifests, func(path string) bool { return cannotHave(ecosystemOf(path), name) })
+	}
 	if fits := of(only); len(fits) > 0 {
 		manifests = fits
 	} else if len(scope.selected) == 0 && only != "" && (only != ecosystem.NPM || len(of(ecosystem.LibMan)) < len(manifests)) {
@@ -105,6 +111,18 @@ func (r *cliRuntime) addTargets(ctx context.Context, inv *cliInvocation, doc *pl
 		choose = "--ecosystem or --file"
 	}
 	return nil, inv.fail(ExitUsage, "%d projects here could take %s; choose with %s: %s", len(all), name, choose, shownPaths(workspace, all, 10))
+}
+
+// cannotHave reports whether no package of id is named name: Maven's have a
+// group, and Go's start with a host.
+func cannotHave(id ecosystem.ID, name string) bool {
+	switch id {
+	case ecosystem.Maven:
+		return !strings.Contains(name, ":")
+	case ecosystem.Go:
+		return module.CheckPath(name) != nil
+	}
+	return false
 }
 
 // askAddTargets asks which of manifests add writes to. It marks those that already have the package.

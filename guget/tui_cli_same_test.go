@@ -123,3 +123,41 @@ func TestSkippedCountsNameLimitsAndMissingDependencies(t *testing.T) {
 		})
 	}
 }
+
+// A POM takes no package whose name has no group, nor a Go module one with no
+// host: neither is offered for npm's.
+func TestAddOffersNoProjectThatCannotTakeTheName(t *testing.T) {
+	bubble(func(t *testing.T) {
+		serveAdds(t, nil, ecosystem.PackageInfo{Name: "zod", Versions: []ecosystem.PublishedVersion{{Version: "1.0.0"}}})
+		write := func(dirs ...string) string {
+			root := t.TempDir()
+			mustWriteFile(t, filepath.Join(root, "pom.xml"), pom("", "a 1.0.0"))
+			mustWriteFile(t, filepath.Join(root, "srv", "go.mod"), "module example.com/srv\n\ngo 1.21\n")
+			for _, dir := range dirs {
+				mustWriteFile(t, filepath.Join(root, dir, "package.json"), "{\n  \"name\": \""+dir+"\",\n  \"dependencies\": {\n    \"other\": \"1.0.0\"\n  }\n}\n")
+			}
+			return root
+		}
+		root := write("web")
+		if code, _, stderr := runHermetic(t, "add", "zod", "--project", root); code != ExitSuccess || manifestsWith(t, root, "zod", "web") != "web" {
+			t.Errorf("one npm project: code %d: %s", code, stderr)
+		}
+		root = write("api", "web")
+		if code, _, stderr := runHermetic(t, "add", "zod", "--project", root); code != ExitUsage || strings.Contains(stderr, "pom.xml") || strings.Contains(stderr, "go.mod") || !strings.Contains(stderr, "api/package.json, web/package.json") {
+			t.Errorf("two npm projects: code %d: %s", code, stderr)
+		}
+		if code, _, stderr := runHermetic(t, "add", "zod", "--ecosystem", "maven", "--project", root); code == ExitSuccess || strings.Contains(stderr, "no project here") {
+			t.Errorf("--ecosystem maven: code %d: %s", code, stderr)
+		}
+		g := versionsToAdd(t, root, "", "zod", "")
+		g.press("enter")
+		g.settle()
+		var offered []string
+		for _, item := range g.m.ecoChoice.items {
+			offered = append(offered, filepath.ToSlash(item.note))
+		}
+		if want := []string{"api/package.json", "web/package.json"}; !g.m.ecoChoice.multi || !slices.Equal(offered, want) {
+			t.Errorf("/ offers %q, want %q", offered, want)
+		}
+	})(t)
+}
