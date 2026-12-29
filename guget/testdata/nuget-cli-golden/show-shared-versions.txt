@@ -102,6 +102,7 @@ stdout:
       "version": "2.0.0-beta.1",
       "published": null,
       "deprecated": null,
+      "withdrawn": null,
       "prerelease": true,
       "source": "golden"
     },
@@ -110,6 +111,7 @@ stdout:
       "version": "1.2.0",
       "published": null,
       "deprecated": null,
+      "withdrawn": null,
       "prerelease": false,
       "source": "golden"
     },
@@ -118,6 +120,7 @@ stdout:
       "version": "1.1.0",
       "published": null,
       "deprecated": null,
+      "withdrawn": null,
       "prerelease": false,
       "source": "golden"
     },
@@ -126,6 +129,7 @@ stdout:
       "version": "1.0.0",
       "published": null,
       "deprecated": null,
+      "withdrawn": null,
       "prerelease": false,
       "source": "golden"
     }

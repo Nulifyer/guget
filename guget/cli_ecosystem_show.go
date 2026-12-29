@@ -87,9 +87,27 @@ type versionRow struct {
 	// Deprecated says why the version should not be used (a deprecation,
 	// yank, or retraction), or null.
 	Deprecated *string `json:"deprecated"`
+	// Withdrawn is how the registry took the version back: "unlisted",
+	// "yanked", or "retracted"; null when it did not.
+	Withdrawn  *string `json:"withdrawn"`
 	Prerelease bool    `json:"prerelease"`
 	// Source is the source or registry that listed the version.
 	Source string `json:"source"`
+}
+
+// withdrawn is how id's registry took v back, in the ecosystem's word, or
+// empty. Go marks +incompatible versions Unlisted too, which are not.
+func withdrawn(id ecosystem.ID, v ecosystem.PublishedVersion) string {
+	yanks := id == ecosystem.Cargo || id == ecosystem.PyPI
+	switch {
+	case v.Deprecated != "" && yanks:
+		return "yanked"
+	case v.Deprecated != "" && id == ecosystem.Go:
+		return "retracted"
+	case v.Unlisted && id != ecosystem.Go:
+		return "unlisted"
+	}
+	return ""
 }
 
 // versionProjects are the projects whose sources list the versions of name:
@@ -112,7 +130,7 @@ type versionSourcer interface {
 }
 
 // showVersions are the versions of onlyPackage the sources of projects
-// publish, newest first within each ecosystem, asked once for each distinct
+// publish, as a version picker lists them, asked once for each distinct
 // set of registries. failed counts the lookups that failed, each with a
 // warning; asked counts every lookup.
 func showVersions(ctx context.Context, projects []*ecoProject, onlyPackage string) (versions []versionRow, warnings []string, asked, failed int, incomplete bool) {
@@ -143,14 +161,24 @@ func showVersions(ctx context.Context, projects []*ecoProject, onlyPackage strin
 		info, err := pm.Package(ctx, p.project, onlyPackage)
 		if err != nil {
 			failed++
-			warnings = append(warnings, fmt.Sprintf("%s: versions of %s unavailable: %s", ecoProjectName(p), onlyPackage, logging.RedactCredentials(err.Error())))
+			problem := err.Error()
+			if p.project.Ecosystem == ecosystem.NuGet {
+				problem = nugetProblem(problem)
+			}
+			warnings = append(warnings, fmt.Sprintf("%s: versions of %s unavailable: %s", ecoProjectName(p), onlyPackage, logging.RedactCredentials(problem)))
 			continue
 		}
-		if warning := unansweredWarning(onlyPackage, info.Unanswered); warning != "" {
+		unanswered := slices.Clone(info.Unanswered)
+		if p.project.Ecosystem == ecosystem.NuGet {
+			for i, u := range unanswered {
+				unanswered[i].Err = nugetUnanswered(u)
+			}
+		}
+		if warning := unansweredWarning(onlyPackage, unanswered); warning != "" {
 			warnings, incomplete = append(warnings, warning), true
 		}
 		source := info.Source
-		for _, v := range listedVersions(info) {
+		for _, v := range info.Versions {
 			row := versionRow{Ecosystem: string(p.project.Ecosystem), Version: v.Version, Prerelease: v.Prerelease, Source: model.SourceLabel(p.adapter, ecosystem.Dependency{Source: source})}
 			if source == "" {
 				row.Source = ""
@@ -164,6 +192,7 @@ func showVersions(ctx context.Context, projects []*ecoProject, onlyPackage strin
 			if v.Deprecated != "" {
 				row.Deprecated = stringPtr(v.Deprecated)
 			}
+			row.Withdrawn = stringPtr(withdrawn(p.project.Ecosystem, v))
 			add(row)
 		}
 	}

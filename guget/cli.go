@@ -1001,7 +1001,10 @@ type listDocument struct {
 	Warnings []string     `json:"warnings"`
 }
 
-var versionColumns = []cliColumn{{"ECOSYSTEM", "ecosystem"}, {"VERSION", "version"}, {"PUBLISHED", "published"}, {"DEPRECATED", "deprecated"}, {"SOURCE", "source"}}
+var versionColumns = []cliColumn{
+	{"ECOSYSTEM", "ecosystem"}, {"VERSION", "version"}, {"PUBLISHED", "published"}, {"DEPRECATED", "deprecated"},
+	{"SOURCE", "source"}, {"WITHDRAWN", "withdrawn"},
+}
 
 // assessedPackageColumns are the table and TSV columns once metadata is fetched.
 var assessedPackageColumns = []cliColumn{

@@ -117,11 +117,13 @@ func nugetAssessed(row cliPackageRow, l ecoListed) ecoListed {
 		if of.metadataPartial {
 			var failed []string
 			for _, u := range a.Unanswered {
-				failed = append(failed, "source "+u.Source+" failed: "+u.Err)
+				failed = append(failed, nugetUnanswered(u))
 			}
 			problem = strings.Join(failed, "; ")
+		} else {
+			problem = nugetProblem(problem)
 		}
-		l.row.MetadataError, l.row.metadataPartial = stringPtr(logging.RedactCredentials(nugetProblem(problem))), of.metadataPartial
+		l.row.MetadataError, l.row.metadataPartial = stringPtr(logging.RedactCredentials(problem)), of.metadataPartial
 	}
 	adapter, ok := p.adapter.(*nuget.Adapter)
 	if !ok || l.model == nil {
@@ -178,6 +180,11 @@ func nugetAssessed(row cliPackageRow, l ecoListed) ecoListed {
 // lowest its declaration asks for, or what restore would give a float.
 func nugetInUse(row cliPackageRow, dep ecosystem.Dependency, a ecosystem.Assessment) string {
 	return cmp.Or(deref(row.ResolvedVersion), a.Resolved, dep.Resolved, nugetversion.Versioning{}.Floor(dep.Spec))
+}
+
+// nugetUnanswered is nugetProblem of a source that failed beside others.
+func nugetUnanswered(u ecosystem.SourceProblem) string {
+	return nugetProblem("source " + u.Source + " failed: " + u.Err)
 }
 
 // nugetProblem is a source's failure in the TUI's words: "source company did

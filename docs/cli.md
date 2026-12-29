@@ -252,7 +252,8 @@ guget show react --project ./src --versions --format json
 
 `show --versions` also asks the sources of the projects that declare the
 package which versions they publish. The JSON document then has a
-`versions` array, newest first within each ecosystem. Table, TSV, `jsonl`,
+`versions` array with every version the TUI's version picker (`v`) lists, in
+the same order, newest first within each ecosystem. Table, TSV, `jsonl`,
 and template output print one row per version instead of one per
 reference. Version rows have these fields:
 
@@ -262,11 +263,17 @@ reference. Version rows have these fields:
 | `version` | Version as the ecosystem writes it. |
 | `published` | Publication time in RFC 3339, or `null` when the source does not say. |
 | `deprecated` | Why the version should not be used (a deprecation, yank, or retraction), or `null`. |
+| `withdrawn` | `unlisted`, `yanked`, or `retracted`, in the ecosystem's own word, when the registry took the version back, or `null`. |
 | `prerelease` | `true` for a version the ecosystem treats as a prerelease. |
 | `source` | Source or registry that lists the version. |
 
-A source that cannot answer adds a warning and the command exits 7. When no
-source supplies a version of the package, it exits 3.
+`show --versions` leaves out what the picker leaves out: yanked crates, and
+yanked Python versions other than the one a project uses.
+
+A source that cannot answer adds a warning that names it, `metadata for
+Contoso.Core may be incomplete: source corp wants credentials, and none were
+found for it`, and the command exits 7. When no source supplies a version of the
+package, it exits 3.
 
 ### Find outdated, vulnerable, and deprecated packages
 
@@ -2190,7 +2197,7 @@ accepts `--timeout` can also return 124.
 | Command | Other codes |
 | --- | --- |
 | `list` | 2, 3, 4, 5, 7 |
-| `show` | 2, 4, 5, 7 |
+| `show` | 2, 3, 4, 5, 7 |
 | `why` | 2, 4, 5, 7 |
 | `graph` | 2, 4, 5, 7 |
 | `sources` | 2, 4, 5 |

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"slices"
 	"strings"
 	"time"
@@ -199,14 +200,10 @@ func (s *ecoVersionPicker) legend(width int) []string {
 
 // tildeWords are what ~ marks in the list, in the words of its ecosystem.
 func (s *ecoVersionPicker) tildeWords() []string {
-	deprecated, unlisted := "depr", "unlisted"
-	switch s.source.project.Ecosystem {
-	case ecosystem.Cargo, ecosystem.PyPI:
-		deprecated = "yanked"
-	case ecosystem.Go:
-		// go get passes over +incompatible versions of a module with others.
-		deprecated, unlisted = "retracted", "+incompat"
-	}
+	id := s.source.project.Ecosystem
+	deprecated := cmp.Or(withdrawn(id, ecosystem.PublishedVersion{Deprecated: "x"}), "depr")
+	// go get passes over +incompatible versions of a module with others.
+	unlisted := cmp.Or(withdrawn(id, ecosystem.PublishedVersion{Unlisted: true}), "+incompat")
 	var words []string
 	if slices.ContainsFunc(s.info.Versions, func(v ecosystem.PublishedVersion) bool { return v.Deprecated != "" }) {
 		words = append(words, deprecated)
