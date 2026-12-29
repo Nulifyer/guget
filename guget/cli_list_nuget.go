@@ -155,6 +155,12 @@ func nugetAssessed(row cliPackageRow, l ecoListed) ecoListed {
 			inUse.Deprecated = v.Deprecated
 		}
 	}
+	if update := deref(l.row.UpdateTarget); update != "" && (nugetversion.Versioning{}).Floor(dep.Spec) == "" && !ecosystem.Newer(nugetversion.Versioning{}, update, at) {
+		// A computed version can differ per framework, and the target is that
+		// of the lowest one: this framework is there already.
+		inUse.Update = ""
+		l.row.UpdateTarget, l.row.UpdateTargetCompatibility, l.row.UpdateTargetLimit = nil, nil, nil
+	}
 	l.model = &inUse
 	l.row.setAdvisories(&inUse, nugetProblem(a.AdvisoryErr))
 	deprecated := inUse.Deprecated != ""

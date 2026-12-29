@@ -168,7 +168,7 @@ as before. For a script written against v1.12.0:
 | A package with one version per target framework | One `updateTarget` that has to suit every framework, or `null` | Each framework's row has its own |
 | A project restored at a newer version than its file asks for | `null` | The version `update` writes to the file |
 | A new version that needs a package, or a version of one, that no source has | The new version | The newest version that can be restored, or `null` |
-| A version an MSBuild expression computes | The newest version. `requestedExpression` has the computed version | `null`. `requestedExpression` has the expression as written |
+| A version an MSBuild expression computes | The newest version. `requestedExpression` has the computed version | The newest usable version once the project is restored, `null` before. `requestedExpression` has the expression as written |
 | A target framework Guget cannot read | The newest version | `null` |
 | A source's vulnerability data cannot be read | `vulnerable` is `false` | `vulnerable` is `null` when no other source reports an advisory. `advisoryError` has the reason, and `--vulnerable` counts these packages in a warning. The exit code is 7, where it was 0 |
 | A source fails | `source NAME unavailable: ...` and `metadata for A unavailable: ...` in `warnings` | One line for each reason, starting with `nuget:` and naming the packages. The row of each package the source was asked for has the reason in `metadataError`. The exit code is still 7, or 3 with no rows when every source fails |

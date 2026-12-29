@@ -399,3 +399,25 @@ func RestoredReferences(project *msbuild.ParsedProject) (map[string][]RestoredRe
 	}
 	return out, nil
 }
+
+// restoredRequest is the version the last restore recorded for dep, whose
+// version in project an MSBuild expression computes that static evaluation
+// cannot, or "": the lowest one when the target frameworks differ.
+func restoredRequest(project *msbuild.ParsedProject, dep ecosystem.Dependency) string {
+	if _, readable := nugetversion.ParseVersionRange(dep.Spec); readable || project.Versions[strings.ToLower(dep.Name)].Unwritten == "" {
+		return ""
+	}
+	restored, err := RestoredReferences(project)
+	if err != nil {
+		return ""
+	}
+	lowest := ""
+	for _, refs := range restored {
+		for _, ref := range refs {
+			if strings.EqualFold(ref.Name, dep.Name) && (lowest == "" || nugetversion.RequestedVersion(lowest).IsNewerThan(nugetversion.RequestedVersion(ref.Requested))) {
+				lowest = ref.Requested
+			}
+		}
+	}
+	return lowest
+}

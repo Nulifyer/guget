@@ -135,7 +135,14 @@ func (a *Adapter) Assess(ctx context.Context, projects []ecosystem.Project, emit
 						metadata := feed.IntersectScopedMetadata(u.scopes, byScope)
 						dep := projects[u.project].Dependencies[u.dep]
 						a.remember(projects[u.project], dep.Name, metadata)
+						restored := restoredRequest(parsed[u.project], dep)
+						if restored != "" {
+							dep.Spec = restored
+						}
 						out := assessment(metadata, u.sharers, dep, sources.Sources, shared)
+						if at := nugetversion.RequestedVersion(restored); at.IsValid() && out.Err == "" {
+							out.Resolved = at.String()
+						}
 						out.AdvisoriesPending = pending && out.Err == ""
 						send(u.project, u.dep, out)
 					}

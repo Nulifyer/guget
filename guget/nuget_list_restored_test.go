@@ -2,6 +2,8 @@ package main
 
 import (
 	"encoding/json"
+	"fmt"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -48,5 +50,61 @@ func TestListShowsReferencesOnlyTheRestoreRecords(t *testing.T) {
 	}
 	if want := "A net8.0 1.0.0 1.0.0|Sdk.Added net8.0 2.0.0 2.1.0"; strings.Join(got, "|") != want {
 		t.Fatalf("rows %q, want %q", strings.Join(got, "|"), want)
+	}
+}
+
+// A version an MSBuild expression computes, which no evaluation of the files
+// gives, is the one the last restore recorded: list and the TUI's row have
+// an update target for it, and the row stays read-only. Before a restore
+// there is none.
+func TestAComputedVersionHasAnUpdateTargetOnceRestored(t *testing.T) {
+	const expression = `$([System.String]::Concat('1.0', '.0'))`
+	for _, tc := range []struct {
+		restored []string // the version for each framework
+		target   string
+	}{{nil, ""}, {[]string{"1.0.0"}, "2.0.0"}, {[]string{"2.0.0"}, ""}, {[]string{"2.0.0", "1.0.0"}, "2.0.0"}} {
+		body := `<ItemGroup><PackageReference Include="A" Version="` + expression + `"/></ItemGroup>`
+		content := shapeProject(body)
+		if len(tc.restored) == 2 {
+			content = fmt.Sprintf(twoFrameworks, body)
+		}
+		root := linkedCLIRoot(t, map[string]string{"app.csproj": content}, []goldenFeedPackage{nugetPackage("A", "1.0.0", "2.0.0")})
+		project := filepath.Join(root, "app.csproj")
+		var targets []assetsTarget
+		for i, version := range tc.restored {
+			targets = append(targets, assetsTarget{framework: []string{"net8.0", "net10.0"}[i], refs: map[string]string{"A": version}, libraries: map[string]map[string]string{"A/" + version: nil}})
+		}
+		if len(targets) > 0 {
+			writeAssetsFile(t, project, targets...)
+		}
+		code, stdout, stderr := runHermetic(t, "list", "--metadata", "--project", root, "--format", "json")
+		rows := decodeList(t, stdout).Packages
+		if code != ExitSuccess && len(targets) > 0 || len(rows) == 0 {
+			t.Fatalf("exit %d:\n%s", code, stderr)
+		}
+		for i, row := range rows {
+			want := tc.target
+			if deref(row.ResolvedVersion) == want {
+				want = "" // this framework is there
+			}
+			if deref(row.UpdateTarget) != want || row.EditSupported || deref(row.RequestedExpression) != expression {
+				t.Errorf("restored at %q: row %d at %s has target %q, editable %v, requested %q; want %q", tc.restored, i, deref(row.ResolvedVersion), deref(row.UpdateTarget), row.EditSupported, deref(row.RequestedExpression), want)
+			}
+		}
+		if len(tc.restored) == 2 {
+			_, stdout, _ := runHermetic(t, "list", "--outdated", "--project", root, "--format", "json")
+			if rows := decodeList(t, stdout).Packages; len(rows) != 1 || deref(rows[0].ResolvedVersion) != "1.0.0" {
+				t.Errorf("list --outdated has %d rows, want only the framework at 1.0.0", len(rows))
+			}
+		}
+		m := newGoldenApp(t, root, 160, 40).m
+		m.selectPackageByName("A")
+		if row := m.packages.rows[m.packages.cursor].eco; row.Update != tc.target || row.Dep.Edit.Supported {
+			t.Errorf("restored at %q, the TUI's row offers %q (editable %v), want %q", tc.restored, row.Update, row.Dep.Edit.Supported, tc.target)
+		}
+		before := readFile(t, project)
+		if code, _, stderr := runHermetic(t, "update", "A", "--project", root); code != ExitRefused || !strings.Contains(stderr, "is computed") || readFile(t, project) != before {
+			t.Errorf("update A exits %d:\n%s", code, stderr)
+		}
 	}
 }
