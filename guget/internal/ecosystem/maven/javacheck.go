@@ -269,6 +269,12 @@ func (a *Adapter) AssessAdd(ctx context.Context, project ecosystem.Project, name
 	if project.Tool == "gradle" {
 		dep.Role = gradleRole(kind)
 	}
+	return a.assessJava(ctx, project, dep, info)
+}
+
+// assessJava is info's versions judged against the project's Java release for
+// dep, from the metadata probe reads.
+func (a *Adapter) assessJava(ctx context.Context, project ecosystem.Project, dep ecosystem.Dependency, info ecosystem.PackageInfo) []ecosystem.PublishedVersion {
 	if !javaChecked(dep) || len(info.Versions) == 0 {
 		return info.Versions
 	}
@@ -280,7 +286,7 @@ func (a *Adapter) AssessAdd(ctx context.Context, project ecosystem.Project, name
 	if release == 0 {
 		return info.Versions
 	}
-	group, artifact, repos, err := a.packageRepos(project, name)
+	group, artifact, repos, err := a.packageRepos(project, dep.Name)
 	if err != nil {
 		return info.Versions
 	}
@@ -290,7 +296,7 @@ func (a *Adapter) AssessAdd(ctx context.Context, project ecosystem.Project, name
 		return info.Versions
 	}
 	java := newJavaProbe(found, func(repo string) *credential { return a.credIn(creds, repo) }, group, artifact)
-	java.probe(ctx, a, info.Versions, dep, release)
+	java.probe(ctx, a, keepFlavour(info.Versions, flavour(dep.Resolved)), dep, release)
 	return java.withJava(info.Versions, release)
 }
 

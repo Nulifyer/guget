@@ -458,12 +458,10 @@ func (a *Adapter) assessAll(ctx context.Context, projects []ecosystem.Project) [
 		}
 		result.Versions = list
 		result.Deprecated = relocated[pomKey{u.job, dep.Resolved}]
+		why := a.uncheckedReason(dep, answered)
 		switch {
-		case !a.public(answered):
-			// Coordinates from the project's own repository may be private.
-			result.AdvisoryErr = ecosystem.NotChecked + "found only in " + repoLabel(answered)
-		case !strings.Contains(dep.Name, ":"):
-			result.AdvisoryErr = ecosystem.NotChecked + "Gradle plugins are not in the advisory database"
+		case why != "":
+			result.AdvisoryErr = why
 		case !isPlainVersion(dep.Resolved):
 			if dep.Resolved == "" && dep.Role != ecosystem.RoleTransitive {
 				if v := ecosystem.NewestMatching(Versioning{}, dep.EffectiveSpec, list); isPlainVersion(v) {
@@ -486,6 +484,19 @@ func (a *Adapter) assessAll(ctx context.Context, projects []ecosystem.Project) [
 		}
 	}
 	return out
+}
+
+// uncheckedReason says why dep's name is not sent to OSV, or "" when it may
+// be. answered is the repository that has it.
+func (a *Adapter) uncheckedReason(dep ecosystem.Dependency, answered string) string {
+	switch {
+	case !a.public(answered):
+		// Coordinates from the project's own repository may be private.
+		return ecosystem.NotChecked + "found only in " + repoLabel(answered)
+	case !strings.Contains(dep.Name, ":"):
+		return ecosystem.NotChecked + "Gradle plugins are not in the advisory database"
+	}
+	return ""
 }
 
 // javaListKey names a version list marked for one Java release: the
