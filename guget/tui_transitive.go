@@ -124,13 +124,13 @@ func transitiveTally(r ecoTransitiveReport) string {
 
 // transitiveFindingLines are one vulnerable transitive package as T shows
 // it under the graph: the package and its severity, the path that brings
-// it in, and its fix plan, best first. The fix guget update PACKAGE applies
-// is marked; a fix the package manager cannot make says why.
+// it in, and its fix plan, best first. The fix u applies is marked; a fix
+// the package manager cannot make says why.
 //
-// file is the project's manifest as the fix command names it, relative to
-// the workspace: the command runs as printed from the workspace's folder.
-// root is the workspace folder, for the files a shared fix names.
-func transitiveFindingLines(f ecoTransitiveFinding, file, root string, width int) []string {
+// command is the guget update that makes the same fix, shown where it fits,
+// or "" when u makes none. root is the workspace folder, for the files a
+// shared fix names.
+func transitiveFindingLines(f ecoTransitiveFinding, command, root string, width int) []string {
 	var lines []string
 	head := styleRed.Render(glyph(statusGlyphs[model.StatusVulnerable].icon)+" ") + styleText.Render(f.name) + " " + styleSubtle.Render(f.version)
 	if f.severity != "" {
@@ -148,25 +148,24 @@ func transitiveFindingLines(f ecoTransitiveFinding, file, root string, width int
 		s := &f.steps[k]
 		line := fmt.Sprintf("  %d. %s", k+1, remediation.Describe(s.Fix))
 		switch {
-		case s == chosen:
-			// The fix the CLI's update makes, as a command that runs as
-			// printed; on its own lines, wrapped, when it does not fit
-			// beside the step.
-			command := fixCommand(f.name, file)
-			if one := styleText.Render(line) + styleGreen.Render("  ← "+command); style.Width(one) <= width {
-				lines = append(lines, one)
-			} else {
-				lines = append(lines, clipStyled(styleText.Render(line), max(1, width)))
-				lines = append(lines, wrapHanging(styleGreen, 5, 7, "← "+command, max(1, width))...)
+		case s == chosen && command != "":
+			const key = "← u fixes"
+			one := styleText.Render(line) + "  " + styleGreen.Render(key)
+			if style.Width(one) > width {
+				lines = append(lines, clipStyled(styleText.Render(line), max(1, width)), clipStyled("     "+styleGreen.Render(key), max(1, width)))
+				break
 			}
+			if long := one + styleMuted.Render(" · "+command); style.Width(long) <= width {
+				one = long
+			}
+			lines = append(lines, one)
 		case s.Shared != nil:
 			// The version is shared, so the fix is an update where it is
 			// declared, which u or v on that row makes.
-			text := fmt.Sprintf("%d. update %s to %s", k+1, s.Shared.Package, s.Shared.To)
+			text := fmt.Sprintf("%d. %s", k+1, sharedFixText(root, s.Shared))
 			if s.Major {
-				text += " (major)"
+				text = strings.Replace(text, " in ", " (major) in ", 1)
 			}
-			text += " in " + workspaceRelative(root, s.Shared.File) + " (u or v on its row)"
 			lines = append(lines, wrapHanging(styleText, 2, 5, text, max(1, width))...)
 		case s.Refused != "":
 			// Why a fix cannot be made is wrapped, never cut.

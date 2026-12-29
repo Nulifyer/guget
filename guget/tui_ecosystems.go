@@ -760,7 +760,7 @@ func (m *App) handleEcosystemsLoaded(msg ecosystemsLoadedMsg) ui.Effect {
 	if msg.groups != nil || len(msg.projects) == 0 {
 		m.carryOnLoad(prior, m.startAssessments(msg.groups, msg.reassess))
 	}
-	return m.reconcileEcoPackages()
+	return ui.Batch(m.reconcileEcoPackages(), m.refreshGraph())
 }
 
 // loadProgress is the footer's count of a load's lookups before a reload.

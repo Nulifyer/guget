@@ -72,7 +72,11 @@ func (s *confirmUpdate) FooterKeys() []kv {
 	if s.button != "" {
 		verb = strings.ToLower(s.button)
 	}
-	return []kv{{"←→", "choose"}, {"enter", "press"}, {"y", verb}, {"esc", "cancel"}}
+	keys := []kv{{"←→", "choose"}, {"enter", "press"}, {"y", verb}, {"esc", "cancel"}}
+	if s.hidden > 0 {
+		keys = append([]kv{{"↑↓", "scroll"}}, keys...)
+	}
+	return keys
 }
 
 func (s *confirmUpdate) HandleKey(msg ui.KeyEvent) ui.Effect {
@@ -83,6 +87,10 @@ func (s *confirmUpdate) HandleKey(msg ui.KeyEvent) ui.Effect {
 	case "]":
 		s.Resize(4)
 		return nil
+	case "up", "k":
+		s.scroll = max(0, s.scroll-1)
+	case "down", "j":
+		s.scroll = min(s.hidden, s.scroll+1)
 	case "left", "right", "tab", "shift+tab", "h", "l":
 		s.focus = 1 - s.focus
 	case "esc", "n", "q":
@@ -137,6 +145,9 @@ func (s *confirmRemove) Render() string {
 func (s *confirmUpdate) Render() string {
 	w := s.Width()
 	innerW := w - 6
+	if len(s.changes) > 0 {
+		return s.renderChanges(w, innerW)
+	}
 	if s.question != "" {
 		return s.renderQuestion(w, innerW)
 	}
@@ -201,17 +212,20 @@ func (s *confirmUpdate) Render() string {
 	} else {
 		lines = append(lines, "", styleSubtle.Render(truncate(question, innerW)), "")
 	}
+	return s.withButtons(lines, "Update", w, innerW)
+}
+
+// withButtons is the question's box: lines, then Cancel and the button that
+// runs update.
+func (s *confirmUpdate) withButtons(lines []string, label string, w, innerW int) string {
 	buttons := []overlayButton{
 		{label: "Cancel", code: ui.KeyEscape},
-		{label: "Update", code: 'y'},
+		{label: label, code: 'y'},
 	}
 	buttonLine, buttonRegions := renderOverlayButtons(innerW, len(lines), s.HandleKey, buttons...)
 	lines = append(lines, markFocusedButton(buttonLine, buttons, s.focus))
-	regions := []mouseRegion{overlayCloseRegion(w, s.HandleKey)}
-	regions = append(regions, buttonRegions...)
-	box := styleOverlay.
-		Width(w).
-		Render(strings.Join(lines, "\n"))
+	regions := append([]mouseRegion{overlayCloseRegion(w, s.HandleKey)}, buttonRegions...)
+	box := styleOverlay.Width(w).Render(strings.Join(lines, "\n"))
 	return s.centerOverlayInteractive(box, regions)
 }
 
@@ -271,16 +285,7 @@ func (s *confirmUpdate) renderQuestion(w, innerW int) string {
 		lines = append(lines, styleSubtle.Render(line))
 	}
 	lines = append(lines, "")
-	buttons := []overlayButton{
-		{label: "Cancel", code: ui.KeyEscape},
-		{label: s.button, code: 'y'},
-	}
-	buttonLine, buttonRegions := renderOverlayButtons(innerW, len(lines), s.HandleKey, buttons...)
-	lines = append(lines, markFocusedButton(buttonLine, buttons, s.focus))
-	regions := []mouseRegion{overlayCloseRegion(w, s.HandleKey)}
-	regions = append(regions, buttonRegions...)
-	box := styleOverlay.Width(w).Render(strings.Join(lines, "\n"))
-	return s.centerOverlayInteractive(box, regions)
+	return s.withButtons(lines, s.button, w, innerW)
 }
 
 // renderTogether asks about an update that other packages must move with,
@@ -388,14 +393,5 @@ func (s *confirmUpdate) renderTogether(w, innerW int) string {
 	if !short {
 		lines = append(lines, "")
 	}
-	buttons := []overlayButton{
-		{label: "Cancel", code: ui.KeyEscape},
-		{label: "Update all", code: 'y'},
-	}
-	buttonLine, buttonRegions := renderOverlayButtons(innerW, len(lines), s.HandleKey, buttons...)
-	lines = append(lines, markFocusedButton(buttonLine, buttons, s.focus))
-	regions := []mouseRegion{overlayCloseRegion(w, s.HandleKey)}
-	regions = append(regions, buttonRegions...)
-	box := styleOverlay.Width(w).Render(strings.Join(lines, "\n"))
-	return s.centerOverlayInteractive(box, regions)
+	return s.withButtons(lines, "Update all", w, innerW)
 }

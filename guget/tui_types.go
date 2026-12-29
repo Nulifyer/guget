@@ -355,8 +355,16 @@ type depTreeOverlay struct {
 	// action is T's history entry, its commands' steps, while T's work
 	// runs; closing the overlay first ends it as stopped.
 	action *history.Action
-	// gv is T's drawn graph.
-	gv *graphView
+	// gv is T's drawn graph, and project the key of the project it is of,
+	// or "" for every project's.
+	gv      *graphView
+	project string
+	// draws is set for T, whose u fixes a package; fixing is the fix being
+	// planned, and refresh the package fixed, once written, until the
+	// graph is read again.
+	draws   bool
+	fixing  graphFixing
+	refresh string
 }
 
 type releaseNotesTab int
@@ -563,6 +571,13 @@ type confirmUpdate struct {
 	title, question, button string
 	// note is a line under the packages an update moves along.
 	note string
+	// changes, when set, are listed in place of a question: what a
+	// transitive fix writes. exceptions are what it leaves and why.
+	// scroll is the first line shown of a list with hidden lines more
+	// than fit.
+	changes        []fixChange
+	exceptions     []string
+	scroll, hidden int
 }
 
 // pinnedDecl is an exact pin an update would move: its spec as the

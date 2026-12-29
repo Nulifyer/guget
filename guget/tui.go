@@ -231,9 +231,11 @@ func (m *App) nextRequestID() int {
 // Used for generic key dispatch and rendering.
 func (m *App) overlays() []Overlay {
 	return []Overlay{
+		// Its question goes over T, which stays open under it.
+		&m.confirmUpdate,
 		&m.depTree, &m.releaseNotes, &m.sources, &m.help,
 		&m.search, &m.ecoPicker, &m.ecoChoice,
-		&m.confirmRemove, &m.confirmUpdate, &m.confirmShown, &m.confirmQuit,
+		&m.confirmRemove, &m.confirmShown, &m.confirmQuit,
 	}
 }
 
@@ -625,6 +627,9 @@ func (m *App) HandleEvent(msg ui.Event) ui.Effect {
 
 	case graphLayoutMsg:
 		m.depTree.handleGraphLayout(msg)
+
+	case transitiveFixMsg:
+		cmds = append(cmds, m.handleTransitiveFix(msg))
 
 	case ecoTreeReadyMsg:
 		cmds = append(cmds, m.handleEcoTreeReady(msg))

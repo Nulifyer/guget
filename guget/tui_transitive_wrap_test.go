@@ -24,7 +24,7 @@ func TestTransitiveReportWrapsReasonsAndMarksCuts(t *testing.T) {
 		notes: []string{note},
 	}}}
 	const width = 50
-	out := text.Strip(strings.Join(transitiveFindingLines(r.findings[0], "src/app/package.json", "", width), "\n") + "\n")
+	out := text.Strip(strings.Join(transitiveFindingLines(r.findings[0], "guget update very.long.package.name --file src/app/package.json", "", width), "\n") + "\n")
 	for i, line := range strings.Split(strings.TrimRight(out, "\n"), "\n") {
 		if w := text.StringWidth(line); w > width {
 			t.Errorf("line %d is %d wide: %q", i, w, line)
@@ -41,9 +41,9 @@ func TestTransitiveReportWrapsReasonsAndMarksCuts(t *testing.T) {
 	}
 }
 
-// The fix command T prints names its project, so it runs as printed from
-// the workspace's folder; when it does not fit beside its step it goes on
-// lines of its own, whole.
+// The fix u applies is marked with the key, then the command that does the
+// same: it names its project, so it runs as printed from the workspace's
+// folder. Where the command does not fit whole, the key stands alone.
 func TestTransitiveFixCommandRunsAsPrinted(t *testing.T) {
 	initTheme("auto-dark", false)
 	feed := nugetFixFeed(t)
@@ -53,23 +53,23 @@ func TestTransitiveFixCommandRunsAsPrinted(t *testing.T) {
 		steps: []remediation.Step{{Fix: remediation.Fix{Kind: ecosystem.FixOverride, Package: "Leaf", From: "1.0.0", To: "1.2.0"},
 			Changes: []edit.Change{{Path: app}}}},
 	}}}
-	const want = "← guget update Leaf --file App/App.csproj"
-	if out := text.Strip(strings.Join(transitiveFindingLines(r.findings[0], "App/App.csproj", "", 140), "\n")); !strings.Contains(out, "1.2.0  "+want) {
+	const command = "guget update Leaf --file App/App.csproj"
+	if out := text.Strip(strings.Join(transitiveFindingLines(r.findings[0], command, "", 140), "\n")); !strings.Contains(out, "1.2.0  ← u fixes · "+command) {
 		t.Fatalf("140 columns:\n%s", out)
 	}
-	narrow := text.Strip(strings.Join(transitiveFindingLines(r.findings[0], "src/a/long/folder/App.csproj", "", 40), "\n"))
+	narrow := text.Strip(strings.Join(transitiveFindingLines(r.findings[0], command, "", 40), "\n"))
 	for i, line := range strings.Split(strings.TrimRight(narrow, "\n"), "\n") {
 		if w := text.StringWidth(line); w > 40 {
 			t.Errorf("line %d is %d wide: %q", i, w, line)
 		}
 	}
-	if flat := strings.Join(strings.Fields(narrow), " "); !strings.Contains(flat, "guget update Leaf --file src/a/long/folder/App.csproj") {
-		t.Errorf("40 columns cut the command:\n%s", narrow)
+	if !strings.Contains(narrow, "← u fixes") || strings.Contains(narrow, "guget") {
+		t.Errorf("40 columns lack the key or cut the command:\n%s", narrow)
 	}
 
 	// From the workspace's folder, the command does what T says.
 	t.Chdir(root)
-	args := strings.Fields(strings.TrimPrefix(want, "← guget "))
+	args := strings.Fields(strings.TrimPrefix(command, "guget "))
 	code, stdout, stderr := runHermetic(t, append(args, "--dry-run", "--format", "json")...)
 	if doc := decodePlan(t, stdout); code != ExitSuccess || len(doc.Fixes) != 1 || doc.Fixes[0].To != "1.2.0" {
 		t.Fatalf("%v: code=%d stderr=%s", args, code, stderr)

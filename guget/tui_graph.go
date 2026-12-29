@@ -2,11 +2,13 @@ package main
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 	"unicode/utf8"
 
 	"github.com/nulifyer/guget/internal/graphdraw"
 	"github.com/nulifyer/guget/internal/model"
+	"github.com/nulifyer/guget/internal/remediation"
 	ui "github.com/nulifyer/guget/internal/ui"
 	style "github.com/nulifyer/guget/internal/ui/style"
 )
@@ -93,6 +95,9 @@ type graphView struct {
 	// have no fix plan; moves say what the package list can do for them.
 	declared map[int]bool
 	moves    []declaredMove
+	// declares reports whether a project drawn declares a package, so that
+	// u in the package list moves it and u here does not (graphDeclares).
+	declares func(name string) bool
 	// root is the workspace folder, for the files a fix names.
 	root string
 }
@@ -102,8 +107,8 @@ type graphFix struct {
 	// project names the project in a workspace graph; empty in one
 	// project's.
 	project string
-	// file is the project's manifest relative to the workspace.
-	file    string
+	// command is the guget update that u stands for.
+	command string
 	finding ecoTransitiveFinding
 }
 
@@ -227,7 +232,11 @@ func (gv *graphView) fixLines(node, width int) []string {
 	}
 	var plans []plan
 	for _, fix := range gv.fixes[node] {
-		lines := transitiveFindingLines(fix.finding, fix.file, gv.root, width)
+		command := fix.command
+		if gv.declaresIt(node) {
+			command = ""
+		}
+		lines := transitiveFindingLines(fix.finding, command, gv.root, width)
 		key := strings.Join(lines, "\n")
 		shared := false
 		for i := range plans {
@@ -248,7 +257,7 @@ func (gv *graphView) fixLines(node, width int) []string {
 		}
 		lines = append(lines, p.lines...)
 	}
-	if gv.declared[node] {
+	if gv.declared[node] || len(plans) > 0 && gv.declaresIt(node) {
 		lines = append(lines, styleMuted.Render("declared: "+gv.declaredAdvice(node)))
 	}
 	if len(lines) == 0 && node >= 0 && node < len(gv.src.Nodes) && gv.src.Nodes[node].Alert {
@@ -257,9 +266,25 @@ func (gv *graphView) fixLines(node, width int) []string {
 	return lines
 }
 
-// declaredAdvice says how to move a vulnerable package that projects
-// declare: the easiest way any of them has.
+// declaresIt reports whether a project drawn declares node's package, at
+// this version or another.
+func (gv *graphView) declaresIt(node int) bool {
+	n := gv.nodes[node]
+	return n.kind == graphKindDirect || gv.declares != nil && gv.declares(n.name)
+}
+
+// fixable reports whether u fixes the cursor's package in some project.
+func (gv *graphView) fixable() bool {
+	return gv.cursor >= 0 && !gv.declaresIt(gv.cursor) &&
+		slices.ContainsFunc(gv.fixes[gv.cursor], func(f graphFix) bool { return remediation.Usable(f.finding.steps) != nil })
+}
+
+// declaredAdvice says how to move a package that projects declare: for a
+// vulnerable one, the easiest way any of them has.
 func (gv *graphView) declaredAdvice(node int) string {
+	if !gv.declared[node] {
+		return "its row in the package list moves it"
+	}
 	n, by, known := gv.nodes[node], moveNone, false
 	for _, move := range gv.moves {
 		if move.ecosystem == n.ecosystem && samePackage(n.ecosystem, n.name, move.name) {
@@ -706,6 +731,8 @@ func (s *depTreeOverlay) renderGraph() string {
 	checking := ""
 	if s.pending {
 		checking = s.app.ctx.Spinner.View() + " " + styleMuted.Render("checking vulnerabilities")
+	} else if s.fixing.id != 0 && s.fixing.node == gv.cursor {
+		checking = s.app.ctx.Spinner.View() + " " + styleMuted.Render("planning fix")
 	}
 	lines := []string{
 		overlayTitleLine(gv.graphTitle(), innerW),
@@ -747,6 +774,9 @@ func (s *depTreeOverlay) graphFooterKeys() []kv {
 		return []kv{{"enter", "find"}, {"esc", "cancel"}}
 	}
 	keys := []kv{{"↑↓←→", "move"}, {"shift+↑↓←→", "pan"}, {"/", "find"}}
+	if s.gv.fixable() {
+		keys = append(keys, kv{"u", "fix"})
+	}
 	if s.gv.vulnerable > 0 {
 		keys = append(keys, kv{"n", "next vulnerable"})
 	}

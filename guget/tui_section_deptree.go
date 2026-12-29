@@ -136,10 +136,15 @@ func (s *depTreeOverlay) HandleKey(msg ui.KeyEvent) ui.Effect {
 			return s.startLayout()
 		}
 		switch key {
+		case "u":
+			return s.fixSelected()
 		case "esc", "q":
 			s.closeOverlay()
 		}
 		return nil
+	}
+	if key == "u" && s.draws {
+		return s.fixSelected()
 	}
 	switch key {
 	case "[":

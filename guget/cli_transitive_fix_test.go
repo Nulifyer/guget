@@ -252,7 +252,7 @@ func TestTransitiveTreeShowsTheFixPlan(t *testing.T) {
 	for _, want := range []string{
 		"▲ qs 6.7.0 high",
 		"via express 4.17.1 > qs 6.7.0",
-		"1. update express 4.17.1 → 4.21.2  ← guget update qs",
+		"1. update express 4.17.1 → 4.21.2  ← u fixes · guget update qs --file web/package.json",
 		"2. update express 4.17.1 → 5.1.0 (major)",
 		"3. override qs 6.7.0 → 6.7.3",
 	} {

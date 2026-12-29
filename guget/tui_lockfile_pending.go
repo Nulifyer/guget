@@ -110,6 +110,9 @@ func (m *App) keepMoves() {
 			if p.project.Ecosystem != move.eco || !slices.Contains(move.manifests, p.project.Manifest) {
 				continue
 			}
+			if move.transitive {
+				return false // no declaration says whether it is made
+			}
 			v := p.adapter.Versioning()
 			for _, dep := range p.project.Dependencies {
 				if !model.SamePackage(move.eco, dep.Name, move.name) {

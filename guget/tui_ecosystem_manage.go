@@ -1213,15 +1213,24 @@ func (m *App) openEcoGraph(p *ecoProject) ui.Effect {
 	if p.project.Imported {
 		return m.refusalStatus("No graph", ecoProjectName(p)+" is imported by projects; select one of them")
 	}
+	return m.showEcoGraph(p, "")
+}
+
+// showEcoGraph opens p's graph with the cursor on the package fixed, or for
+// "", when T is pressed, on graphPackage and with a history entry.
+func (m *App) showEcoGraph(p *ecoProject, fixed string) ui.Effect {
 	m.ctx.StatusLine = ""
 	m.depTree = newDepTreeOverlay(m, ecoProjectName(p), true)
 	m.depTree.target = m.workspacePath(p.project.Manifest)
-	requestID, ctx := m.depTree.requestID, m.startGraphAction("dependency graph "+ecoProjectName(p))
-	selected := ""
-	if row, ok := m.graphPackage(); ok && row.eco.project() == p {
-		selected = row.eco.Dep.Name
+	m.depTree.draws, m.depTree.project = true, ecoProjectKey(p)
+	requestID, ctx, selected := m.depTree.requestID, m.depTree.ctx, fixed
+	if fixed == "" {
+		ctx = m.startGraphAction("dependency graph " + ecoProjectName(p))
+		if row, ok := m.graphPackage(); ok && row.eco.project() == p {
+			selected = row.eco.Dep.Name
+		}
 	}
-	file := filepath.ToSlash(m.relativePath(p.project.Manifest))
+	command, declares := m.graphFixCommand(p), m.graphDeclares(ecoProjectKey(p))
 	root, declared, moves := m.projectDir, declaredVulnerable(p), m.declaredMoves(p)
 	return func() ui.Event {
 		pm, err := packageManagerOf(p.adapter)
@@ -1243,6 +1252,7 @@ func (m *App) openEcoGraph(p *ecoProject) ui.Effect {
 		}
 		gv := newGraphView(src, start)
 		gv.base, gv.root, gv.problem, gv.moves = ecoProjectName(p)+graphQuality(g), root, graphProblem(g), moves
+		gv.declares = declares
 		assess := func() ui.Event {
 			report := assessEcoTransitive(ctx, p, g)
 			if ctx.Err() != nil {
@@ -1250,7 +1260,7 @@ func (m *App) openEcoGraph(p *ecoProject) ui.Effect {
 			}
 			fixes := map[int][]graphFix{}
 			for _, f := range report.findings {
-				fixes[f.node] = append(fixes[f.node], graphFix{file: file, finding: f})
+				fixes[f.node] = append(fixes[f.node], graphFix{command: command(f.name), finding: f})
 			}
 			return ecoTreeReadyMsg{requestID: requestID, summary: transitiveSummary(report), vulnerable: report.vulnerable, fixes: fixes}
 		}
@@ -1265,29 +1275,30 @@ func (m *App) openEcoGraph(p *ecoProject) ui.Effect {
 // graphPackage, or on nothing. The projects' transitive packages are
 // then assessed, one project after another.
 func (m *App) openWorkspaceGraph() ui.Effect {
-	var projects []*ecoProject
-	for _, item := range m.projects.items {
-		// A file other projects import (Directory.Packages.props) has
-		// no graph of its own.
-		if item.eco != nil && !item.eco.project.Imported {
-			projects = append(projects, item.eco)
-		}
-	}
+	projects := m.graphProjects("")
 	if len(projects) == 0 {
 		return m.refusalStatus("No graph", "this workspace has no projects")
 	}
+	return m.showWorkspaceGraph(projects, "")
+}
+
+// showWorkspaceGraph is showEcoGraph for the graph of all of projects.
+func (m *App) showWorkspaceGraph(projects []*ecoProject, fixed string) ui.Effect {
 	m.ctx.StatusLine = ""
 	m.depTree = newDepTreeOverlay(m, "All Projects", true)
-	requestID, ctx := m.depTree.requestID, m.startGraphAction("dependency graph All Projects")
+	m.depTree.draws = true
+	requestID, ctx := m.depTree.requestID, m.depTree.ctx
 	selProject, selected := -1, ""
-	if row, ok := m.graphPackage(); ok {
-		selProject, selected = slices.Index(projects, row.eco.project()), row.eco.Dep.Name
+	if fixed == "" {
+		ctx = m.startGraphAction("dependency graph All Projects")
+		if row, ok := m.graphPackage(); ok {
+			selProject, selected = slices.Index(projects, row.eco.project()), row.eco.Dep.Name
+		}
 	}
-	files := make([]string, len(projects))
+	command, declares := m.graphFixCommand(nil), m.graphDeclares("")
 	declared := make([][]string, len(projects))
 	for i, p := range projects {
 		declared[i] = declaredVulnerable(p)
-		files[i] = filepath.ToSlash(m.relativePath(p.project.Manifest))
 	}
 	root, moves := m.projectDir, m.declaredMoves(projects...)
 	return func() ui.Event {
@@ -1309,6 +1320,9 @@ func (m *App) openWorkspaceGraph() ui.Effect {
 			}
 		}
 		start := -1
+		if fixed != "" {
+			start = src.find(fixed)
+		}
 		if selProject >= 0 && at[selProject] != nil {
 			for i, n := range gps[selProject].graph.Nodes {
 				if samePackage(gps[selProject].id, n.Name, selected) {
@@ -1319,6 +1333,7 @@ func (m *App) openWorkspaceGraph() ui.Effect {
 		}
 		gv := newGraphView(src, start)
 		gv.base, gv.root, gv.moves = "All Projects", root, moves
+		gv.declares = declares
 		for _, gp := range gps {
 			if gp.unread {
 				gv.unread = append(gv.unread, gp.name)
@@ -1346,7 +1361,7 @@ func (m *App) openWorkspaceGraph() ui.Effect {
 				}
 				for _, f := range report.findings {
 					node := at[i][f.node]
-					fixes[node] = append(fixes[node], graphFix{project: gps[i].name, file: files[i], finding: f})
+					fixes[node] = append(fixes[node], graphFix{project: gps[i].name, command: command(f.name), finding: f})
 				}
 			}
 			return ecoTreeReadyMsg{requestID: requestID, summary: transitiveSummary(total), vulnerable: vulnerable, fixes: fixes}

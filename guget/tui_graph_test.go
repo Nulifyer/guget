@@ -278,7 +278,7 @@ func TestGraphNextVulnerableShowsItsPlan(t *testing.T) {
 	gv := projectGraphView(chainGraph(3), "")
 	gv.layout()
 	finding := ecoTransitiveFinding{name: "shared", version: "2.0.0", severity: "high", paths: []string{"app 1.0.0 > lib-0 1.0.0 > shared 2.0.0"}}
-	gv.setVulnerable(map[int]bool{4: true}, map[int][]graphFix{4: {{file: "app/app.csproj", finding: finding}}})
+	gv.setVulnerable(map[int]bool{4: true}, map[int][]graphFix{4: {{command: "guget update shared --file app/app.csproj", finding: finding}}})
 	for _, key := range []string{"N", "n"} {
 		gv.cursor = -1
 		if !gv.handleKey(key, ui.Key{}) || gv.cursor != 4 {

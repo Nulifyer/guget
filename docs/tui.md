@@ -838,6 +838,7 @@ what is off the screen.
 | `c` | Center the drawing on the cursor |
 | `/` | Find a package by name; finding again goes on to the next match |
 | `n`, `N` | Go to the next or previous vulnerable package, in the middle of the screen |
+| `u` | Fix the vulnerable transitive package under the cursor |
 | `Esc`, `q`, `[×]` | Close the graph |
 
 With the mouse, drag to pan, the way a map pans. Click a package to select
@@ -871,10 +872,9 @@ package that requires it, the same past its range, then an override. On All
 Projects, each project that has the package gets its own plan. One that
 crosses a major version is labelled `major`. Each fix moves the package as little as fixes it: the lowest fixed
 version in its minor, then major, version (`override System.Text.Json 8.0.0 →
-8.0.5`), and a later major only when no other is fixed. The first fix the package manager can make is marked with the
-command that applies it, such as `guget update System.Text.Json --file
-src/Shop.Api/Shop.Api.csproj`, which runs as printed from the workspace's
-folder; a long command goes on lines of its own instead of being cut. A fix
+8.0.5`), and a later major only when no other is fixed. The first fix the package manager can make is marked `← u fixes`, with the
+command that does the same where it fits, such as `guget update
+System.Text.Json --file src/Shop.Api/Shop.Api.csproj`. A fix
 it cannot make says why. A fix that would change a version several
 projects share, such as a central version in `Directory.Packages.props`,
 names the update to make there instead: `update AutoMapper to 17.0.0 (major)
@@ -883,6 +883,16 @@ and the restore, and runs no `dotnet`. See [fix a
 vulnerable transitive package](cli.md#fix-a-vulnerable-transitive-package)
 for what each ecosystem supports. `guget graph` draws the same graph on the
 command line; see [draw the package graph](cli.md#draw-the-package-graph).
+
+Press `u` to make the fix. It writes what `guget update PACKAGE` writes: in
+one project's graph for that project, and on All Projects for every project
+the graph shows. Guget plans the fix, then asks once and lists every change
+with its file. A long list scrolls with `↑` and `↓`. `Cancel` has the focus,
+and `Esc` goes back to the graph. A change marked `on r` waits for your next
+`r`, because Guget cannot write that lockfile itself. After the write, the
+graph is read again. A .NET project shows the fixed version once you restore
+it. Where no fix can be made, `u` writes nothing and the status row says why.
+A package that a project declares is updated from its row in the package list.
 
 Press `n` for release notes. Use `1` for GitHub releases and `2` for NuSpec notes,
 when available. Other ecosystems show GitHub releases of the repository their
@@ -1423,7 +1433,7 @@ the results.
 | `v` | Lists the versions the registry publishes, newest first, with `pre` for prereleases, `~` for deprecated, yanked, retracted, or unlisted versions and Go's `+incompatible` ones that `go get` passes over (the legend says which the list has), `current` for the installed one, and the publication age. `Enter` or `u` writes the chosen version into the selected project's declarations, in every section, `U` into every declaration of the package in that ecosystem. The range keeps its style: `^18.2.0` becomes `^19.0.0`. |
 | `d` | Asks for confirmation, then deletes the selected row's declaration from the selected project, leaving its other sections, or from every project of that ecosystem in All Projects. Shared entries, such as a catalog entry or a version property, stay while other declarations use them. |
 | `t` | Shows what the installed version declares, grouped by section, with conditions such as markers or targets. |
-| `T` | Draws the package graph: the selected project's, or on All Projects every project's, with the projects as the first column. A project without a current lockfile or restore gets the graph Guget resolves itself, marked `approximate`. A line that would close a cycle is not drawn; the packages on it are marked `↺`. See [browse dependencies](#browse-dependencies-and-release-notes) for its keys. |
+| `T` | Draws the package graph: the selected project's, or on All Projects every project's, with the projects as the first column. `u` there fixes the vulnerable transitive package under the cursor. A project without a current lockfile or restore gets the graph Guget resolves itself, marked `approximate`. A line that would close a cycle is not drawn; the packages on it are marked `↺`. See [browse dependencies](#browse-dependencies-and-release-notes) for its keys. |
 | `n` | Shows the GitHub releases of the package's repository. A package whose repository is not on GitHub reports where its repository or registry page is instead. |
 | `s` | Lists every ecosystem's sources: the name, the URL with any credentials removed, the scope it serves, where it is configured, and `[auth]` when Guget found credentials for it. |
 
