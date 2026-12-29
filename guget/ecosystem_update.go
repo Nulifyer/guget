@@ -382,6 +382,11 @@ func (up *ecoUpdate) makeChanges(ctx context.Context, files *filePlan) (err erro
 			files.pending = before
 		}
 	}(files.pending)
+	unchecked, err := up.outranked(ctx)
+	if err != nil {
+		return err
+	}
+	up.held = append(up.held, unchecked...)
 	addMove := up.addMove
 	// What the adapters that write their lockfiles move in each lockfile,
 	// written once the manifest edits are known.

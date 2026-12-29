@@ -1923,6 +1923,15 @@ type LowOverrider interface {
 	OverrideBelow(project Project) LowOverride
 }
 
+// An OverrideMarker is a LowOverrider that lists its overrides among a
+// project's dependencies: a Gradle dependency constraint.
+type OverrideMarker interface {
+	LowOverrider
+	// IsOverride reports whether project.Dependencies[dep] only sets the
+	// version of a package that others bring in.
+	IsOverride(project Project, dep int) bool
+}
+
 // An OverrideReader is a PackageManager whose projects override packages they
 // do not declare. Overridden is the package name as project's override sets
 // it: its Version is what the override says, a version or a range. ok is

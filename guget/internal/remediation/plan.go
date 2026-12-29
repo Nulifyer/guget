@@ -332,16 +332,14 @@ func planExact(req Request) (fixes []Fix, notes []string) {
 			return !p.known || !ok || !match
 		})
 	}
-	// A parent that rules the version out, and one that needs a newer one.
-	var blockers, above []string
+	above := above(v, g, req.Node, parents, fix.To)
+	// The parents that rule the version out.
+	var blockers []string
 	for _, p := range parents {
 		by := label(g.Nodes[p.node])
 		match, ok := admits(v, p.spec, fix.To)
 		if p.known && ok && !match {
 			blockers = append(blockers, fmt.Sprintf("%s (%s)", by, p.spec))
-		}
-		if c, plain := v.Compare(p.spec, fix.To); plain && c > 0 || !plain && !(p.known && ok && match) && ecosystem.Newer(v, target.Version, fix.To) {
-			above = append(above, strings.TrimSpace(by+" needs "+target.Name+" "+p.spec))
 		}
 	}
 	if slices.Contains(req.Supports, ecosystem.FixLockMove) {
@@ -365,7 +363,7 @@ func planExact(req Request) (fixes []Fix, notes []string) {
 		return fixes, notes
 	}
 	if len(above) > 0 && req.Below == ecosystem.LowOverrideIgnored {
-		return fixes, append(notes, strings.Join(above, ", ")+", and the highest version asked for wins")
+		return fixes, append(notes, highestWins(above))
 	}
 	fix.Kind = ecosystem.FixOverride
 	if len(target.Frameworks) < len(g.Frameworks()) {
@@ -378,6 +376,32 @@ func planExact(req Request) (fixes []Fix, notes []string) {
 		fix.Warning = strings.Join(above, ", ") + "; restore may fail"
 	}
 	return append(fixes, fix), notes
+}
+
+// above are the parents of g.Nodes[node] that need a version newer than to.
+func above(v ecosystem.Versioning, g ecosystem.Graph, node int, parents []parent, to string) []string {
+	var out []string
+	for _, p := range parents {
+		match, ok := admits(v, p.spec, to)
+		if c, plain := v.Compare(p.spec, to); plain && c > 0 || !plain && !(p.known && ok && match) && ecosystem.Newer(v, g.Nodes[node].Version, to) {
+			out = append(out, strings.TrimSpace(label(g.Nodes[p.node])+" needs "+g.Nodes[node].Name+" "+p.spec))
+		}
+	}
+	return out
+}
+
+func highestWins(above []string) string {
+	return strings.Join(above, ", ") + ", and the highest version asked for wins"
+}
+
+// Outranked is why g.Nodes[node] would not be at version, set by an override
+// that does not win over a higher one asked for (ecosystem.LowOverrideIgnored),
+// or "".
+func Outranked(v ecosystem.Versioning, g ecosystem.Graph, node int, version string, same func(a, b string) bool) string {
+	if by := above(v, g, node, requirers(Request{Graph: g, V: v, Node: node}, nil, same), version); len(by) > 0 {
+		return highestWins(by)
+	}
+	return ""
 }
 
 // bumpParent finds a version of parent p whose requirement of the

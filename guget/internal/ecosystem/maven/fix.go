@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"fmt"
+	"maps"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -28,6 +29,22 @@ func (a *Adapter) OverrideBelow(project ecosystem.Project) ecosystem.LowOverride
 		return ecosystem.LowOverrideIgnored
 	}
 	return ecosystem.LowOverrideWins
+}
+
+// IsOverride reports whether a Gradle declaration is a constraint.
+func (a *Adapter) IsOverride(project ecosystem.Project, dep int) bool {
+	if project.Tool != "gradle" {
+		return false
+	}
+	ref, d := a.gradleTarget(project), project.Dependencies[dep]
+	in := a.gradleInputsOf(ref.dir)[ref.path]
+	if in == nil {
+		return false
+	}
+	return slices.ContainsFunc(slices.Collect(maps.Keys(in.constraints)), func(i int) bool {
+		c := in.deps[i]
+		return c.Name == d.Name && c.Kind == d.Kind && c.EffectiveSpec == d.EffectiveSpec
+	})
 }
 
 // LockMove refuses. Maven keeps no lockfile; Gradle's dependency locks
