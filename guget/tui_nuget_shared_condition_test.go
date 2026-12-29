@@ -76,3 +76,56 @@ func TestUpdateMarksWhatSharesAFrameworksEntry(t *testing.T) {
 		})
 	}
 }
+
+// A project with one framework's version in its own file and the other's in
+// an imported file shares the imported entry with the projects that read it,
+// and its own with none.
+func TestUpdateMarksReadersOfAnEntryInAnotherFile(t *testing.T) {
+	const (
+		net8, net9 = ` Condition="'$(TargetFramework)' == 'net8.0'"`, ` Condition="'$(TargetFramework)' == 'net9.0'"`
+		both       = `<Project Sdk="Microsoft.NET.Sdk"><PropertyGroup><TargetFrameworks>net8.0;net9.0</TargetFrameworks></PropertyGroup>`
+		only9      = `<Project Sdk="Microsoft.NET.Sdk"><PropertyGroup><TargetFramework>net9.0</TargetFramework></PropertyGroup>`
+		reference  = `<ItemGroup><PackageReference Include="A"/></ItemGroup>`
+		imports    = `<Import Project="Shared.props"/></Project>`
+	)
+	imported := map[string]string{
+		"Shared.props": `<Project><ItemGroup><PackageReference Include="A" Version="1.1.0"` + net9 + `/></ItemGroup></Project>`,
+		"One.csproj":   both + `<ItemGroup><PackageReference Include="A" Version="1.0.0"` + net8 + `/></ItemGroup>` + imports,
+		"Two.csproj":   only9 + imports,
+	}
+	central := map[string]string{
+		"Directory.Packages.props": `<Project><PropertyGroup><ManagePackageVersionsCentrally>true</ManagePackageVersionsCentrally></PropertyGroup><ItemGroup><PackageVersion Include="A" Version="1.1.0"/></ItemGroup></Project>`,
+		"One.csproj":               both + `<ItemGroup><PackageReference Include="A"` + net9 + `/><PackageReference Include="A" VersionOverride="1.0.0"` + net8 + `/></ItemGroup></Project>`,
+		"Two.csproj":               only9 + reference + `</Project>`,
+	}
+	for _, tc := range []struct {
+		name, from, version string
+		files               map[string]string
+		marked              []string
+	}{
+		{"the imported entry", "One.csproj", "1.1.0", imported, []string{"One.csproj A", "Two.csproj A"}},
+		{"the imported entry from its other reader", "Two.csproj", "1.1.0", imported, []string{"One.csproj A", "Two.csproj A"}},
+		{"the project's own", "One.csproj", "1.0.0", imported, []string{"One.csproj A"}},
+		{"the central entry", "One.csproj", "1.1.0", central, []string{"One.csproj A", "Two.csproj A"}},
+		{"the central entry from its other reader", "Two.csproj", "1.1.0", central, []string{"One.csproj A", "Two.csproj A"}},
+		{"an override", "One.csproj", "1.0.0", central, []string{"One.csproj A"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			m, messages, root := newActionTestAppFiles(t, tc.files, actionTestPackages())
+			selectProjectFile(t, m, filepath.Join(root, tc.from))
+			for i := range m.packages.rows {
+				if row := m.packages.rows[i]; row.eco != nil && row.eco.Dep.Spec == tc.version {
+					m.packages.cursor = i
+				}
+			}
+			m.refreshDetail()
+			if got := selectedRow(m).eco.Dep.Spec; got != tc.version {
+				t.Fatalf("selected A %s", got)
+			}
+			updateWithoutSDK(t, m, messages, 'u')
+			if got := editedDeclarations(m); !slices.Equal(got, tc.marked) {
+				t.Errorf("edited %q, want %q", got, tc.marked)
+			}
+		})
+	}
+}

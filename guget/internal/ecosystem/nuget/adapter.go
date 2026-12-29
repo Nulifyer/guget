@@ -638,13 +638,33 @@ func (a *Adapter) references(p *msbuild.ParsedProject, ref msbuild.PackageRefere
 		if property := sharedProperty(group.Sites); property != "" {
 			// Other packages may take their version from it too.
 			dep.Via, dep.VersionRef = ecosystem.ViaProperty, property
-		} else if dep.Via == "" {
-			// Each framework's declaration is its own entry in the file.
-			dep.VersionRef = dep.Name
+		} else {
+			// Each framework's declaration is its own entry in its file.
+			dep.Via, dep.VersionRef = entryVia(p, dep.Name, site.File), dep.Name
 		}
 		deps = append(deps, dep)
 	}
 	return deps
+}
+
+// entryVia is how packageID's version written in file, which only some of p's
+// frameworks may read, reaches p. The other frameworks' can be in other files.
+func entryVia(p *msbuild.ParsedProject, packageID, file string) ecosystem.Via {
+	own := sameFile(file, p.FilePath)
+	entry, central := p.CentralVersions[strings.ToLower(packageID)]
+	if central {
+		central = sameFile(entry.Owner, file)
+	} else {
+		// An entry under a framework condition is not among CentralVersions.
+		central = !own && ProjectCPMTarget(p) != ""
+	}
+	switch {
+	case central:
+		return ecosystem.ViaCentral
+	case own:
+		return ""
+	}
+	return ecosystem.ViaImport
 }
 
 // reference describes one PackageReference or GlobalPackageReference.
