@@ -1,13 +1,16 @@
 package main
 
 import (
+	"fmt"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 )
 
 const (
 	bothFrameworks = `<Project Sdk="Microsoft.NET.Sdk"><PropertyGroup><TargetFrameworks>net8.0;net9.0</TargetFrameworks></PropertyGroup>`
+	net8Framework  = `<Project Sdk="Microsoft.NET.Sdk"><PropertyGroup><TargetFramework>net8.0</TargetFramework></PropertyGroup>`
 	importsShared  = `<Import Project="Shared.props"/></Project>`
 )
 
@@ -49,4 +52,38 @@ func TestUpdateAsksAboutWhatSharesAFrameworksProperty(t *testing.T) {
 			}
 		})
 	}
+}
+
+// An update of the property one framework reads marks a project that reads it
+// for its only framework too.
+func TestUpdateMarksASingleFrameworkReaderOfAProperty(t *testing.T) {
+	for _, names := range [][2]string{{"V8", "V9"}, {"V", "V"}} {
+		t.Run(names[0]+" "+names[1], func(t *testing.T) {
+			m, messages, root := newActionTestAppFiles(t, map[string]string{
+				"Shared.props": sharedProperties(names[0], names[1], "A"), "One.csproj": bothFrameworks + importsShared, "Two.csproj": net8Framework + importsShared,
+			}, actionTestPackages())
+			selectProjectFile(t, m, filepath.Join(root, "One.csproj"))
+			m.selectPackageByName("A")
+			updateWithoutSDK(t, m, messages, 'u')
+			for _, want := range []string{"One.csproj A", "Two.csproj A"} {
+				if got := editedDeclarations(m); !slices.Contains(got, want) {
+					t.Errorf("edited %q, want %s in it", got, want)
+				}
+			}
+		})
+	}
+}
+
+// editedDeclarations are "One.csproj A" for each package with a declaration
+// among the pending edits.
+func editedDeclarations(m *App) []string {
+	var out []string
+	for _, p := range m.eco.projects {
+		for _, i := range m.eco.edited.indexes(p) {
+			if name := fmt.Sprintf("%s %s", p.project.Name, p.project.Dependencies[i].Name); !slices.Contains(out, name) {
+				out = append(out, name)
+			}
+		}
+	}
+	return out
 }

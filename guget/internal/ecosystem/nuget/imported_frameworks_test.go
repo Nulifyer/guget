@@ -4,6 +4,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -69,17 +70,32 @@ func TestImportedFileListsEachEntryOnce(t *testing.T) {
 // with items that it imports, in that order.
 func loadShared(t *testing.T, items string) []ecosystem.Project {
 	t.Helper()
+	return loadSharedFor(t, items, "net8.0;net9.0")
+}
+
+// loadSharedFor is loadShared with a project for each of targets, the first
+// App.csproj and the others App1.csproj and on.
+func loadSharedFor(t *testing.T, items string, targets ...string) []ecosystem.Project {
+	t.Helper()
 	dir := t.TempDir()
-	for name, text := range map[string]string{
-		"Shared.props": `<Project>` + items + `</Project>`,
-		"App.csproj":   `<Project Sdk="Microsoft.NET.Sdk"><PropertyGroup><TargetFrameworks>net8.0;net9.0</TargetFrameworks></PropertyGroup><Import Project="Shared.props" /></Project>`,
-	} {
-		if err := os.WriteFile(filepath.Join(dir, name), []byte(text), 0o644); err != nil {
+	write := func(name, text string) string {
+		path := filepath.Join(dir, name)
+		if err := os.WriteFile(path, []byte(text), 0o644); err != nil {
 			t.Fatal(err)
 		}
+		return path
 	}
-	projects, warnings := New(Options{}).Load(dir, []string{filepath.Join(dir, "App.csproj")})
-	if len(warnings) > 0 || len(projects) != 2 {
+	write("Shared.props", `<Project>`+items+`</Project>`)
+	var files []string
+	for i, frameworks := range targets {
+		name := "App.csproj"
+		if i > 0 {
+			name = "App" + strconv.Itoa(i) + ".csproj"
+		}
+		files = append(files, write(name, `<Project Sdk="Microsoft.NET.Sdk"><PropertyGroup><TargetFrameworks>`+frameworks+`</TargetFrameworks></PropertyGroup><Import Project="Shared.props" /></Project>`))
+	}
+	projects, warnings := New(Options{}).Load(dir, files)
+	if len(warnings) > 0 || len(projects) != len(targets)+1 {
 		t.Fatalf("projects %+v, warnings %v", projects, warnings)
 	}
 	return projects
@@ -126,6 +142,19 @@ func TestFrameworkEntriesNameTheirProperty(t *testing.T) {
 				t.Errorf("%q, want %q", got, tc.want)
 			}
 		})
+	}
+}
+
+// A project with one target framework names the definition it reads as a
+// project with several does. Two projects reading different definitions of
+// one property share none.
+func TestSingleFrameworkProjectsNameTheDefinitionTheyRead(t *testing.T) {
+	const items = `<PropertyGroup><V Condition="'$(TargetFramework)' == 'net8.0'">1.0.0</V><V Condition="'$(TargetFramework)' == 'net9.0'">2.0.0</V></PropertyGroup><ItemGroup><PackageReference Include="A" Version="$(V)" /></ItemGroup>`
+	projects := loadSharedFor(t, items, "net8.0;net9.0", "net8.0", "net9.0")
+	for i, want := range [][]string{{"A 1.0.0 property V #1", "A 2.0.0 property V #2"}, {"A 1.0.0 property V #1"}, {"A 2.0.0 property V #2"}} {
+		if got := entryNames(projects[i]); !slices.Equal(got, want) {
+			t.Errorf("%s: %q, want %q", projects[i].Name, got, want)
+		}
 	}
 }
 

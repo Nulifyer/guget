@@ -293,7 +293,7 @@ func numberEntries(projects []ecosystem.Project, parsed []*msbuild.ParsedProject
 	for i := range projects {
 		for j := range projects[i].Dependencies {
 			dep := &projects[i].Dependencies[j]
-			if dep.Condition == "" && dep.Via != ecosystem.ViaCentral && dep.Via != ecosystem.ViaImport {
+			if dep.Condition == "" && dep.Via == "" {
 				continue
 			}
 			name := strings.ToLower(dep.Name)
