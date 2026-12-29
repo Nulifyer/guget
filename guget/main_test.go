@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/nulifyer/guget/internal/ecosystem/npm"
@@ -58,6 +59,12 @@ func runIsolated(m *testing.M) int {
 	}
 	defer os.RemoveAll(dir)
 	if err := os.Setenv(isolatedEnv, dir); err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		return 1
+	}
+	// Under the race detector each process sleeps a second as it ends. The
+	// fake tools tests start are this binary; the sleep of this process stays.
+	if err := os.Setenv("GORACE", strings.TrimSpace(os.Getenv("GORACE")+" atexit_sleep_ms=0")); err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		return 1
 	}
