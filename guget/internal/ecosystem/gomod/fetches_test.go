@@ -3,9 +3,11 @@ package gomod
 import (
 	"context"
 	"fmt"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -325,6 +327,115 @@ func TestReadAheadChangesNothing(t *testing.T) {
 	}
 	if read == 0 || failed == 0 {
 		t.Errorf("%d zips read ahead, %d runs with a failed one; want some of each", read, failed)
+	}
+}
+
+// replaceChange is pending with change in place of the one of its file, as
+// the planner keeps the steps' changes.
+func replaceChange(pending []edit.Change, change edit.Change) []edit.Change {
+	pending = slices.Clone(pending)
+	for i := range pending {
+		if pending[i].Path == change.Path {
+			pending[i] = change
+			return pending
+		}
+	}
+	return append(pending, change)
+}
+
+// ReadAhead of a module in a workspace whose go.work owns a version that
+// moves too reads what the steps and the go.sum write read, and changes
+// nothing. Load gives the go.work's version to a project of its own; the
+// second case has one project hold both files' versions, the go.work's last.
+func TestReadAheadWithAGoWorkVersion(t *testing.T) {
+	proxy := sumProxy{modules: map[string]map[string]map[string]string{}}
+	for _, name := range []string{"a", "b", "w", "x"} {
+		path := "example.com/" + name
+		var requires []string
+		if name == "a" || name == "b" {
+			requires = []string{"example.com/x v1.0.0"} // imported by none
+		}
+		files := map[string]string{"go.mod": gomodFile(path, "1.21", requires...), name + ".go": goFile(name)}
+		proxy.modules[path] = map[string]map[string]string{"v1.0.0": files, "v1.1.0": files}
+	}
+	for _, oneProject := range []bool{false, true} {
+		run := func(ahead bool) (files string, asked map[string]bool, zipsAhead int) {
+			var mu sync.Mutex
+			asked = map[string]bool{}
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				mu.Lock()
+				asked[r.URL.Path] = true
+				mu.Unlock()
+				proxy.ServeHTTP(w, r)
+			}))
+			defer srv.Close()
+			a, ctx, dir := sumTestAdapter(t, srv.URL), context.Background(), t.TempDir()
+			writeFiles(t, dir, map[string]string{
+				"go.work":   "go 1.22\n\nuse ./m\n\nreplace example.com/old => example.com/w v1.0.0\n",
+				"m/go.mod":  gomodFile("example.com/m", "1.22", "example.com/a v1.0.0", "example.com/b v1.0.0"),
+				"m/main.go": goFile("main", "example.com/a", "example.com/b"),
+				"m/go.sum":  "",
+			})
+			projects, warnings := a.Load(dir, []string{filepath.Join(dir, "go.work")})
+			if len(projects) != 2 || len(warnings) > 0 || len(projects[0].Dependencies) != 1 || len(projects[1].Dependencies) != 2 {
+				t.Fatalf("Load: %+v, %v", projects, warnings)
+			}
+			for _, p := range projects {
+				for _, dep := range p.Dependencies {
+					if dep.VersionOwner != p.Manifest {
+						t.Fatalf("%s: the version of %s is in %s", p.Manifest, dep.Name, dep.VersionOwner)
+					}
+				}
+			}
+			if oneProject {
+				projects[1].Dependencies = append(projects[1].Dependencies, projects[0].Dependencies[0])
+				projects = projects[1:]
+			}
+			if ahead {
+				for _, p := range projects {
+					deps, versions := []int{}, []string{}
+					for i := range p.Dependencies {
+						deps, versions = append(deps, i), append(versions, "v1.1.0")
+					}
+					a.ReadAhead(ctx, p, deps, versions)
+				}
+				for path := range asked {
+					if strings.HasSuffix(path, ".zip") {
+						zipsAhead++
+					}
+				}
+			}
+			var pending []edit.Change
+			for _, p := range projects {
+				for i := range p.Dependencies {
+					up, err := a.UpdateVersion(ctx, pending, p, i, "v1.1.0")
+					if err != nil {
+						t.Fatal(err)
+					}
+					pending = replaceChange(pending, up.Changes[0])
+				}
+			}
+			change, _, ok, why, err := a.WriteLock(ctx, filepath.Join(dir, "m", "go.sum"), pending, nil)
+			if err != nil || !ok {
+				t.Fatalf("WriteLock: ok %v, why %q, err %v", ok, why, err)
+			}
+			slices.SortFunc(pending, func(a, b edit.Change) int { return strings.Compare(a.Path, b.Path) })
+			for _, c := range append(pending, change) {
+				files += filepath.Base(c.Path) + ":\n" + string(c.After)
+			}
+			return files, asked, zipsAhead
+		}
+		want, wantAsked, _ := run(false)
+		got, asked, zips := run(true)
+		if got != want {
+			t.Errorf("one project %v:\n%s\nwant:\n%s", oneProject, got, want)
+		}
+		if !maps.Equal(asked, wantAsked) {
+			t.Errorf("one project %v: asked for %v, want %v", oneProject, slices.Sorted(maps.Keys(asked)), slices.Sorted(maps.Keys(wantAsked)))
+		}
+		if zips != 2 {
+			t.Errorf("one project %v: %d zips read ahead, want a's and b's", oneProject, zips)
+		}
 	}
 }
 

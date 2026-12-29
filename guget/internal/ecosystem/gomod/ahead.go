@@ -3,6 +3,7 @@ package gomod
 import (
 	"context"
 	"path/filepath"
+	"slices"
 
 	"github.com/nulifyer/guget/internal/ecosystem"
 	"github.com/nulifyer/guget/internal/edit"
@@ -23,6 +24,10 @@ type drySteps struct{ zips int }
 // only those the go.sum write after the steps reads anyway: the modules of
 // the packages of "all", at the versions the steps leave. In a tidy go.mod
 // that is every module. Without a go.sum to write it reads none.
+//
+// In two rare cases it can still read a file the steps and the write do not:
+// when a requirement only a zip shows raises a module past the version it is
+// to move to, and when the plan refuses an update for another project's sake.
 func (a *Adapter) ReadAhead(ctx context.Context, project ecosystem.Project, deps []int, versions []string) {
 	if err := a.readAhead(ctx, project, deps, versions); err != nil {
 		logging.Debug("%s: reading module zips ahead stopped: %v", project.Manifest, err)
@@ -35,7 +40,8 @@ func (a *Adapter) readAhead(ctx context.Context, project ecosystem.Project, deps
 		return nil
 	}
 	// The steps without their zips: go.mod as they leave it, but for the
-	// requirements only the zips add, and how many read one.
+	// requirements only the zips add, and how many read one. pending has one
+	// change for each file the versions are in.
 	var pending []edit.Change
 	dry := &drySteps{}
 	for i, dep := range deps {
@@ -43,14 +49,23 @@ func (a *Adapter) readAhead(ctx context.Context, project ecosystem.Project, deps
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
-		if err == nil { // else the step is refused too
-			pending = []edit.Change{change}
+		if err != nil {
+			continue // the step is refused too
+		}
+		if at := slices.IndexFunc(pending, func(c edit.Change) bool { return c.Path == change.Path }); at >= 0 {
+			pending[at] = change
+		} else {
+			pending = append(pending, change)
 		}
 	}
-	if dry.zips < 2 || len(pending) == 0 {
+	if dry.zips < 2 {
 		return nil // the go.sum write reads the others side by side
 	}
-	r, err := a.newTidyRun(ctx, dir, pending[0].After)
+	data, err := edit.ReadAfter(pending, project.Manifest)
+	if err != nil {
+		return err
+	}
+	r, err := a.newTidyRun(ctx, dir, data)
 	if err != nil {
 		return err
 	}
