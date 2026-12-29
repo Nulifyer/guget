@@ -1,7 +1,9 @@
 package main
 
 import (
+	"maps"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -50,6 +52,68 @@ func TestRestoreHintNamesOnlyACommandThatWorks(t *testing.T) {
 				if strings.Contains(note, "guget restore") != tc.restores {
 					t.Errorf("restore exits %d, and the warning says %q", code, note)
 				}
+			}
+		})
+	}
+}
+
+// The members of a workspace share its lockfile, and get one hint that
+// restores it: for the project beside the lockfile, or one member.
+func TestRestoreHintNamesASharedLockfileOnce(t *testing.T) {
+	npmFiles := func(extra map[string]string) map[string]string {
+		files := map[string]string{
+			"package.json":   `{"name": "root", "private": true, "workspaces": ["a", "b"]}`,
+			"a/package.json": `{"name": "a", "version": "1.0.0", "dependencies": {"zod": "^3.0.0"}}`,
+			"b/package.json": `{"name": "b", "version": "1.0.0", "dependencies": {"zod": "^3.0.0"}}`,
+		}
+		maps.Copy(files, extra)
+		return files
+	}
+	cargoFiles := func(root string) map[string]string {
+		member := func(name string) string {
+			return "[package]\nname = \"" + name + "\"\nversion = \"0.1.0\"\n\n[dependencies]\nserde = \"1\"\n"
+		}
+		return map[string]string{"Cargo.toml": root + "[workspace]\nmembers = [\"a\", \"b\"]\n", "a/Cargo.toml": member("a"), "b/Cargo.toml": member("b"), "Cargo.lock": "version = 4\n"}
+	}
+	for _, tc := range []struct {
+		name, tool, file string
+		files            map[string]string
+	}{
+		{"npm", "npm", "package.json", npmFiles(map[string]string{"package-lock.json": `{"name": "root", "lockfileVersion": 3, "packages": {}}`})},
+		{"pnpm", "pnpm", "package.json", npmFiles(map[string]string{"pnpm-workspace.yaml": "packages:\n  - a\n  - b\n", "pnpm-lock.yaml": "lockfileVersion: '9.0'\n"})},
+		{"yarn", "yarn", "package.json", npmFiles(map[string]string{"yarn.lock": "# yarn lockfile v1\n"})},
+		{"bun", "bun", "package.json", npmFiles(map[string]string{"bun.lock": `{"lockfileVersion": 1, "workspaces": {}, "packages": {}}`})},
+		{"cargo", "cargo", "Cargo.toml", cargoFiles("[package]\nname = \"root\"\nversion = \"0.1.0\"\n\n")},
+		{"cargo without a root package", "cargo", "Cargo.toml", cargoFiles("")},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			isolateEcosystemHome(t)
+			root := t.TempDir()
+			for name, content := range tc.files {
+				mustWriteFile(t, filepath.Join(root, name), content)
+			}
+			snapshot, err := scanWorkspaceWith(root, workspaceScanOptions{AllowEcosystemOnly: true})
+			if err != nil {
+				t.Fatal(err)
+			}
+			projects, _ := loadCLIEcoProjects(snapshot, cliEcosystemScope{}, UpdateTargetCompatibleStable)
+			members := slices.DeleteFunc(slices.Clone(projects), func(p *ecoProject) bool { return filepath.Dir(p.project.Manifest) == root })
+			if len(members) != 2 || members[0].project.Lockfile == "" || members[0].project.Lockfile != members[1].project.Lockfile {
+				t.Fatalf("members = %+v", members)
+			}
+			rows := lockfilesBehind(root, members, projects, nil, true)
+			warnings := lockfileWarnings(root, rows, nil, true)
+			if len(rows) != 2 || len(warnings) != 1 || strings.Count(warnings[0], "--file") != 1 {
+				t.Fatalf("rows %+v, warnings %q", rows, warnings)
+			}
+			command, _, _ := strings.Cut(warnings[0][strings.Index(warnings[0], "guget restore"):], " later")
+			if !strings.HasSuffix(command, " "+tc.file) {
+				t.Errorf("not the lockfile's own project: %q", command)
+			}
+			installFakeTool(t, tc.tool, "record")
+			t.Setenv("GUGET_FAKE_TOOL_LOG", filepath.Join(t.TempDir(), "calls"))
+			if code, _, stderr := runHermetic(t, append(strings.Fields(command)[1:], "--project", root)...); code != ExitSuccess {
+				t.Errorf("%s: code %d: %s", command, code, stderr)
 			}
 		})
 	}

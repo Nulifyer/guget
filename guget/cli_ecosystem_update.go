@@ -760,7 +760,7 @@ func lockfilesBehind(workspace string, touched, projects []*ecoProject, moves []
 			what = relOrAbs(workspace, p.project.Lockfile)
 		}
 		rows = append(rows, lockfileBehindRow{Ecosystem: string(p.project.Ecosystem), Project: name, ProjectPath: p.project.Manifest,
-			Lockfile: p.project.Lockfile, PendingMoves: []pendingMoveRow{}, Restore: "guget restore --file " + relOrAbs(workspace, p.project.Manifest), what: what})
+			Lockfile: p.project.Lockfile, PendingMoves: []pendingMoveRow{}, Restore: "guget restore --file " + relOrAbs(workspace, lockfileProject(p, projects).project.Manifest), what: what})
 		return &rows[len(rows)-1]
 	}
 	if edited {
@@ -797,6 +797,28 @@ func lockfilesBehind(workspace string, touched, projects []*ecoProject, moves []
 		}
 	}
 	return rows
+}
+
+// lockfileProject is the project of projects to restore for p's lockfile,
+// which the members of a workspace share: the one beside it, or without one
+// that guget can restore, the first.
+func lockfileProject(p *ecoProject, projects []*ecoProject) *ecoProject {
+	lockfile := p.project.Lockfile
+	beside := func(q *ecoProject) bool { return samePath(filepath.Dir(q.project.Manifest), filepath.Dir(lockfile)) }
+	if lockfile == "" || beside(p) {
+		return p
+	}
+	var first *ecoProject
+	for _, q := range projects {
+		if q.project.Lockfile != lockfile || q.project.Ecosystem != p.project.Ecosystem || q.project.Imported || !canRestore(q) {
+			continue
+		}
+		if beside(q) {
+			return q
+		}
+		first = cmp.Or(first, q)
+	}
+	return cmp.Or(first, p)
 }
 
 // joinMoveCommands gives the moves doc leaves waiting in one lockfile, when
@@ -852,7 +874,9 @@ func lockfileWarnings(workspace string, rows []lockfileBehindRow, moves []pendin
 		if !slices.Contains(lockfiles, row.what) { // members share their workspace's
 			lockfiles = append(lockfiles, row.what)
 		}
-		restore = append(restore, "--file "+relOrAbs(workspace, row.ProjectPath))
+		if file := strings.TrimPrefix(row.Restore, "guget restore "); !slices.Contains(restore, file) {
+			restore = append(restore, file)
+		}
 	}
 	if edited && len(lockfiles) > 0 {
 		command := "guget restore " + strings.Join(restore, " ")
