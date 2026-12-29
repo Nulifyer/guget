@@ -395,7 +395,7 @@ func (m *App) startShownUpdate(plan shownUpdatePlan) ui.Effect {
 				continue
 			}
 			level := logging.LevelInfo
-			if move.By != nil {
+			if move.By != nil && move.To == "" {
 				level, first = logging.LevelWarn, cmp.Or(first, move.By)
 			}
 			action.Note(level, move.Ref.Dependency().Name+" "+text)

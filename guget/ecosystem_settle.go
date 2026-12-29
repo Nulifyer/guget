@@ -65,7 +65,7 @@ func settleEcoPackage(projects []*ecoProject, refs []ecoRef, req model.SettleReq
 		}
 		note := ""
 		switch {
-		case move.Along || move.Why == model.WhyNeeds:
+		case move.Along || move.Why == model.WhyNeeds && move.To == "":
 			continue // said once, as stop
 		case move.Why != model.WhyUnanswered:
 			note = s.stopText(move, "stays")
@@ -81,7 +81,7 @@ func settleEcoPackage(projects []*ecoProject, refs []ecoRef, req model.SettleReq
 		case move.To != "":
 			if !slices.Contains(up.stops, note) {
 				up.stops = append(up.stops, note)
-				if move.Why == model.WhyEntry {
+				if move.Why == model.WhyEntry || move.Why == model.WhyNeeds {
 					up.limited = append(up.limited, note)
 				}
 			}
@@ -180,6 +180,8 @@ func (s bulkSettlement) update(moves []model.SettledMove) ecoUpdate {
 func (s bulkSettlement) stopText(move model.SettledMove, stays string) string {
 	in := s.project(move.Ref)
 	switch {
+	case move.By != nil && move.To != "":
+		return "stops at " + move.To + " in " + in + ", not " + move.Own + ": " + blockerConflict(*move.By)
 	case move.By != nil:
 		return stays + " in " + in + ": " + blockerConflict(*move.By)
 	case move.Why == model.WhyShared:

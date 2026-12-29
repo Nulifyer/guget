@@ -430,3 +430,89 @@ func (a linkedNeeds) Blockers(p ecosystem.Project, at int, to ecosystem.Publishe
 	}
 	return []ecosystem.Blocker{{Name: "host", Project: "/w/two/manifest", Requested: "1.0.0", Minimum: ">=" + to.Version}}
 }
+
+// An entry several projects use moves to the newest version for which every
+// one of them has what it needs, whatever keeps it from the newest: the update
+// does not stop there.
+func TestSettleLowersAnEntryToWhatEveryUserCanTake(t *testing.T) {
+	const catalog, property = "/w/catalog", "/w/props"
+	pinned := func(d *ecosystem.Dependency) { d.Pinned = true }
+	entry := func(name string, versions ...string) offering {
+		return offer(name, "1.0.0", versions...).from(catalog, ecosystem.ViaCatalog, name)
+	}
+	shared := func(name string, versions ...string) offering {
+		return offer(name, "1.0.0", versions...).from(property, ecosystem.ViaProperty, "v")
+	}
+	all := []string{"2.0.0", "1.9.0", "1.5.0", "1.0.0"}
+	host := offer("host", "1.0.0", "2.0.0", "1.0.0").with(pinned)
+	for _, tc := range []struct {
+		name   string
+		needs  map[string]string
+		one    []offering
+		two    []offering
+		policy updates.Policy
+		want   []string // of Ctrl+U
+		single []string // of u on the first package of one, in all projects
+	}{
+		{name: "a package beside it is pinned", needs: map[string]string{"a 2.0.0": "host >=2.0.0", "a 1.9.0": "host >=1.9.0"},
+			one: []offering{entry("a", all...)}, two: []offering{entry("a", all...), offer("host", "1.0.0", "1.0.0").with(pinned)},
+			want:   []string{"one a 1.5.0 (needs host)", "two a 1.5.0 (needs host)", "two host stays (pinned)"},
+			single: []string{"one a 1.5.0 (needs host)", "two a 1.5.0 (needs host)"}},
+		{name: "a package beside it that u takes along", needs: map[string]string{"a 2.0.0": "host >=2.0.0", "a 1.9.0": "host >=1.9.0"},
+			one: []offering{entry("a", all...)}, two: []offering{entry("a", all...), host},
+			want:   []string{"one a 1.5.0 (needs host)", "two a 1.5.0 (needs host)", "two host stays (pinned)"},
+			single: []string{"one a 2.0.0", "two a 2.0.0"}},
+		{name: "no older version fits", needs: map[string]string{"a 2.0.0": "host >=3.0.0", "a 1.9.0": "host >=3.0.0", "a 1.5.0": "host >=3.0.0"},
+			one: []offering{entry("a", all...)}, two: []offering{entry("a", all...), host},
+			want:   []string{"one a stays (needs host)", "two a stays (needs host)", "two host stays (pinned)"},
+			single: []string{"one a stays (needs host)", "two a stays (needs host)"}},
+		{name: "one entry waits for another", needs: map[string]string{"a 2.0.0": "b >=2.0.0", "a 1.9.0": "b >=1.9.0", "a 1.5.0": "b >=1.5.0", "b 2.0.0": "host >=3.0.0", "b 1.9.0": "host >=3.0.0"},
+			one: []offering{entry("a", all...), entry("b", all...)}, two: []offering{entry("a", all...), entry("b", all...), host},
+			want:   []string{"one a 1.5.0 (needs b)", "one b 1.5.0 (needs host)", "two a 1.5.0 (needs b)", "two b 1.5.0 (needs host)", "two host stays (pinned)"},
+			single: []string{"one a 1.5.0 (needs host)", "two a 1.5.0 (needs host)"}},
+		{name: "a property of two packages", needs: map[string]string{"b 2.0.0": "host >=3.0.0"},
+			one: []offering{shared("a", all...)}, two: []offering{shared("b", all...), host},
+			want:   []string{"one a 1.9.0 (shared with b)", "two b 1.9.0 (needs host)", "two host stays (pinned)"},
+			single: []string{"one a 1.9.0 (shared with b)"}},
+		{name: "one project uses it", needs: map[string]string{"a 2.0.0": "host >=3.0.0"},
+			one: []offering{entry("a", all...), host}, two: []offering{offer("c", "1.0.0", "1.0.0")},
+			want:   []string{"one a stays (needs host)", "one host stays (pinned)", "two c stays"},
+			single: []string{"one a stays (needs host)"}},
+		{name: "under stable", needs: map[string]string{"a 2.0.0": "host >=3.0.0"}, policy: updates.Stable,
+			one: []offering{entry("a", all...)}, two: []offering{entry("a", all...), host},
+			want:   []string{"one a stays (needs host)", "two a stays (needs host)", "two host stays (pinned)"},
+			single: []string{"one a stays (needs host)", "two a stays (needs host)"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			a := needingAdapter{pastSpec(npmAdapter), tc.needs}
+			one, two := settleProject(a, "one", tc.one...), settleProject(a, "two", tc.two...)
+			one.Policy, two.Policy = tc.policy, tc.policy
+			for _, projects := range [][]*model.Project{{one, two}, {two, one}} {
+				got, s := settled(t, model.SettleRequest{EveryProject: true}, projects, projects...)
+				if !slices.Equal(got, tc.want) {
+					t.Errorf("bulk from %s: got %q, want %q", projects[0].Name, got, tc.want)
+				}
+				for _, m := range s.Moves {
+					if m.Ref.Project != one && m.Ref.Project != two {
+						t.Errorf("%s is not of the workspace", m.Ref.Dependency().Name)
+					}
+					if d := m.Ref.Dependency(); (d.Name == "a" || d.Name == "b") && m.Own != "2.0.0" {
+						t.Errorf("%s alone would move to %s", d.Name, m.Own)
+					}
+				}
+				for _, r := range s.Reads {
+					if r.Ref.Project != one && r.Ref.Project != two {
+						t.Errorf("reads %s, not of the workspace", r.Ref.Dependency().Name)
+					}
+				}
+			}
+			req := model.SettleRequest{Pick: func(r model.Row) (string, bool) { return r.UpdateTo(), false }, Needs: model.AddNeeded, EveryProject: true, Packages: [][]model.Ref{{{Project: one}}}}
+			if two.Dependencies[0].Name == "a" {
+				req.Packages[0] = append(req.Packages[0], model.Ref{Project: two})
+			}
+			if got := moveLines(model.Settle(&model.Workspace{Projects: []*model.Project{one, two}}, req)); !slices.Equal(got, tc.single) {
+				t.Errorf("single: got %q, want %q", got, tc.single)
+			}
+		})
+	}
+}

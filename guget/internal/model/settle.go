@@ -85,7 +85,8 @@ const (
 	// WhyShared: another package (Package) takes its version from the same
 	// definition and lacks its own target.
 	WhyShared
-	// WhyNeeds: what By says is not met by the update.
+	// WhyNeeds: what By says is not met by the update. To is then the newest
+	// version that does without, for an entry several projects use.
 	WhyNeeds
 )
 
@@ -105,7 +106,8 @@ type SettledMove struct {
 	// takes its version from: it needs no edit of its own.
 	Along bool
 	Why   Why
-	// By is what a move that stays waits for (WhyNeeds), or the package it
+	// By is what a move that stays waits for, or what keeps one of an entry
+	// several projects use below its own target (WhyNeeds), or the package it
 	// shares a definition with when no newer version fits both (WhyShared).
 	By *Blocker
 	// With is WhyEntry's other declaration, Package WhyShared's other
@@ -167,19 +169,13 @@ type Settlement struct {
 	Passed []Blocker
 	// Linked are the versions linked projects share (UpdateChoice.Linked).
 	Linked []string
+
+	tooNew []tooNew
 }
 
-// Settle decides which version each declaration in scope moves to, and why
-// one stays. It reads the rows alone. A package takes its targets with
-// ChooseUpdate; the declarations of other projects that take their version
-// from an entry it writes are weighed too, in scope or not. Packages that
-// share a definition then get one version (SettleShared), and a move that
-// needs another package goes ahead only when the update moves that one far
-// enough (SettleBulk), or takes that one along (AddNeeded). A package a source
-// did not answer for stays in every project, and so does an entry with a user,
-// in scope or not, whose source failed. With IgnoreNeeds the versions picked
-// are only checked against the declarations in scope.
-func Settle(ws *Workspace, req SettleRequest) Settlement {
+// settleOnce is Settle with each entry at its newest version or where it is;
+// what keeps one that several projects use from moving goes to tooNew.
+func settleOnce(ws *Workspace, req SettleRequest) Settlement {
 	pick, opts := req.Pick, req.Options
 	if pick == nil {
 		opts = UpdateOptions{SkipPins: !req.IncludePinned}
@@ -340,7 +336,9 @@ func (s *Settlement) settle(ws *Workspace, writes []int, req SettleRequest, reac
 			moves[k].Needs = append([]Blocker{*move.Held}, moves[k].Needs...)
 		}
 	}
-	for k, need := range SettleBulk(moves) {
+	held := SettleBulk(moves)
+	s.tooNew = tooNewInBulk(ws, refs, moves, held, req.EveryProject)
+	for k, need := range held {
 		if need == nil {
 			continue
 		}
@@ -389,6 +387,9 @@ func (s *Settlement) addNeeded(ws *Workspace, writes []int, shared []SharedMove,
 	all, stop, ok := t.together(asked)
 	if !ok {
 		s.Stop, s.Waiting = stop, t.waiting
+		if t.waiting == "" {
+			s.tooNew = t.tooNewAlone(asked)
+		}
 		for _, at := range writes {
 			if m := &s.Moves[at]; m.To != "" {
 				m.To, m.Why, m.By = "", WhyNeeds, stop
@@ -622,7 +623,7 @@ func chooseWithUsers(refs []Ref, stays []bool, outside []Ref, reach *reach, opts
 			if at < 0 || !updates.PolicyOrDefault(string(user.Project.Policy)).ChecksCompatibility() || !needsOutside(user, users, c.Versions[at], reach) {
 				continue
 			}
-			if without, ok := withoutVersion(user, c.Versions[at]); ok {
+			if without, ok := withoutVersions(user, c.Versions[at]); ok {
 				users[i], refused = without, true
 			}
 		}
@@ -669,16 +670,16 @@ func needsOutside(user Ref, users []Ref, version string, reach *reach) bool {
 	})
 }
 
-// withoutVersion is ref with version marked as one its project cannot use;
-// ok is false when it is marked already.
-func withoutVersion(ref Ref, version string) (_ Ref, ok bool) {
+// withoutVersions is ref with versions marked as ones its project cannot use;
+// ok is false when they are all marked already.
+func withoutVersions(ref Ref, versions ...string) (_ Ref, ok bool) {
 	project := *ref.Project
 	project.Assessments = slices.Clone(project.Assessments)
 	a := &project.Assessments[ref.Dep]
 	a.Versions = slices.Clone(a.Versions)
 	v := project.Adapter.Versioning()
 	for i := range a.Versions {
-		if pv := &a.Versions[i]; sameVersion(v, pv.Version, version) && pv.Compat != ecosystem.Incompatible {
+		if pv := &a.Versions[i]; pv.Compat != ecosystem.Incompatible && slices.ContainsFunc(versions, func(o string) bool { return sameVersion(v, pv.Version, o) }) {
 			pv.Compat, ok = ecosystem.Incompatible, true
 		}
 	}

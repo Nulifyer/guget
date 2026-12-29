@@ -750,7 +750,8 @@ Other projects can take the same package from one entry, such as a pnpm catalog
 entry or a Cargo workspace dependency. They move with it, and `update` does not
 ask. When one of them cannot use the newest version, `update` writes the newest
 one they all can use and warns: `x stops at 2.0.0 in a, not 3.0.0: it shares
-its version with b`.
+its version with b`. The same goes when a package in one of them allows only
+older versions, or would have to move and cannot.
 
 `changes` lists all of it. A row there, and an entry in `alsoUpdates`, has
 `projectPath` when its project is not one you asked to update. It is the
@@ -846,7 +847,11 @@ version with b`. When a source fails for the package in one of these projects,
 or an npm package beside the entry cannot be read, the entry
 is left unchanged, a warning names that project, and the command exits 7. With
 `--update-target stable`, an entry stays when its newest version does not work
-with what a project you left out has installed.
+with what one of these projects has installed.
+
+A package beside the entry can also keep it below the newest version. The entry
+then gets the newest one that works in all its projects: `host (npm) stops at
+1.5.0 in b, not 2.0.0: plugin ^1.0.0 allows host ^1.0.0 only (package.json)`.
 
 npm packages with peer dependencies, and Python projects with a uv, Poetry, or
 PDM lockfile, are settled the same way. See

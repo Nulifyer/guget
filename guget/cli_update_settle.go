@@ -121,7 +121,7 @@ func settleEcoUpdate(projects, targets []*ecoProject, listed []ecoListed, all, i
 			}
 			continue
 		}
-		if !all || slices.ContainsFunc(moves, func(m model.SettledMove) bool { return m.By != nil }) {
+		if !all || slices.ContainsFunc(moves, func(m model.SettledMove) bool { return m.By != nil && m.To == "" }) {
 			// Nothing is said of the files the update does not write.
 			moves = slices.DeleteFunc(slices.Clone(moves), func(m model.SettledMove) bool { return !files[m.Ref.Project.Manifest] })
 		}

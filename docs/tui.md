@@ -339,7 +339,8 @@ Other projects can take the same package from one entry, such as a line of
 dependency. They move with it, and `u` does not ask. When one of them cannot
 use the newest version, `u` writes the newest one they all can use, and the
 status line says why: `✓ Updated x to 2.0.0 (1 file); stops at 2.0.0 in a, not
-3.0.0: it shares its version with b`.
+3.0.0: it shares its version with b`. It does the same when a package in one of
+them allows only older versions, or would have to move and cannot.
 
 With no newer version for all of them, `u` writes nothing and names the
 package or the project in the way: `it shares its version with com.example:b,
@@ -435,6 +436,8 @@ question counts them as `sharing a version with no newer one in common`.
 The same goes for one entry that several projects use, such as a pnpm catalog
 entry or a Cargo workspace dependency. With one project selected, the other
 projects that use the entry count too, because the edit moves them as well.
+A package beside the entry that allows only older versions stops it at the
+newest one that works in all its projects, and the log names that package.
 
 The run writes the edits and each project's lockfile, once for all its
 packages, and runs no tool. A lockfile Guget cannot write stays behind
