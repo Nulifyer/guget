@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -9,7 +10,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nulifyer/guget/internal/ecosystem"
 	"github.com/nulifyer/guget/internal/ecosystem/nuget"
+	"github.com/nulifyer/guget/internal/ecosystem/pypi"
 )
 
 // assessmentWorkspace is one net8.0 project referencing Upgradable 1.0.0,
@@ -428,4 +431,32 @@ func TestAddWithoutVersionWritesTheUpdateTarget(t *testing.T) {
 			t.Fatalf("props:\n%s\nproject:\n%s", props, project)
 		}
 	})
+}
+
+// answeredLate answers for every package, and then uses up the time the
+// metadata phase has, as working out the versions does.
+type answeredLate struct{ *listedPyPI }
+
+func (a answeredLate) Assess(ctx context.Context, projects []ecosystem.Project, emit func(project, dep int, assessment ecosystem.Assessment)) {
+	a.listedPyPI.Assess(ctx, projects, emit)
+	time.Sleep(defaultMetadataTimeout + time.Second)
+}
+
+// A timeout names fetching only when a source had not answered.
+func TestTimeoutAfterEveryAnswerDoesNotBlameTheFetch(t *testing.T) {
+	bubble(func(t *testing.T) {
+		isolateEcosystemHome(t)
+		useFakeManagers(t, func(a ecosystem.Adapter) ecosystem.Adapter {
+			if a, ok := a.(*pypi.Adapter); ok {
+				return answeredLate{&listedPyPI{a, map[string][]string{"idna": {"3.7", "3.0"}}}}
+			}
+			return a
+		})
+		root := t.TempDir()
+		mustWriteFile(t, filepath.Join(root, "requirements.txt"), "idna==3.0\n")
+		code, _, stderr := runCLIWith(t, &cliRuntime{}, "update", "--dry-run", "--project", root)
+		if code != ExitTimeout || !strings.Contains(stderr, "timed out after 30s; pass --timeout") || strings.Contains(stderr, "fetching") {
+			t.Errorf("code=%d stderr=%s", code, stderr)
+		}
+	})(t)
 }

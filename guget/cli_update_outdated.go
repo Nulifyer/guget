@@ -145,7 +145,7 @@ func (r *cliRuntime) runUpdateOutdated(ctx context.Context, inv *cliInvocation, 
 		return ExitInterrupted
 	}
 	if timedOut {
-		return metadataTimeout(inv, metaCtx)
+		return metadataTimeout(inv, metaCtx, ecoWaiting(projects)...)
 	}
 	// The packages an SDK adds are missing until the SDK is fetched. They
 	// are read-only, so the update is not partial for them; still say so.

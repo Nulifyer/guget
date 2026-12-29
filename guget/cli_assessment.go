@@ -4,7 +4,6 @@ import (
 	"cmp"
 	"context"
 	"errors"
-	"fmt"
 	"slices"
 	"strings"
 	"time"
@@ -50,7 +49,8 @@ func metadataContext(ctx context.Context, inv *cliInvocation) (context.Context, 
 // metadataTimeout fails the command for a default-timeout expiry of the
 // metadata phase, naming the sources it was still waiting for: the NuGet
 // sources the phase's run saw cut off, then waiting, given by the caller,
-// such as other ecosystems' registries.
+// such as other ecosystems' registries. With none, the time went to working
+// out the versions, or to a source it cannot name.
 func metadataTimeout(inv *cliInvocation, phase context.Context, waiting ...string) ExitCode {
 	var names []string
 	if run := feed.RunOf(phase); run != nil {
@@ -61,9 +61,9 @@ func metadataTimeout(inv *cliInvocation, phase context.Context, waiting ...strin
 			names = append(names, name)
 		}
 	}
-	message := fmt.Sprintf("timed out after %s fetching package metadata", defaultMetadataTimeout)
+	message := "timed out after " + defaultMetadataTimeout.String()
 	if len(names) > 0 {
-		message += "; still waiting for " + strings.Join(names, ", ")
+		message += " fetching package metadata; still waiting for " + strings.Join(names, ", ")
 	}
 	return inv.fail(ExitTimeout, "%s; pass --timeout to allow longer", message)
 }
