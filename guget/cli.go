@@ -257,6 +257,7 @@ func mutationVerbSpec(verb string, order int) cliVerbSpec {
 				"An exact version a tool writes by default, such as npm's 1.2.3 or Python's ==1.2.3, is not a pin and moves like any other."},
 			helpTopic{"Pinned ranges", "A range narrowed on purpose is pinned by its range (held).\n" +
 				"  npm\t~1.2.3, 1.2.x, or 1.2\n" +
+				"  \tany range in peerDependencies, which does not move inside itself either\n" +
 				"  Cargo\t~1.2.3 or 1.2.*\n" +
 				"  Python\t~=1.4, ==1.4.*, or an upper bound\n" +
 				"  NuGet\t1.2.* or a range with an upper bound\n" +

@@ -568,7 +568,7 @@ var bulkCases = []bulkCase{
 	{name: "npm sections",
 		files: map[string]string{"web/package.json": packageJSON("web", `"dependencies":{"a":"^1.0.0"},"devDependencies":{"b":"^1.0.0"},"peerDependencies":{"c":"^1.0.0"},"optionalDependencies":{"d":"^1.0.0"}`)},
 		npm:   peerDocs{"a": npmTwoMajors, "b": npmTwoMajors, "c": npmTwoMajors, "d": npmTwoMajors},
-		moves: []string{"web a ^2.0.0", "web b ^2.0.0", "web c ^2.0.0", "web d ^2.0.0"}},
+		moves: []string{"web a ^2.0.0", "web b ^2.0.0", "web d ^2.0.0"}},
 	{name: "Cargo sections",
 		files:   map[string]string{"one/Cargo.toml": crate("one", `a = "1.0.0"`, `b = { version = "1.0.0", optional = true }`) + "\n[dev-dependencies]\nc = \"1.0.0\"\n\n[build-dependencies]\nd = \"1.0.0\"\n"},
 		answers: map[string]ecosystem.Assessment{"a": listing("2.0.0", "1.0.0"), "b": listing("2.0.0", "1.0.0"), "c": listing("2.0.0", "1.0.0"), "d": listing("2.0.0", "1.0.0")},

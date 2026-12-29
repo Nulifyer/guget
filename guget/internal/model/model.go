@@ -608,6 +608,12 @@ func CurrentVersion(ref Ref) string {
 	return versionOf(resolvedDependency(ref), ref.Project.Adapter.Versioning()).current
 }
 
+// allows reports whether spec is a range that has version.
+func allows(v ecosystem.Versioning, spec, version string) bool {
+	m, ok := v.Matches(spec, version)
+	return ok && m
+}
+
 func versionOf(dep ecosystem.Dependency, v ecosystem.Versioning) refVersion {
 	floor := updates.Floor{Version: dep.Resolved, Spec: dep.EffectiveSpec, Pinned: dep.Pinned, Held: dep.Held, Constraints: dep.Constraints}
 	if dep.Role == ecosystem.RoleVendored {
@@ -617,6 +623,10 @@ func versionOf(dep ecosystem.Dependency, v ecosystem.Versioning) refVersion {
 	r := refVersion{current: dep.Resolved}
 	if requested, behind := LockBehind(dep, v); behind {
 		r.behind, r.current = true, requested
+	} else if floor := v.Floor(dep.EffectiveSpec); dep.PeerRange() && floor != "" && !allows(v, dep.EffectiveSpec, r.current) {
+		// Another section installs a version the peer range does not have:
+		// the range is still at its own.
+		r.current = floor
 	} else if r.current == "" && dep.Role != ecosystem.RoleVendored {
 		r.current = v.Floor(dep.EffectiveSpec)
 	}
@@ -892,6 +902,10 @@ func (r *Row) splitUpdate(policy updates.Policy) (shown string) {
 		// only a lockfile could take (CoveredByHold): nothing to do.
 		r.Update, r.UpdateChange = "", ecosystem.ChangeUnknown
 	}
+	for i, ref := range r.Refs {
+		// A hold that stays beside one that moves to the row's version.
+		split = split || newest != "" && targets[i] == "" && CoveredByHold(ref, r.Update)
+	}
 	if !split {
 		if r.Update == "" && newestTarget != "" && (r.Target == "" || ecosystem.Newer(v, newestTarget, r.Target)) {
 			shown = newestTarget
@@ -907,7 +921,8 @@ func (r *Row) splitUpdate(policy updates.Policy) (shown string) {
 // CoveredByHold reports whether ref's hold already allows target in a form
 // a rewrite would keep as it is ("5.4.x" for 5.4.5) or cannot keep
 // (">=3.0.0 <3.3.0"), and the adapter cannot move the lockfile to it
-// (ecosystem.LockfileMover): u then has nothing to do inside the hold.
+// (ecosystem.LockfileMover): u then has nothing to do inside the hold. It
+// never has inside a peer range (ecosystem.Dependency.PeerRange).
 func CoveredByHold(ref Ref, target string) bool {
 	d := ref.Dependency()
 	if !d.Held || d.Pinned {
@@ -916,6 +931,9 @@ func CoveredByHold(ref Ref, target string) bool {
 	v, spec := ref.Project.Adapter.Versioning(), holdSpec(d)
 	if m, ok := v.Matches(spec, target); !ok || !m {
 		return false
+	}
+	if d.PeerRange() {
+		return true
 	}
 	if next, ok := v.Rewrite(spec, target); ok && next != spec {
 		return false

@@ -220,6 +220,10 @@ A range with an explicit upper bound, such as `>=3.0.0 <3.3.0` or `[1.0,2.0)`,
 cannot move past itself: the detail panel says `edit by hand`. `Ctrl+U` moves a
 pinned range only inside it.
 
+A range in npm's `peerDependencies` is pinned too, whatever its form, and does
+not move inside itself either. `u`, `U`, and `Ctrl+U` move the package's other
+sections and leave it. `u` asks for a package that is only a peer.
+
 To see which setting is active, press `?`: the Settings section of the help
 names it and what it chooses. The footer reads `u/U update/all` under every
 setting, with a project or All Projects selected. "All" is all projects: `U`

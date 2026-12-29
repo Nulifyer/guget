@@ -1001,6 +1001,13 @@ as pinned by its range. The `held` field of `list` and `show` marks it.
 
 Go and LibMan have no pinned ranges.
 
+A range written in npm's `peerDependencies` is pinned whatever its form. It
+says which versions a consumer may bring, so Guget does not raise it inside
+itself either: `update react` moves `^17.0.0` in `dependencies` to `^19.3.1`
+and leaves `^17.0.0` in `peerDependencies`. The rules below for a version past
+a range apply to it. A peer that takes its range from a catalog follows the
+[catalog entry](ecosystems/npm.md#catalogs).
+
 Without a version selector, `update` moves a pinned range only inside
 itself, to the newest version there the project can use, and keeps its form:
 `~5.4.2` becomes `~5.4.5`. A form that already allows that version, such as

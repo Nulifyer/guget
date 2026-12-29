@@ -183,7 +183,8 @@ type Dependency struct {
 	// hold without asking; going past it asks, as for a pin, and the
 	// rewrite keeps its form ("~5.4.2" to "~7.0.2", "18.x" to "19.x").
 	// Ctrl+U and the CLI's update --all take the newest version inside
-	// it. The TUI calls a hold "pinned", as people do.
+	// it. The TUI calls a hold "pinned", as people do. A PeerRange is a
+	// hold whatever its form, and does not move inside itself either.
 	Held bool `json:"held,omitempty"`
 	// PinsFor are the manifests of the projects whose restores take the
 	// version although no project declares the package: a NuGet
@@ -195,6 +196,12 @@ type Dependency struct {
 	// as a global reference or the central version an override replaces.
 	Notes []Note `json:"notes,omitempty"`
 }
+
+// PeerRange reports whether d states, in its own declaration, which versions
+// a consumer may bring: an npm peerDependencies range. Raising it inside
+// itself would shut consumers out. One that takes its range from elsewhere,
+// such as a catalog entry, follows that.
+func (d Dependency) PeerRange() bool { return d.Role == RolePeer && d.Via == "" }
 
 // Note is one labelled detail line about a dependency.
 type Note struct {

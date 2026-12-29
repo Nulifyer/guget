@@ -88,6 +88,8 @@ pnpm reads catalogs from `pnpm-workspace.yaml`, bun from the root
 `package.json`, and yarn 4.10 and later from `.yarnrc.yml`. Guget shows
 the catalog's range as the requested version, and an update changes the
 catalog entry, so every project that uses it moves together.
+A `catalog:` spec in `peerDependencies` follows the entry too and is not
+[pinned](#update-a-package).
 
 ### Overrides
 
@@ -432,6 +434,11 @@ and keeps its form: `"~4.1.0"` becomes `"~6.0.1"`, `"18.x"` becomes
 `"19.x"`, and `"5.4"` becomes `"7.0"`. A range with an explicit upper bound
 cannot move past itself; edit it by hand. See
 [pinned ranges](../cli.md#pinned-ranges).
+
+A range written in `peerDependencies` is pinned as well, whatever its form, so
+`"react": "^17.0.0"` stays there when `dependencies` moves to `"^19.3.1"`. It
+does not move inside itself either, since `"^17.0.2"` would shut out a consumer
+on 17.0.0. `v` and `guget update --version` write it, after the same question.
 
 Guget cannot rewrite a compound range such as `"^1 || ^2"`, a dist-tag such
 as `latest`, an `npm:` alias, `workspace:`, `file:`, `link:`, git, or URL

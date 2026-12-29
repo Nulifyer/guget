@@ -334,6 +334,7 @@ func (a *Adapter) Load(root string, files []string) ([]ecosystem.Project, []stri
 					}
 					dep.Held = held(dep.EffectiveSpec, *savePrefix)
 				}
+				dep.Held = dep.Held || !linked && dep.Edit.Supported && dep.PeerRange()
 				switch {
 				case linked:
 				case namedSource != "" && dep.EffectiveSpec != "" && dep.Via != ecosystem.ViaOverride:

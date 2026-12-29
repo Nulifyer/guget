@@ -237,7 +237,7 @@ var singleCases = []singleCase{
 	{pkg: "a", bulkCase: bulkCase{name: "npm package that is a peer and a dev dependency", file: "one/package.json",
 		files: map[string]string{"one/package.json": packageJSON("one", `"devDependencies":{"a":"1.0.0"},"peerDependencies":{"a":"^1.0.0"}`)},
 		npm:   peerDocs{"a": {{"1.0.0", ""}, {"2.0.0", ""}}},
-		moves: []string{"one a 2.0.0", "one a ^2.0.0"}}},
+		moves: []string{"one a 2.0.0"}}},
 	// Definitions packages share.
 	{pkg: "g:a", asks: []string{"g:b 1.1.0"},
 		bulkCase: bulkCase{name: "Maven property, one lacks the newest", files: sharedInOne, answers: lackNewest,
