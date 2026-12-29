@@ -1895,7 +1895,8 @@ files without a lockfile, and a LibMan project of copied libraries without a
 `libman.json`, exit 4 with the reason. When there is nothing to restore at
 all, the command exits 4. A failed restore does not stop the others; the
 command exits 6. A manifest Guget cannot read is named in a warning and the
-others are restored; the command exits 7.
+others are restored; the command exits 7, or 0 when `--file` names only other
+projects.
 
 A restore that succeeded can still leave something to do. Guget then warns
 after the tool's output, and in the JSON `warnings`, for `restore` and for
@@ -2121,12 +2122,12 @@ guget update Example --project ./src --file App/App.csproj --version 2.0.0 --for
 | --- | --- |
 | `0` | Success, including no change needed, an empty search, an unreferenced `show` package, or an update inside the declared range without `--restore`, which changes nothing. |
 | `1` | Usage or invalid input: unknown flag, conflicting flags, invalid version string or template, unknown `--source` name, a `--file` that is not a discovered project, an `add` that several projects could take, or a `search` without `--ecosystem` where several ecosystems have projects. |
-| `2` | Workspace failure: bad `--project`, no projects, or a project file Guget cannot read. For a manifest outside .NET, `update PACKAGE`, `remove`, `add`, and `restore` exit 2 when no other project has or takes the package or can be restored, or `--file` names that manifest; beside projects they can work on, they exit 7. |
+| `2` | Workspace failure: bad `--project`, no projects, or a project file Guget cannot read. For a manifest outside .NET, `update PACKAGE`, `remove`, `add`, and `restore` exit 2 when no other project has or takes the package or can be restored, or `--file` names that manifest. Beside projects they can work on, they print a warning, and exit 7 only as that row says. |
 | `3` | Source, authentication, or metadata failure. |
 | `4` | Refused: an edit refused by ownership, pin, or version-selection policy; a package that more than one ecosystem declares, without `--ecosystem`; an update that moves other packages too, without a yes or `--include-needed`; a removal from several projects, without a yes or `--all`; nothing to restore; or a command or `--ecosystem` that the [`ecosystems` setting](settings.md#ecosystems) turns off. |
 | `5` | File write or rollback failure, or an unusable `--output`. Inspect changed files before retrying. |
 | `6` | Restore failure. An edit may already be present. |
-| `7` | Partial result: some requested data could not be produced, `add` or `remove` left a project it could not edit, or a manifest could not be read and the command worked on the other projects. Inspect warnings before using it. `update PACKAGE` exits 3 and writes nothing when no registry answers for one project. |
+| `7` | Partial result: some requested data could not be produced, `add` or `remove` left a project it could not edit, or a manifest the command was asked about could not be read: any in the workspace for `list`, and for `update` and `restore` without `--file`; for `update PACKAGE` and `remove` without `--file`, one that may have the package; and one in a folder `--file` names. Inspect warnings before using it. `update PACKAGE` exits 3 and writes nothing when no registry answers for one project. |
 | `124` | A time limit expired: `--timeout`, or the 30-second default for `search` and for fetching package metadata. Guget prints `guget: timed out after` and the duration, and for metadata the sources it was still waiting for. |
 | `130` | Interrupted. Check the current state before retrying a mutation. |
 

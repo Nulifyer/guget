@@ -810,11 +810,8 @@ type mutationRoute struct {
 	// transitive are the projects update looks for the package in their
 	// resolved graphs, when no project in scope declares it.
 	transitive []*ecoProject
-	// unread is set when a manifest of the workspace could not be read, so
-	// that the result is partial.
-	unread bool
-	// mayHave are those that may have the package, when every project is in
-	// scope.
+	// mayHave are the manifests in scope that could not be read and may have
+	// the package update or remove is about, so that the result is partial.
 	mayHave []unreadManifest
 }
 
@@ -883,7 +880,7 @@ func (r *cliRuntime) routeMutation(ctx context.Context, verb string, inv *cliInv
 	projects, loadWarnings := loadCLIEcoProjects(snapshot, scope, cliUpdateTarget(args))
 	unread := unreadManifests(snapshot, projects, loadWarnings)
 	var mayHave []unreadManifest
-	defer func() { route.unread, route.mayHave = len(unread) > 0, mayHave }()
+	defer func() { route.mayHave = mayHave }()
 	warnings := append(scope.turnedOff(), loadWarnings...)
 	if verb == "add" && len(args.values["file"]) == 0 {
 		chosen, code := r.addTargets(ctx, inv, doc, scope, projects, snapshot, unread, warnings)
@@ -892,6 +889,7 @@ func (r *cliRuntime) routeMutation(ctx context.Context, verb string, inv *cliInv
 		}
 		args.values["file"] = chosen
 	}
+	asked := unreadAsked(inv, workspace, unread)
 	// Among several projects in one folder, the one meant is the one the
 	// command can change.
 	narrow := func(manifests []string) []string {
@@ -922,9 +920,7 @@ func (r *cliRuntime) routeMutation(ctx context.Context, verb string, inv *cliInv
 	if verb == "add" {
 		return r.routeAdd(inv, snapshot, workspace, projects, matched, rest, warnings)
 	}
-	if all {
-		mayHave = thatTake(unread, queryEcosystem(packageID))
-	}
+	mayHave = thatTake(asked, queryEcosystem(packageID))
 	// declarations are the package's in projects, in the --kind sections.
 	kinds := args.values["kind"]
 	var anywhere []ecoRef

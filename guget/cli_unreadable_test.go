@@ -92,9 +92,9 @@ func failureOf(t *testing.T, stdout string) (failure string, warnings []string) 
 	return doc.Error, doc.Warnings
 }
 
-// Beside projects that have the package, the manifest Guget cannot read is a
-// warning and exit 7, as in update without a package. A package none of them
-// has may be in it.
+// Beside projects a command can work on, the manifest Guget cannot read is a
+// warning. The command exits 7 only when it was asked about that manifest too,
+// which may have the package. A package no other project has may be in it.
 func TestCommandsWorkBesideAManifestTheyCannotRead(t *testing.T) {
 	workspace := func(t *testing.T) string {
 		isolateEcosystemHome(t)
@@ -112,10 +112,22 @@ func TestCommandsWorkBesideAManifestTheyCannotRead(t *testing.T) {
 		{"update", ExitPartial, ""},
 		{"update alpha", ExitPartial, ""},
 		{"update alpha --dry-run", ExitPartial, ""},
-		{"update alpha --file good/package.json", ExitPartial, ""},
+		{"update alpha --file good/package.json", ExitSuccess, ""},
+		{"update alpha --file good", ExitSuccess, ""},
+		{"update --file good/package.json", ExitSuccess, ""},
+		{"update --file good/package.json --restore", ExitSuccess, ""},
 		{"remove alpha", ExitPartial, ""},
-		{"add zod", ExitPartial, ""},
+		{"remove alpha --file good/package.json", ExitSuccess, ""},
+		{"add zod", ExitSuccess, ""},
+		{"add zod --file good/package.json", ExitSuccess, ""},
 		{"restore", ExitPartial, ""},
+		{"restore --file good/package.json", ExitSuccess, ""},
+		// A name npm cannot have is not in the package.json.
+		{"remove com.example:kept", ExitSuccess, ""},
+		// The folder named has the unreadable file too.
+		{"remove alpha --file both", ExitPartial, ""},
+		{"update --file both", ExitPartial, ""},
+		{"restore --file both", ExitPartial, ""},
 		{"update alpha --restore", ExitPartial, ""},
 		{"update --restore", ExitPartial, ""},
 		{"update semver", ExitWorkspace, "cannot read"},
@@ -130,12 +142,22 @@ func TestCommandsWorkBesideAManifestTheyCannotRead(t *testing.T) {
 	} {
 		t.Run(tc.args, func(t *testing.T) {
 			root := workspace(t)
+			if strings.Contains(tc.args, "com.example:kept") {
+				writeTestFile(t, filepath.Join(root, "java", "pom.xml"), "<project><modelVersion>4.0.0</modelVersion><groupId>g</groupId><artifactId>app</artifactId><version>1</version><dependencies><dependency><groupId>com.example</groupId><artifactId>kept</artifactId><version>1.0</version></dependency></dependencies></project>")
+			}
+			if strings.Contains(tc.args, "--file both") {
+				writeTestFile(t, filepath.Join(root, "both", "package.json"), `{"name": "both", "dependencies": {"alpha": "^1.0.0"}}`)
+				writeTestFile(t, filepath.Join(root, "both", "Cargo.toml"), "[package\n")
+				if err := os.RemoveAll(filepath.Join(root, "bad")); err != nil {
+					t.Fatal(err)
+				}
+			}
 			code, stdout, stderr := runHermetic(t, append(strings.Fields(tc.args), "--project", root, "--format", "json")...)
 			failure, warnings := failureOf(t, stdout)
 			if code != tc.code || !strings.Contains(failure, tc.says) || tc.says == "" && failure != "" {
 				t.Fatalf("code=%d error=%q warnings=%q stderr=%s", code, failure, warnings, stderr)
 			}
-			if tc.code == ExitPartial && (len(unreadableWarnings(warnings)) != 1 || strings.Count(stderr, "cannot read") != 1) {
+			if tc.says == "" && (len(unreadableWarnings(warnings)) != 1 || strings.Count(stderr, "cannot read") != 1) {
 				t.Fatalf("warnings=%q stderr=%s", warnings, stderr)
 			}
 			if doc := decodePlan(t, stdout); strings.Contains(tc.args, "--restore") && doc.Restore != "succeeded" {
@@ -181,6 +203,24 @@ func TestNuGetRemoveBesideAnUnreadableManifest(t *testing.T) {
 		code, _, stderr := runHermetic(t, append([]string{"remove", "Example", "--project", root}, tc.args...)...)
 		if code != tc.code || strings.Contains(stderr, "cannot read") != (tc.code == ExitPartial) || strings.Contains(readFile(t, project), "Example") {
 			t.Errorf("%v: code=%d stderr=%s", tc.args, code, stderr)
+		}
+	}
+}
+
+// Another project's lockfile is no concern of update --file either, and the
+// project's own is.
+func TestUpdateFileMindsItsOwnUnreadableLockfile(t *testing.T) {
+	isolateEcosystemHome(t)
+	serveTwoVersions(t, "alpha")
+	root := t.TempDir()
+	for _, name := range []string{"one", "two"} {
+		writeTestFile(t, filepath.Join(root, name, "package.json"), `{"name": "`+name+`", "dependencies": {"alpha": "^1.0.0"}}`)
+	}
+	writeTestFile(t, filepath.Join(root, "two", "package-lock.json"), `{bad`)
+	for file, want := range map[string]ExitCode{"one": ExitSuccess, "two": ExitPartial} {
+		code, _, stderr := runHermetic(t, "update", "--file", file, "--dry-run", "--project", root)
+		if code != want || !strings.Contains(stderr, "cannot read") {
+			t.Errorf("--file %s: code=%d stderr=%s", file, code, stderr)
 		}
 	}
 }

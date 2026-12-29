@@ -9,7 +9,8 @@ import (
 
 // What a command does about a manifest Guget cannot read. When what it was
 // asked for can only be in that manifest, it exits 2 with why. Beside
-// projects it can work on, the manifest is a warning and the result partial.
+// projects it can work on, the manifest is a warning, and the result is
+// partial only when the command was asked about the manifest too.
 
 // unreadManifest is a manifest of the workspace that no adapter could read.
 type unreadManifest struct {
@@ -66,6 +67,39 @@ func thatTake(unread []unreadManifest, id ecosystem.ID) []unreadManifest {
 func unreadAt(unread []unreadManifest, path string) []unreadManifest {
 	return slices.DeleteFunc(slices.Clone(unread), func(m unreadManifest) bool {
 		return !sameOwnerFile(m.path, path) && !sameOwnerFile(filepath.Dir(m.path), path)
+	})
+}
+
+// unreadAsked are the manifests of unread the command is asked about: all of
+// them, or those its --file values name, themselves or by their folder. Call
+// it before resolveFileTargets, which rewrites the values.
+func unreadAsked(inv *cliInvocation, workspace string, unread []unreadManifest) []unreadManifest {
+	if inv.args.bools["all"] {
+		return unread
+	}
+	var out []unreadManifest
+	for _, raw := range inv.args.values["file"] {
+		path := raw
+		if !filepath.IsAbs(path) {
+			path = filepath.Join(workspace, path)
+		}
+		out = append(out, unreadAt(unread, path)...)
+	}
+	return out
+}
+
+// unreadConcerns reports whether one of the files warnings say could not be
+// read concerns an update of targets, among projects: any but a manifest of
+// unread that is not among asked, and another project's lockfile.
+func unreadConcerns(warnings []string, unread, asked []unreadManifest, projects, targets []*ecoProject) bool {
+	return slices.ContainsFunc(unreadableWarnings(warnings), func(warning string) bool {
+		is := func(m unreadManifest) bool { return m.warning == warning }
+		if slices.ContainsFunc(unread, is) {
+			return slices.ContainsFunc(asked, is)
+		}
+		path, _, _ := ecosystem.UnreadableFile(warning)
+		locks := func(p *ecoProject) bool { return p.project.Lockfile != "" && samePath(p.project.Lockfile, path) }
+		return !slices.ContainsFunc(projects, locks) || slices.ContainsFunc(targets, locks)
 	})
 }
 

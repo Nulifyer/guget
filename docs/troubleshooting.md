@@ -66,12 +66,16 @@ file and press Ctrl+R.
 
 A `package.json`, `go.mod`, `Cargo.toml`, or `pom.xml` Guget cannot read is
 left out with a `cannot read` warning. `list`, `update`, `remove`, `add`, and
-`restore` then work on the other projects and exit with code 7. They exit with
-code 2 and name the file when no other project was read, when no other project
-has the package you named, or when `--file` names that manifest. `update`
-without a package or `--file` exits with code 7 in either case. `add` also
-exits with code 2 when the file is in the workspace directory itself and no
-readable manifest is beside it. The TUI names the file on the status row.
+`restore` then work on the other projects. They exit with code 7 when they were
+asked about that file too: `list`, `restore`, and `update` without `--file`,
+and `remove` and `update PACKAGE` without `--file` when the file may have the
+package. `--file` for another project, and `add` once it has a project to write
+to, exit with code 0. They exit with code 2 and name the file when no other
+project was read, when no other project has the package you named, or when
+`--file` names that manifest. `update` without a package or `--file` exits with
+code 7 in either case. `add` also exits with code 2 when the file is in the
+workspace directory itself and no readable manifest is beside it. The TUI names
+the file on the status row.
 
 A folder that does not exist gives `guget: src: no such folder`, exit code 2.
 

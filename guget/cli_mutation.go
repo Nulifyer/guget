@@ -177,7 +177,7 @@ func (r *cliRuntime) runMutation(ctx context.Context, verb string, inv *cliInvoc
 	if code != ExitSuccess {
 		return code
 	}
-	plan.partial = plan.partial || route.unread
+	plan.partial = plan.partial || len(route.mayHave) > 0
 	if plan.show == nil {
 		plan.show = newPathDisplay(snapshot).show
 		for i := range doc.Changes {

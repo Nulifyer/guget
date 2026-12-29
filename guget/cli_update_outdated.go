@@ -88,9 +88,9 @@ func (r *cliRuntime) runUpdateOutdated(ctx context.Context, inv *cliInvocation, 
 		return code
 	}
 	projects, warnings := loadCLIEcoProjects(snapshot, scope, policy)
-	// A manifest Guget cannot read is not updated: the run is partial.
-	unreadable := len(unreadableWarnings(warnings)) > 0
-	if code := resolveFileTargets(inv, scope, projects, snapshot.ParsedProjects, doc.Workspace, unreadManifests(snapshot, projects, warnings), everyManifest); code != ExitSuccess {
+	unread := unreadManifests(snapshot, projects, warnings)
+	asked := unreadAsked(inv, doc.Workspace, unread)
+	if code := resolveFileTargets(inv, scope, projects, snapshot.ParsedProjects, doc.Workspace, unread, everyManifest); code != ExitSuccess {
 		return code
 	}
 	matched, rest := ecoFileTargets(projects, doc.Workspace, args.values["file"])
@@ -121,6 +121,9 @@ func (r *cliRuntime) runUpdateOutdated(ctx context.Context, inv *cliInvocation, 
 		return inv.fail(ExitUsage, "--file target is not a project of the selected ecosystems: %s", rest[0])
 	}
 
+	// A manifest Guget cannot read is not updated: the run is partial.
+	unreadable := unreadConcerns(warnings, unread, asked, projects, ecoTargets)
+
 	// Ask every source about every declared package of the scope at once.
 	metaCtx, cancel := metadataContext(ctx, inv)
 	assessCLIEcoProjects(metaCtx, ecoTargets, nil)
@@ -132,7 +135,7 @@ func (r *cliRuntime) runUpdateOutdated(ctx context.Context, inv *cliInvocation, 
 		users, keep := entryUsers(projects, read)
 		assessCLIEcoProjects(metaCtx, users, keep)
 	}
-	settled, unread := settleOutdated(metaCtx, projects, ecoTargets, all, args.bools["include-pinned"], policy)
+	settled, notRead := settleOutdated(metaCtx, projects, ecoTargets, all, args.bools["include-pinned"], policy)
 	timedOut := metadataTimedOut(ctx, metaCtx)
 	cancel()
 	if ctx.Err() != nil {
@@ -151,13 +154,13 @@ func (r *cliRuntime) runUpdateOutdated(ctx context.Context, inv *cliInvocation, 
 	})
 	problems, partial := ecoAssessmentProblems(ecoTargets, listedRows(listed))
 	warnings = append(warnings, problems...)
-	for _, failure := range unread {
+	for _, failure := range notRead {
 		warnings = append(warnings, unreadNeedWarning(failure.Name, failure.Err))
 	}
 	outdated := settleEcoUpdate(settled, projects, ecoTargets, listed, all, !policy.ChecksCompatibility())
 	packages := outdated.packages
 	warnings = append(warnings, outdated.warnings...)
-	partial = partial || outdated.partial || unreadable || len(unread) > 0
+	partial = partial || outdated.partial || unreadable || len(notRead) > 0
 	var notes []string
 	for _, warning := range warnings {
 		if !slices.Contains(notes, warning) {

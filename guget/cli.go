@@ -144,7 +144,7 @@ func init() {
 			"  Cargo, Go\tcargo fetch and go mod download, after the lockfile update\n" +
 			"  LibMan\tlibman restore\n" +
 			"The table under \"In each ecosystem\" lists each ecosystem's commands in full."}},
-		Exits: []helpRow{{Term: "6", Text: "a restore failed"}, {Term: "7", Text: "a manifest could not be read; the other projects were restored"}},
+		Exits: []helpRow{{Term: "6", Text: "a restore failed"}, {Term: "7", Text: "a manifest to restore could not be read; the other projects were restored"}},
 		Flags: joinFlags(workspaceFlags(), []cliFlagSpec{
 			flagEcosystem,
 			{Name: "file", Value: "PROJECT", Kind: valueFile, Repeatable: true, Description: "restore this project: its name, folder, or manifest, relative to --project"},
@@ -2162,6 +2162,7 @@ func (r *cliRuntime) runRestore(ctx context.Context, inv *cliInvocation) ExitCod
 	projects, loadWarnings := loadCLIEcoProjects(snapshot, scope, UpdateTargetCompatibleStable)
 	unread := unreadManifests(snapshot, projects, loadWarnings)
 	warnings := append(scope.turnedOff(), loadWarnings...)
+	asked := unreadAsked(inv, doc.Workspace, unread)
 	restorable := func(manifests []string) []string {
 		return slices.DeleteFunc(slices.Clone(manifests), func(path string) bool {
 			return slices.ContainsFunc(projects, func(p *ecoProject) bool {
@@ -2220,7 +2221,7 @@ func (r *cliRuntime) runRestore(ctx context.Context, inv *cliInvocation) ExitCod
 		inv.failure = restoreFailure(rows)
 		message := inv.failure
 		doc.Error = &message
-	} else if len(unread) > 0 && r.restored == nil {
+	} else if len(asked) > 0 && r.restored == nil {
 		code, doc.Status = ExitPartial, "partial"
 	}
 	columns := restoreColumns
