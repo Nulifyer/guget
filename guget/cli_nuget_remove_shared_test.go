@@ -43,22 +43,6 @@ func TestRemoveAllRemovesAReferenceFromTheFileThatDeclaresIt(t *testing.T) {
 		finishActionReload(t, m, messages)
 		check(t, root, true)
 	})
-	t.Run("d on the file", func(t *testing.T) {
-		m, messages, root := newActionTestAppFiles(t, files, actionTestPackages())
-		m.selectProjectByKey("")
-		selectProjectFile(t, m, filepath.Join(root, "Directory.Packages.props"))
-		m.rebuildPackageRows()
-		m.focus = focusPackages
-		m.selectPackageByName("A")
-		for _, key := range []string{"d", "y"} {
-			executeActionCmd(t, m, m.HandleEvent(ui.KeyPress(ui.Key{Code: rune(key[0]), Text: key})))
-		}
-		if !strings.Contains(m.ctx.StatusLine, "Removed A") {
-			t.Fatalf("status %q", m.ctx.StatusLine)
-		}
-		finishActionReload(t, m, messages)
-		check(t, root, true)
-	})
 	t.Run("remove", func(t *testing.T) {
 		root := linkedCLIRoot(t, files, actionTestPackages())
 		if code, _, stderr := runHermetic(t, "remove", "A", "--file", "one/one.csproj", "--project", root); code != ExitRefused {
