@@ -754,10 +754,11 @@ the project already declares:
 - uv, Poetry, PDM: a package in the lockfile allows only older versions, and so
   does its newest version.
 
-Gradle takes the highest version that anything in the project asks for, so there
-the warning says what it does with a lower one: `com.example:leaf 1.1.0:
-com.example:lib 1.0.0 allows com.example:leaf >= 1.2.0 only (build.gradle);
-Gradle installs 1.2.0`. A Gradle constraint only sets the version of a
+Go and Gradle take the highest version that anything in the project asks for, so
+there the warning says what the tool does with a lower one: `golang.org/x/text
+v0.3.0: example.com/lib v1.0.0 allows golang.org/x/text >= v0.14.0 only
+(go.mod); go refuses go.mod until a restore raises it to v0.14.0`, or
+`...; Gradle installs 1.2.0`. A Gradle constraint only sets the version of a
 module that others bring in, so a lower one would do nothing: `update PACKAGE`
 writes nothing and exits 4, also when the constraint is in a `subprojects` or
 `allprojects` block and none of those projects would install the version.
@@ -1232,6 +1233,7 @@ when the project's own tool would refuse the result: `X 2.0.0: it needs Y
 | npm | A peer dependency is not met, unless `legacy-peer-deps` or `force` is set. |
 | pnpm | The same, only with `strictPeerDependencies: true` in `pnpm-workspace.yaml`, or with `strict-peer-dependencies=true` in `.npmrc` for pnpm 10 and earlier. |
 | yarn, bun | Never: they install the package with a warning of their own. |
+| Go | A module in the build needs a newer version. `go build` refuses the `go.mod` until a restore raises the version. |
 | Gradle | A module on the runtime classpath needs a newer version, which Gradle installs instead. Never for a strict version. |
 | Cargo, uv, Poetry, PDM | The requirements cannot resolve together with yours, and neither can a newer version that the new requirement allows. |
 

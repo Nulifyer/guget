@@ -78,6 +78,26 @@ func runHighest(t *testing.T, base, manifest string, tc highestCase, project str
 	})(t)
 }
 
+// A Go version named below what another module needs is written with a warning
+// that names the module and the version go raises it to: go build refuses the
+// go.mod until then.
+func TestANamedGoVersionBelowWhatAnotherModuleNeedsWarns(t *testing.T) {
+	const want = "example.com/leaf v1.1.0: example.com/lib v1.0.0 allows example.com/leaf >= v1.2.0 only (go.mod); go refuses go.mod until a restore raises it to v1.2.0"
+	require := func(lines string) func(map[string]string) {
+		return func(files map[string]string) { files["go.mod"] += lines }
+	}
+	const direct = "require example.com/leaf v1.3.0\n"
+	for _, tc := range []highestCase{
+		{"add", "add", "v1.1.0", require(""), "go.mod", "example.com/leaf v1.1.0", "", want},
+		{"add, as needed", "add", "v1.2.0", require(""), "go.mod", "example.com/leaf v1.2.0", "", ""},
+		{"update", "update", "v1.1.0", require(direct), "go.mod", "example.com/leaf v1.1.0", "", want},
+		{"update, an indirect line", "update", "v1.1.0", require("require example.com/leaf v1.3.0 // indirect\n"), "go.mod", "example.com/leaf v1.1.0", "", want},
+		{"update, as needed", "update", "v1.2.0", require(direct), "go.mod", "example.com/leaf v1.2.0", "", ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) { runHighest(t, "go", "go.mod", tc, "example.com/app") })
+	}
+}
+
 // A Gradle version named below what another module needs is written with a
 // warning that names the module and the version Gradle installs. A constraint is
 // refused instead, since it would do nothing, also one that the root script
