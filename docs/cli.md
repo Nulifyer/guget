@@ -290,12 +290,13 @@ and deprecation fields of each row:
 
 The filters combine as "any of": `--deprecated --vulnerable` keeps rows that
 are deprecated, vulnerable, or both. `dotnet list package` accepts only one of
-its matching options at a time. `--vulnerable` and `--deprecated` judge the
-same version its options do, and `--outdated` matches `dotnet list package
---outdated` under `--update-target stable`, as described below.
+its matching options at a time.
 
-Rows compare the restored version, as `dotnet list package` does. When restore
-metadata is missing they use the requested version. A row's update target
+`--vulnerable` and `--deprecated` judge the restored version, as `dotnet list
+package` does, or the requested version when the project is not restored.
+`--outdated` compares with the version in the project file, because that is the
+one `update` changes. A project that asks for 1.0.0 and restores 2.0.0 is
+outdated when `update PACKAGE` would write 2.0.0. A row's update target
 depends on the [update target](settings.md#update-target) setting; override it
 for one run with `--update-target`:
 
@@ -304,7 +305,8 @@ guget list --project ./src --outdated --update-target stable --format json
 ```
 
 With `--update-target stable`, `updateTarget` is the `Latest` version that
-`dotnet list package --outdated` reports for a stable reference. For a
+`dotnet list package --outdated` reports for a stable reference, unless another
+package or a linked project keeps `update PACKAGE` below it. For a
 reference on a prerelease, it is the `Latest` that
 `dotnet list package --outdated --include-prerelease` reports until a stable
 version newer than the reference is listed, and then the newest stable. See
@@ -335,8 +337,9 @@ you pass `--timeout`, which then bounds the whole command. When the metadata
 of some packages is missing, for example because a package is on no source or
 one source failed, those rows keep `null` fields, filters drop them, a warning
 names them, and the command exits 7. When every source fails, it exits 3.
-When a source's vulnerability data cannot be read, a warning names the source,
-vulnerabilities are not checked against that data, and the command exits 7. An
+When a source's vulnerability data cannot be read, a warning names the source
+and the command exits 7. A row with no advisory from another source then has
+`vulnerable: null` and the reason in `advisoryError`. An
 audit source that publishes no vulnerability data only gets a warning, as in
 restore (NU1905).
 
@@ -380,9 +383,9 @@ These fields are `null`, or `[]` for arrays, until metadata is fetched:
 
 | Field | Meaning |
 | --- | --- |
-| `updateTarget` | Version an update would write under the update target, or `null` when it would write nothing. Outside NuGet it takes the other packages and projects [into account](#other-ecosystems). It is judged against the version in use: the restored one when the project is restored. For projects [linked by `ProjectReference`](#let-guget-choose-the-version) it is the version they share, judged the same way. |
+| `updateTarget` | Version `update PACKAGE` would write under the update target, or `null` when it would write nothing. It takes the other packages and projects [into account](#other-ecosystems), so projects [linked by `ProjectReference`](#let-guget-choose-the-version) get the version they share. A read-only row has the version it could take. |
 | `updateTargetCompatibility` | `compatible`, `fallback` (usable through AssetTargetFallback, restore warns NU1701), `dropped` (usable, but the package [stopped building for the project's .NET](settings.md#versions-without-a-build-for-your-net); only under `stable`, or when the project is already on such a version), `incompatible` (only under `stable`), `unknown` (Guget does not know the project's target framework, so it cannot check; only under `stable`), or `null` without an update target. Other ecosystems fill it when the registry says which platform the version needs, and leave it `null` when it does not. |
-| `updateTargetLimit` | Why `updateTarget` is older than `latestStable`, or why there is none while `latestStable` is newer: `platform` (the newer versions need a newer `platform`, or have no build for the project's .NET), `unchecked` (their platform was not checked, or outside NuGet a source failed for a package or project that has a say in the version), `hold` (a [pinned range](#pinned-ranges) keeps the update inside it), `dependency` (another installed package allows only older versions, or the newer versions need a package that the update target keeps back; outside NuGet also a package or project that shares the version, or a linked project), `constraints` (a pip constraints file rules them out), or `range` (Go stays on the module's major version). `null` when nothing holds the update back. Under the `stable` update target it is `null` too, except outside NuGet for `dependency` and `unchecked`. |
+| `updateTargetLimit` | Why `updateTarget` is older than `latestStable`, or why there is none while `latestStable` is newer: `platform` (the newer versions need a newer `platform`, or have no build for the project's .NET), `unchecked` (their platform was not checked, or a source failed for a package or project that has a say in the version), `hold` (a [pinned range](#pinned-ranges) keeps the update inside it), `dependency` (another installed package allows only older versions, or the newer versions need a package that the update target keeps back, or a package or project that shares the version, or a linked project, cannot take them), `constraints` (a pip constraints file rules them out), or `range` (Go stays on the module's major version). `null` when nothing holds the update back. Under the `stable` update target it is `null` too, except for `dependency` and `unchecked`. |
 | `latestStable` | Newest listed stable version, ignoring frameworks. |
 | `latestVersion` | Newest listed version, including prereleases. |
 | `vulnerable` | `true` when the row's version has known vulnerabilities. Informational advisories do not count. |
@@ -390,8 +393,8 @@ These fields are `null`, or `[]` for arrays, until metadata is fetched:
 | `deprecated` | `true` when the row's version is deprecated. |
 | `deprecationReasons` | Reasons the source gives, such as `Legacy` or `CriticalBugs`. |
 | `alternatePackage` | Package the source recommends instead, or `null`. |
-| `metadataError` | Why another ecosystem's registry could not answer for the row, or `null`. Always `null` for NuGet. |
-| `advisoryError` | Why advisories were not checked for another ecosystem's row, or `null`. `vulnerable` is then `null`. |
+| `metadataError` | Why no source or registry could answer for the row, or `null`. |
+| `advisoryError` | Why advisories were not checked for the row, or `null`. `vulnerable` is then `null`. |
 | `advisoryVersion` | The version `vulnerable` and `advisories` describe when no lockfile has the package: the newest one the declaration allows, which an install would take. Left out otherwise. |
 | `lockfileBehind` | `true` when another ecosystem's lockfile resolves an older version than the manifest asks for. Always `false` for NuGet. |
 
@@ -635,10 +638,8 @@ keeps at a [version with a build for the project's
 .NET](settings.md#versions-without-a-build-for-your-net):
 `Microsoft.Extensions.Http.Polly stops at 10.0.16 in App.csproj, not 11.0.1: it
 needs Microsoft.Extensions.Http >=11.0.1, kept at 10.0.16 (App.csproj)`. Guget
-follows the dependencies of the versions it is about to write for this, so for
-NuGet `update` can write an older version than `list` shows as `updateTarget`, or
-refuse to write one. In every other ecosystem `updateTarget` is the version
-`update PACKAGE` writes.
+follows the dependencies of the versions it is about to write for this. `list`
+does too, so its `updateTarget` is the version `update PACKAGE` writes.
 
 A version written to a shared file, such as `Directory.Packages.props` or an
 imported props file, applies to every project that takes the package's

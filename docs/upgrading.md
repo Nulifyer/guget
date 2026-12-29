@@ -7,7 +7,8 @@ scripts.
 
 `list`, `show`, `search`, `sources`, `remove`, and `restore` take the flags
 they took in v1.12.0, as do `add --version` and `update --version`. What they do in some cases has
-changed: see [update](#update) and [add and remove](#add-and-remove). The
+changed: see [update](#update), [add and remove](#add-and-remove), and
+[list and show](#list-and-show). The
 `--latest-stable` flag [is gone](#the---latest-stable-flag-is-gone). Exact pins
 still stay unless you pass `--include-pinned`, and
 [exit codes](cli.md#read-exit-codes) mean the same.
@@ -136,6 +137,26 @@ ecosystem, and as in the TUI. For a script written against v1.12.0:
 | `add` to several projects, where one has the package or shares another central version of it | Exit 0 when one has the package, exit 4 with nothing written for the central version | Adds it to the others, names each project it left in `warnings`, and exits 7 |
 | `add` without `--restore` | No warning | `warnings` names the projects to restore, as for `remove` |
 | `add --kind Directory.Build.props` | No such flag | Adds the reference to that imported file |
+
+## List and show
+
+`updateTarget` in `list` is now the version `update PACKAGE` writes, and
+`--outdated` lists the rows that have one. `show PACKAGE` prints the same rows
+as before. For a script written against v1.12.0:
+
+| Case | `list` in v1.12.0 | Now |
+| --- | --- | --- |
+| A range with an upper bound, or a float such as `1.*` | `updateTarget` is the newest version, even past the range | The newest version inside the range, or `null` |
+| Another package in the project allows only older versions | The newest version | The newest version that package allows |
+| Projects linked by `ProjectReference`, where one cannot take the newest version | The newest version for each project | The version they can share |
+| A central version shared by projects with different sources | Each project's row has the newest version its own sources list, in `latestStable` too | The newest version the sources of all of them list |
+| A package with one version per target framework | One `updateTarget` that has to suit every framework, or `null` | Each framework's row has its own |
+| A project restored at a newer version than its file asks for | `null` | The version `update` writes to the file |
+| A new version that needs a package version no source has | The new version | The newest version that can be restored, or `null` |
+| A version an MSBuild expression computes, in a project that is not restored | The newest version | `null` |
+| A target framework Guget cannot read | The newest version | `null` |
+| A source's vulnerability data cannot be read | `vulnerable` is `false` | `vulnerable` is `null` when no other source reports an advisory. `advisoryError` has the reason, and `--vulnerable` counts these packages in a warning |
+| A source fails | `source NAME unavailable: ...` and `metadata for A unavailable: ...` in `warnings` | One line for each reason, starting with `nuget:` and naming the packages. The row has the reason in `metadataError`. The exit code is still 7, or 3 when every source fails |
 
 ## JSON output
 

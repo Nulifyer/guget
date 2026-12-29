@@ -140,18 +140,18 @@ used for that source. Guget names a NuGet source by its key in `NuGet.Config`,
 here `company`, and says what it answered in the same words in the CLI and the
 TUI.
 
-A CLI command warns once for each failed source. The warning says what the
-failure left out and what to do next. A package that only that source may supply
-gets a line of its own:
+A CLI command warns once for each thing the failure left unknown, and names up
+to three of the packages:
 
 ```text
-guget: warning: source company wants credentials, and none were found for it: 2 packages may lack newer versions, vulnerabilities not checked; add credentials for it to NuGet.Config, or install a credential provider
-guget: warning: metadata for Acme.Widgets unavailable: source company failed
+guget: warning: nuget: metadata unavailable: source company wants credentials, and none were found for it (Acme.Widgets)
+guget: warning: nuget: vulnerabilities not checked: source company wants credentials, and none were found for it (Newtonsoft.Json)
 ```
 
-With `--format json`, that package's row has the same words in
-`metadataError`, and a row whose vulnerability data the source should have
-supplied has them in `advisoryError`.
+`metadata may be incomplete` means another source answered, so the package may
+have newer versions than Guget shows. With `--format json`, the row of a package
+no source answered for has the reason in `metadataError`, and a row whose
+vulnerabilities were not checked has it in `advisoryError`.
 
 In the TUI, `u` on a package whose lookup failed, and the detail panel's
 `lookup failed`, say the same. The status line starts with
@@ -159,13 +159,13 @@ In the TUI, `u` on a package whose lookup failed, and the detail panel's
 has one line for the source, such as
 `NuGet company: 1 package not checked: did not answer within 30s`.
 
-| Words | Meaning | CLI next step |
+| Words | Meaning | Next step |
 | --- | --- | --- |
-| `company wants credentials, and none were found for it` | A 401 or 403, and Guget sent no credentials. | `add credentials for it to NuGet.Config, or install a credential provider` |
-| `company refused the credentials` | A 401 or 403 to the credentials from `NuGet.Config` or a credential provider. | `check its credentials in NuGet.Config, or sign in again` |
-| `company could not be found (DNS)` | The host name in the source URL does not resolve. | `check its URL in NuGet.Config` |
-| `company is not a NuGet V3 service index` | The URL answers with something else, such as a web page or a NuGet V2 feed. | `check that its URL in NuGet.Config is a NuGet V3 service index` |
-| `company answered with a server error (500)` | The server failed. | `try again later` |
+| `company wants credentials, and none were found for it` | A 401 or 403, and Guget sent no credentials. | Add credentials for it to `NuGet.Config`, or install a credential provider. |
+| `company refused the credentials` | A 401 or 403 to the credentials from `NuGet.Config` or a credential provider. | Check its credentials in `NuGet.Config`, or sign in again. |
+| `company could not be found (DNS)` | The host name in the source URL does not resolve. | Check its URL in `NuGet.Config`. |
+| `company is not a NuGet V3 service index` | The URL answers with something else, such as a web page or a NuGet V2 feed. | Check that its URL in `NuGet.Config` is a NuGet V3 service index. |
+| `company answered with a server error (500)` | The server failed. | Try again later. |
 | `company did not answer` | No answer within the 15 seconds Guget gives a request. | None. |
 | `HOST refused the request as unauthorized (credentials missing or refused)` | A 401 from a registry of another ecosystem. | None. |
 | `HOST refused access (403 Forbidden)` | A 403 from a registry of another ecosystem. | None. |
