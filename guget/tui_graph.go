@@ -90,8 +90,9 @@ type graphView struct {
 	vulnerable int
 	fixes      map[int][]graphFix
 	// declared are the vulnerable packages a project declares itself, which
-	// have no fix plan: u updates them.
+	// have no fix plan; moves say what the package list can do for them.
 	declared map[int]bool
+	moves    []declaredMove
 	// root is the workspace folder, for the files a fix names.
 	root string
 }
@@ -248,12 +249,34 @@ func (gv *graphView) fixLines(node, width int) []string {
 		lines = append(lines, p.lines...)
 	}
 	if gv.declared[node] {
-		lines = append(lines, styleMuted.Render("declared: u in the package list updates it"))
+		lines = append(lines, styleMuted.Render("declared: "+gv.declaredAdvice(node)))
 	}
 	if len(lines) == 0 && node >= 0 && node < len(gv.src.Nodes) && gv.src.Nodes[node].Alert {
 		lines = append(lines, styleMuted.Render(fmt.Sprintf("not planned: T plans the first %d", ecoTransitivePlanLimit)))
 	}
 	return lines
+}
+
+// declaredAdvice says how to move a vulnerable package that projects
+// declare: the easiest way any of them has.
+func (gv *graphView) declaredAdvice(node int) string {
+	n, by, known := gv.nodes[node], moveNone, false
+	for _, move := range gv.moves {
+		if move.ecosystem == n.ecosystem && samePackage(n.ecosystem, n.name, move.name) {
+			by, known = max(by, move.by), true
+		}
+	}
+	switch {
+	case !known || by == moveUpdate:
+		return "u in the package list updates it"
+	case by == movePick:
+		return "v in the package list picks a newer version"
+	case by == moveUnknown:
+		return "newer versions not known"
+	case by == moveReadOnly:
+		return "read-only here"
+	}
+	return "no newer version"
 }
 
 // fixHeight is how many rows the cursor's fix plans take under the

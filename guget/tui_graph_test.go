@@ -522,3 +522,80 @@ func TestGraphOpensOnThePackageListsPackageOnly(t *testing.T) {
 		}
 	}
 }
+
+// Under the drawing, a vulnerable package the project declares names the key
+// that moves it, if one does.
+func TestGraphNamesTheKeyThatMovesADeclaredPackage(t *testing.T) {
+	for _, tt := range []struct {
+		name     string
+		versions []ecosystem.PublishedVersion
+		readOnly bool
+		want     string
+	}{
+		{"an update target", npmVersions("18.3.1", "18.2.0"), false, "declared: u in the package list updates it"},
+		{"only one the project cannot use", []ecosystem.PublishedVersion{
+			{Version: "19.0.0", Compat: ecosystem.Incompatible}, {Version: "18.2.0", Compat: ecosystem.Compatible},
+		}, false, "declared: v in the package list picks a newer version"},
+		{"nothing newer", npmVersions("18.2.0", "18.1.0"), false, "declared: no newer version"},
+		{"no versions", nil, false, "declared: newer versions not known"},
+		{"read-only", npmVersions("18.3.1", "18.2.0"), true, "declared: read-only here"},
+	} {
+		for _, all := range []bool{false, true} {
+			m, _, _ := newManagedEcosystemApp(t)
+			selectEcoProject(t, m, ecosystem.NPM)
+			p := m.selectedEco()
+			p.assessments = make([]ecosystem.Assessment, len(p.project.Dependencies))
+			for i := range p.project.Dependencies {
+				if dep := &p.project.Dependencies[i]; dep.Name == "react" {
+					dep.Resolved, dep.Edit.Supported = "18.2.0", !tt.readOnly
+					p.assessments[i] = ecosystem.Assessment{Versions: tt.versions, Advisories: []ecosystem.Advisory{{ID: "GHSA-1", Severity: "high"}}}
+				}
+			}
+			m.rebuildPackageRows()
+			moves := m.declaredMoves(p)
+			if all {
+				m.selectProjectIndex(0)
+				moves = m.declaredMoves(m.eco.projects...)
+			}
+			src := projectGraphModel(ecosystem.Graph{Nodes: []ecosystem.GraphNode{{Name: "react", Version: "18.2.0", Direct: true}}}, ecosystem.NPM)
+			src.markVulnerable(ecosystem.Graph{Nodes: []ecosystem.GraphNode{{Name: "react", Direct: true}}}, ecosystem.NPM, nil, declaredVulnerable(p))
+			gv := newGraphView(src, 0)
+			gv.moves = moves
+			if got := text.Strip(strings.Join(gv.fixLines(0, 80), "\n")); got != tt.want {
+				t.Errorf("%s, all projects %v: %q, want %q", tt.name, all, got, tt.want)
+			}
+		}
+	}
+}
+
+// T hands the graph those keys, for one project and for all.
+func TestGraphOpensWithTheKeysThatMoveItsPackages(t *testing.T) {
+	m, _, _ := newManagedEcosystemApp(t)
+	selectEcoProject(t, m, ecosystem.NPM)
+	p := m.selectedEco()
+	p.assessments = make([]ecosystem.Assessment, len(p.project.Dependencies))
+	for i := range p.project.Dependencies {
+		if dep := &p.project.Dependencies[i]; dep.Name == "react" {
+			dep.Resolved = "18.2.0"
+			p.assessments[i] = ecosystem.Assessment{Versions: npmVersions("18.2.0"), Advisories: []ecosystem.Advisory{{ID: "GHSA-1", Severity: "high"}}}
+		}
+	}
+	m.rebuildPackageRows()
+	for _, open := range []func() ui.Effect{func() ui.Effect { return m.openEcoGraph(p) }, m.openWorkspaceGraph} {
+		msg := open()().(ecoTreeReadyMsg)
+		if msg.graph == nil {
+			t.Fatalf("no graph: %v", msg.err)
+		}
+		node := msg.graph.src.Nodes
+		for i := range node {
+			if msg.graph.declared[i] {
+				if got := msg.graph.declaredAdvice(i); got != "no newer version" {
+					t.Errorf("%s: %q", node[i].Name, got)
+				}
+			}
+		}
+		if len(msg.graph.declared) != 1 {
+			t.Errorf("%d declared vulnerable packages", len(msg.graph.declared))
+		}
+	}
+}

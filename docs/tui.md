@@ -838,7 +838,9 @@ Once the graph shows, `T` checks the transitive packages for vulnerabilities
 in the background, through each project's own registries, so a private
 package is never named to a public service. Each vulnerable one is marked `▲`.
 A vulnerable package that a project declares itself is marked too, from its
-row in the package list, and `u` there updates it. With the cursor on a
+row in the package list. With the cursor on it, the line under the drawing says
+which key there moves it: `u` when the row has an update, `v` when only a
+version you pick is newer, or `no newer version`. With the cursor on a
 transitive one, its severity, the path that brings it in, and its fix
 plan show under the drawing, best first: a lockfile move, an update of the
 package that requires it, the same past its range, then an override. On All

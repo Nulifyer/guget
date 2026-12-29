@@ -1184,7 +1184,7 @@ func (m *App) openEcoGraph(p *ecoProject) ui.Effect {
 		selected = row.eco.Dep.Name
 	}
 	file := filepath.ToSlash(m.relativePath(p.project.Manifest))
-	root, declared := m.projectDir, declaredVulnerable(p)
+	root, declared, moves := m.projectDir, declaredVulnerable(p), m.declaredMoves(p)
 	return func() ui.Event {
 		pm, err := packageManagerOf(p.adapter)
 		if err != nil {
@@ -1204,7 +1204,7 @@ func (m *App) openEcoGraph(p *ecoProject) ui.Effect {
 			start = src.find(selected)
 		}
 		gv := newGraphView(src, start)
-		gv.base, gv.root, gv.problem = ecoProjectName(p)+graphQuality(g), root, graphProblem(g)
+		gv.base, gv.root, gv.problem, gv.moves = ecoProjectName(p)+graphQuality(g), root, graphProblem(g), moves
 		assess := func() ui.Event {
 			report := assessEcoTransitive(ctx, p, g)
 			if ctx.Err() != nil {
@@ -1251,7 +1251,7 @@ func (m *App) openWorkspaceGraph() ui.Effect {
 		declared[i] = declaredVulnerable(p)
 		files[i] = filepath.ToSlash(m.relativePath(p.project.Manifest))
 	}
-	root := m.projectDir
+	root, moves := m.projectDir, m.declaredMoves(projects...)
 	return func() ui.Event {
 		gps := make([]graphProject, len(projects))
 		graphs, errs := readGraphs(ctx, projects)
@@ -1280,7 +1280,7 @@ func (m *App) openWorkspaceGraph() ui.Effect {
 			}
 		}
 		gv := newGraphView(src, start)
-		gv.base, gv.root = "All Projects", root
+		gv.base, gv.root, gv.moves = "All Projects", root, moves
 		for _, gp := range gps {
 			if gp.unread {
 				gv.unread = append(gv.unread, gp.name)
@@ -1334,6 +1334,76 @@ func declaredVulnerable(p *ecoProject) []string {
 		}
 	}
 	return out
+}
+
+// declaredMove is what the package list can do for a package a project
+// declares.
+type declaredMove struct {
+	ecosystem ecosystem.ID
+	name      string
+	by        moveBy
+}
+
+// moveBy orders the ways to move a package, the easiest last.
+type moveBy int
+
+const (
+	moveNone     moveBy = iota // nothing newer
+	moveReadOnly               // guget cannot edit the declaration
+	moveUnknown                // its versions are not known
+	movePick                   // only v, with a version the user picks
+	moveUpdate                 // u
+)
+
+// declaredMoves are the ways to move each vulnerable package projects
+// declare, from its row in the package list, or its own when a filter hides
+// that.
+func (m *App) declaredMoves(projects ...*ecoProject) []declaredMove {
+	shown := map[ecoRef]*model.Row{}
+	for i := range m.packages.rows {
+		if e := m.packages.rows[i].eco; e != nil {
+			for _, ref := range e.refs {
+				shown[ref] = &e.Row
+			}
+		}
+	}
+	var out []declaredMove
+	for _, p := range projects {
+		vulnerable := declaredVulnerable(p)
+		for i, dep := range p.project.Dependencies {
+			if !slices.Contains(vulnerable, dep.Name) {
+				continue
+			}
+			ref := ecoRef{project: p, index: i}
+			row := shown[ref]
+			if row == nil {
+				own := rowOf([]ecoRef{ref})
+				row = &own
+			}
+			out = append(out, declaredMove{ecosystem: p.project.Ecosystem, name: dep.Name, by: moveOf(row)})
+		}
+	}
+	return out
+}
+
+// moveOf is how row's package can move to a newer version.
+func moveOf(row *model.Row) moveBy {
+	newer := func(v ecosystem.PublishedVersion) bool {
+		return ecosystem.Newer(row.Versioning(), v.Version, row.Current)
+	}
+	switch {
+	case !slices.ContainsFunc(row.Refs, func(ref model.Ref) bool { return ref.Dependency().Edit.Supported }):
+		return moveReadOnly
+	case row.UpdateTo() != "" || row.PastHold != "":
+		return moveUpdate
+	case row.Stable != "" || row.HeldBack:
+		return movePick
+	case row.State != model.Assessed || row.Assessment == nil || len(row.Assessment.Versions) == 0 || row.Current == "":
+		return moveUnknown
+	case slices.ContainsFunc(row.Assessment.Versions, newer):
+		return movePick
+	}
+	return moveNone
 }
 
 // noGraphWhy is why a project has no graph, short enough for the caption:
