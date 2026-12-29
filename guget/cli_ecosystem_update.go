@@ -773,6 +773,9 @@ func lockfilesBehind(workspace string, touched, projects []*ecoProject, moves []
 		}
 	}
 	for _, move := range moves {
+		if move.edited {
+			continue // its edit has the row
+		}
 		for _, p := range projects {
 			if !slices.Contains(move.manifests, p.project.Manifest) {
 				continue
@@ -781,7 +784,11 @@ func lockfilesBehind(workspace string, touched, projects []*ecoProject, moves []
 			if r.Lockfile == "" {
 				r.Lockfile = move.lockfile
 			}
-			command := fmt.Sprintf("guget update %s --version %s --file %s --restore", move.name, move.version, relOrAbs(workspace, p.project.Manifest))
+			version := " --version " + move.version
+			if _, raises := p.adapter.(ecosystem.PickUpdater); raises && !move.transitive {
+				version = "" // named, it would raise the declaration too
+			}
+			command := fmt.Sprintf("guget update %s%s --file %s --restore", move.name, version, relOrAbs(workspace, p.project.Manifest))
 			r.PendingMoves = append(r.PendingMoves, pendingMoveRow{Package: move.name, Version: move.version, Command: command})
 		}
 	}
@@ -791,7 +798,9 @@ func lockfilesBehind(workspace string, touched, projects []*ecoProject, moves []
 // lockfileWarnings say what rows leave behind and how to bring it along:
 // the lockfiles behind the edits, which a restore updates, and each move
 // inside a declared spec, which nothing made and which only --restore on
-// the same command makes, since a later restore does not know of it.
+// the same command makes, since a later restore does not know of it. For a
+// picked version whose declaration was edited, they name the tool's command
+// that locks exactly it.
 func lockfileWarnings(workspace string, rows []lockfileBehindRow, moves []pendingMove, edited bool) []string {
 	var warnings []string
 	var lockfiles, restore []string
@@ -815,6 +824,15 @@ func lockfileWarnings(workspace string, rows []lockfileBehindRow, moves []pendin
 		}
 		warnings = append(warnings, fmt.Sprintf("Guget runs no package manager; to bring %s up to date, pass --restore, or run %s later",
 			strings.Join(lockfiles, ", "), command))
+	}
+	for _, move := range moves {
+		if move.edited && len(move.commands) > 0 {
+			where := ""
+			if dir := relOrAbs(workspace, filepath.Dir(move.lockfile)); dir != "." {
+				where = " in " + dir
+			}
+			warnings = append(warnings, fmt.Sprintf("restore alone may lock another %s than %s; to lock %s, run%s: %s", move.name, move.version, move.version, where, lockfileRefresh{commands: move.commands}))
+		}
 	}
 	for _, row := range rows {
 		for _, move := range row.PendingMoves {

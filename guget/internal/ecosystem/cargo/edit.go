@@ -41,6 +41,57 @@ func (a *Adapter) UpdateVersion(_ context.Context, pending []edit.Change, projec
 	return u, nil
 }
 
+var _ ecosystem.PickUpdater = (*Adapter)(nil)
+
+// UpdatePicked is UpdateVersion for a version the user named: inside the
+// requirement it raises the requirement too ("0.4.20" to "0.4.25"), unless
+// that is what the requirement says already ("0.4.*") or it has no form to
+// rewrite.
+func (a *Adapter) UpdatePicked(ctx context.Context, pending []edit.Change, project ecosystem.Project, dep int, version string) (ecosystem.Update, error) {
+	u, err := a.UpdateVersion(ctx, pending, project, dep, version)
+	if err != nil || len(u.Commands) == 0 {
+		return u, err
+	}
+	spec := project.Dependencies[dep].EffectiveSpec
+	if raised, ok := (Versioning{}).Rewrite(spec, version); !ok || raised == spec {
+		return u, nil
+	}
+	change, err := a.editVersionWith(pending, project, dep, version)
+	if err != nil {
+		return ecosystem.Update{}, err
+	}
+	u.Changes, u.Commands = []edit.Change{change}, lockAfterEdit(project, project.Dependencies[dep].Name, version)
+	for i := range u.Lock {
+		u.Lock[i].Refresh = false
+	}
+	return u, nil
+}
+
+// lockAfterEdit locks name at exactly version once the requirement asks for
+// it or newer. Cargo.lock's version no longer fits then, and cargo update
+// --precise alone takes the newest that does: --workspace makes that move
+// first, and --precise the one from there. The package ID names the
+// compatible series, since what the first run locks is not known.
+func lockAfterEdit(project ecosystem.Project, name, version string) []ecosystem.Command {
+	v, err := parseVersion(version)
+	if err != nil {
+		return nil
+	}
+	series := fmt.Sprint(v.major)
+	switch {
+	case v.major != 0:
+	case v.minor != 0:
+		series = fmt.Sprintf("0.%d", v.minor)
+	default:
+		series = fmt.Sprintf("0.0.%d", v.patch)
+	}
+	dir := filepath.Dir(project.Lockfile)
+	return []ecosystem.Command{
+		{Dir: dir, Argv: []string{"cargo", "update", "--workspace"}},
+		{Dir: dir, Argv: []string{"cargo", "update", "-p", name + "@" + series, "--precise", version}},
+	}
+}
+
 // nativeLock reports whether guget writes project's lockfile itself.
 func nativeLock(project ecosystem.Project) bool {
 	return project.Lockfile != "" && filepath.Base(project.Lockfile) == "Cargo.lock"

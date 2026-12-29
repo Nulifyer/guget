@@ -26,11 +26,12 @@ type filePlan struct {
 // one declaration, or several of one package that its adapter writes in one
 // change (ecosystem.JointUpdater). The update's Changes are the step's own:
 // an edit goes from the file as the steps before left it, and has the Path
-// the file has in pending. A refused step leaves the plan as it was.
-func (f *filePlan) step(ctx context.Context, refs []ecoRef, versions []string) (ecosystem.Update, error) {
+// the file has in pending. A refused step leaves the plan as it was. picked
+// is set for a version the user named (ecosystem.PickUpdater).
+func (f *filePlan) step(ctx context.Context, refs []ecoRef, versions []string, picked bool) (ecosystem.Update, error) {
 	var update ecosystem.Update
 	own, err := f.plan(func(pending []edit.Change) (_ []edit.Change, err error) {
-		update, err = planUpdate(ctx, pending, refs, versions)
+		update, err = planUpdate(ctx, pending, refs, versions, picked)
 		return update.Changes, err
 	})
 	if err != nil {
@@ -111,8 +112,11 @@ func readAhead(ctx context.Context, updates []ecoUpdate) {
 }
 
 // planUpdate has the adapter plan refs' update (step).
-func planUpdate(ctx context.Context, pending []edit.Change, refs []ecoRef, versions []string) (ecosystem.Update, error) {
+func planUpdate(ctx context.Context, pending []edit.Change, refs []ecoRef, versions []string, picked bool) (ecosystem.Update, error) {
 	first := refs[0].project
+	if picker, ok := first.adapter.(ecosystem.PickUpdater); ok && picked && len(refs) == 1 {
+		return picker.UpdatePicked(ctx, pending, first.project, refs[0].index, versions[0])
+	}
 	joint, ok := first.adapter.(ecosystem.JointUpdater)
 	if !ok || len(refs) == 1 {
 		return first.adapter.UpdateVersion(ctx, pending, first.project, refs[0].index, versions[0])

@@ -323,9 +323,10 @@ func missedMoves(ctx context.Context, root string, projects []*ecoProject, moves
 				continue
 			}
 			for _, version := range lockedVersions(ctx, p, move.name) {
-				// The tool may know a version newer than the move's.
+				// The tool may know a version newer than the move's, but
+				// a picked one is locked as named.
 				c, ok := p.adapter.Versioning().Compare(version, move.version)
-				made = made || version == move.version || ok && (c == 0 || c > 0 && !movesDown(projects, move))
+				made = made || version == move.version || ok && (c == 0 || c > 0 && !move.edited && !movesDown(projects, move))
 				at = cmp.Or(at, version)
 			}
 		}

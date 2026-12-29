@@ -324,11 +324,11 @@ func TestTheStableTargetDoesNotWarnOfNeeds(t *testing.T) {
 	}
 }
 
-// A version picked inside the declared range moves in the lockfile alone, when
+// A picked version the declared range says already moves in the lockfile alone, when
 // r runs: v says what stands in its way then too.
 func TestAPickedLockfileMoveWarnsToo(t *testing.T) {
 	bubble(func(t *testing.T) {
-		work := bulkCase{files: uvFiles([]string{"clicky>=8.0", "capper>=1.0.0"}, "clicky 8.0.4", "capper 1.0.0")(t)}
+		work := bulkCase{files: uvFiles([]string{"clicky==8.*", "capper>=1.0.0"}, "clicky 8.0.4", "capper 1.0.0")(t)}
 		g := newGoldenApp(t, work.write(t), 200, 40)
 		g.m.focus = focusPackages
 		g.selectPackage("clicky")

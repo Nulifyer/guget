@@ -106,7 +106,7 @@ func TestCLIUpdateInRangeWaitsForRestore(t *testing.T) {
 		t.Fatalf("cargo ran %q", got)
 	}
 	plan = decodePlan(t, stdout)
-	move := pendingMoveRow{Package: "serde", Version: "1.0.200", Command: "guget update serde --version 1.0.200 --file Cargo.toml --restore"}
+	move := pendingMoveRow{Package: "serde", Version: "1.0.200", Command: "guget update serde --file Cargo.toml --restore"}
 	if plan.Status != "unchanged" || len(plan.Changes) != 0 || len(plan.Changed) != 0 || len(plan.LockfilesBehind) != 1 || plan.LockfilesBehind[0].Edited ||
 		plan.LockfilesBehind[0].Lockfile != lockfile || len(plan.LockfilesBehind[0].PendingMoves) != 1 || plan.LockfilesBehind[0].PendingMoves[0] != move {
 		t.Errorf("status %q, changed %q, lockfilesBehind %+v", plan.Status, plan.Changed, plan.LockfilesBehind)
@@ -121,7 +121,7 @@ func TestCLIUpdateInRangeWaitsForRestore(t *testing.T) {
 
 	// With --restore the move runs, then the restore, in the lockfile's
 	// directory.
-	code, stdout, stderr = runHermetic(t, append(args, "--version", "1.0.200", "--restore")...)
+	code, stdout, stderr = runHermetic(t, append(args, "--restore")...)
 	if code != ExitSuccess {
 		t.Fatalf("update --restore: code %d: %s", code, stderr)
 	}
@@ -154,7 +154,8 @@ func TestCLIUpdateInRangeWaitsForRestore(t *testing.T) {
 func TestCLIUpdateInRangeRestoreFailureExitsAsARestoreFailure(t *testing.T) {
 	resetEcosystemsAfter(t)
 	root, _ := cargoMoveWorkspace(t, "fail")
-	code, stdout, stderr := runHermetic(t, "update", "serde", "--project", root, "--file", "Cargo.toml", "--version", "1.0.200", "--restore", "--format", "json")
+	useCrateIndex(t, root, "serde", "1.0.190", "1.0.193", "1.0.200")
+	code, stdout, stderr := runHermetic(t, "update", "serde", "--project", root, "--file", "Cargo.toml", "--restore", "--format", "json")
 	if code != ExitRestore {
 		t.Fatalf("code %d, want %d: %s", code, ExitRestore, stderr)
 	}

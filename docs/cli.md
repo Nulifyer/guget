@@ -1736,22 +1736,30 @@ link or a Cargo path dependency, is left out with a warning that gives the
 reason, as in the TUI's [read-only rows](tui.md#read-only-rows). When no
 selected declaration can be edited, the command exits 4.
 
-Inside the declared range, when the project's lockfile records the package,
-the update is the package manager's own one-package move in the lockfile,
-and the manifest stays as it is: `cargo update --precise`,
-`uv lock --upgrade-package`, and, when the version is the one the tool would
-choose itself, `poetry update`, `pdm update`, and `npm update`. Those three
-take no version, so `update --version` asks the registry what the tool would
-choose, as `u` knows it, but only for a version inside the range above the
-locked one; if the registry does not answer, the manifest is edited instead,
-with a warning. The
+`update PACKAGE --version VERSION` writes the version you name into the
+declaration and the lockfile, in every ecosystem. Inside the declared range it
+raises the range's floor: `log = "0.4.20"` with `--version 0.4.25` becomes
+`log = "0.4.25"`, and `idna>=3.6` with `--version 3.7` becomes `idna>=3.7`.
+The declaration stays, and only the lockfile moves, when it says the version
+already, as `0.4.20` does for 0.4.20 and `0.4.*` for 0.4.25, or, for npm,
+Poetry, and PDM, when the version is the one the tool's own update would
+choose. Those three take no version, so Guget asks the registry what the tool
+would choose, but only for a version inside the range above the locked one; if
+the registry does not answer, the manifest is edited, with a warning. A Maven
+or Gradle range such as `[1.0,2.0)` is read-only.
+
+Without `--version`, an update inside the declared range is the package
+manager's own one-package move in the lockfile, when the lockfile records the
+package, and the manifest stays as it is: `cargo update --precise`,
+`uv lock --upgrade-package`, `poetry update`, `pdm update`, and `npm update`.
+The
 [TUI](tui.md#update-a-package-in-another-ecosystem) lists the commands. The
 plan lists such a move with the operation `update lockfile` and the lockfile
 as its path. Guget writes the move into a lockfile it writes; in one it
 leaves to the package manager, the move is made only with `--restore`, as
 part of the project's restore. Without it nothing changes, the plan has no
-row for the move, and the command exits 0, or 4 when you named the version
-with `--version`. See
+row for the move, and the command exits 0, or 4 when you named a version that
+only the lockfile can hold. See
 [lockfiles follow a restore](#lockfiles-follow-a-restore).
 
 Every other `update` edits the manifest and the lockfile and runs no package
@@ -1921,7 +1929,14 @@ When Guget cannot write a lockfile the way its tool would, a warning says
 why, as in `bun.lockb is left to restore: binary format`, and the
 lockfile is left to the package manager. After `--version`, the warning also
 says when the restore may keep the locked version, because the new range
-admits it. Without `--restore` the lockfile stays behind, and a warning on
+admits it. For Cargo and uv, a version you pick inside the range gets a warning
+with the command that locks exactly it, which `--restore` runs:
+
+```text
+restore alone may lock another log than 0.4.25; to lock 0.4.25, run: cargo update --workspace && cargo update -p log@0.4 --precise 0.4.25
+```
+
+Without `--restore` the lockfile stays behind, and a warning on
 stderr names it and how to bring it up to date:
 
 ```text
@@ -1941,7 +1956,7 @@ nothing and the plan has no row for it. After `--version` it is refused, as
 above. Otherwise a warning names the command that makes it:
 
 ```text
-serde 1.0.200 is inside the declared range, so only Cargo.lock moves; Guget runs the package manager only with --restore, so nothing changed for it. Make the move with: guget update serde --version 1.0.200 --file Cargo.toml --restore
+serde 1.0.200 is inside the declared range, so only Cargo.lock moves; Guget runs the package manager only with --restore, so nothing changed for it. Make the move with: guget update serde --file Cargo.toml --restore
 ```
 
 When an update is only such moves, it prints `no files changed: the update

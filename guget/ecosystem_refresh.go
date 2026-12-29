@@ -45,6 +45,9 @@ type pendingMove struct {
 	// transitive is set for a package the projects do not declare, which a
 	// fix moves (transitiveFix).
 	transitive bool
+	// edited is set when the declaration was edited to version too, a picked
+	// one (ecosystem.PickUpdater).
+	edited bool
 }
 
 // pendingMoves are the moves waiting for a restore, in the order they

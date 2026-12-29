@@ -48,13 +48,13 @@ func TestPickOnlyTheLockfileCanHoldIsRefusedWhenItIsLeftToRestore(t *testing.T) 
 		name, pkg, version, reason string
 		project                    func(*testing.T) (root, lockfile string)
 	}{
-		{"cargo", "serde", "1.0.200", "Cargo.lock is left to restore: Cargo.lock version 1; --restore asks cargo to move it", func(t *testing.T) (string, string) {
+		{"cargo", "serde", "1.0.190", "Cargo.lock is left to restore: Cargo.lock version 1; --restore asks cargo to move it", func(t *testing.T) (string, string) {
 			resetEcosystemsAfter(t)
 			root, _ := cargoMoveWorkspace(t, "record")
 			useCrateIndex(t, root, "serde", "1.0.190", "1.0.193", "1.0.200")
 			return root, filepath.Join(root, "Cargo.lock")
 		}},
-		{"uv", "idna", "3.7", "uv.lock is left to restore: uv.lock revision 1 is not one guget writes (2 to 5); --restore asks uv to move it", func(t *testing.T) (string, string) {
+		{"uv", "idna", "3.6", "uv.lock is left to restore: uv.lock revision 1 is not one guget writes (2 to 5); --restore asks uv to move it", func(t *testing.T) (string, string) {
 			root, lockfile := idnaProject(t, "uv", ">=3.6", "3.22", "3.6", "3.7", "3.22")
 			mustWriteFile(t, lockfile, strings.Replace(readFile(t, lockfile), "revision = 5", "revision = 1", 1))
 			return root, lockfile

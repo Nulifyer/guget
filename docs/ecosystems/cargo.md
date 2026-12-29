@@ -437,8 +437,15 @@ their versions; crates nothing needs any more are dropped. An update inside
 the requirement is `cargo update -p serde@1.0.193 --precise 1.0.200`, and
 changes only `Cargo.lock`. Cargo's cache waits for `r`.
 
-A version you pick with `v` or `--version` is also the version `Cargo.lock`
-takes, lower or higher than the one it holds. With `log = "0.4.20"` locked at
+A version you pick with `v` or `--version` goes into the requirement as you
+name it, also inside the requirement: with `log = "0.4.20"`, `guget update log
+--version 0.4.25` writes `log = "0.4.25"` and locks 0.4.25. A requirement that
+says the version already, `0.4.20` for 0.4.20 or `0.4.*` for 0.4.25, stays, and
+only `Cargo.lock` moves. So does one Guget cannot rewrite, such as
+`>=0.4.17, <0.5`.
+
+`Cargo.lock` takes the version you pick, lower or higher than the one it holds.
+With `log = "0.4.20"` locked at
 0.4.35, `guget update log --version 0.4.17` writes `log = "0.4.17"` and locks
 0.4.17, as `cargo update -p log --precise 0.4.17` does after the edit. Cargo
 refuses that when another crate needs a newer version. `Cargo.lock` then keeps
@@ -467,7 +474,11 @@ The status line then says why, as in `fuzz/Cargo.lock is left to restore:
 the workspace has a [patch] table`, and the lockfile stays behind until the
 restore above updates it. An update inside the requirement then waits for
 the restore: `r` in the TUI, or `--restore` on the same `guget update`,
-which without it refuses a `--version` that only `Cargo.lock` can hold.
+which without it refuses a `--version` that only `Cargo.lock` can hold. A
+picked version that raises the requirement is written there, and the restore
+locks exactly it with `cargo update --workspace` and then `cargo update -p
+log@0.4 --precise 0.4.25`. A warning names both, since `cargo update` alone
+takes the newest version the raised requirement allows.
 That restore runs the move first, one per crate:
 
 ```bash

@@ -416,9 +416,10 @@ func (up *ecoUpdate) makeChanges(ctx context.Context, files *filePlan) (err erro
 		for k, j := range members {
 			refs[k], versions[k] = up.edited[j], up.versions[j]
 		}
+		picked := slices.Contains(up.picked, ref)
 		update, relocked := up.relock(ref, up.versions[i])
 		if !relocked {
-			if update, err = files.step(ctx, refs, versions); err != nil {
+			if update, err = files.step(ctx, refs, versions, picked); err != nil {
 				return err
 			}
 		}
@@ -427,7 +428,6 @@ func (up *ecoUpdate) makeChanges(ctx context.Context, files *filePlan) (err erro
 			up.changeRefs = append(up.changeRefs, ref)
 			up.changeVersions = append(up.changeVersions, up.versions[i])
 		}
-		picked := slices.Contains(up.picked, ref)
 		if picked {
 			for j := range update.Lock {
 				update.Lock[j].Picked = ref.project.project.Manifest
@@ -685,7 +685,7 @@ func (up *ecoUpdate) addMove(ref ecoRef, version string, commands []ecosystem.Co
 		lockfile = ref.project.project.Manifest
 	}
 	up.moves = append(up.moves, pendingMove{eco: ref.project.project.Ecosystem, name: ref.project.project.Dependencies[ref.index].Name,
-		version: version, lockfile: lockfile, manifests: []string{ref.project.project.Manifest}, commands: commands})
+		version: version, lockfile: lockfile, manifests: []string{ref.project.project.Manifest}, commands: commands, edited: slices.Contains(up.changeRefs, ref)})
 }
 
 // lockPlan is what an update moves in one lockfile its adapter writes.

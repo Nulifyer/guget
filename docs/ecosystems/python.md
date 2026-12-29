@@ -524,7 +524,7 @@ after the edit:
 | `pdm.lock` | `pdm lock --update-reuse` 2, as lock version 4.6.0 |
 | a pip-tools `.txt` | `pip-compile` 7, run on its `.in` file or `pyproject.toml` |
 
-Guget asks the project's index and runs no tool. An update inside the
+Guget asks the project's index and runs no tool. `u` inside the
 requirement is the tool's own move and changes only the lockfile: `uv lock
 --upgrade-package NAME==VERSION`, `poetry update NAME --lock`, or `pdm
 update NAME --no-sync`. The environment waits for `r`. Guget never creates
@@ -532,7 +532,10 @@ a lockfile that is not there.
 
 When you pick a version with `v` or `--version`, the lockfile takes exactly
 that version, even below the locked one. With `idna>=3.6` locked at 3.22,
-`guget update idna --version 3.7` writes `idna>=3.7` and locks 3.7. The
+`guget update idna --version 3.7` writes `idna>=3.7` and locks 3.7. A
+requirement that says the version already, `>=3.7` or `==3.*`, stays, as it
+does in a Poetry or PDM project when the version is the one the tool's own
+update would choose. The
 lockfile is the one `uv lock --upgrade-package idna==3.7`, `poetry add
 idna==3.7 --lock`, `pdm add idna==3.7 --no-sync`, or `pip-compile
 --upgrade-package idna==3.7` writes, except that the requirement stays a

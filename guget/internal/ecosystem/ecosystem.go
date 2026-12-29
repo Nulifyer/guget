@@ -2319,6 +2319,17 @@ type LockfileMover interface {
 	MovesLockfileOnly(project Project, dep int, version string) bool
 }
 
+// PickUpdater is an adapter whose UpdateVersion moves every version inside
+// the declared spec in the lockfile alone (cargo update --precise, uv lock
+// --upgrade-package). UpdatePicked plans a version the user named, which the
+// declaration takes too: one above its floor raises the floor, and one it
+// already says as written is UpdateVersion's. The update's Commands are the
+// tool's move to exactly that version, for a lockfile guget leaves to it: a
+// restore of the edited declaration would take a newer one.
+type PickUpdater interface {
+	UpdatePicked(ctx context.Context, pending []edit.Change, project Project, dep int, version string) (Update, error)
+}
+
 // Adopter brings a dependency guget reads but cannot change under the
 // project's manifest, so it becomes an ordinary one: LibMan's copies of
 // libraries in wwwroot/lib, and libman.json entries that name no version.

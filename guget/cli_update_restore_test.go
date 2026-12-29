@@ -11,6 +11,7 @@ import (
 
 	"github.com/nulifyer/guget/internal/ecosystem"
 	"github.com/nulifyer/guget/internal/ecosystem/libman"
+	"github.com/nulifyer/guget/internal/ecosystem/nuget"
 	"github.com/nulifyer/guget/internal/ecosystem/pypi"
 )
 
@@ -133,13 +134,13 @@ func TestUpdateWithoutPackageSurvivesARefusedMove(t *testing.T) {
 }
 
 // An update that names the package fails when the version cannot be
-// reached: exit 0 would say it was.
+// reached: exit 0 would say it was. The declaration has it, the lockfile not.
 func TestUpdateOfARefusedMoveFails(t *testing.T) {
 	root, _ := lockedWorkspace(t)
 	t.Setenv("GUGET_FAKE_TOOL_REFUSE", "flask==3.0.3")
 	code, stdout, stderr := runHermetic(t, "update", "flask", "--version", "3.0.3", "--file", "py/pyproject.toml", "--project", root, "--restore", "--format", "json")
 	doc := decodePlan(t, stdout)
-	if code != ExitRestore || doc.Error == nil || !strings.Contains(*doc.Error, "flask stays at 2.2.5") || changeOf(doc, root, "py", "flask") != "unchanged 2.2.5" || len(doc.Changed) != 0 {
+	if code != ExitRestore || doc.Error == nil || !strings.Contains(*doc.Error, "flask stays at 2.2.5") || lockRow(doc, "flask") != "" || !slices.ContainsFunc(doc.Changes, func(row nuget.PlanRow) bool { return row.Operation == "unchanged" && row.Version == "2.2.5" }) || len(doc.Changed) != 1 || filepath.Base(doc.Changed[0]) != "pyproject.toml" {
 		t.Errorf("code %d, doc %+v: %s", code, doc, stderr)
 	}
 }
@@ -154,7 +155,7 @@ func TestCargoRestoreGoesOnWithoutARefusedMove(t *testing.T) {
 	if code != ExitRestore {
 		t.Errorf("code %d: %s", code, stderr)
 	}
-	if runs := recordedCalls(t, calls); len(runs) != 3 || !strings.HasSuffix(runs[2], "cargo fetch") {
+	if runs := recordedCalls(t, calls); len(runs) != 4 || !strings.HasSuffix(runs[3], "cargo fetch") {
 		t.Errorf("runs = %q", runs)
 	}
 	if doc := decodePlan(t, stdout); doc.Error == nil || !strings.Contains(*doc.Error, "serde stays at 1.0.193") {

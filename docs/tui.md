@@ -1391,7 +1391,7 @@ Guget leaves out versions the package manager would refuse:
   under **New major version** but is never offered, because moving to it
   changes imports.
 
-When the new version is inside the declared range and the project's
+When the version `u` takes is inside the declared range and the project's
 lockfile records the package, the update is the package manager's own
 one-package move in the lockfile, and the manifest stays as it is. Guget
 writes that move into the lockfile itself. When it leaves the lockfile to
@@ -1413,6 +1413,10 @@ version the range allows (npm stops at the `latest` dist-tag and passes over
 deprecated versions). Guget waits for such a move only when that is the
 version you chose, as the last status check saw it, and edits the manifest
 otherwise.
+
+A version you pick with `v` goes into the declaration too, in every ecosystem:
+picking 0.4.25 for `log = "0.4.20"` writes `log = "0.4.25"`. Only the lockfile
+moves when the declaration says the version already.
 
 Otherwise, and for pnpm, Yarn, Bun, Go, Maven, Gradle, LibMan, and pip-tools,
 Guget edits the manifest, or the file holding the shared entry, and the

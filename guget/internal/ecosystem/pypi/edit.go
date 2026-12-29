@@ -174,6 +174,33 @@ func (a *Adapter) UpdateVersion(_ context.Context, pending []edit.Change, projec
 	return u, nil
 }
 
+var _ ecosystem.PickUpdater = (*Adapter)(nil)
+
+// UpdatePicked is UpdateVersion for a version the user named: in a uv
+// project, a version inside the requirement raises its floor too (">=3.6" to
+// ">=3.7"), unless that is what the requirement says already ("==3.*") or it
+// has no form to rewrite. Poetry and PDM take no version, so UpdateVersion
+// edits theirs already.
+func (a *Adapter) UpdatePicked(ctx context.Context, pending []edit.Change, project ecosystem.Project, index int, version string) (ecosystem.Update, error) {
+	u, err := a.UpdateVersion(ctx, pending, project, index, version)
+	if err != nil || len(u.Commands) == 0 || filepath.Base(project.Lockfile) != "uv.lock" {
+		return u, err
+	}
+	spec := project.Dependencies[index].Spec
+	if raised, _, _, ok := rewriteSpec(spec, version); !ok || raised == spec {
+		return u, nil
+	}
+	change, err := a.editVersion(pending, project, index, version)
+	if err != nil {
+		return ecosystem.Update{}, err
+	}
+	u.Changes = []edit.Change{change}
+	for i := range u.Lock {
+		u.Lock[i].Refresh = false
+	}
+	return u, nil
+}
+
 // lockfileMove is the lockfile tool's update of one package, run in the
 // lockfile's directory, when version satisfies the requirement as written:
 //
