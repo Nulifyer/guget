@@ -280,7 +280,7 @@ func (r *cliRuntime) planEcoAdoptCommand(ctx context.Context, inv *cliInvocation
 	}
 	var plan ecoChangePlan
 	adopt := func([]edit.Change) ([]edit.Change, error) { return adoption.Changes, nil }
-	if err := plan.addTo(p, adopt, "add reference", adoption.Name, adoption.Version); err != nil {
+	if err := plan.addTo(p, adopt, addOperation, adoption.Name, adoption.Version); err != nil {
 		return mutationPlan{}, inv.fail(ExitRefused, "edit refused: %v", err)
 	}
 	doc.Changes = append(doc.Changes, plan.rows...)

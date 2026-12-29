@@ -132,20 +132,44 @@ func (c *ecoChangePlan) addTo(p *ecoProject, planned func(pending []edit.Change)
 		return err
 	}
 	for _, change := range own {
-		op := operation
+		op, at := operation, version
 		switch {
 		case change.Delete:
 			op = "delete file" // a LibMan library's installed file
 		case change.ReadOnly, !change.Create && bytes.Equal(change.Before, change.After):
 			continue // a guard, or what an earlier target already writes
+		case operation == addOperation:
+			op, at = addRow(p, own, change, version)
 		}
-		c.rows = append(c.rows, nuget.PlanRow{Operation: op, Package: name, Version: version, Path: change.Path})
+		c.rows = append(c.rows, nuget.PlanRow{Operation: op, Package: name, Version: at, Path: change.Path})
 		c.rows = append(c.rows, raisedRows(p.adapter, change, name)...)
 	}
 	if !slices.Contains(c.touched, p) {
 		c.touched = append(c.touched, p)
 	}
 	return nil
+}
+
+const (
+	addOperation        = "add reference"
+	addCentralOperation = "add central version"
+)
+
+// addRow is the operation and the version of the row for change, one of the
+// files an add to p writes (own). A reference that takes its version from a
+// file for several projects (Directory.Packages.props, a pnpm or Gradle
+// catalog) has no version of its own, and what the add writes in that file is
+// a central version.
+func addRow(p *ecoProject, own []edit.Change, change edit.Change, version string) (string, string) {
+	inManifest := func(c edit.Change) bool { return samePath(c.Path, ownManifest(p)) }
+	writes := bytes.Count(change.After, []byte(version)) > bytes.Count(change.Before, []byte(version))
+	switch {
+	case inManifest(change) && !writes:
+		return addOperation, ""
+	case !inManifest(change) && writes && slices.ContainsFunc(own, func(c edit.Change) bool { return !c.ReadOnly && inManifest(c) }):
+		return addCentralOperation, version
+	}
+	return addOperation, version
 }
 
 func (c *ecoChangePlan) refuse(err error) {
@@ -174,7 +198,7 @@ func planEcoAddFrom(ctx context.Context, targets []*ecoProject, kinds []string, 
 				return chooser.AddDependencySource(ctx, pending, p.project, name, version, kinds[i], source)
 			}
 			return nil, errSourceFromConfiguration(p)
-		}, "add reference", name, version)
+		}, addOperation, name, version)
 		if err != nil {
 			plan.refuse(fmt.Errorf("%s: %w", ecoProjectName(p), err))
 		}

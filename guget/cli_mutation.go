@@ -176,6 +176,12 @@ func (r *cliRuntime) runMutation(ctx context.Context, verb string, inv *cliInvoc
 	if code != ExitSuccess {
 		return code
 	}
+	if plan.show == nil {
+		plan.show = r.pathDisplay(snapshot).show
+		for i := range doc.Changes {
+			doc.Changes[i].Path = plan.show(doc.Changes[i].Path)
+		}
+	}
 	if verb == "update" && r.collectMoves == nil {
 		skipped := 0
 		for _, row := range doc.Changes {

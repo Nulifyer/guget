@@ -216,15 +216,6 @@ func (r *cliRuntime) planEcoUpdateCommand(ctx context.Context, inv *cliInvocatio
 	warnings = append(warnings, lockNotesAt(doc.Workspace, up.lockLeft, up.lockLeftFiles)...)
 	plan, notes := r.ecoMutationPlan(doc, args, up.writes(), up.moves, touched, projects, up.locked, pending, partial)
 	warnings = append(warnings, notes...)
-	if route.nuget != nil && !args.bools["restore"] {
-		// The lock files of the projects the entries are for, as for a
-		// reference's update.
-		var behind []lockfileBehindRow
-		for _, row := range doc.Changes {
-			behind = mergeLockfilesBehind(behind, nugetLockfilesBehind(doc.Workspace, route.nuget.ParsedProjects, []nuget.PlanRow{row}, row.Package))
-		}
-		doc.LockfilesBehind = append(doc.LockfilesBehind, slices.DeleteFunc(behind, func(row lockfileBehindRow) bool { return slices.Contains(up.locked, row.Lockfile) })...)
-	}
 	doc.Warnings = append(doc.Warnings, redactAll(warnings)...)
 	r.emitWarnings(warnings)
 	return plan, ExitSuccess
@@ -325,6 +316,32 @@ func readOnlyNote(up ecoUpdate, packageID string) string {
 	return fmt.Sprintf("%d read-only declaration(s) of %s left unchanged: %s", up.readOnly, packageID, strings.TrimSuffix(up.readOnlyReason, "."))
 }
 
+// updateVersionRow is the plan row of ref moving to version in path. A version a
+// property holds is written there: the row names the property and the other
+// packages that take theirs from it.
+func updateVersionRow(up ecoUpdate, ref ecoRef, version, path string) nuget.PlanRow {
+	id, dep := ref.project.project.Ecosystem, ref.project.project.Dependencies[ref.index]
+	row := nuget.PlanRow{Operation: "update version", Package: dep.Name, Version: version, Path: path}
+	if dep.Via != ecosystem.ViaProperty || dep.VersionRef == "" || !samePath(path, dep.VersionOwner) {
+		return row
+	}
+	row.Operation = "update property"
+	row.Property, _, _ = strings.Cut(dep.VersionRef, " #") // which of several definitions
+	definition := model.VersionDefinition(id, dep)
+	var others []string
+	for _, user := range declarationsOf(up.sharers, func(other ecosystem.ID, dep ecosystem.Dependency) bool {
+		return model.VersionDefinition(other, dep) == definition
+	}) {
+		name := user.project.project.Dependencies[user.index].Name
+		if !samePackage(id, name, dep.Name) && !slices.ContainsFunc(others, func(seen string) bool { return samePackage(id, seen, name) }) {
+			others = append(others, name)
+		}
+	}
+	slices.SortFunc(others, func(a, b string) int { return strings.Compare(strings.ToLower(a), strings.ToLower(b)) })
+	row.SharedWith = strings.Join(others, ", ")
+	return row
+}
+
 // updateRows are the plan rows of up, an update of packageID.
 func updateRows(up ecoUpdate, packageID string) []nuget.PlanRow {
 	var rows []nuget.PlanRow
@@ -333,7 +350,7 @@ func updateRows(up ecoUpdate, packageID string) []nuget.PlanRow {
 			continue // only checked, not written
 		}
 		dep := up.changeRefs[i].project.project.Dependencies[up.changeRefs[i].index]
-		row := nuget.PlanRow{Operation: "update version", Package: dep.Name, Version: up.changeVersions[i], Path: change.Path}
+		row := updateVersionRow(up, up.changeRefs[i], up.changeVersions[i], change.Path)
 		if slices.Contains(up.with, up.changeRefs[i]) {
 			row.RaisedBy = packageID
 		}
@@ -351,7 +368,7 @@ func updateRows(up ecoUpdate, packageID string) []nuget.PlanRow {
 	// user of the entry in a project asked for has its row above.
 	for i, ref := range up.along {
 		dep := ref.project.project.Dependencies[ref.index]
-		row := nuget.PlanRow{Operation: "update version", Package: dep.Name, Version: up.alongVersions[i], Path: dep.VersionOwner}
+		row := updateVersionRow(up, ref, up.alongVersions[i], dep.VersionOwner)
 		if !samePackage(ref.project.project.Ecosystem, dep.Name, packageID) {
 			row.RaisedBy = packageID
 		}
@@ -477,7 +494,7 @@ func (r *cliRuntime) ecoMutationPlan(doc *planDocument, args cliArgs, changes []
 		root := doc.Workspace
 		plan.restore = func(ctx context.Context, changed []string) ([]restoreRow, ExitCode) {
 			all, reloaded := restoreAsWritten(root, projects, targets)
-			return r.runRestorePlan(ctx, planEcoRestoreEdited(all, reloaded, changed, pending, moves), false)
+			return r.runRestorePlan(ctx, planEcoRestoreEdited(all, reloaded, changed, pending, moves), args.bools["interactive"])
 		}
 	}
 	if args.bools["restore"] {
@@ -494,7 +511,7 @@ func (r *cliRuntime) ecoMutationPlan(doc *planDocument, args cliArgs, changes []
 		return plan, nil
 	}
 	warnings := lockfileWarnings(doc.Workspace, doc.LockfilesBehind, moves, len(changes) > 0)
-	if hint := workspaceRestoreHint(doc.Workspace, changes, touched, projects, pending); hint != "" {
+	if hint := workspaceRestoreHint(doc.Workspace, changes, touched, projects, pending, doc.LockfilesBehind); hint != "" {
 		warnings = append(warnings, hint)
 	}
 	return plan, warnings
@@ -503,8 +520,9 @@ func (r *cliRuntime) ecoMutationPlan(doc *planDocument, args cliArgs, changes []
 // workspaceRestoreHint says which .NET projects an edit leaves to restore,
 // those it touched and those reading a file it wrote, such as a central
 // Directory.Packages.props, and how to restore them. It is "" when the
-// edit touched no .NET project.
-func workspaceRestoreHint(workspace string, changes []edit.Change, touched, projects []*ecoProject, pending pendingChanges) string {
+// edit touched no .NET project, or only those whose lock files behind
+// names already.
+func workspaceRestoreHint(workspace string, changes []edit.Change, touched, projects []*ecoProject, pending pendingChanges, behind []lockfileBehindRow) string {
 	var targets []*ecoProject
 	for _, p := range touched {
 		if workspaceRestore(p) {
@@ -520,7 +538,11 @@ func workspaceRestoreHint(workspace string, changes []edit.Change, touched, proj
 			written = append(written, c.Path)
 		}
 	}
-	steps := planEcoRestoreEdited(projects, targets, written, pending, nil)
+	steps := slices.DeleteFunc(planEcoRestoreEdited(projects, targets, written, pending, nil), func(step cliRestoreStep) bool {
+		return !slices.ContainsFunc(step.Manifests, func(manifest string) bool {
+			return !slices.ContainsFunc(behind, func(row lockfileBehindRow) bool { return samePath(row.ProjectPath, manifest) })
+		})
+	})
 	if len(steps) == 0 {
 		return ""
 	}
@@ -574,7 +596,7 @@ type pendingMoveRow struct {
 // lockfilesBehind lists, per project, the lockfiles a write leaves behind:
 // those of the projects whose manifests it edits (touched, when edited),
 // and those moves wait to change. A project with nothing to restore, and
-// a .NET project, which keeps its own restore flow, are left out.
+// a .NET project with no lock file, are left out.
 func lockfilesBehind(workspace string, touched, projects []*ecoProject, moves []pendingMove, edited bool) []lockfileBehindRow {
 	rows := []lockfileBehindRow{}
 	at := map[string]int{}
@@ -596,6 +618,12 @@ func lockfilesBehind(workspace string, touched, projects []*ecoProject, moves []
 	}
 	if edited {
 		for _, p := range touched {
+			if workspaceRestore(p) {
+				if p.project.Lockfile != "" && !p.project.Imported {
+					row(p, "").Edited = true
+				}
+				continue
+			}
 			if steps := restoreRefreshes([]*ecoProject{p}, nil, nil); len(steps) > 0 {
 				row(p, steps[0].lockfile).Edited = true
 			}
@@ -690,9 +718,6 @@ type mutationRoute struct {
 	// explicitFiles is true for --file, false for --all.
 	explicitFiles bool
 	warnings      []string
-	// nuget is the workspace scan when refs are PackageVersion entries of
-	// central files that no project references (centralEntries).
-	nuget *workspaceSnapshot
 	// transitive are the projects update looks for the package in their
 	// resolved graphs, when no project in scope declares it.
 	transitive []*ecoProject
@@ -817,7 +842,7 @@ func (r *cliRuntime) routeMutation(ctx context.Context, verb string, inv *cliInv
 	if verb == "update" && len(refs) == 0 && scope.wants(ecosystem.NuGet) && (all || len(rest) == len(files)) {
 		// A central version no project references is an entry of its file.
 		if entries, loaded := r.centralEntries(snapshot, workspace, packageID, args.value("version", ""), files, cliUpdateTarget(args)); len(entries) > 0 {
-			return mutationRoute{refs: entries, projects: loaded, explicitFiles: !all, warnings: warnings, nuget: snapshot}, ExitSuccess
+			return mutationRoute{refs: entries, projects: loaded, explicitFiles: !all, warnings: warnings}, ExitSuccess
 		}
 	}
 	nugetDeclares := false
