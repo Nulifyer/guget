@@ -250,12 +250,12 @@ For one project, both refuse. Guget never adds a `PackageReference` or
 ### Removal compared with dotnet
 
 `guget remove` deletes the `PackageReference` where it is declared and leaves
-the central `PackageVersion` in place, as `dotnet remove package` does. Both
-refuse a reference that the project inherits from an imported file. Guget
-also refuses a conditional reference, or an ID with more than one
-`PackageReference` in the same file, which `dotnet remove package` deletes
-together. In the TUI, removal from All Projects can also edit an inherited
-`.props` file.
+the central `PackageVersion` in place, as `dotnet remove package` does. For
+one project, both refuse a reference that the project inherits from an
+imported file. `guget remove --all`, and `d` on All Projects in the TUI,
+remove it from that file for every project that imports it. Guget also refuses
+a conditional reference, or an ID with more than one `PackageReference` in the
+same file, which `dotnet remove package` deletes together.
 
 ## Imported props and inherited references
 
@@ -263,9 +263,10 @@ Packages may be declared in `Directory.Build.props` or imported `.props` files.
 These shared files are distinct from the CPM version file.
 
 Use `show` and an update dry run to inspect the shared file that would change.
-`guget remove` refuses an inherited reference with exit 4, and so does `d` in
-the TUI for a single project. Use the shared-file location in the TUI only when
-you intend to change its consumers.
+`guget remove --file` refuses an inherited reference with exit 4, and so does
+`d` in the TUI for a single project. `guget remove --all`, `d` on All Projects,
+and `d` with the shared file selected remove it from the shared file, which
+changes every project that imports it.
 
 Declarations in `Directory.Build.targets` are listed, including
 `PackageReference Update` items that change a project's version. Guget edits
