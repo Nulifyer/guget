@@ -470,7 +470,8 @@ package whose new version needs another package of the project newer (a
 that project. When it does not, for example because that package is pinned, or
 is a central version that pins a package the project only gets transitively,
 the package goes to the newest version that works without it in that project.
-When there is none, or the policy is `stable`, it stays where it is in that
+Packages that keep each other back come down together in the same run.
+When no version works, or the policy is `stable`, it stays where it is in that
 project only, and so do that project's packages that need its new version. It
 also stays in the projects that project references, which restore would
 otherwise refuse (NU1605). The other projects still get it. The log has

@@ -312,6 +312,10 @@ var bulkCases = []bulkCase{
 		files: map[string]string{"web/package.json": packageJSON("web", `"dependencies":{"a":"~1.0.0"},"devDependencies":{"a":"^1.0.0"}`)},
 		npm:   peerDocs{"a": {{"1.0.0", ""}, {"2.0.0", ""}}},
 		moves: []string{"web a ^2.0.0"}},
+	{name: "npm package held back by one that comes down in the same run",
+		files: map[string]string{"web/package.json": packageJSON("web", node18+`"dependencies":{"next":"13.0.0","react":"17.0.2"}`)},
+		npm:   nextAndReact,
+		moves: []string{"web next 13.5.0", "web react 18.3.0"}, said: []string{"stops at 18.3.0 in web, not 19.0.0"}},
 	{name: "Cargo pins and holds",
 		files: map[string]string{"one/Cargo.toml": crate("one", `a = "=1.0.0"`, `b = "~1.0.0"`, `c = "~1.0.0"`, `d = "1.0.0"`)},
 		answers: map[string]ecosystem.Assessment{"a": listing("1.2.0", "1.0.0"), "b": listing("2.0.0", "1.0.0"), "c": listing("2.0.0", "1.0.4", "1.0.0"),
@@ -624,8 +628,11 @@ var bulkCases = []bulkCase{
 
 var (
 	npmTwoMajors = [][2]string{{"1.0.0", ""}, {"2.0.0", ""}}
-	twoSections  = map[string]string{"one/Cargo.toml": crate("one", `a = "1.0.0"`) + "\n[dev-dependencies]\na = \"1.0.0\"\n"}
-	devFails     = map[string]ecosystem.Assessment{"one a dev": {Err: "a: not found"}, "a": listing("2.0.0", "1.0.0")}
+	// nextAndReact: the newest react needs a next that is not for Node.js 18.
+	nextAndReact = peerDocs{"react": {{"17.0.2", ""}, {"18.2.0", ""}, {"18.3.0", ""}, {"19.0.0", ""}},
+		"next": {{"13.0.0", `"react":"^18.2.0"`}, {"13.4.0", `"react":"^18.2.0"`}, {"13.5.0", `"react":"^18.2.0"`}, {"15.0.0", `"react":"^18.2.0 || ^19.0.0"` + needsNode22}}}
+	twoSections = map[string]string{"one/Cargo.toml": crate("one", `a = "1.0.0"`) + "\n[dev-dependencies]\na = \"1.0.0\"\n"}
+	devFails    = map[string]ecosystem.Assessment{"one a dev": {Err: "a: not found"}, "a": listing("2.0.0", "1.0.0")}
 )
 
 // nugetPackage is a .NET package's versions, oldest first: "2.0.0 net10.0" is
@@ -746,6 +753,10 @@ var nugetBulkCases = []bulkCase{
 	{name: "NuGet package it needs that moves", feeds: autoNeedsSub,
 		files: map[string]string{"one/one.csproj": netProject("Auto", "1.0.0", "Sub", "1.0.0")},
 		moves: []string{"one.csproj Auto 2.0.0", "one.csproj Sub 2.0.0"}},
+	{name: "NuGet package held back by one that comes down in the same run",
+		feeds: oneFeed(nugetPackage("Auto", "1.0.0 Sub=[1.0.0,3.0.0)", "1.5.0 Sub=[2.0.0,3.0.0)"), nugetPackage("Sub", "1.0.0", "2.0.0", "3.0.0")),
+		files: map[string]string{"one/one.csproj": netProject("Auto", "1.0.0", "Sub", "1.0.0")},
+		moves: []string{"one.csproj Auto 1.5.0", "one.csproj Sub 2.0.0"}, said: []string{"stops at 2.0.0 in one.csproj, not 3.0.0"}},
 	{name: "NuGet package it needs that is pinned, held back",
 		feeds: oneFeed(nugetPackage("Auto", "1.0.0", "2.0.0 Sub=[2.0.0,)"), nugetPackage("Sub", "1.0.0", "2.0.0"), packageA),
 		files: map[string]string{"one/one.csproj": netProject("A", "1.0.0", "Auto", "1.0.0", "Sub", "[1.0.0]")},
@@ -807,4 +818,43 @@ func TestCtrlUAndUpdateWriteTheSameVersions(t *testing.T) {
 			}
 		}))
 	}
+}
+
+// One bulk update reaches what a second one would: after it, neither Ctrl+U nor
+// update has anything left to write.
+func TestOneBulkUpdateLeavesNothingForASecond(t *testing.T) {
+	for _, tc := range slices.Concat(bulkCases, nugetBulkCases) {
+		t.Run(tc.name, bubble(func(t *testing.T) {
+			tc.serve(t)
+			tc.files = tc.updatedFiles(t)
+			if moves, said := tc.ctrlUMoves(t); len(moves) > 0 {
+				t.Errorf("ctrl+u after an update moved %q\n%s", moves, said)
+			}
+			if moves, said := tc.updateMoves(t); len(moves) > 0 {
+				t.Errorf("a second update moved %q\n%s", moves, said)
+			}
+		}))
+	}
+}
+
+// updatedFiles are tc's files as update without PACKAGE leaves them.
+func (tc bulkCase) updatedFiles(t *testing.T) map[string]string {
+	t.Helper()
+	root := tc.write(t)
+	args := []string{"update", "--project", root}
+	if tc.file != "" {
+		args = append(args, "--file", filepath.Join(root, filepath.FromSlash(tc.file)))
+	}
+	if tc.only != "" {
+		args = append(args, "--ecosystem", string(tc.only))
+	}
+	if tc.policy != "" {
+		args = append(args, "--update-target", tc.policy)
+	}
+	runHermetic(t, args...)
+	files := map[string]string{}
+	for name := range tc.files {
+		files[name] = readFile(t, filepath.Join(root, filepath.FromSlash(name)))
+	}
+	return files
 }

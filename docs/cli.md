@@ -921,7 +921,10 @@ The plan is settled one project at a time, as the TUI's `Ctrl+U` settles it:
 a NuGet package whose new version needs another package of the project
 newer goes ahead when the same run moves that package far enough in that
 project. Otherwise it gets the newest version that works without that move.
-When there is none, or with `--update-target stable`, it is left unchanged in
+Packages that keep each other back come down together in one run: `react` stops
+at 18.3.1 because `next` allows no newer one, and `next` takes the version that
+needs react 18.
+When no version works, or with `--update-target stable`, the package is left unchanged in
 that project only, with a warning such as `Core (nuget) left unchanged in
 Locked.csproj: Update Cache first: [1.0.0] -> >=3.0.0 (Locked.csproj)`, and so
 are that project's packages that need its new version. Projects that keep a
