@@ -37,7 +37,7 @@ Plan:
 7. Done: B1 to B5 of that report are fixed, each with a test that failed first (ddff1a57, 5db8e664, ea104955, 97c75c34, 17ca34ff).
 Dependencies: the owner's answers to the open questions below; until then the recommended answers stand as assumptions.
 Integration: workers (Opus, medium effort) build each step in a worktree; the supervisor reviews, runs the full checks of TESTING.md, and fast-forwards local main. Nothing is pushed.
-Next action: review the two workers started 2026-12-28 from 260537b5 (settle findings: a lower version that fits, unanswered entry users, dead contract code; NuGet imported files: duplicate rows, unnamed `VersionRef`); then the owner's answers below decide step 6.
+Next action: review the worker started 2026-12-28 from 260537b5 on the settle findings (a lower version that fits, unanswered entry users, dead contract code); then the owner's answers below decide step 6.
 
 ## Decisions
 | Decision | Reason | Evidence |
@@ -61,7 +61,7 @@ Next action: review the two workers started 2026-12-28 from 260537b5 (settle fin
 | An All Projects detail draw takes about 50 ms with 300 projects, apart from settling, which is now kept per row | `TestDetailDrawTimes` logs it; 80 ms was measured before this work | open; measure before stable |
 | `settleSharedProperties` ignores a property only unreferenced central versions use and holds one shared with a reference though a common version exists | the batch worker, run on a94cdd40 | open; step 6 |
 | CLI `update` gives a framework definition in a shared file less than the newest it supports: `packageAssessor` (guget/cli_assessment.go) and `cli_limits.go` count every sharer's frameworks | `TestCLIUpdateGivesEachFrameworkDefinitionItsOwnNewest`, skipped; `cli_limits.go` read only | open; step 6 |
-| A shared file's per-framework entries are listed once per version text (`importedProject`); the `VersionRef` of an imported file's framework entry has no package name, so `touchedByUpdate` and `sharedUses` may match other packages | seen in `TestSharersReadTheDeclarationWhereItIsWritten`; the second read only | open; before stable |
+| A per-framework version taken from a property has `Via` import, not property: `u` on A moves B without saying so, and a single-framework project reading the same property is not marked touched; `u` on an imported file's own row marks the file but not the projects that read the entry | a worker's throwaway TUI probe on 458d7532; `TestUpdateMarksWhatSharesAFrameworksEntry` | open; before stable |
 | Under the `stable` update target `Ctrl+U` and CLI `update` leave a package another one limits where it is, also when a lower version fits; `Offer.LatestCapped` has no reader | the step 1 worker's probe on 89149d40 and 9dde5393 | open; goes with the `stable` question |
 
 ## Changes
@@ -73,7 +73,7 @@ Next action: review the two workers started 2026-12-28 from 260537b5 (settle fin
 | d812c78e to 070b5207 | Refused single updates keep waiting moves; Gradle constraints are never doubled; conditional central entries and framework definitions update one by one | full checks |
 | Steps 3 and 5, 50f70695 to 1bd641cf | One batch writer for `Ctrl+U` and CLI `update` | full checks |
 | Step 4, a452011e to d0f77796 and f9202c83 to cf627ae4 | `model.Settle` for bulk and single updates; the detail panel keeps a row's settlement until the rows change | full checks at cf627ae4 |
-| NuGet reading, 3c1adc93 to 98eb3cf9 | No false NU1010 for central versions under framework conditions; a single-value `TargetFrameworks` is evaluated for its framework; `U` gives each framework's definition its newest and writes every central entry | full checks; `dotnet restore` in a container agreed on the first two and restored what `U` wrote |
+| NuGet reading, 3c1adc93 to 98eb3cf9 and 98d64c6f, 79e77272 | An imported file lists each framework entry once, named for its package (`A #1`); no false NU1010 for central versions under framework conditions; a single-value `TargetFrameworks` is evaluated for its framework; `U` gives each framework's definition its newest and writes every central entry | full checks; `dotnet restore` in a container agreed on the first two and restored what `U` wrote |
 | Built binary, e597d5e5 and cf627ae4 | One scratch workspace of public packages: npm, pnpm, bun, Go and Cargo with lockfiles, Maven with a shared property, Gradle with a catalog, LibMan | The dry run listed what `update` wrote and a second run found nothing; each lockfile's own tool accepted it in a container, Maven and Gradle resolved; `Ctrl+U` wrote the same bytes as `update`; `update PACKAGE` on the shared property exits 4 with the other package and writes with `--include-needed`, and `u` asks about it. Not run: NuGet bulk, Python lockfiles, yarn, LibMan restore, integration-tagged tests |
 | .agents/work/one-update-flow/nuget-cli-gap.md, update-paths.md | What step 6 takes; every update path at 89149d40 | read-only workers; line references unchecked |
 
