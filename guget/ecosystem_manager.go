@@ -304,24 +304,17 @@ func (a *addRequest) read(ctx context.Context, version string) (unanswered []str
 // answer.
 func (a *addRequest) check(ctx context.Context, version string) (warnings []string, err error) {
 	a.leave(func(i int) error {
-		p, info := a.targets[i], a.infos[i]
-		checker, checks := p.adapter.(ecosystem.AddChecker)
+		p := a.targets[i]
+		found := findVersion(p, a.infos[i], a.unread[i], a.source, a.name, version)
 		switch {
-		case versionPublished(info, p, version):
-		case len(info.Unanswered) > 0:
-			err = cmp.Or(err, fmt.Errorf("cannot check that %s %s is published: %s", a.name, version, unansweredWarning(a.name, info.Unanswered)))
-		case len(a.unread[i]) > 0:
-			if warning := fmt.Sprintf("%s %s was not found, and guget cannot look in %s; restore may fail", a.name, version, strings.Join(a.unread[i], ", ")); !slices.Contains(warnings, warning) {
-				warnings = append(warnings, warning)
-			}
-		default:
-			where, newest := cmp.Or(a.source, "the registries "+ecoProjectName(p)+" uses"), ""
-			if listed := listedVersions(info); len(listed) > 0 {
-				newest = "; the newest is " + listed[0].Version
-			}
-			return fmt.Errorf("%s %s is not published in %s%s", a.name, version, where, newest)
+		case found.unpublished != nil:
+			return found.unpublished
+		case found.unanswered != nil:
+			err = cmp.Or(err, found.unanswered)
+		case found.unread != "" && !slices.Contains(warnings, found.unread):
+			warnings = append(warnings, found.unread)
 		}
-		if checks {
+		if checker, ok := p.adapter.(ecosystem.AddChecker); ok {
 			if problem := checker.AddProblem(ctx, p.project, a.name, version, a.kinds[i]); problem != "" {
 				return errors.New(logging.RedactCredentials(problem))
 			}
@@ -375,6 +368,40 @@ func (a *addRequest) unmet(ctx context.Context, version string, projects []*ecoP
 		warn(fmt.Sprintf("could not check what %s %s needs: the sources took too long; restore may fail", a.name, version))
 	}
 	return warnings
+}
+
+// foundVersion is whether a project's registries have a version the user
+// named. At most one field is set, and none when they list it.
+type foundVersion struct {
+	// unpublished is the refusal when they all answered and none lists it.
+	unpublished error
+	// unanswered says why it is not known: one that may have it failed.
+	unanswered error
+	// unread is the warning when it may be in a source guget does not ask.
+	unread string
+}
+
+// findVersion looks for version of name in info, what the registries of p, or
+// source when one is chosen, list. unread are the sources that may have the
+// package and cannot be asked. add and update --version both ask it.
+func findVersion(p *ecoProject, info ecosystem.PackageInfo, unread []string, source, name, version string) foundVersion {
+	switch {
+	case versionPublished(info, p, version):
+		return foundVersion{}
+	case len(info.Unanswered) > 0:
+		return foundVersion{unanswered: uncheckedVersion(name, version, unansweredWarning(name, info.Unanswered))}
+	case len(unread) > 0:
+		return foundVersion{unread: fmt.Sprintf("%s %s was not found, and guget cannot look in %s; restore may fail", name, version, strings.Join(unread, ", "))}
+	}
+	where, newest := cmp.Or(source, "the registries "+ecoProjectName(p)+" uses"), ""
+	if listed := listedVersions(info); len(listed) > 0 {
+		newest = "; the newest is " + listed[0].Version
+	}
+	return foundVersion{unpublished: fmt.Errorf("%s %s is not published in %s%s", name, version, where, newest)}
+}
+
+func uncheckedVersion(name, version, why string) error {
+	return fmt.Errorf("cannot check that %s %s is published: %s", name, version, why)
 }
 
 // plan is planEcoAddFrom for the targets that remain, with those left out

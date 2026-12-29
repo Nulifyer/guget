@@ -282,6 +282,7 @@ func (a *Adapter) packageIn(ctx context.Context, project ecosystem.Project, sour
 			out.Name = iv.name
 		}
 		if iv.yanked {
+			out.LeftOut = append(out.LeftOut, ecosystem.PublishedVersion{Version: iv.raw, Published: iv.pubtime, Prerelease: len(iv.v.pre) > 0, Deprecated: "yanked"})
 			continue
 		}
 		out.Versions = append(out.Versions, ecosystem.PublishedVersion{Version: iv.raw, Published: iv.pubtime, Prerelease: len(iv.v.pre) > 0})

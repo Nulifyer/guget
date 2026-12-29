@@ -110,14 +110,14 @@ func TestUpdateVersionOfASharedOwnerRefusesAVersionAConsumerCannotGet(t *testing
 	})
 }
 
-// Projects that use the same sources take any version --version names, also
-// one no source has, and when the sources fail.
-func TestUpdateVersionInOneScopeNeedsNoMetadata(t *testing.T) {
-	for _, failing := range []bool{false, true} {
+// Projects that use the same sources take a version --version names when the
+// sources fail, and not one that no source has.
+func TestUpdateVersionInOneScopeIsCheckedAgainstItsSources(t *testing.T) {
+	for failing, want := range map[bool]ExitCode{false: ExitRefused, true: ExitPartial} {
 		root, secure, _, feeds := sharedCentralWorkspace(t, false, false, true)
 		feeds.failing["private"] = failing
 		code, _, stderr := runHermetic(t, "update", "Contoso.Lib", "--version", "5.0.0", "--file", secure, "--project", root, "--format", "json")
-		if code != ExitSuccess || !strings.Contains(centralProps(t, root), `Version="5.0.0"`) {
+		if code != want || strings.Contains(centralProps(t, root), `Version="5.0.0"`) != failing {
 			t.Fatalf("failing %v: code=%d stderr=%s", failing, code, stderr)
 		}
 	}

@@ -239,7 +239,7 @@ func mutationVerbSpec(verb string, order int) cliVerbSpec {
 		spec.Description = "Update the version of PACKAGE where it is owned, in whichever ecosystem declares it: NuGet, or npm, LibMan, Go, Cargo, Python, and Maven/Gradle. Without PACKAGE, update every outdated package the projects declare, as Ctrl+U does in the TUI. Every project of the workspace is covered unless --file names some.\nWithout a version selector each declaration moves to its update target under the update-target policy, as u does in the TUI. One with nothing newer is left unchanged."
 		selectors = append(selectors, versionSelectorFlags("update")...)
 		spec.Topics = append(spec.Topics,
-			helpTopic{"The version written", "--latest does the same as no selector, as in earlier releases. --version writes the version you name, even when the project's frameworks or platform cannot use it, as v does in the TUI.\n" +
+			helpTopic{"The version written", "--latest does the same as no selector, as in earlier releases. --version writes the version you name, even when the project's frameworks or platform cannot use it, as v does in the TUI. A version that a project's registries do not have is refused, and nothing is written.\n" +
 				"Other ecosystems keep the declaration's style: ^1.2.3 updated to 2.0.0 becomes ^2.0.0."},
 			helpTopic{"Packages that must move too", "When the new version needs another declared package newer, as @vitest packages need vitest, update asks once, listing every one, and writes them all in one edit or none.\n" +
 				"It asks only on a terminal and never with --format json or jsonl: there it exits 4 and lists them in alsoUpdates. --include-needed says yes in advance, with --include-pinned when one is pinned. --dry-run lists them without asking.\n" +
@@ -271,8 +271,8 @@ func mutationVerbSpec(verb string, order int) cliVerbSpec {
 				"A package with no known vulnerability is left alone; one whose every fix is refused exits 4."})
 		spec.Exits = []helpRow{
 			{Term: "3", Text: "no source supplied PACKAGE, or a source failed while checking a version for a shared file"},
-			{Term: "4", Text: "the edit was refused, for example when PACKAGE is declared in more than one ecosystem, or only where guget cannot edit its version"},
-			{Term: "7", Text: "some sources failed and the version was chosen from the rest, or, without PACKAGE, some packages were updated and others failed"},
+			{Term: "4", Text: "the edit was refused, for example when PACKAGE is declared in more than one ecosystem, only where guget cannot edit its version, or when no registry has the --version you name"},
+			{Term: "7", Text: "some sources failed and the version was chosen from the rest or written unchecked, or, without PACKAGE, some packages were updated and others failed"},
 			exitTimeout("fetching package metadata"),
 		}
 		scope = append(scope, cliFlagSpec{Name: "all", Description: "every discovered project that references PACKAGE; without PACKAGE, every project (the default)"})

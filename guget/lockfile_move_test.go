@@ -78,6 +78,7 @@ func recordedCalls(t *testing.T, calls string) []string {
 func TestCLIUpdateInRangeWaitsForRestore(t *testing.T) {
 	resetEcosystemsAfter(t)
 	root, calls := cargoMoveWorkspace(t, "record")
+	useCrateIndex(t, root, "serde", "1.0.190", "1.0.193", "1.0.200", "2.0.0")
 	manifest, lockfile := filepath.Join(root, "Cargo.toml"), filepath.Join(root, "Cargo.lock")
 	args := []string{"update", "serde", "--project", root, "--file", "Cargo.toml", "--format", "json"}
 

@@ -432,8 +432,8 @@ func TestUpdatesAPropertyDefinedUnderACondition(t *testing.T) {
 		t.Errorf("wrote %s, status %q", got, m.ctx.StatusLine)
 	}
 	root, _ = writeShapeWorkspace(t, files)
-	code, _, stderr := runShapeUpdate(t, root, "--version", "1.5.0")
-	if got := readFile(t, filepath.Join(root, "App.csproj")); code != ExitSuccess || got != strings.Replace(files["App.csproj"], "<V>1.0.0", "<V>1.5.0", 1) {
+	code, _, stderr := runShapeUpdate(t, root, "--version", "3.0.0")
+	if got := readFile(t, filepath.Join(root, "App.csproj")); code != ExitSuccess || got != strings.Replace(files["App.csproj"], "<V>1.0.0", "<V>3.0.0", 1) {
 		t.Errorf("--version: exit %d, wrote %s: %s", code, got, stderr)
 	}
 }

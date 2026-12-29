@@ -222,6 +222,7 @@ func TestDispatchCLI_UpdateAndRemove(t *testing.T) {
 </Project>
 `)
 
+	useNuGetFeed(t, root, "Example.Core")
 	code, _, stderr := runCLIForTest(t, "update", "--file", project, "Example.Core", "--version", "2.0.0", "--project", root)
 	if code != ExitSuccess {
 		t.Fatalf("update code = %d, stderr = %q", code, stderr)
@@ -364,6 +365,7 @@ func TestMutationOutputIsValidatedBeforeWrites(t *testing.T) {
 func TestMutationApplyReturnsChangedAndNoOpResults(t *testing.T) {
 	root := t.TempDir()
 	project := writeCLIProject(t, root, "App", `<Project><ItemGroup><PackageReference Include="Example" Version="1.0.0" /></ItemGroup></Project>`)
+	useNuGetFeed(t, root, "Example")
 	args := []string{"update", "Example", "--file", project, "--version", "2.0.0", "--project", root, "--format", "json"}
 	for _, expected := range []string{"changed", "unchanged"} {
 		code, stdout, diagnostic := runCLIForTest(t, args...)

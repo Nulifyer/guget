@@ -76,6 +76,7 @@ func mixedWorkspace(t *testing.T) string {
 func TestUpdateChoosesTheEcosystemThatDeclaresThePackage(t *testing.T) {
 	t.Setenv("HOME", t.TempDir())
 	resetEcosystemsAfter(t)
+	npmRegistryWith(t, peerDocs{"shared": {{"1.0.0", ""}, {"1.2.0", ""}}, "left-pad": {{"1.0.0", ""}, {"2.0.0", ""}}})
 	root := mixedWorkspace(t)
 	manifest := filepath.Join(root, "web", "package.json")
 
@@ -378,7 +379,8 @@ func TestRestoreRunsEachEcosystemsInstall(t *testing.T) {
 		}
 	}
 
-	// A version past the range is a manifest edit, which asks no registry.
+	// A version past the range is a manifest edit.
+	npmRegistryWith(t, peerDocs{"left-pad": {{"1.0.0", ""}, {"2.0.0", ""}}})
 	ran = nil
 	code, stdout, stderr := runCLIWith(t, runtime(), "update", "left-pad", "--project", root, "--file", "web/package.json", "--version", "2.0.0", "--restore", "--format", "json")
 	if code != ExitSuccess || decodePlan(t, stdout).Restore != "succeeded" || strings.Join(ran, "\n") != "npm install --no-audit --no-fund" {

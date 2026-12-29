@@ -123,6 +123,8 @@ ecosystem, and as in the TUI. For a script written against v1.12.0, besides
 | `--version` with the version the project has | No row | An `unchanged` row |
 | `skipped` | Counts exact pins left where they are | Counts declarations with nothing newer |
 | `--version` with an unlisted or deprecated version | Written | Written, with a warning |
+| `--version` with a version the sources of a project do not have | Written | Exit 4, nothing written in any project |
+| `--version` when a source that may have the version does not answer | Written, exit 0 | Written, with a warning, and exit 7 |
 | `--file` for a project that another one references, or that references another | No warning | A warning names each linked project that stays on an older version, or that now needs another package newer |
 | `update` without `--restore` | No warning | `warnings` names the projects to restore and the `guget restore` command for them, or counts them when you name no package. The exit code is still 0 |
 | No source has the package or answers | Exit 3, `no source supplied metadata for A` | Exit 3, `no registry supplied metadata for A` and the reason |

@@ -94,11 +94,15 @@ func (r *cliRuntime) planEcoUpdateCommand(ctx context.Context, inv *cliInvocatio
 			return mutationPlan{}, ExitInterrupted
 		}
 		warnings = append(warnings, unchecked...)
-		marks, ok := markedVersion(ctx, inv, refs, version)
-		if !ok {
+		picked, ok := checkPicked(ctx, inv, refs, version)
+		switch {
+		case !ok:
 			return mutationPlan{}, ExitInterrupted
+		case len(picked.unpublished) > 0:
+			return mutationPlan{}, inv.fail(ExitRefused, "edit refused: %s", strings.Join(picked.unpublished, "; "))
 		}
-		warnings = append(warnings, marks...)
+		partial = partial || picked.partial
+		warnings = append(warnings, picked.warnings...)
 	}
 	request := singleRequest{refs: refs, version: version, everyProject: !route.explicitFiles}
 	if latest {

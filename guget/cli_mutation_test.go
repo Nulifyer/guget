@@ -65,31 +65,31 @@ func TestUpdateVersionMakesNpmsOwnMoveInTheLockfile(t *testing.T) {
 	t.Setenv("HOME", t.TempDir())
 	resetEcosystemsAfter(t)
 	srv, _ := npmRegistry(t, map[string]string{
-		"left-pad": `{"name":"left-pad","dist-tags":{"latest":"1.3.0"},"versions":{"1.0.0":{},"1.2.0":{},"1.3.0":{}}}`,
+		"left-pad": `{"name":"left-pad","dist-tags":{"latest":"1.3.0"},"versions":{"1.0.0":{},"1.2.0":{},"1.3.0":{},"2.0.0":{}}}`,
 		"broken":   "",
 	})
 	t.Setenv("npm_config_registry", srv.URL+"/")
 	root := npmLockedWorkspace(t, "broken", "left-pad")
-	plan := func(name, version string) (string, string) {
+	plan := func(name, version string, want ExitCode) (string, string) {
 		t.Helper()
 		code, stdout, stderr := runHermetic(t, "update", name, "--project", root, "--file", "web/package.json", "--version", version, "--dry-run", "--format", "json")
-		if code != ExitSuccess {
+		if code != want {
 			t.Fatalf("%s %s: code %d: %s", name, version, code, stderr)
 		}
 		return planSummary(decodePlan(t, stdout)), stderr
 	}
 
-	if got, _ := plan("left-pad", "1.3.0"); got != "package-lock.json update lockfile left-pad 1.3.0" {
+	if got, _ := plan("left-pad", "1.3.0", ExitSuccess); got != "package-lock.json update lockfile left-pad 1.3.0" {
 		t.Errorf("npm's pick: plan %q", got)
 	}
 	// A manifest edit changes package.json alone.
-	if got, _ := plan("left-pad", "1.2.0"); got != "package.json update version left-pad 1.2.0" {
+	if got, _ := plan("left-pad", "1.2.0", ExitSuccess); got != "package.json update version left-pad 1.2.0" {
 		t.Errorf("below npm's pick: plan %q", got)
 	}
-	if got, _ := plan("left-pad", "2.0.0"); got != "package.json update version left-pad 2.0.0" {
+	if got, _ := plan("left-pad", "2.0.0", ExitSuccess); got != "package.json update version left-pad 2.0.0" {
 		t.Errorf("past the range: plan %q", got)
 	}
-	if got, stderr := plan("broken", "1.3.0"); got != "package.json update version broken 1.3.0" || !strings.Contains(stderr, "the manifest is edited instead") {
+	if got, stderr := plan("broken", "1.3.0", ExitPartial); got != "package.json update version broken 1.3.0" || !strings.Contains(stderr, "the manifest is edited instead") {
 		t.Errorf("failing registry: plan %q, stderr %s", got, stderr)
 	}
 }

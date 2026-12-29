@@ -178,15 +178,25 @@ func (a *Adapter) packageInfo(ctx context.Context, project ecosystem.Project, na
 			key := v.String()
 			pv := ecosystem.PublishedVersion{Version: v.raw, Published: uploaded[key], Prerelease: v.IsPrerelease(), Compat: compat(v)}
 			if reason, yanked := page.yanked[key]; yanked {
-				if !pinned[key] {
-					continue
-				}
 				pv.Deprecated = "yanked"
 				if reason != "" {
 					pv.Deprecated += ": " + reason
 				}
+				if !pinned[key] {
+					info.LeftOut = append(info.LeftOut, pv)
+					continue
+				}
 			}
 			info.Versions = append(info.Versions, pv)
+		}
+		inTime := map[string]bool{}
+		for _, v := range page.versions {
+			inTime[v.String()] = true
+		}
+		for _, v := range r.page.versions {
+			if !inTime[v.String()] {
+				info.LeftOut = append(info.LeftOut, ecosystem.PublishedVersion{Version: v.raw, Prerelease: v.IsPrerelease()})
+			}
 		}
 	}
 	if !hasLatest {

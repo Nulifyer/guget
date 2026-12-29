@@ -240,7 +240,9 @@ func (a *Adapter) Package(ctx context.Context, project ecosystem.Project, name s
 		}
 	}
 	for _, pv := range publishedList(doc, name, gate, now, projectNode(project)) {
-		if !pv.Unlisted {
+		if pv.Unlisted {
+			info.LeftOut = append(info.LeftOut, pv)
+		} else {
 			info.Versions = append(info.Versions, pv)
 		}
 	}

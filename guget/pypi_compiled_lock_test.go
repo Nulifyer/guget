@@ -25,7 +25,7 @@ func pipCompiledProject(t *testing.T, dev string) string {
 	t.Helper()
 	isolateEcosystemHome(t)
 	resetEcosystemsAfter(t)
-	releases := map[string][]string{"idna": {"3.7", "3.8"}, "certifi": {"2024.2.2"}}
+	releases := map[string][]string{"idna": {"3.5", "3.7", "3.8"}, "certifi": {"2024.2.2"}}
 	var index *httptest.Server
 	index = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if file, ok := strings.CutPrefix(r.URL.Path, "/files/"); ok && strings.HasSuffix(file, ".whl.metadata") {

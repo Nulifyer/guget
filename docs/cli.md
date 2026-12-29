@@ -566,7 +566,7 @@ guget update Newtonsoft.Json --version 13.0.3 --project ./src
 | none | The update target: the version `list --outdated` shows as `updateTarget`, under the [update target](settings.md#update-target) setting or `--update-target`. | `u` |
 | `--latest` | The same as no flag: the update target, the newest version every framework of the project can use under the default setting. `--update-target` works with it. | `u` |
 | `--latest-compatible` | The update target under `compatible-stable`, the same as `--update-target compatible-stable`. | `u` |
-| `--version VERSION` | That version, even when the project cannot use it. | `v` |
+| `--version VERSION` | That version, even when the project cannot use it. The project's sources [must have it](#name-a-version-yourself). | `v` |
 
 The update target compares with the requested lower bound, as
 `dotnet package update` does, and never lowers a version. A project with
@@ -666,8 +666,24 @@ them list:
   the file.
 
 When every project sharing the file uses the same sources, `update --version`
-writes the version you name even when they do not have it or do not answer. It
-warns when they list the version as unlisted or deprecated.
+checks the version as it does for any other project.
+
+#### Name a version yourself
+
+In every ecosystem, `update PACKAGE --version` asks each project's own
+registries whether they have the version, as [`add`](#what-add-checks) does:
+
+- When the registries of a project do not have it, the command exits 4 and
+  writes nothing, in any project. The message names each such project and the
+  newest version: `edit refused: lodash 99.0.0 is not published in the registries
+  web uses; the newest is 4.17.21`. `--file` updates the other projects alone.
+- An unlisted, deprecated, or retracted version is written with a warning. A
+  yanked one is written too.
+- When a registry that may have the version does not answer, the command writes
+  it, warns `cannot check that lodash 99.0.0 is published`, and exits 7. Offline,
+  that is every `update --version`.
+- When a project may get the package from a NuGet source that is a folder,
+  which Guget does not read, the command writes the version and warns.
 
 Fetching metadata stops after 30 seconds and the command exits 124, unless you
 pass `--timeout`. When no source supplies the package, the command exits 3.
@@ -1630,7 +1646,7 @@ own range allows. `--kind devDependencies` updates that section only.
 | --- | --- | --- |
 | none, `--latest` | The newest version the project's platform can use, past the declared range if need be, or the latest under the `stable` [update target](settings.md#other-ecosystems) or `--update-target stable`. | `u` |
 | `--latest-compatible` | The newest version the project's platform can use, under the `compatible-stable` update target. | `u` |
-| `--version VERSION` | That version, checked against the ecosystem's version syntax. | `v` |
+| `--version VERSION` | That version. It must be valid in the ecosystem, and the project's registries [must have it](#name-a-version-yourself). | `v` |
 
 The range keeps its style: `^1.2.3` becomes `^2.0.0`, and an exact npm
 version stays exact. A version from a shared
@@ -2157,7 +2173,7 @@ guget update Example --project ./src --file App/App.csproj --version 2.0.0 --for
 | `1` | Usage or invalid input: unknown flag, conflicting flags, invalid version string or template, unknown `--source` name, a `--file` that is not a discovered project, an `add` that several projects could take, or a `search` without `--ecosystem` where several ecosystems have projects. |
 | `2` | Workspace failure: bad `--project`, no projects, or a project file Guget cannot read. For a manifest outside .NET, `update`, `remove`, `add`, and `restore` exit 2 when no other project has or takes the package, or can be updated or restored, or `--file` names that manifest. Beside projects they can work on, they print a warning, and exit 7 only as that row says. |
 | `3` | Source, authentication, or metadata failure. |
-| `4` | Refused: an edit refused by ownership, pin, or version-selection policy; a package that more than one ecosystem declares, without `--ecosystem`; an update that moves other packages too, without a yes or `--include-needed`; a removal from several projects, without a yes or `--all`; nothing to restore; or a command or `--ecosystem` that the [`ecosystems` setting](settings.md#ecosystems) turns off. |
+| `4` | Refused: an edit refused by ownership, pin, or version-selection policy; a package that more than one ecosystem declares, without `--ecosystem`; an update that moves other packages too, without a yes or `--include-needed`; a removal from several projects, without a yes or `--all`; a `--version` that no registry of a project has; nothing to restore; or a command or `--ecosystem` that the [`ecosystems` setting](settings.md#ecosystems) turns off. |
 | `5` | File write or rollback failure, or an unusable `--output`. Inspect changed files before retrying. |
 | `6` | Restore failure. An edit may already be present. |
 | `7` | Partial result: some requested data could not be produced, `add` or `remove` left a project it could not edit, or a manifest the command was asked about could not be read: any in the workspace for `list`, and for `update` and `restore` without `--file`; for `update PACKAGE` and `remove` without `--file`, one that may have the package; and one in a folder `--file` names. Inspect warnings before using it. `update PACKAGE` exits 3 and writes nothing when no registry answers for one project. |

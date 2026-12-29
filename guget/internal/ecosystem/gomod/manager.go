@@ -206,6 +206,7 @@ func (a *Adapter) Package(ctx context.Context, project ecosystem.Project, name s
 	for i := len(info.versions) - 1; i >= 0; i-- {
 		v := info.versions[i]
 		if excluded[v] {
+			out.LeftOut = append(out.LeftOut, ecosystem.PublishedVersion{Version: v, Prerelease: semver.Prerelease(v) != ""})
 			continue
 		}
 		pv := ecosystem.PublishedVersion{Version: v, Prerelease: semver.Prerelease(v) != ""}

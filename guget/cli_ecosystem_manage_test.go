@@ -30,6 +30,7 @@ func npmManager(a ecosystem.Adapter) ecosystem.Adapter {
 				{Version: "3.0.1"}, {Version: "3.0.0", Deprecated: "use 3.0.1"}, {Version: "1.0.0"},
 			}},
 			"left-pad": {Name: "left-pad", Versions: []ecosystem.PublishedVersion{{Version: "1.3.0"}, {Version: "1.0.0"}}},
+			"shared":   {Name: "shared", Versions: []ecosystem.PublishedVersion{{Version: "1.2.0"}, {Version: "1.0.0"}}},
 			"mistagged": {Name: "mistagged", Recommended: "6.0.2", Versions: []ecosystem.PublishedVersion{
 				{Version: "6.65.7"}, {Version: "6.0.2"}, {Version: "6.0.1"},
 			}},

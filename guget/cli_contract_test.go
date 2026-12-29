@@ -455,6 +455,7 @@ func TestExitCodeMapping(t *testing.T) {
 	t.Run("SDK project needs no dotnet", func(t *testing.T) {
 		dir := t.TempDir()
 		path := writeCLIProject(t, dir, "Sdk", `<Project Sdk="Microsoft.NET.Sdk"><ItemGroup><PackageReference Include="Example" Version="1.0.0" /></ItemGroup></Project>`)
+		useNuGetFeed(t, dir, "Example")
 		code, _, stderr := runHermetic(t, "update", "Example", "--project", dir, "--file", path, "--version", "2.0.0")
 		if data, _ := os.ReadFile(path); code != ExitSuccess || !strings.Contains(string(data), `Version="2.0.0"`) {
 			t.Fatalf("code=%d stderr=%s project=%s", code, stderr, data)
@@ -621,6 +622,7 @@ func TestUpdateAsksForExactPins(t *testing.T) {
 	setup := func(t *testing.T) (string, string, string) {
 		root := t.TempDir()
 		pinned := writeCLIProject(t, root, "Pinned", `<Project><ItemGroup><PackageReference Include="Example" Version="[1.0.0]" /></ItemGroup></Project>`)
+		useNuGetFeed(t, root, "Example")
 		floating := writeCLIProject(t, root, "Floating", `<Project><ItemGroup><PackageReference Include="Example" Version="1.0.0" /></ItemGroup></Project>`)
 		return root, pinned, floating
 	}
@@ -671,6 +673,7 @@ func TestAllScopeIgnoresUnrelatedProjects(t *testing.T) {
 	root := t.TempDir()
 	referencing := writeCLIProject(t, root, "App", `<Project><ItemGroup><PackageReference Include="Example" Version="1.0.0" /></ItemGroup></Project>`)
 	writeCLIProject(t, root, "Unrelated", `<Project Sdk="Microsoft.NET.Sdk"><ItemGroup><PackageReference Include="Other" Version="1.0.0" /></ItemGroup></Project>`)
+	useNuGetFeed(t, root, "Example")
 	for _, verb := range []string{"update", "remove"} {
 		args := []string{verb, "Example", "--all", "--project", root, "--dry-run", "--format", "json"}
 		if verb == "update" {
@@ -690,6 +693,7 @@ func TestAllScopeIgnoresUnrelatedProjects(t *testing.T) {
 func TestDryRunRestoreIsReportedAsSkipped(t *testing.T) {
 	root := t.TempDir()
 	project := writeCLIProject(t, root, "App", `<Project><ItemGroup><PackageReference Include="Example" Version="1.0.0" /></ItemGroup></Project>`)
+	useNuGetFeed(t, root, "Example")
 	code, stdout, _ := runHermetic(t, "update", "Example", "--file", project, "--version", "2.0.0", "--project", root, "--dry-run", "--restore", "--format", "json")
 	if code != ExitSuccess || !strings.Contains(stdout, `"restore": "skipped-dry-run"`) || !strings.HasPrefix(stdout, "{\n  \"schemaVersion\": 1,") {
 		t.Fatalf("code=%d stdout=%s", code, stdout)

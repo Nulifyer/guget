@@ -1527,6 +1527,9 @@ type PackageInfo struct {
 	// (yanked crates and unlisted versions are left out; deprecated and
 	// retracted ones stay, with Deprecated set).
 	Versions []PublishedVersion `json:"versions"`
+	// LeftOut are the versions the registry has and Versions leaves out:
+	// yanked, too new for a release-age gate, or excluded by the project.
+	LeftOut []PublishedVersion `json:"-"`
 	// Recommended is the registry's own pointer to the version a new
 	// install gets, as Assessment.Recommended. Usually empty.
 	Recommended string `json:"-"`

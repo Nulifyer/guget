@@ -172,6 +172,7 @@ func TestPackageCratesIO(t *testing.T) {
 			{Version: "1.0.200", Published: time.Date(2024, 4, 1, 12, 0, 0, 0, time.UTC)},
 			{Version: "1.0.100", Published: time.Date(2019, 9, 1, 0, 0, 0, 0, time.UTC)},
 		},
+		LeftOut: []ecosystem.PublishedVersion{{Version: "1.0.201", Deprecated: "yanked"}},
 	}
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("got  %+v\nwant %+v", got, want)

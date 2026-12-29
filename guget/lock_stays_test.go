@@ -143,27 +143,35 @@ func lowerBun(t *testing.T) (root, lockfile string) {
 	return root, lockfile
 }
 
-// logProject declares log = "0.4.20", with Cargo.lock at 0.4.35.
-func logProject(t *testing.T) (root, lockfile string) {
+// useCrateIndex makes an index with versions of the crate name crates.io for
+// the projects under root. A version ending in "!" is yanked.
+func useCrateIndex(t *testing.T, root, name string, versions ...string) {
 	t.Helper()
-	isolateEcosystemHome(t)
-	resetEcosystemsAfter(t)
 	index := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case "/index/config.json":
 			fmt.Fprintf(w, `{"dl":"http://%s/dl","api":"http://%s"}`, r.Host, r.Host)
-		case "/index/" + sparsePath("log"):
-			for _, v := range []string{"0.4.17", "0.4.20", "0.4.35"} {
-				fmt.Fprintf(w, `{"name":"log","vers":%q,"deps":[],"cksum":"%064d","features":{},"yanked":false}`+"\n", v, 0)
+		case "/index/" + sparsePath(name):
+			for _, v := range versions {
+				v, yanked := strings.CutSuffix(v, "!")
+				fmt.Fprintf(w, `{"name":%q,"vers":%q,"deps":[],"cksum":"%064d","features":{},"yanked":%t}`+"\n", name, v, 0, yanked)
 			}
 		default:
 			http.NotFound(w, r)
 		}
 	}))
 	t.Cleanup(index.Close)
+	mustWriteFile(t, filepath.Join(root, ".cargo", "config.toml"), "[source.crates-io]\nreplace-with = \"fake\"\n\n[source.fake]\nregistry = \"sparse+"+index.URL+"/index/\"\n")
+}
+
+// logProject declares log = "0.4.20", with Cargo.lock at 0.4.35.
+func logProject(t *testing.T) (root, lockfile string) {
+	t.Helper()
+	isolateEcosystemHome(t)
+	resetEcosystemsAfter(t)
 	root = t.TempDir()
 	lockfile = filepath.Join(root, "Cargo.lock")
-	mustWriteFile(t, filepath.Join(root, ".cargo", "config.toml"), "[source.crates-io]\nreplace-with = \"fake\"\n\n[source.fake]\nregistry = \"sparse+"+index.URL+"/index/\"\n")
+	useCrateIndex(t, root, "log", "0.4.17", "0.4.20", "0.4.35")
 	mustWriteFile(t, filepath.Join(root, "Cargo.toml"), "[package]\nname = \"app\"\nversion = \"0.1.0\"\nedition = \"2021\"\n\n[dependencies]\nlog = \"0.4.20\"\n")
 	mustWriteFile(t, lockfile, cargoTestLock(cargoTestPkg("app", "0.1.0", "log"), cargoTestRegistryPkg("log", "0.4.35")))
 	return root, lockfile

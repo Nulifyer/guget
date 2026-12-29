@@ -2,12 +2,16 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"path/filepath"
 	"slices"
 	"strings"
 
+	"golang.org/x/mod/module"
+
 	"github.com/nulifyer/guget/internal/ecosystem"
+	"github.com/nulifyer/guget/internal/ecosystem/fetch"
 	"github.com/nulifyer/guget/internal/edit"
 	"github.com/nulifyer/guget/internal/logging"
 	"github.com/nulifyer/guget/internal/model"
@@ -219,29 +223,87 @@ func (marks *versionMarks) add(info ecosystem.PackageInfo, p *ecoProject, name, 
 	}
 }
 
-// markedVersion asks the registries of refs' projects how they mark version of
-// their package, which update --version writes whatever they say. One that
-// does not answer marks nothing. ok is false when ctx ended.
-func markedVersion(ctx context.Context, inv *cliInvocation, refs []ecoRef, version string) (marks versionMarks, ok bool) {
+// pickedVersion is what the registries of the projects in scope say of the
+// version update --version names.
+type pickedVersion struct {
+	// unpublished are the reasons not to write it, one for each project whose
+	// registries all answered and do not have it.
+	unpublished []string
+	warnings    []string
+	// partial is set when a registry that may have it did not answer.
+	partial bool
+}
+
+// checkPicked asks the registries of refs' projects about version of their
+// package, each set of registries once. A version is there when they list it,
+// marked or not, or have it and leave it out for a new install, such as a
+// yanked crate. ok is false when ctx ended.
+func checkPicked(ctx context.Context, inv *cliInvocation, refs []ecoRef, version string) (picked pickedVersion, ok bool) {
 	metaCtx, cancel := metadataContext(ctx, inv)
 	defer cancel()
-	var asked []string
+	type answer struct {
+		info ecosystem.PackageInfo
+		err  error
+	}
+	answers := map[string]answer{}
+	var marks versionMarks
+	warn := func(warning string) {
+		if !slices.Contains(picked.warnings, warning) {
+			picked.warnings = append(picked.warnings, warning)
+		}
+	}
+	// The projects that use a shared file stand for it.
+	inProject := slices.ContainsFunc(refs, func(ref ecoRef) bool { return !ref.project.project.Imported })
 	for _, ref := range refs {
 		p, dep := ref.project, ref.project.project.Dependencies[ref.index]
 		pm, err := packageManagerOf(p.adapter)
 		if err != nil || !model.FromRegistry(dep) {
 			continue
 		}
-		key := registriesKey(p.project.Ecosystem, pm.Registries(p.project))
-		if slices.Contains(asked, key) {
+		key := registriesKey(p.project.Ecosystem, pm.Registries(p.project)) + "\x00" + dep.Source
+		got, asked := answers[key]
+		if !asked {
+			got.info, got.err = pm.Package(metaCtx, p.project, dep.Name)
+			answers[key] = got
+		}
+		if got.err == nil {
+			marks.add(got.info, p, dep.Name, version)
+		}
+		// A Go proxy lists no pseudo-version. Planning the edit reads its
+		// go.mod, which says whether there is one.
+		pseudo := p.project.Ecosystem == ecosystem.Go && module.IsPseudoVersion(version)
+		if !dep.Edit.Supported || pseudo || p.project.Imported && inProject || versionPublished(ecosystem.PackageInfo{Versions: got.info.LeftOut}, p, version) {
 			continue
 		}
-		asked = append(asked, key)
-		if info, err := pm.Package(metaCtx, p.project, dep.Name); err == nil {
-			marks.add(info, p, dep.Name, version)
+		var unread []string
+		if checker, ok := p.adapter.(ecosystem.AddChecker); ok {
+			unread = checker.UnreadSources(p.project, dep.Name)
+		}
+		var found foundVersion
+		missing := errors.Is(got.err, ecosystem.ErrPackageNotFound) || fetch.IsNotFound(got.err) || errors.Is(got.err, ecosystem.ErrNoSource) && len(unread) > 0
+		if got.err != nil && !missing {
+			found.unanswered = uncheckedVersion(dep.Name, version, got.err.Error())
+		} else {
+			found = findVersion(p, got.info, unread, "", dep.Name, version)
+		}
+		switch {
+		case found.unpublished != nil:
+			if reason := found.unpublished.Error(); !slices.Contains(picked.unpublished, reason) {
+				picked.unpublished = append(picked.unpublished, reason)
+			}
+		case found.unanswered != nil:
+			warn(found.unanswered.Error())
+			if got.err == nil {
+				picked.partial = true
+			} else if _, skipped := deliberateSkip(got.err.Error()); !skipped {
+				picked.partial = true
+			}
+		case found.unread != "":
+			warn(found.unread)
 		}
 	}
-	return marks, ctx.Err() == nil
+	picked.warnings = append(picked.warnings, marks...)
+	return picked, ctx.Err() == nil
 }
 
 // addLimits is what keeps the targets from taking a new package at a version
