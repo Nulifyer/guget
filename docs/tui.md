@@ -1318,7 +1318,7 @@ file and entry, and how many declarations share it, as in `3 uses`.
 
 Guget leaves out versions the package manager would refuse:
 
-- npm: versions younger than the configured minimum release age (npm
+- npm: versions younger than the minimum release age (npm
   `min-release-age`, pnpm and bun `minimumReleaseAge`, yarn
   `npmMinimalAgeGate`), unless the package is exempt.
 - Go: retracted versions and versions in an `exclude` directive. A newer

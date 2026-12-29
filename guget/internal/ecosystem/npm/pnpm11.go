@@ -93,7 +93,9 @@ func keepPrivateRoutes(cfg, alt *registryConfig) {
 			cfg.auth[key] = value
 		}
 	}
-	cfg.gate.min = max(cfg.gate.min, alt.gate.min)
+	if alt.gate.min > cfg.gate.min {
+		cfg.gate.set(alt.gate.min)
+	}
 }
 
 // overrideTool names where project's overrides come from: the tool, or
@@ -310,17 +312,17 @@ func (c *registryClient) applyPnpm11(cfg *registryConfig, dir string) {
 	}
 
 	// Release-age gate: a day unless configured.
-	cfg.gate.min = pnpmDefaultReleaseAge
+	cfg.gate = releaseGate{min: pnpmDefaultReleaseAge, byDefault: "pnpm 11 and later"}
 	for _, doc := range []*yamlNode{global, workspace} {
 		if node := doc.get("minimumReleaseAge"); node != nil {
-			cfg.gate.min = parseCount(node.scalar, time.Minute)
+			cfg.gate.set(parseCount(node.scalar, time.Minute))
 		}
 		if doc.get("minimumReleaseAgeExclude") != nil {
 			cfg.gate.exclude = doc.list("minimumReleaseAgeExclude")
 		}
 	}
 	if age := firstEnv(c.env, "pnpm_config_minimum_release_age", "PNPM_CONFIG_MINIMUM_RELEASE_AGE"); age != "" {
-		cfg.gate.min = parseCount(age, time.Minute)
+		cfg.gate.set(parseCount(age, time.Minute))
 	}
 	if exclude := firstEnv(c.env, "pnpm_config_minimum_release_age_exclude", "PNPM_CONFIG_MINIMUM_RELEASE_AGE_EXCLUDE"); exclude != "" {
 		var list []string

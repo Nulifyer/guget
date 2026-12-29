@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"encoding/base64"
 	"encoding/json"
+	"fmt"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -201,6 +202,39 @@ type releaseGate struct {
 	// version; "name@range" ("lodash@4.17.21 || 4.17.22") only the versions
 	// the range allows.
 	exclude []string
+	// byDefault names the tool whose default min is, "" when a setting
+	// gives it.
+	byDefault string
+}
+
+// set is a configured minimum age, in place of the tool's default.
+func (g *releaseGate) set(min time.Duration) { g.min, g.byDefault = min, "" }
+
+// reason says why the gate holds version back.
+func (g releaseGate) reason(version string) string {
+	if g.byDefault != "" {
+		return fmt.Sprintf("%s is less than %s old: %s hold new versions back that long by default.", version, ageText(g.min), g.byDefault)
+	}
+	return fmt.Sprintf("%s is less than %s old: the configured minimum release age holds it back.", version, ageText(g.min))
+}
+
+// ageText writes a minimum age in its largest whole unit: "1 day", "36 hours".
+func ageText(d time.Duration) string {
+	unit, name := time.Second, "second"
+	switch {
+	case d%(24*time.Hour) == 0:
+		unit, name = 24*time.Hour, "day"
+	case d%time.Hour == 0:
+		unit, name = time.Hour, "hour"
+	case d%time.Minute == 0:
+		unit, name = time.Minute, "minute"
+	case d%time.Second != 0:
+		return d.String()
+	}
+	if d == unit {
+		return "1 " + name
+	}
+	return fmt.Sprintf("%d %ss", d/unit, name)
 }
 
 func (g releaseGate) active() bool { return g.min > 0 }
@@ -276,7 +310,11 @@ func (c *registryClient) projectFlavor(project ecosystem.Project) string {
 
 // projectConfig is the configuration that applies to project.
 func (c *registryClient) projectConfig(project ecosystem.Project) *registryConfig {
-	return c.config(filepath.Dir(project.Manifest), c.configFlavor(project))
+	flavor := c.configFlavor(project)
+	if flavor == flavorYarnBerry && c.yarnGated(project) {
+		flavor = flavorYarnGated
+	}
+	return c.config(filepath.Dir(project.Manifest), flavor)
 }
 
 // yarnBerry decides whether a yarn project uses yarn 2 or later: from its
@@ -360,6 +398,9 @@ func (c *registryClient) config(dir, flavor string) *registryConfig {
 	cfg := newRegistryConfig()
 	switch flavor {
 	case flavorYarnBerry:
+		c.applyYarnrcYML(cfg, dir)
+	case flavorYarnGated:
+		cfg.gate = releaseGate{min: yarnDefaultReleaseAge, byDefault: "yarn 4.15 and later"}
 		c.applyYarnrcYML(cfg, dir)
 	case flavorPnpm11:
 		c.applyPnpm11(cfg, dir)
@@ -952,7 +993,7 @@ func (c *registryClient) applyYarnrcYML(cfg *registryConfig, dir string) {
 			}
 		}
 		if gate := doc.str("npmMinimalAgeGate"); gate != "" {
-			cfg.gate.min = parseYarnDuration(expand(gate))
+			cfg.gate.set(parseYarnDuration(expand(gate)))
 		}
 		if doc.get("npmPreapprovedPackages") != nil {
 			cfg.gate.exclude = doc.list("npmPreapprovedPackages")
@@ -968,7 +1009,7 @@ func (c *registryClient) applyYarnrcYML(cfg *registryConfig, dir string) {
 		globalAuth = identAuth(ident)
 	}
 	if gate := c.env("YARN_NPM_MINIMAL_AGE_GATE"); gate != "" {
-		cfg.gate.min = parseYarnDuration(gate)
+		cfg.gate.set(parseYarnDuration(gate))
 	}
 
 	for key, auth := range registries {

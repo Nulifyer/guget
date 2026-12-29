@@ -222,8 +222,21 @@ too. They are left out of the version list and are never an update target:
 | npm | `min-release-age` in `.npmrc`, in days. |
 | pnpm 10 | `minimumReleaseAge` in `pnpm-workspace.yaml`, in minutes, and `minimumReleaseAgeExclude`. |
 | pnpm 11 | The same, also from the global `config.yaml` and `PNPM_CONFIG_MINIMUM_RELEASE_AGE`. When none sets it, 1440 minutes (one day), as pnpm 11 defaults. Set `minimumReleaseAge: 0` to turn it off. |
-| yarn 4 | `npmMinimalAgeGate` in `.yarnrc.yml`, and `npmPreapprovedPackages`. |
+| yarn 4 | `npmMinimalAgeGate` in `.yarnrc.yml` or `YARN_NPM_MINIMAL_AGE_GATE`, and `npmPreapprovedPackages`. When neither sets it, 1440 minutes (one day) from yarn 4.15.0 on, as yarn defaults, and none before. Set `npmMinimalAgeGate: 0` to turn it off. |
 | bun | `minimumReleaseAge` under `[install]` in `bunfig.toml`, in seconds, and `minimumReleaseAgeExcludes`. |
+
+The detail panel says why a newer version is held back: `9.1.2 is less than 1
+day old: yarn 4.15 and later hold new versions back that long by default`.
+
+For yarn's default, Guget takes the yarn version from the release `yarnPath`
+names, such as `yarn-4.19.0.cjs`, then from `packageManager`, then from an
+exact version in `devEngines.packageManager`. When none of them names one,
+Guget holds versions back for the day. A version held back by mistake costs a
+day, but a version yarn quarantines fails the install (`YN0016`).
+
+The default never applies to a `yarn.lock` whose `__metadata` version is below
+10, the version yarn 4.15 writes. When a newer yarn installs such a project, it
+adds `npmMinimalAgeGate: 0` to `.yarnrc.yml` itself.
 
 ### Keep private packages private
 
@@ -709,8 +722,10 @@ Guget leaves `yarn.lock` to the restore for:
   resolution and the root (or another parent) ask for, and `flat`;
 - yarn 4 without a `packageManager` that names its version;
 - a new package under a compressed cache (`compressionLevel` other than 0);
-- `packageExtensions`, `enableTransparentWorkspaces`, `defaultProtocol`, or
-  an age gate in `.yarnrc.yml`;
+- `packageExtensions`, `enableTransparentWorkspaces`, or `defaultProtocol` in
+  `.yarnrc.yml`;
+- a range that allows only versions a [release-age gate](#release-age-gates)
+  holds back, which `yarn install` refuses too;
 - a new patch, including the ones yarn adds to typescript, resolve, and
   fsevents itself;
 - a dependency from git, a URL, or a directory;

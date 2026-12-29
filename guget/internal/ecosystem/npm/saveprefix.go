@@ -126,6 +126,19 @@ func envValue(env func(string) string, names ...string) (string, bool) {
 // pnpm, whose version range counts as the lowest major it allows ("^10.2.0"
 // and ">=10" are 10).
 func pnpmMajor(project ecosystem.Project) int {
+	for _, version := range pinnedVersions(project, "pnpm") {
+		if n, ok := leadingMajor(strings.TrimLeft(version, "^~>=v ")); ok {
+			return n
+		}
+	}
+	return pnpmUnpinned
+}
+
+// pinnedVersions are the versions project's or its workspace root's
+// package.json pins tool to, first the one that counts: the packageManager
+// field's, then the version or range of devEngines.packageManager.
+func pinnedVersions(project ecosystem.Project, tool string) []string {
+	var out []string
 	paths := []string{project.Manifest, project.WorkspaceRoot}
 	if filepath.Base(project.WorkspaceRoot) == "pnpm-workspace.yaml" {
 		paths[1] = filepath.Join(filepath.Dir(project.WorkspaceRoot), "package.json")
@@ -147,10 +160,8 @@ func pnpmMajor(project ecosystem.Project) int {
 		if json.Unmarshal(data, &m) != nil {
 			continue
 		}
-		if version, ok := strings.CutPrefix(m.PackageManager, "pnpm@"); ok {
-			if n, ok := leadingMajor(version); ok {
-				return n
-			}
+		if version, ok := strings.CutPrefix(m.PackageManager, tool+"@"); ok {
+			out = append(out, version)
 		}
 		type engine struct{ Name, Version string }
 		var engines []engine
@@ -160,15 +171,12 @@ func pnpmMajor(project ecosystem.Project) int {
 			json.Unmarshal(m.DevEngines.PackageManager, &engines)
 		}
 		for _, e := range engines {
-			if e.Name != "pnpm" {
-				continue
-			}
-			if n, ok := leadingMajor(strings.TrimLeft(e.Version, "^~>=v ")); ok {
-				return n
+			if e.Name == tool {
+				out = append(out, e.Version)
 			}
 		}
 	}
-	return pnpmUnpinned
+	return out
 }
 
 // pnpmUnpinned is pnpmMajor's answer for a project that pins no pnpm

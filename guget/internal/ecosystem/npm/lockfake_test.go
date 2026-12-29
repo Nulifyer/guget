@@ -52,9 +52,16 @@ type fakeRelease struct {
 	extraFiles                      map[string]string
 	executableMain                  bool
 	extra                           map[string]any // more package.json fields
+	at                              time.Time      // when it was published; default days after 2020-01-01
 }
 
 func rel(v string, stage int) fakeRelease { return fakeRelease{v: v, stage: stage} }
+
+// young is r published an hour ago.
+func (r fakeRelease) young() fakeRelease {
+	r.at = time.Now().UTC().Add(-time.Hour)
+	return r
+}
 
 func (r fakeRelease) with(kv ...string) fakeRelease {
 	r.deps = pairs(kv)
@@ -260,7 +267,11 @@ func (r *fakeNpm) document(name string) map[string]any {
 	times := map[string]any{"created": "2020-01-01T00:00:00.000Z", "modified": "2020-01-01T00:00:00.000Z"}
 	for i, v := range r.published(p) {
 		versions[v.v] = r.manifest(p, v)
-		times[v.v] = time.Date(2020, 1, 1+i, 0, 0, 0, 0, time.UTC).Format("2006-01-02T15:04:05.000Z")
+		at := v.at
+		if at.IsZero() {
+			at = time.Date(2020, 1, 1+i, 0, 0, 0, 0, time.UTC)
+		}
+		times[v.v] = at.Format("2006-01-02T15:04:05.000Z")
 	}
 	if len(versions) == 0 {
 		return nil

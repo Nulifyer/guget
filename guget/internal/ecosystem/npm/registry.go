@@ -47,6 +47,8 @@ type registryClient struct {
 	configs map[string]*registryConfig // dir + flavor -> configuration
 	berry   map[string]bool            // manifest -> uses yarn 2+
 	pnpm    map[string]string          // manifest -> pnpm configuration flavor
+	// yarnGate is yarnGated by manifest.
+	yarnGate map[string]bool
 	// docs holds package documents by request (registry, name, abbreviated
 	// or full, credential).
 	docs *fetch.Cache[*packument]
@@ -248,7 +250,7 @@ func (d *packument) publishTime(version string) time.Time {
 
 func newRegistryClient(opts Options) *registryClient {
 	c := &registryClient{fetch: fetch.New(fetch.Options{HTTP: opts.HTTP}), home: opts.Home, env: opts.Env, environ: opts.Environ,
-		runHelper: runTokenHelper, configs: map[string]*registryConfig{}, berry: map[string]bool{}, pnpm: map[string]string{},
+		runHelper: runTokenHelper, configs: map[string]*registryConfig{}, berry: map[string]bool{}, pnpm: map[string]string{}, yarnGate: map[string]bool{},
 		docs: fetch.NewCache[*packument](docTTL), manifests: fetch.NewCache[*arbor.Object](docTTL),
 		bunDocs: fetch.NewCache[*arbor.Object](docTTL)}
 	if c.env == nil {
@@ -333,6 +335,7 @@ func (c *registryClient) resetConfig() {
 	c.configs = map[string]*registryConfig{}
 	c.berry = map[string]bool{}
 	c.pnpm = map[string]string{}
+	c.yarnGate = map[string]bool{}
 	c.mu.Unlock()
 }
 
@@ -602,7 +605,7 @@ func assessFromPackument(result *ecosystem.Assessment, dep ecosystem.Dependency,
 
 // publishedList is every version of doc that node-semver reads, newest
 // first, as npm view lists them. Versions a release-age gate holds back
-// are kept and marked Unlisted, since the package manager would refuse to
+// are kept and marked Unlisted, with the reason, since the package manager would refuse to
 // install them now. Deprecated versions stay listed: npm still installs
 // them when nothing else matches. Publish times are known only from the
 // full document. With node, the project's engines.node, Compat says
@@ -638,6 +641,9 @@ func publishedList(doc *packument, name string, gate *releaseGate, now time.Time
 		// engine-strict is set): u passes it over, but an installed one
 		// stays usable.
 		out[i].WarnOnly = out[i].Compat == ecosystem.Incompatible
+		if out[i].Unlisted {
+			out[i].Reason = gate.reason(e.raw)
+		}
 	}
 	return out
 }

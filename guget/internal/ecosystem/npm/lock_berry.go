@@ -352,9 +352,6 @@ func buildBerryLock(ctx context.Context, a *Adapter, lockfile string, data []byt
 				return nil, nil, refuse(".yarnrc.yml sets %s", key)
 			}
 		}
-		if yml.get("npmMinimalAgeGate") != nil && parseYarnDuration(yml.str("npmMinimalAgeGate")) != 0 {
-			return nil, nil, refuse(".yarnrc.yml sets npmMinimalAgeGate")
-		}
 		if yml.get("compressionLevel") != nil {
 			compression = yml.str("compressionLevel")
 		}
@@ -452,7 +449,8 @@ func buildBerryLock(ctx context.Context, a *Adapter, lockfile string, data []byt
 		return nil, nil, refuse("yarn.lock lists a workspace that is gone")
 	}
 
-	reg := &lockFetcher{reg: &lockRegistry{c: a.client, cfg: a.client.config(dir, flavorYarnBerry)}}
+	root := ecosystem.Project{Tool: "yarn", Manifest: filepath.Join(dir, "package.json"), Lockfile: lockfile}
+	reg := &lockFetcher{reg: &lockRegistry{c: a.client, cfg: a.client.projectConfig(root)}}
 	resolvedOf := map[string]string{} // descriptor -> locator
 	var held []string
 	type freshDesc struct {
@@ -591,6 +589,9 @@ func buildBerryLock(ctx context.Context, a *Adapter, lockfile string, data []byt
 			doc := docs[p.name]
 			v, ok := berryPick(doc, p.rng)
 			if !ok {
+				if slices.ContainsFunc(doc.Versions, func(pv arbor.PackumentVersion) bool { return pv.Hidden }) {
+					return nil, nil, refuse("the release-age gate holds back every version of %s that %s allows", p.name, p.rng)
+				}
 				return nil, nil, fmt.Errorf("no version of %s matches %q", p.name, p.rng)
 			}
 			if forced := pins[nameOfPattern(p.descriptor)]; p.top && forced != "" && forced != v {
@@ -719,9 +720,13 @@ func queueDeps(node *symlNode, add func(descriptor string, optional bool)) {
 
 // berryPick is yarn 2+'s choice for rng: a dist-tag's version, else the
 // newest version rng allows, passing over deprecated ones while another
-// fits.
+// fits. Versions the release-age gate holds back are never picked: for the
+// latest tag, the newest one below it is.
 func berryPick(doc *arbor.Packument, rng string) (string, bool) {
 	if v, ok := doc.DistTags[rng]; ok {
+		if rng == "latest" && !hasVersion(doc, v) {
+			return berryBelow(doc, v)
+		}
 		return v, hasVersion(doc, v)
 	}
 	r, err := npmsemver.ParseRangeLoose(rng)
@@ -747,6 +752,27 @@ func berryPick(doc *arbor.Packument, rng string) (string, bool) {
 	}
 	if foundLive != "" {
 		return foundLive, true
+	}
+	return found, found != ""
+}
+
+// berryBelow is the newest version below latest the gate lets through, a
+// prerelease only when latest is one.
+func berryBelow(doc *arbor.Packument, latest string) (string, bool) {
+	top, err := npmsemver.Parse(latest)
+	if err != nil {
+		return "", false
+	}
+	var best npmsemver.Version
+	found := ""
+	for _, pv := range doc.Versions {
+		v, err := npmsemver.Parse(pv.Version)
+		if err != nil || pv.Hidden || v.IsPrerelease() && !top.IsPrerelease() || npmsemver.Compare(v, top) >= 0 {
+			continue
+		}
+		if found == "" || npmsemver.Compare(v, best) > 0 {
+			best, found = v, pv.Version
+		}
 	}
 	return found, found != ""
 }
