@@ -91,8 +91,8 @@ func semverProject(t *testing.T, lockName string) (root, lockfile string) {
 		}
 		switch r.URL.Path {
 		case "/semver":
-			fmt.Fprintf(w, `{"name":"semver","dist-tags":{"latest":"7.8.6"},"versions":{"7.3.0":%s,"7.6.0":%s,"7.8.6":%s}}`, dist("7.3.0"), dist("7.6.0"), dist("7.8.6"))
-		case "/semver/7.3.0", "/semver/7.6.0", "/semver/7.8.6":
+			fmt.Fprintf(w, `{"name":"semver","dist-tags":{"latest":"7.8.6"},"versions":{"6.0.0":%s,"7.3.0":%s,"7.6.0":%s,"7.8.6":%s}}`, dist("6.0.0"), dist("7.3.0"), dist("7.6.0"), dist("7.8.6"))
+		case "/semver/6.0.0", "/semver/7.3.0", "/semver/7.6.0", "/semver/7.8.6":
 			fmt.Fprint(w, dist(strings.TrimPrefix(r.URL.Path, "/semver/")))
 		default:
 			if r.Method == http.MethodPost {
@@ -129,6 +129,17 @@ func needsSemver(t *testing.T) (root, lockfile string) {
 	lock := strings.Replace(readFile(t, lockfile), `{"semver":"^7.6.0"}`, `{"lib":"^1.0.0","semver":"^7.6.0"}`, 1)
 	lock = strings.Replace(lock, `"node_modules/semver"`, `"node_modules/lib":{"version":"1.0.0","resolved":"https://registry.npmjs.org/lib/-/lib-1.0.0.tgz","integrity":"sha512-1.0.0","dependencies":{"semver":"^7.5.0"}},"node_modules/semver"`, 1)
 	mustWriteFile(t, lockfile, lock)
+	return root, lockfile
+}
+
+// lowerBun is semverProject's bun.lock project at semver ^6.0.0, locked at
+// 6.0.0.
+func lowerBun(t *testing.T) (root, lockfile string) {
+	t.Helper()
+	root, lockfile = semverProject(t, "bun.lock")
+	manifest := filepath.Join(root, "package.json")
+	mustWriteFile(t, manifest, strings.Replace(readFile(t, manifest), "^7.6.0", "^6.0.0", 1))
+	mustWriteFile(t, lockfile, strings.NewReplacer("^7.6.0", "^6.0.0", "7.8.6", "6.0.0").Replace(readFile(t, lockfile)))
 	return root, lockfile
 }
 
@@ -194,7 +205,8 @@ func TestUpdateToALowerVersionSaysWhatTheLockHolds(t *testing.T) {
 		{"npm-shrinkwrap", "semver", "7.3.0", semver("npm-shrinkwrap.json"), "", "semver stays at 7.8.6 in npm-shrinkwrap.json: ^7.3.0 admits it", "semver-7.8.6.tgz"},
 		{"npm, needed by another", "semver", "7.3.0", needsSemver, "", "semver stays at 7.8.6 in package-lock.json: lib needs ^7.5.0", "semver-7.8.6.tgz"},
 		{"pnpm", "semver", "7.3.0", semver("pnpm-lock.yaml"), "7.3.0 pnpm-lock.yaml", "", "semver@7.3.0"},
-		{"bun", "semver", "7.3.0", semver("bun.lock"), "", "semver stays at 7.8.6: bun resolves ^7.3.0 to it", "semver@7.8.6"},
+		{"bun", "semver", "7.3.0", semver("bun.lock"), "", "semver stays at 7.8.6 in bun.lock: bun resolves ^7.3.0 to it", "semver@7.8.6"},
+		{"bun past the pick", "semver", "7.3.0", lowerBun, "7.8.6 bun.lock", "semver goes to 7.8.6 in bun.lock: bun resolves ^7.3.0 to it", "semver@7.8.6"},
 		{"yarn", "semver", "7.3.0", semver("yarn.lock"), "7.3.0 yarn.lock", "", "version \"7.3.0\""},
 	} {
 		t.Run(c.name, func(t *testing.T) {

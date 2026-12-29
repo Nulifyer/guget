@@ -660,8 +660,11 @@ func (up *ecoUpdate) writeLocks(ctx context.Context, locks []*lockPlan) error {
 			}
 			version, note := e.lockedAt(plan.lockfile, change)
 			// The adapter may have said why itself.
-			stays := e.ref.project.project.Dependencies[e.ref.index].Name + " stays at "
-			if note != "" && !slices.Contains(up.held, note) && !slices.ContainsFunc(held, func(h string) bool { return strings.HasPrefix(h, stays) }) {
+			name := e.ref.project.project.Dependencies[e.ref.index].Name
+			said := func(h string) bool {
+				return strings.HasPrefix(h, name+" stays at ") || strings.HasPrefix(h, name+" goes to ")
+			}
+			if note != "" && !slices.Contains(up.held, note) && !slices.ContainsFunc(held, said) {
 				up.held = append(up.held, note)
 			}
 			if change.Path == "" || version == "" {

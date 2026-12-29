@@ -155,3 +155,25 @@ func TestCLINuGetEditLeavesTheLockFileBehind(t *testing.T) {
 		})
 	}
 }
+
+// Members that share a lockfile guget leaves behind name it once.
+func TestSharedLockfileIsNamedOnce(t *testing.T) {
+	isolateEcosystemHome(t)
+	resetEcosystemsAfter(t)
+	serveTwoVersions(t, "alpha")
+	root := writeWorkspace(t, map[string]string{
+		"package.json":        `{"name": "root", "private": true, "packageManager": "pnpm@10.12.1"}`,
+		"pnpm-workspace.yaml": "packages:\n  - a\n  - b\ncatalog:\n  alpha: ^1.0.0\n",
+		"a/package.json":      `{"name": "a", "dependencies": {"alpha": "catalog:"}}`,
+		"b/package.json":      `{"name": "b", "dependencies": {"alpha": "catalog:"}}`,
+		"pnpm-lock.yaml":      "lockfileVersion: '6.0'\n",
+	})
+	code, stdout, stderr := runHermetic(t, "update", "alpha", "--all", "--version", "2.0.0", "--project", root, "--format", "json")
+	doc := decodePlan(t, stdout)
+	if code != ExitSuccess || len(doc.LockfilesBehind) != 2 {
+		t.Fatalf("code %d, lockfilesBehind %+v: %s", code, doc.LockfilesBehind, stderr)
+	}
+	if !slices.ContainsFunc(doc.Warnings, func(w string) bool { return strings.Contains(w, "to bring pnpm-lock.yaml up to date") }) {
+		t.Errorf("warnings %q", doc.Warnings)
+	}
+}

@@ -134,7 +134,7 @@ func (b *builder) directDeps(p *project, ws *walkState) ([]directDep, error) {
 		sec := p.m.section(s)
 		for _, alias := range slices.Sorted(maps.Keys(sec)) {
 			if other, ok := declared[alias]; ok {
-				return nil, unsupported("%s declares %s in both %s and %s", p.id, alias, other, s)
+				return nil, unsupported("%s declares %s in both %s and %s", projectLabel(p.id), alias, other, s)
 			}
 			declared[alias] = s
 			spec := b.override(alias, sec[alias])
@@ -162,13 +162,13 @@ func (b *builder) directDeps(p *project, ws *walkState) ([]directDep, error) {
 				// A link, a tarball, git, an alias: kept as it was, or left
 				// to pnpm.
 				if ref == "" || lockedSpec[alias] != spec || lockedSection[alias] != s {
-					return nil, unsupported("%s's dependency %s@%s is not a registry spec", p.id, alias, spec)
+					return nil, unsupported("%s's dependency %s@%s is not a registry spec", projectLabel(p.id), alias, spec)
 				}
 				d.ref = ref
 				d.depPath = refDepPath(ref, alias)
 				if d.depPath != "" {
 					if n, _, _ := splitDepPath(d.depPath); n != alias {
-						return nil, unsupported("%s's dependency %s is an alias", p.id, alias)
+						return nil, unsupported("%s's dependency %s is an alias", projectLabel(p.id), alias)
 					}
 				}
 				out = append(out, d)
@@ -190,7 +190,7 @@ func (b *builder) directDeps(p *project, ws *walkState) ([]directDep, error) {
 						out = append(out, d)
 						continue
 					}
-					return nil, unsupported("%s's dependency %s has peer dependencies resolved", p.id, alias)
+					return nil, unsupported("%s's dependency %s has peer dependencies resolved", projectLabel(p.id), alias)
 				}
 				d.ref, d.depPath = ref, lockedDP
 				out = append(out, d)

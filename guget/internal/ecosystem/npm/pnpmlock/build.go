@@ -12,6 +12,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"path"
 	"slices"
 	"sort"
 	"strings"
@@ -367,6 +368,15 @@ type project struct {
 	old *Node // its importer in the lockfile read
 }
 
+// projectLabel names the project whose importer id is id in a message: its
+// folder, or package.json for the one beside the lockfile, whose id is ".".
+func projectLabel(id string) string {
+	if id == "." {
+		return "package.json"
+	}
+	return id
+}
+
 func (b *builder) build() (*Node, error) {
 	importers := b.lf.Get("importers")
 	var projects []*project
@@ -374,26 +384,26 @@ func (b *builder) build() (*Node, error) {
 	for _, p := range b.in.Projects {
 		m := &manifest{}
 		if err := json.Unmarshal(p.Manifest, m); err != nil {
-			return nil, fmt.Errorf("%s/package.json: %w", p.Dir, err)
+			return nil, fmt.Errorf("%s: %w", path.Join(p.Dir, "package.json"), err)
 		}
 		old := importers.Get(p.Dir)
 		if old == nil {
-			return nil, unsupported("the lockfile has no importer %s", p.Dir)
+			return nil, unsupported("the lockfile has no importer for %s", projectLabel(p.Dir))
 		}
 		for i, k := range old.KeyList() {
 			if !slices.Contains(sections, k) || old.Vals[i].Kind != Map {
-				return nil, unsupported("importer %s has %s", p.Dir, k)
+				return nil, unsupported("the importer of %s has %s", projectLabel(p.Dir), k)
 			}
 		}
 		if len(m.DependenciesMeta) > 0 && string(m.DependenciesMeta) != "{}" && string(m.DependenciesMeta) != "null" {
-			return nil, unsupported("%s sets dependenciesMeta", p.Dir)
+			return nil, unsupported("%s sets dependenciesMeta", projectLabel(p.Dir))
 		}
 		if m.PublishConfig.Directory != "" {
-			return nil, unsupported("%s sets publishConfig.directory", p.Dir)
+			return nil, unsupported("%s sets publishConfig.directory", projectLabel(p.Dir))
 		}
 		for name := range m.PeerDependencies {
 			if !(has(m.Dependencies, name) || has(m.DevDependencies, name) || has(m.OptionalDependencies, name)) {
-				return nil, unsupported("%s declares %s only as a peer", p.Dir, name)
+				return nil, unsupported("%s declares %s only as a peer", projectLabel(p.Dir), name)
 			}
 		}
 		projects = append(projects, &project{id: p.Dir, m: m, old: old})
@@ -410,7 +420,7 @@ func (b *builder) build() (*Node, error) {
 			for _, s := range sections {
 				for name, spec := range p.m.section(s) {
 					if names[name] && !strings.HasPrefix(spec, "workspace:") {
-						return nil, unsupported("%s depends on %s, which link-workspace-packages links to the workspace", p.id, name)
+						return nil, unsupported("%s depends on %s, which link-workspace-packages links to the workspace", projectLabel(p.id), name)
 					}
 				}
 			}

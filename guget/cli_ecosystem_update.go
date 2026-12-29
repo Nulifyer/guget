@@ -788,7 +788,9 @@ func lockfileWarnings(workspace string, rows []lockfileBehindRow, moves []pendin
 			warnings = append(warnings, fmt.Sprintf("%s is behind: import %s, then run guget restore --file %s, which drops a module no package needs; add --restore keeps it", row.what, row.unimported, relOrAbs(workspace, row.ProjectPath)))
 			continue
 		}
-		lockfiles = append(lockfiles, row.what)
+		if !slices.Contains(lockfiles, row.what) { // members share their workspace's
+			lockfiles = append(lockfiles, row.what)
+		}
 		restore = append(restore, "--file "+relOrAbs(workspace, row.ProjectPath))
 	}
 	if edited && len(lockfiles) > 0 {

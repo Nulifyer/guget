@@ -1044,7 +1044,7 @@ func runPeers(u *Node, hoisted map[string]map[string][2]string, old *Node, optio
 				} else {
 					pr.id = refDepPath(ref, alias)
 					if name, _, _ := splitDepPath(pr.id); name != alias {
-						return unsupported("%s's dependency %s is an alias", p.id, alias)
+						return unsupported("%s's dependency %s is an alias", projectLabel(p.id), alias)
 					}
 					if g.pkgs[pr.id] == nil {
 						return unsupported("the lockfile has no snapshot %s", pr.id)
@@ -1352,7 +1352,7 @@ func hoistedPeers(old, u *Node, optionalPeerSection bool) (map[string]map[string
 					if d.optional {
 						continue
 					}
-					return nil, nil, unsupported("guget does not find which %s pnpm installed for %s's missing peer", name, p.id)
+					return nil, nil, unsupported("guget does not find which %s pnpm installed for %s's missing peer", name, projectLabel(p.id))
 				}
 				s := oldSnaps[v.old]
 				ref := s.Get("dependencies").Get(name)
@@ -1373,7 +1373,7 @@ func hoistedPeers(old, u *Node, optionalPeerSection bool) (map[string]map[string
 		}
 		for name, dps := range found {
 			if len(dps) != 1 {
-				return nil, nil, unsupported("pnpm installed more than one %s for %s's missing peers", name, p.id)
+				return nil, nil, unsupported("pnpm installed more than one %s for %s's missing peers", name, projectLabel(p.id))
 			}
 			dp := slices.Collect(maps.Keys(dps))[0]
 			if out[p.id] == nil {
@@ -1456,7 +1456,7 @@ func (b *builder) peerLockfile(out *Node) (*Node, error) {
 	for _, p := range res.projects {
 		for _, name := range slices.Sorted(maps.Keys(res.missing[p.id])) {
 			// pnpm hoists again for what the installed peers lack.
-			return nil, unsupported("pnpm installs %s for %s's missing peer", name, p.id)
+			return nil, unsupported("pnpm installs %s for %s's missing peer", name, projectLabel(p.id))
 		}
 	}
 	final, err := res.lockfile(out)
@@ -1513,7 +1513,7 @@ func (b *builder) carryHoists(out *Node, first *peerResult) (map[string]map[stri
 		for _, name := range slices.Sorted(maps.Keys(first.missing[p.id])) {
 			ranges := first.missing[p.id][name]
 			if _, ok := was[name]; !ok {
-				id, err := pickHoist(name, p.id, ranges, newV[name], newSpecs[name])
+				id, err := pickHoist(name, projectLabel(p.id), ranges, newV[name], newSpecs[name])
 				if err != nil {
 					return nil, err
 				}
@@ -1524,7 +1524,7 @@ func (b *builder) carryHoists(out *Node, first *peerResult) (map[string]map[stri
 				continue
 			}
 			if !unchanged(name) || !sameRanges(ranges, oldFirst.missing[p.id][name]) {
-				return nil, unsupported("pnpm picks %s again for %s's missing peer", name, p.id)
+				return nil, unsupported("pnpm picks %s again for %s's missing peer", name, projectLabel(p.id))
 			}
 			keep(name)
 		}
@@ -1537,11 +1537,11 @@ func (b *builder) carryHoists(out *Node, first *peerResult) (map[string]map[stri
 			case had && same:
 				keep(name)
 			case had:
-				return nil, unsupported("pnpm picks %s again for %s's optional peer", name, p.id)
+				return nil, unsupported("pnpm picks %s again for %s's optional peer", name, projectLabel(p.id))
 			case same || !known(name):
 				// pnpm leaves it missing, as it did.
 			default:
-				return nil, unsupported("pnpm may install %s for %s's optional peer", name, p.id)
+				return nil, unsupported("pnpm may install %s for %s's optional peer", name, projectLabel(p.id))
 			}
 		}
 	}

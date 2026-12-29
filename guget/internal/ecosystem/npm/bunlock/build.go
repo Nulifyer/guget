@@ -49,8 +49,8 @@ const (
 type Result struct {
 	Lockfile []byte
 	Changed  bool
-	// Held lists pins the lockfile does not reach, "name stays at
-	// version: why".
+	// Held lists pins the lockfile does not reach: "name stays at version
+	// in bun.lock: why", or "goes to" when the version is new there.
 	Held []string
 }
 
@@ -845,6 +845,7 @@ func build(ctx context.Context, reg Registry, in Input, rel release) (*Result, e
 		return nil, err
 	}
 	g.reg, g.rel = reg, rel
+	was := g.declared()
 	if rel == bun14 {
 		g.loadPeers14()
 	} else {
@@ -1034,7 +1035,7 @@ func build(ctx context.Context, reg Registry, in Input, rel release) (*Result, e
 		p.ws.Deps = deps
 	}
 	if !changed && !in.rehoist {
-		return &Result{Lockfile: in.Lock, Held: held(g, in.Pins)}, nil
+		return &Result{Lockfile: in.Lock, Held: held(g, in.Pins, was)}, nil
 	}
 
 	// The new packages' own dependencies, breadth first.
@@ -1132,7 +1133,7 @@ func build(ctx context.Context, reg Registry, in Input, rel release) (*Result, e
 	out.Trusted = trust.found(h, rel)
 	out.Patched = patch.found(h)
 	data := out.Write()
-	return &Result{Lockfile: data, Changed: string(data) != string(in.Lock), Held: held(g, in.Pins)}, nil
+	return &Result{Lockfile: data, Changed: string(data) != string(in.Lock), Held: held(g, in.Pins, was)}, nil
 }
 
 // unreachable returns a package of the loaded graph that no edge but an
@@ -1352,10 +1353,29 @@ func bundleScope(l *Lockfile, key string) string {
 	}
 }
 
+// declared is the version each project's dependencies resolve to, by
+// project and name.
+func (g *graph) declared() map[*node]map[string]string {
+	out := map[*node]map[string]string{}
+	for _, n := range g.projects() {
+		out[n] = map[string]string{}
+		for i, d := range n.deps {
+			if t := n.res[i]; t != nil && t.pkg != nil {
+				out[n][d.Name] = t.pkg.Version
+			}
+		}
+	}
+	return out
+}
+
+// projects are the root and the workspaces.
+func (g *graph) projects() []*node { return append([]*node{g.root}, g.memberList()...) }
+
 // held lists pins whose name a project's dependency does not resolve to.
-func held(g *graph, pins map[string]string) []string {
+// was is what each resolved to before the edit (declared).
+func held(g *graph, pins map[string]string, was map[*node]map[string]string) []string {
 	var out []string
-	for _, n := range append([]*node{g.root}, g.memberList()...) {
+	for _, n := range g.projects() {
 		for i, d := range n.deps {
 			want, ok := pins[d.Name]
 			if !ok || n.res[i] == nil || n.res[i].pkg.Workspace || n.res[i].pkg.Version == want {
@@ -1365,7 +1385,11 @@ func held(g *graph, pins map[string]string) []string {
 			if r := g.want(d); r != d.Range {
 				why = "overrides set it to " + r
 			}
-			out = append(out, fmt.Sprintf("%s stays at %s: %s", d.Name, n.res[i].pkg.Version, why))
+			does := "goes to"
+			if was[n][d.Name] == n.res[i].pkg.Version {
+				does = "stays at"
+			}
+			out = append(out, fmt.Sprintf("%s %s %s in bun.lock: %s", d.Name, does, n.res[i].pkg.Version, why))
 		}
 	}
 	slices.Sort(out)
