@@ -364,7 +364,11 @@ func (m *App) detailIssues(row packageRow, info *ecosystem.PackageInfo, w int) [
 			issue("!", styleYellow, installed.Version+" has "+installed.Reason)
 		}
 	}
-	blocks = append(blocks, m.detailBlockers(e, w), m.detailLimits(e, w))
+	blocks = append(blocks, m.detailBlockers(e, w))
+	for _, why := range m.detailStops(e) {
+		issue("!", styleYellow, why)
+	}
+	blocks = append(blocks, m.detailLimits(e, w))
 	if e.StableDropped() && e.StableReason != "" {
 		issue("!", styleYellow, e.Stable+" has "+e.StableReason)
 	} else if e.StableUnusable() && e.StableReason != "" {
@@ -480,10 +484,27 @@ func (m *App) settleDetail(e *ecoRow, picked string) *ecoUpdate {
 	if picked != "" {
 		up = m.settlePick(e.refs, scopeSelected, picked)
 	} else {
-		up = m.settleKey(e.refs, scopeSelected, e.Update == "")
+		up = m.settleKey(e.refs, scopeSelected, e.judged().Update == "")
 	}
 	m.detailUpdates[picked] = &up
 	return &up
+}
+
+// detailStops says why u writes less than the package's own target, or
+// nothing, as its status line does; nil when it writes that, or when the row
+// has a problem of its own that the panel names.
+func (m *App) detailStops(e *ecoRow) []string {
+	if own := e.judged(); !own.settles() || own.State == model.Failed || own.State == model.NoCommonVersion {
+		return nil
+	}
+	up := m.settleDetail(e, "")
+	switch {
+	case up.stop != nil:
+		return []string{conflictIn(m.eco.projects, *up.stop)}
+	case up.unanswered != "":
+		return []string{"not updated: " + logging.RedactCredentials(up.unanswered)}
+	}
+	return slices.Concat(up.stays, up.stops)
 }
 
 // detailNeeded lists what u updates along with the row's package, as its
@@ -543,7 +564,7 @@ func (m *App) detailBlockers(e *ecoRow, w int) []string {
 	if lines := m.detailNeeded(e, w); lines != nil {
 		return lines
 	}
-	if len(e.Blockers) == 0 {
+	if len(e.Blockers) == 0 || len(m.detailStops(e)) > 0 {
 		return nil
 	}
 	lines := detailMarked(styleYellow.Render("!"), styleYellow.Render("update first"), w)

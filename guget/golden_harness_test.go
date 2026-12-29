@@ -217,7 +217,7 @@ func loaded(m *App) bool {
 			return false
 		}
 	}
-	return true
+	return m.packages.settled.cancel == nil // no run of settleRows
 }
 
 // settle handles events until the app is idle: the settle condition holds,

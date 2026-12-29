@@ -158,12 +158,17 @@ func (m *App) packageColumns(w int) packageColumnLayout {
 			continue
 		}
 		loading = loading || row.loading
+		widest := innerW
 		current, available := style.Width(currentVersionText(row)), style.Width(availableVersionText(row))
 		if row.eco != nil && row.eco.Ecosystem != ecosystem.NuGet {
 			// One long range or Maven qualifier must not starve every
 			// name; the cell shows an ellipsis and the detail the rest.
 			// NuGet's columns have always grown to the longest version.
-			current, available = min(current, ecoVersionColumnCap), min(available, ecoVersionColumnCap)
+			widest = ecoVersionColumnCap
+			current, available = min(current, widest), min(available, widest)
+		}
+		if row.eco != nil {
+			available = max(available, min(row.eco.ownWidth, widest))
 		}
 		currentW = max(currentW, current)
 		availableW = max(availableW, available)
@@ -464,6 +469,7 @@ func renderNameCell(r *model.Row, width int, selected bool) string {
 // rebuildPackageRows builds the rows of the selected project, or in All
 // Projects every project's rows in one section per ecosystem.
 func (m *App) rebuildPackageRows() {
+	m.packages.settled.wanted = true
 	var rows []packageRow
 	if eco := m.selectedEco(); eco != nil {
 		rows = m.sortedPackageRows(m.ecoRows([]*ecoProject{eco}, false))
@@ -497,6 +503,7 @@ func (m *App) rebuildPackageRows() {
 // (model.Sort), with the status sort's hoist of the rows other rows'
 // updates wait for.
 func (m *App) sortedPackageRows(rows []packageRow) []packageRow {
+	m.showSettled(rows)
 	model.SortFunc(rows, (*packageRow).model, m.packages.sortMode.model(), m.packages.sortDir)
 	return rows
 }

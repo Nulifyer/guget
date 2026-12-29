@@ -147,8 +147,9 @@ package you selected.
 
 Before `u`, `U`, or `Ctrl+U` writes a NuGet package, the footer can show
 `checking dependencies of Polly...` while Guget reads what the new version
-needs. The version written can then be older than the one in the Available
-column, and the status line or the log names the package that held it back.
+needs. Those dependencies are not read before you press the key, so the version
+written can be older than the one in the Available column, and the status line
+or the log names the package that held it back.
 When a source cannot supply one of those packages, the update goes ahead
 without it: the status line starts with `▲` and says `needs not checked:
 Polly.Core`, the log says why, and restore may fail with NU1605. The next
@@ -259,8 +260,9 @@ names the file and the projects, for example `▲ Not updated: Polly 8.5.0 is no
 available from the NuGet sources of Worker.csproj, which take its version from
 Directory.Packages.props (shared by App.csproj, Worker.csproj)`.
 
-The Available column shows the update target first. When the latest stable
-version differs, it follows in parentheses:
+The Available column shows the version `u` writes first. That is the update
+target, or a lower version when another package or project allows no more. When
+the latest stable version differs, it follows in parentheses:
 
 | Setting | Available shows |
 | --- | --- |
@@ -274,6 +276,17 @@ cannot use. When the
 package is already at 11.12.0, its marker is `✓`, Available shows only
 `(12.2.0)`, since `u` has nothing to install, and the detail panel marks the
 parenthesized version `! not net8.0`.
+
+When another package or project keeps `u` from the update target, the row is
+marked `⇑` and still names the newer version: `8.57.1 (10.17.0)` means `u` goes
+to 8.57.1. Only `(10.17.0)` means `u` writes nothing. The detail panel says why
+in one line, such as `! stops at 8.57.1 in web, not 10.17.0:
+eslint-config-airbnb-base ^15.0.0 allows eslint ^7.32.0 || ^8.2.0 only
+(package.json)`. Guget works this out in the background once every package has
+loaded. Until then the row shows the package's own update target. `Ctrl+U` can
+stop at a lower version than the row shows, since it does not take needed
+packages along (see [Update every package shown](#update-every-package-shown)).
+
 `- (12.2.0)` means no version qualifies as the update target. A version older
 than the one in use is never shown: its place holds `-`, or the parentheses
 are left out. In a narrow
@@ -321,8 +334,7 @@ already allows a version that fits is not asked about: only its lockfile entry
 moves. When a package it needs has no version that fits, or Guget cannot edit
 it, `u` takes the newest version that works without it. When there is none, the
 move is past a pin or a held range, or the policy is `stable`, `u` changes
-nothing and says which package is in the way, and the detail panel lists what
-is needed under `! update first`.
+nothing and says which package is in the way, as the detail panel does.
 
 Some packages take their version from the same place, such as an MSBuild or
 Maven property or a Gradle catalog version. `u` moves them all to the newest
@@ -1160,9 +1172,9 @@ cuts the request and keeps the installed version: `1.0.1… → 1.0.229`.
 | `ro` | Requested | Read-only: Guget cannot edit this version. |
 | `lock` | Package | The lockfile is behind the requested version, or a lockfile move waits for `r`. The row describes the requested version; `r` restores, which updates the lockfile. Shown in yellow, after any other Package tag. |
 
-The Available column shows the newest version the project can use, which `u`
-writes, yellow when it is newer than the installed version. When the latest
-stable version is newer still, because the project's platform cannot use it, it
+The Available column shows the version `u` writes, the newest the project and
+its other packages can use, yellow when it is newer than the installed version.
+When the latest stable version is newer still, because the project's platform cannot use it, it
 follows in parentheses: `18.3.1 (19.3.1)` means `u` goes to 18.3.1 and the
 latest stable version is 19.3.1, which needs a newer Node.js than the project's
 `engines.node`. Once 18.3.1 is installed, Requested shows `^18.2.0 → 18.3.1`
@@ -1183,7 +1195,7 @@ applies, in this order:
 | `⠋` (spinner) | Package data is loading. |
 | `▲` | A known vulnerability affects the installed version. An informational advisory, such as an unmaintained crate, does not set it. |
 | `✗` | The registry could not answer for the package. The detail panel shows the error. |
-| `⇑` | A newer version exists that the project's platform cannot use, that another installed package's upper limit keeps `u` below, or, for Go, a newer major version. `v` can pick it. |
+| `⇑` | A newer version exists that the project's platform cannot use, that another installed package or a project sharing the version keeps `u` below, or, for Go, a newer major version. `v` can pick it. |
 | `↑` | A newer version the project can use exists. `u` writes it. |
 | `~` | The installed version is deprecated, yanked, or retracted. |
 | `!` | No update is available, and the project's platform, such as its `rust-version` or Python version, cannot use the installed version. The detail panel says so. npm only warns about `engines.node`, so an npm row does not get `!`. |

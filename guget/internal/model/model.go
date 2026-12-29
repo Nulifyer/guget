@@ -241,6 +241,10 @@ type Row struct {
 	// newest offered version were published; zero when unknown. The
 	// Current and Available sorts use them.
 	CurrentPublished, TargetPublished time.Time
+	// HeldBack is set for a row with an update of its own that is not
+	// written, as another package or project keeps it from every version it
+	// could take (Settled). Stable is set then.
+	HeldBack bool
 	// Held is one more than the status-sort rank the row keeps while it
 	// loads; zero when it sorts by its own status.
 	Held int

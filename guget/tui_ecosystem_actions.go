@@ -79,7 +79,7 @@ func (m *App) updateEcoPackage(row packageRow, scope actionScope) ui.Effect {
 // question was asked when the key was pressed (queueUpdate): it asks again
 // only when it would move a pin that question did not name.
 func (m *App) updateEcoPackageAsked(row packageRow, scope actionScope, asked []pinnedDecl) ui.Effect {
-	e := row.eco
+	e := row.eco.judged()
 	refs := m.ecoScopeRefs(e, scope)
 	if allReadOnly(refs) {
 		if scope != scopeAll {
@@ -256,8 +256,13 @@ func ecoKeyPick(pastHold bool) model.UpdatePick {
 // settleKey is what u or U, by scope, writes for refs, with what the version
 // needs moved and what shares it.
 func (m *App) settleKey(refs []ecoRef, scope actionScope, pastHold bool) ecoUpdate {
-	return settleEcoPackage(m.eco.projects, refs, model.SettleRequest{Pick: ecoKeyPick(pastHold), Options: model.UpdateOptions{SkipPins: m.updateSkipsPins(scope)},
-		Needs: model.AddNeeded, EveryProject: m.updatesEveryProject(scope)})
+	return settleEcoPackage(m.eco.projects, refs, keyRequest(m.updatesEveryProject(scope), pastHold))
+}
+
+// keyRequest is the request of u and U. They ask before they move a pin
+// (updateSkipsPins).
+func keyRequest(everyProject, pastHold bool) model.SettleRequest {
+	return model.SettleRequest{Pick: ecoKeyPick(pastHold), Needs: model.AddNeeded, EveryProject: everyProject}
 }
 
 // settlePick is what v writes for refs: version, whatever it needs.
@@ -293,6 +298,9 @@ func (up *ecoUpdate) written(version string) string {
 // there yet.
 func (m *App) updatePinsQuestion(row packageRow, scope actionScope) (string, []pinnedDecl) {
 	e := row.eco
+	if e != nil {
+		e = e.judged()
+	}
 	if e == nil || row.loading || row.err != nil || e.State == model.NoCommonVersion {
 		return "", nil
 	}

@@ -3,6 +3,7 @@ package main
 import (
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -255,7 +256,9 @@ func TestARefusedCtrlUKeepsTheWaitingMove(t *testing.T) {
 	}
 	// The target is an edit of Cargo.toml now, which another program took
 	// serde out of; no reload has read it yet.
-	m.eco.projects[0].assessments[0].Versions[0].Compat = ecosystem.Compatible
+	target := &m.eco.projects[0].assessments[0]
+	target.Versions = slices.Clone(target.Versions) // settleRows may be reading them
+	target.Versions[0].Compat = ecosystem.Compatible
 	m.rebuildPackageRows()
 	manifest := filepath.Join(root, "Cargo.toml")
 	mustWriteFile(t, manifest, strings.Split(moveManifest, "serde")[0])

@@ -339,6 +339,7 @@ func (m *App) redrawContent() {
 func (m *App) HandleEvent(msg ui.Event) ui.Effect {
 	previousFooterLines, previousFocus := m.footerLines(), m.focus
 	defer func() {
+		m.settleRows()
 		m.endEvent()
 		m.profileReady()
 		// A narrow terminal shows the detail in place of the Projects
@@ -421,6 +422,9 @@ func (m *App) HandleEvent(msg ui.Event) ui.Effect {
 
 	case workspaceReloadedMsg:
 		m.handleWorkspaceReloaded(msg)
+
+	case rowsSettledMsg:
+		m.rowsSettled(msg)
 
 	case updateReadMsg:
 		m.updateRead(msg)

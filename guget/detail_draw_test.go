@@ -10,6 +10,12 @@ import (
 // manyProjectsApp is an app on count projects of 41 packages each.
 func manyProjectsApp(t *testing.T, count int) (*App, string) {
 	t.Helper()
+	return manyProjectsAppWith(t, count, actionTestPackages())
+}
+
+// manyProjectsAppWith is manyProjectsApp with packages on the feed.
+func manyProjectsAppWith(t *testing.T, count int, packages []goldenFeedPackage) (*App, string) {
+	t.Helper()
 	body := `<Project Sdk="Microsoft.NET.Sdk"><PropertyGroup><TargetFramework>net8.0</TargetFramework></PropertyGroup><ItemGroup><PackageReference Include="A" Version="1.0.0"/>`
 	for i := range 40 {
 		body += fmt.Sprintf(`<PackageReference Include="P%d" Version="1.0.0"/>`, i)
@@ -18,7 +24,7 @@ func manyProjectsApp(t *testing.T, count int) (*App, string) {
 	for i := range count {
 		files[fmt.Sprintf("p%d/p%d.csproj", i, i)] = body + `</ItemGroup></Project>`
 	}
-	m, _, root := newActionTestAppFiles(t, files, actionTestPackages())
+	m, _, root := newActionTestAppFiles(t, files, packages)
 	return m, root
 }
 

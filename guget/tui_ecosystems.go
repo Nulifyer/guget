@@ -1183,6 +1183,7 @@ func (m *App) refreshRowsKeepingSelection() {
 	m.packages.atTop = m.packages.atTop && m.packages.cursor == m.firstSelectableRow()
 	// After an update the cursor keeps its row unless the user has moved it.
 	keepRow := m.eco.keepRow && m.packages.cursor == m.eco.keepRowAt
+	m.packages.settled.forget()
 	m.rebuildPackageRows()
 	switch {
 	case keepRow:

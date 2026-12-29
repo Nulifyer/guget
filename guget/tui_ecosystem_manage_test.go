@@ -388,7 +388,11 @@ func TestSourcesListEveryEcosystemWithoutCredentials(t *testing.T) {
 func TestDetailShowsWhatTheRegistrySaysOnce(t *testing.T) {
 	m, _, _ := newManagedEcosystemApp(t)
 	sent := make(chan ui.Event, 8)
-	m.send = func(event ui.Event) { sent <- event }
+	m.send = func(event ui.Event) {
+		if _, rows := event.(rowsSettledMsg); !rows {
+			sent <- event
+		}
+	}
 	selectEcoProject(t, m, ecosystem.NPM)
 	// Selecting the project showed its first row; then react.
 	m.packages.cursor = rowNamed(t, m, "react")

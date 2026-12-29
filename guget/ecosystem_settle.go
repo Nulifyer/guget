@@ -13,8 +13,9 @@ import (
 // Ctrl+U, and update without PACKAGE outside NuGet, do to each package.
 type bulkSettlement struct {
 	model.Settlement
-	owners   map[*model.Project]*ecoProject
-	projects []*ecoProject
+	workspace *model.Workspace
+	owners    map[*model.Project]*ecoProject
+	projects  []*ecoProject
 	// packages are Moves by package, in the order settleEcoPackages got them.
 	packages [][]model.SettledMove
 }
@@ -35,6 +36,7 @@ func settleEco(projects []*ecoProject, packages [][]ecoRef, req model.SettleRequ
 		ws.Projects = append(ws.Projects, mp)
 		models[p], s.owners[mp] = mp, p
 	}
+	s.workspace = ws
 	req.Packages = make([][]model.Ref, len(packages))
 	for i, refs := range packages {
 		for _, ref := range refs {
@@ -54,7 +56,11 @@ func settleEco(projects []*ecoProject, packages [][]ecoRef, req model.SettleRequ
 // scope are refs, in the workspace of projects: u, U, v, and update PACKAGE.
 // What it moves, asks about, and says of what stays all come from there.
 func settleEcoPackage(projects []*ecoProject, refs []ecoRef, req model.SettleRequest) ecoUpdate {
-	s := settleEco(projects, [][]ecoRef{refs}, req)
+	return settleEco(projects, [][]ecoRef{refs}, req).single(projects, refs, req)
+}
+
+// single is the settlement of req, of one package, as its update.
+func (s bulkSettlement) single(projects []*ecoProject, refs []ecoRef, req model.SettleRequest) ecoUpdate {
 	up := s.update(s.Moves)
 	up.everyProject, up.scope = req.EveryProject, ecoProjectsIn(refs)
 	up.stop, up.waiting = s.Stop, s.Waiting
@@ -132,6 +138,15 @@ func exactPick(version string) model.UpdatePick {
 // ref is move's declaration.
 func (s bulkSettlement) ref(move model.SettledMove) ecoRef {
 	return ecoRef{s.owners[move.Ref.Project], move.Ref.Dep}
+}
+
+// of are the declarations of moves.
+func (s bulkSettlement) of(moves []model.SettledMove) []model.Ref {
+	refs := make([]model.Ref, len(moves))
+	for i, move := range moves {
+		refs[i] = move.Ref
+	}
+	return refs
 }
 
 // project is the name of ref's project.

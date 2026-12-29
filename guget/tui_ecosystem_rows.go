@@ -20,6 +20,12 @@ type ecoRow struct {
 	model.Row
 	// refs are the TUI's projects of Row.Refs, in the same order.
 	refs []ecoRef
+	// own is the row with its package's own target, once Row shows that u
+	// writes something else (settled), and ownWidth the width it had in the
+	// Available column. built is its place before the list was sorted.
+	own      *model.Row
+	ownWidth int
+	built    int
 }
 
 type ecoRef struct {
@@ -121,7 +127,9 @@ func (m *App) ecoRows(projects []*ecoProject, merge bool) []packageRow {
 		if r.Dep.Role == ecosystem.RoleDownload {
 			continue
 		}
-		rows = append(rows, ecoPackageRow(r, owners))
+		row := ecoPackageRow(r, owners)
+		row.eco.built = len(rows)
+		rows = append(rows, row)
 	}
 	return rows
 }

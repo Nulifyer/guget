@@ -77,9 +77,10 @@ func (r *Row) Status() Status {
 		return StatusLatest
 	case r.Update != "":
 		return StatusUpdate
-	case r.Stable != "" && !r.Offer.LatestCompat.NotOffered():
+	case r.HeldBack, r.Stable != "" && !r.Offer.LatestCompat.NotOffered():
 		// Only a has a version: outside the spec. One the platforms
-		// cannot use is not offered.
+		// cannot use is not offered. Nor does u write one that others keep
+		// the row from.
 		return StatusLatest
 	case r.Deprecated != "":
 		return StatusDeprecated

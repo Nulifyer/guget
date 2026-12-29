@@ -289,6 +289,8 @@ type packagePanel struct {
 	atTop bool
 	// columns remembers the last column layout (packageColumns).
 	columns packageColumnMemory
+	// settled is what u writes for the rows (settleRows).
+	settled settledRows
 }
 
 type detailPanel struct {
