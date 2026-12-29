@@ -787,7 +787,7 @@ const mavenRoles = `<project>
 // model.Settle.
 func TestCtrlUAndUpdateWriteTheSameVersions(t *testing.T) {
 	for _, tc := range slices.Concat(bulkCases, nugetBulkCases) {
-		t.Run(tc.name, func(t *testing.T) {
+		t.Run(tc.name, bubble(func(t *testing.T) {
 			tc.serve(t)
 			shown, status := tc.ctrlUMoves(t)
 			updated, stderr := tc.updateMoves(t)
@@ -805,6 +805,6 @@ func TestCtrlUAndUpdateWriteTheSameVersions(t *testing.T) {
 					t.Errorf("update does not say %q\n%s", text, stderr)
 				}
 			}
-		})
+		}))
 	}
 }

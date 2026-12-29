@@ -83,7 +83,7 @@ func TestARowShowsTheVersionUWrites(t *testing.T) {
 		if tc.version != "" || tc.all {
 			continue // v and U: the row speaks of u
 		}
-		t.Run(tc.name, func(t *testing.T) {
+		t.Run(tc.name, bubble(func(t *testing.T) {
 			tc.serve(t)
 			g := tc.opened(t)
 			g.selectPackage(tc.pkg)
@@ -100,7 +100,7 @@ func TestARowShowsTheVersionUWrites(t *testing.T) {
 			if own != e && len(writes) == 1 && e.Stable == "" {
 				t.Errorf("u writes %s, not %s, and the row names no newer version", writes[0], own.Update)
 			}
-		})
+		}))
 	}
 }
 
@@ -155,14 +155,14 @@ func TestRowsUAndCtrlUWriteApart(t *testing.T) {
 	}{{"single", singles}, {"bulk", bulkCases}} {
 		cases, apart, rows := 0, 0, 0
 		for _, tc := range set.cases {
-			t.Run(set.name+"/"+tc.name, func(t *testing.T) {
+			t.Run(set.name+"/"+tc.name, bubble(func(t *testing.T) {
 				tc.serve(t)
 				differ, n := tc.rowsApart(t)
 				if rows, apart = rows+n, apart+len(differ); len(differ) > 0 {
 					cases++
 					t.Log(strings.Join(differ, "\n"))
 				}
-			})
+			}))
 		}
 		t.Logf("%s: %d of %d workspaces, %d of %d rows", set.name, cases, len(set.cases), apart, rows)
 		if cases == 0 {

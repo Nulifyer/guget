@@ -128,13 +128,13 @@ var sharedVersionRuns = []struct {
 func eachSharedVersion(t *testing.T, run func(t *testing.T, tc sharedVersionCase, root, want string)) {
 	for _, tc := range sharedVersionCases {
 		for _, v := range sharedVersionRuns {
-			t.Run(tc.name+"/"+v.name, func(t *testing.T) {
+			t.Run(tc.name+"/"+v.name, bubble(func(t *testing.T) {
 				root := tc.write(t, v.b...)
 				run(t, tc, root, v.want)
 				if got := readFile(t, filepath.Join(root, filepath.FromSlash(tc.owner))); got != tc.want(v.want) {
 					t.Errorf("%s:\n%s\nwant %s", tc.owner, got, v.want)
 				}
-			})
+			}))
 		}
 	}
 }

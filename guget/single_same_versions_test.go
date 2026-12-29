@@ -612,7 +612,7 @@ func TestSingleUpdatesSayWhoseSourcesKeepACentralVersion(t *testing.T) {
 // starts what a case reads besides the other ecosystems' registries.
 func testSingleCases(t *testing.T, cases []singleCase, feeds func(*singleCase, *testing.T)) {
 	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
+		t.Run(tc.name, bubble(func(t *testing.T) {
 			tc.serve(t)
 			if feeds != nil {
 				feeds(&tc, t)
@@ -622,7 +622,7 @@ func testSingleCases(t *testing.T, cases []singleCase, feeds func(*singleCase, *
 			if len(wrong) > 0 {
 				t.Errorf("%s\nthe key said: %s\nthe command said: %s", strings.Join(wrong, "\n"), pressed.said, commanded.said)
 			}
-		})
+		}))
 	}
 }
 
@@ -634,7 +634,7 @@ func TestSingleUpdateGivesPackagesSharingAVersionOneTheyAllHave(t *testing.T) {
 		t.Run(path, func(t *testing.T) {
 			for _, tc := range sharedVersionCases {
 				for _, v := range sharedVersionRuns {
-					t.Run(tc.name+"/"+v.name, func(t *testing.T) {
+					t.Run(tc.name+"/"+v.name, bubble(func(t *testing.T) {
 						root := tc.write(t, v.b...)
 						a, b := "A", "B"
 						if !tc.nuget {
@@ -668,7 +668,7 @@ func TestSingleUpdateGivesPackagesSharingAVersionOneTheyAllHave(t *testing.T) {
 						if !ok {
 							t.Errorf("want %s; asked %q, said %q\n%s", v.want, asked, said, got)
 						}
-					})
+					}))
 				}
 			}
 		})
