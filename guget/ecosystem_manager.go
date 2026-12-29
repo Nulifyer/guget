@@ -421,7 +421,8 @@ func (up *ecoUpdate) unmet(ctx context.Context, projects []*ecoProject) []string
 		for i, ref := range refs {
 			dep := ref.project.project.Dependencies[ref.index]
 			if samePackage(ref.project.project.Ecosystem, dep.Name, name) && (samePath(ref.project.project.Manifest, manifest) || samePath(dep.VersionOwner, manifest)) &&
-				model.MeetsMinimum(ref.project.adapter.Versioning(), versions[i], b.Minimum) {
+				// What it allows at its new version is checked as its own needs.
+				(b.Minimum == "" || model.MeetsMinimum(ref.project.adapter.Versioning(), versions[i], b.Minimum)) {
 				return true
 			}
 		}

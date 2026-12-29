@@ -384,19 +384,27 @@ func frameworkViews(p *msbuild.ParsedProject) []*msbuild.ParsedProject {
 	return views
 }
 
+// getters are the projects that get a new reference in kind of project, whose
+// file is p: project, or those that read the file kind names.
+func (a *Adapter) getters(project ecosystem.Project, p *msbuild.ParsedProject, kind string) []*msbuild.ParsedProject {
+	a.mu.Lock()
+	workspace := a.workspace
+	a.mu.Unlock()
+	if file := sharedAddFile(project, p, kind); file != "" {
+		return consumersOf(workspace, file)
+	}
+	return []*msbuild.ParsedProject{p}
+}
+
 // addBlockers are the addNeeds of a new reference of name at to in every
 // project that gets it: project, or those that read the file kind names.
 func (a *Adapter) addBlockers(ctx context.Context, project ecosystem.Project, p *msbuild.ParsedProject, name, kind string, to nugetversion.SemVer) ([]ecosystem.Blocker, []ecosystem.ReadFailure) {
 	a.mu.Lock()
 	workspace := a.workspace
 	a.mu.Unlock()
-	gets := []*msbuild.ParsedProject{p}
-	if file := sharedAddFile(project, p, kind); file != "" {
-		gets = consumersOf(workspace, file)
-	}
 	var out []ecosystem.Blocker
 	var failures []ecosystem.ReadFailure
-	for _, p := range gets {
+	for _, p := range a.getters(project, p, kind) {
 		needs, unread := a.addNeeds(ctx, p, name, to)
 		out, failures = append(out, blockersFor(workspace, project, needs)...), append(failures, unread...)
 	}
@@ -428,7 +436,9 @@ func (a *Adapter) AddLimits(ctx context.Context, project ecosystem.Project, name
 	return referenceBlockers(project, self, func(*msbuild.ParsedProject) []Need { return needs }), append(failures, unread...)
 }
 
-// AddUnmet is addNeeds for the version restore takes for spec.
+// AddUnmet is addNeeds for the version restore takes for spec, with what else
+// in each project that gets it asks for a newer one (floors) or, where restore
+// refuses that, allows only older ones (caps).
 func (a *Adapter) AddUnmet(ctx context.Context, project ecosystem.Project, name, spec, kind string) ([]ecosystem.Blocker, []ecosystem.ReadFailure) {
 	a.mu.Lock()
 	p, sources, err := a.parsed[project.Manifest], a.sources, a.sourcesErr
@@ -444,7 +454,21 @@ func (a *Adapter) AddUnmet(ctx context.Context, project ecosystem.Project, name,
 	if !ok {
 		return nil, nil
 	}
-	return a.addBlockers(ctx, project, p, name, kind, to)
+	out, failures := a.addBlockers(ctx, project, p, name, kind, to)
+	newer := slices.ContainsFunc(info.Versions, func(v feed.PackageVersion) bool { return v.SemVer.IsNewerThan(to) })
+	for _, p := range a.getters(project, p, kind) {
+		own := project
+		if p.FilePath != project.Manifest {
+			own = ecosystem.Project{Ecosystem: ecosystem.NuGet, Manifest: p.FilePath}
+		}
+		if newer { // or nothing can ask for one
+			floors, unread := a.addFloors(ctx, own, p, name, to)
+			out, failures = append(out, floors...), append(failures, unread...)
+		}
+		caps, unread := a.caps(ctx, own, p, name, to)
+		out, failures = append(out, caps...), append(failures, unread...)
+	}
+	return out, failures
 }
 
 // ValidSpec accepts the version forms a PackageReference takes: a version, a

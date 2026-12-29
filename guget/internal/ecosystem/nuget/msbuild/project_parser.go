@@ -306,6 +306,10 @@ type ParsedProject struct {
 	// NuGetAuditSuppress configuration.
 	Audit ProjectAudit
 
+	// RangeErrors is set when restore refuses a version outside what another
+	// package allows (NU1608), which it otherwise only warns of.
+	RangeErrors bool
+
 	// SDKs are the SDKs from NuGet packages static evaluation read, whose
 	// files declare packages the project does not own (Evaluation.SDKs).
 	SDKs []SDK
@@ -530,6 +534,7 @@ func parseCsprojWith(filePath string, options Options) (*ParsedProject, error) {
 	result.AssetsFile = AssetsFilePath(evaluation)
 	result.RestoreSources, result.RestoreAdditionalProjectSources = restoreSourceProperties(filePath, evaluation)
 	result.Audit = AuditSettings(filePath, evaluation)
+	result.RangeErrors = warningIsError(evaluation, "NU1608")
 	result.AddTargets = addTargets(evaluation, result.FileName)
 	result.SDKs = evaluation.SDKs
 	for _, e := range inner {
@@ -546,6 +551,17 @@ func parseCsprojWith(filePath string, options Options) (*ParsedProject, error) {
 	}
 	cachePackageOwnerIdentities(result)
 	return result, nil
+}
+
+// warningIsError reports whether the project makes the restore warning code an
+// error: by name, or with all of them and no exception for it.
+func warningIsError(evaluation *Evaluation, code string) bool {
+	lists := func(property string) bool {
+		text, _, _ := evaluation.Property(property) // "$(NoWarn);NU1608" is not known whole
+		return slices.ContainsFunc(strings.FieldsFunc(text, func(r rune) bool { return strings.ContainsRune(";, \t\r\n", r) }), func(item string) bool { return strings.EqualFold(item, code) })
+	}
+	all, known, _ := evaluation.Property("TreatWarningsAsErrors")
+	return !lists("NoWarn") && !lists("WarningsNotAsErrors") && (lists("WarningsAsErrors") || known && strings.EqualFold(strings.TrimSpace(all), "true"))
 }
 
 // addTargets lists where a new reference can go: the project, the

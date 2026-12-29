@@ -1,5 +1,6 @@
 exit code: 0
 stderr:
+guget: warning: could not read broken.pkg to check what the versions to write need: source golden failed: invalid character 'h' in literal true (expecting 'r'); restore may fail (NU1605)
 guget: warning: Guget changes project files only; restore App.csproj with --restore, or later with guget restore --file src/App/App.csproj
 stdout:
 {
@@ -25,6 +26,7 @@ stdout:
   "conflicting": [],
   "unrecovered": [],
   "warnings": [
+    "could not read broken.pkg to check what the versions to write need: source golden failed: invalid character 'h' in literal true (expecting 'r'); restore may fail (NU1605)",
     "Guget changes project files only; restore App.csproj with --restore, or later with guget restore --file src/App/App.csproj"
   ],
   "lockfilesBehind": []
