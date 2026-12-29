@@ -70,10 +70,6 @@ type PackageAssessment struct {
 	// Limit says why Target is older than LatestStable's update, or why
 	// there is none (updates.Offer.Limit).
 	Limit updates.Limit
-	// Unheld is the update past a deliberately narrowed range
-	// (updates.Offer.Unheld), when the hold keeps Target below it: what
-	// --include-pinned moves to. Nil otherwise.
-	Unheld *feed.PackageVersion
 	// Installed are the distinct versions the scope uses, oldest first.
 	// Unknown versions (an unresolved float) are left out.
 	Installed []nugetversion.SemVer
@@ -87,7 +83,11 @@ func (a PackageAssessment) Vulnerable() bool { return len(a.Advisories) > 0 }
 
 func (a PackageAssessment) Deprecated() bool { return len(a.Deprecations) > 0 }
 
-// assessPackage computes the assessment for package info as referenced by
+// moveLimits are the versions other packages keep an update from:
+// updates.Input.Capped and Companion. Nil functions limit nothing.
+type moveLimits struct{ capped, companion func(version string) bool }
+
+// assessPackageCapped computes the assessment for package info as referenced by
 // refs, used by projects targeting frameworks, under policy. Each ref's
 // Version is the version in use: the restored version where the caller knows
 // it, otherwise guget's known version; an invalid Version is resolved from
@@ -99,16 +99,8 @@ func (a PackageAssessment) Deprecated() bool { return len(a.Deprecations) > 0 }
 // target never moves any reference below its current version, and the
 // prerelease rule follows the references at the newest installed version.
 // It does no I/O.
-func assessPackage(info *feed.PackageInfo, refs []msbuild.PackageReference, frameworks set.Set[framework.TargetFramework], policy UpdateTarget) PackageAssessment {
-	return assessPackageCapped(info, refs, frameworks, policy, moveLimits{})
-}
-
-// moveLimits are the versions other packages keep an update from:
-// updates.Input.Capped and Companion. Nil functions limit nothing.
-type moveLimits struct{ capped, companion func(version string) bool }
-
-// assessPackageCapped is assessPackage for an update that another
-// installed package may cap: capped reports the versions it caps
+//
+// Another installed package may cap the update: capped reports the versions it caps
 // (updates.Input.Capped, capReader), and those that need another package
 // above the version the update target keeps it at (updates.Input.Companion),
 // and Target stops below both, with Limit "dependency".
@@ -131,7 +123,6 @@ func assessPackageCapped(info *feed.PackageInfo, refs []msbuild.PackageReference
 		}
 	}
 	a.Limit = o.Limit
-	a.Unheld = listedVersion(info, o.Unheld)
 	a.Latest = listedVersion(info, o.Latest)
 	if a.Latest != nil && o.LatestUpdate != "" {
 		a.LatestTarget = a.Latest
@@ -193,7 +184,7 @@ func listedVersion(info *feed.PackageInfo, version string) *feed.PackageVersion 
 	return nil
 }
 
-// nugetUpdateInput is what assessPackage's inputs become for updates.Choose:
+// nugetUpdateInput is what assessPackageCapped's inputs become for updates.Choose:
 // every version with its framework compatibility, and one floor per
 // reference at the version restore uses (rowVersion), spec as requested.
 // NuGet specs name one version and dotnet package update crosses majors,

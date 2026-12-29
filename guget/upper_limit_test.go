@@ -335,10 +335,9 @@ func TestALimitThatMovesWithTheRunIsNotedOnce(t *testing.T) {
 	}
 }
 
-// update --all reads each package's metadata for the limits once: its
-// nested updates take the packages that may cap them from the outer run
-// instead of fetching them again. Auto is current, so only the outer
-// run reads it; Sub, X and Y each get a nested update.
+// update --all reads each package's metadata for the limits once: the
+// packages that may cap others are among those it reads anyway. Auto is
+// current; Sub, X and Y move.
 func TestUpdateAllReadsLimitMetadataOnce(t *testing.T) {
 	isolateNuGetUser(t)
 	packages := append(limitFeed(false, true),

@@ -19,10 +19,9 @@ import (
 )
 
 // The CLI's list, show, update, and restore cover every ecosystem the
-// ecosystems setting turns on, as the TUI does. list, show and
-// update without PACKAGE keep a pipeline of their own for NuGet (MSBuild
-// evaluation, restore, NuGet sources). Its update PACKAGE, add and remove, and
-// the other ecosystems, come from their adapters, through the same rows and
+// ecosystems setting turns on, as the TUI does. list and
+// show keep a pipeline of their own for NuGet (MSBuild evaluation, NuGet
+// sources). Everything else comes from the adapters, through the same rows and
 // planners as the TUI.
 
 // cliEcosystemScope is the --ecosystem selection of one invocation.
@@ -127,17 +126,8 @@ func loadCLIEcoProjects(snapshot *workspaceSnapshot, scope cliEcosystemScope, po
 	if !scope.wantsOthers() {
 		return nil, nil
 	}
-	return loadCLIEcoProjectsWith(cliEcosystemAdapters(), loadAdapter, snapshot, scope, policy)
-}
-
-// loadCLIEcoProjectsWith is loadCLIEcoProjects with the adapters of all,
-// each loading its files with load.
-func loadCLIEcoProjectsWith(all []ecosystem.Adapter, load adapterLoader, snapshot *workspaceSnapshot, scope cliEcosystemScope, policy UpdateTarget) ([]*ecoProject, []string) {
-	if !scope.wantsOthers() {
-		return nil, nil
-	}
 	var adapters []ecosystem.Adapter
-	for _, adapter := range all {
+	for _, adapter := range cliEcosystemAdapters() {
 		if scope.wants(adapter.ID()) {
 			adapters = append(adapters, adapter)
 		}
@@ -147,7 +137,7 @@ func loadCLIEcoProjectsWith(all []ecosystem.Adapter, load adapterLoader, snapsho
 		projectFiles = append(projectFiles, project.FilePath)
 	}
 	projectFiles = append(projectFiles, snapshot.UnreadProjectFiles...)
-	loaded := loadEcosystemProjectsWith(load, snapshot.ProjectDir, adapters, snapshot.EcosystemFiles, projectFiles, scope.named(ecosystem.LibMan))
+	loaded := loadEcosystemProjects(snapshot.ProjectDir, adapters, snapshot.EcosystemFiles, projectFiles, scope.named(ecosystem.LibMan))
 	var projects []*ecoProject
 	for i, adapter := range loaded.adapters {
 		for _, project := range loaded.projects[i] {
@@ -229,15 +219,11 @@ func (r *cliRuntime) loadCLINuGetPins(snapshot *workspaceSnapshot, policy Update
 // usePackages tells the adapter of pins, once they are assessed, about
 // the packages the command read, so what limits an update of a pin counts.
 func usePackages(pins []*ecoProject, metadata cliMetadata) {
-	packages := metadata.packages
-	if metadata.limits != nil {
-		packages = metadata.limits.packages
-	}
-	if len(pins) == 0 || packages == nil {
+	if len(pins) == 0 || metadata.packages == nil {
 		return
 	}
 	if adapter, ok := pins[0].adapter.(*nuget.Adapter); ok {
-		adapter.UseDependencies(packages)
+		adapter.UseDependencies(metadata.packages)
 	}
 }
 
@@ -317,32 +303,10 @@ type ecoListed struct {
 	// model is the row the assessment fields come from; nil when the row
 	// carries none: not assessed, no registry to ask, or no answer.
 	model *model.Row
-	// pinned is the declaration's exact pin (Dependency.Pinned), which
-	// update without a package leaves alone unless --include-pinned.
-	pinned bool
 	// ref is the declaration the row lists, and declared the same one as the
 	// loaded projects have it (ecoListRows).
 	ref      model.Ref
 	declared ecoRef
-}
-
-// stays reports whether update without a package leaves the row where it
-// is for a pin or a hold, unless --include-pinned: an exact pin, or a hold
-// with nothing newer inside it.
-func (l ecoListed) stays() bool {
-	if l.pinned {
-		return true
-	}
-	if l.model == nil || len(l.model.Refs) == 0 {
-		return false
-	}
-	dep, v := l.model.Refs[0].Dependency(), l.model.Versioning()
-	target := l.model.UpdateTo()
-	if target == "" {
-		return dep.Held && l.model.PastHold != ""
-	}
-	crosses, _ := model.HoldCrossing(dep, v, target)
-	return crosses
 }
 
 // matches reports whether filter keeps the row. A row with no assessment
@@ -468,17 +432,17 @@ func ecoListRowOf(r *model.Row, ref model.Ref, project string, assessed bool) ec
 	a := ref.Assessment()
 	switch {
 	case !assessed || a == nil:
-		return ecoListed{row: row, pinned: dep.Pinned}
+		return ecoListed{row: row}
 	case !model.FromRegistry(dep):
 		// Built in this workspace or replaced locally: there is no
 		// registry to ask.
-		return ecoListed{row: row, pinned: dep.Pinned}
+		return ecoListed{row: row}
 	case a.Err != "":
 		// A vendored folder's name is only a guess at the package; not
 		// finding it is not an error in the workspace (the model leaves
 		// Problem empty).
 		row.MetadataError = stringPtr(logging.RedactCredentials(r.Problem))
-		return ecoListed{row: row, pinned: dep.Pinned}
+		return ecoListed{row: row}
 	}
 	if a.Source != "" {
 		row.Source = stringPtr(a.Source)
@@ -512,7 +476,7 @@ func ecoListRowOf(r *model.Row, ref model.Ref, project string, assessed bool) ec
 		vulnerable := r.Vulnerable()
 		row.Vulnerable = &vulnerable
 	}
-	return ecoListed{row: row, model: r, pinned: dep.Pinned, ref: ref}
+	return ecoListed{row: row, model: r, ref: ref}
 }
 
 // ecoCompatibilityLabel is the updateTargetCompatibility of another

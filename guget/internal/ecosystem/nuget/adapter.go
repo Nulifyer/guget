@@ -345,7 +345,7 @@ func sharedProperty(sites []msbuild.VersionSite) string {
 
 // importedFiles parses the .props files that own a package version of one
 // of the projects, or a central version none of them references, each as a
-// project of its own declarations (msbuild.ParsePropsAsProject), in path
+// project of its own declarations (msbuild.ParsePropsAsProjectReading), in path
 // order. A file that declares no package is left out.
 func importedFiles(projects []*msbuild.ParsedProject) ([]*msbuild.ParsedProject, []string) {
 	seen := make(map[string]bool)

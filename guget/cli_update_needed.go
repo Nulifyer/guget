@@ -392,13 +392,3 @@ func plannedMoves(up ecoUpdate) []ecosystem.PlannedMove {
 	}
 	return moves
 }
-
-// readBy reports whether dep is the definition frameworks read: the one a
-// file gives for them alone, or its only one, which has no Condition.
-func readBy(dep ecosystem.Dependency, frameworks []string) bool {
-	if len(frameworks) == 0 || dep.Condition == "" {
-		return true
-	}
-	of := strings.Split(strings.TrimPrefix(dep.Condition, "TargetFramework "), ", ")
-	return slices.Equal(slices.Sorted(slices.Values(of)), slices.Sorted(slices.Values(frameworks)))
-}

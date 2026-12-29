@@ -165,7 +165,7 @@ func (r *cliRuntime) runMutation(ctx context.Context, verb string, inv *cliInvoc
 		return code
 	}
 	if plan.show == nil {
-		plan.show = r.pathDisplay(snapshot).show
+		plan.show = newPathDisplay(snapshot).show
 		for i := range doc.Changes {
 			doc.Changes[i].Path = plan.show(doc.Changes[i].Path)
 		}
@@ -218,9 +218,6 @@ func (r *cliRuntime) applyMutation(ctx context.Context, inv *cliInvocation, doc 
 		if edits, err = edit.NewPlan(plan.changes...); err != nil {
 			return inv.fail(ExitRefused, "edit refused: %v", err)
 		}
-	}
-	if r.bulk != nil {
-		r.bulk.wrotePlan(edits)
 	}
 	result, err := edits.ApplyContext(ctx)
 	if err != nil {
@@ -279,10 +276,7 @@ func (r *cliRuntime) applyMutation(ctx context.Context, inv *cliInvocation, doc 
 		}
 	}
 	if len(doc.Changed) == 0 {
-		if len(plan.moves) > 0 && r.collectMoves != nil {
-			// An update without PACKAGE makes the moves at its end, or
-			// says once that they wait.
-		} else if len(plan.moves) > 0 && !args.bools["restore"] {
+		if len(plan.moves) > 0 && !args.bools["restore"] {
 			fmt.Fprintln(r.stderr, "no files changed: the update moves only lockfiles, which takes --restore")
 		} else {
 			fmt.Fprintln(r.stderr, "no changes needed")

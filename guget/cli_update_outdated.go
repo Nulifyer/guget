@@ -2,21 +2,16 @@ package main
 
 import (
 	"bytes"
-	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
-	"path/filepath"
 	"slices"
 	"strings"
 
 	"github.com/nulifyer/guget/internal/ecosystem"
 	"github.com/nulifyer/guget/internal/ecosystem/fetch"
 	"github.com/nulifyer/guget/internal/ecosystem/nuget"
-	"github.com/nulifyer/guget/internal/ecosystem/nuget/feed"
 	"github.com/nulifyer/guget/internal/ecosystem/nuget/framework"
-	"github.com/nulifyer/guget/internal/ecosystem/nuget/msbuild"
-	nugetversion "github.com/nulifyer/guget/internal/ecosystem/nuget/version"
 	"github.com/nulifyer/guget/internal/logging"
 	"github.com/nulifyer/guget/internal/model"
 	"github.com/nulifyer/guget/internal/timing"
@@ -93,7 +88,7 @@ func (r *cliRuntime) runUpdateOutdated(ctx context.Context, inv *cliInvocation, 
 	if code != ExitSuccess {
 		return code
 	}
-	projects, warnings := r.loadEcoProjects(snapshot, scope, policy)
+	projects, warnings := loadCLIEcoProjects(snapshot, scope, policy)
 	// A manifest Guget cannot read is not updated: the run is partial.
 	unreadable := len(unreadableWarnings(warnings)) > 0
 	if code := resolveFileTargets(inv, scope, projects, snapshot.ParsedProjects, doc.Workspace, everyManifest); code != ExitSuccess {
@@ -354,7 +349,7 @@ func outdatedRestoreFiles(targets []*ecoProject, edited []string, behind []lockf
 	return files
 }
 
-// mergeLockfilesBehind adds rows, a nested update's lockfiles behind, to
+// mergeLockfilesBehind adds rows, one update's lockfiles behind, to
 // all: one row per project, its moves joined.
 func mergeLockfilesBehind(all, rows []lockfileBehindRow) []lockfileBehindRow {
 	for _, row := range rows {
@@ -413,202 +408,9 @@ func outdatedLockfileWarnings(rows []lockfileBehindRow) []string {
 	return notes
 }
 
-// nugetBulkMove is one NuGet declaration update without PACKAGE moves: the
-// reference to name in project, to version to. held is the need that keeps
-// it where it is, or nil.
-type nugetBulkMove struct {
-	project *msbuild.ParsedProject
-	// view is project as the definition's frameworks see it, and
-	// frameworks those frameworks when the file defines the package once
-	// per group of them (nuget.DeclarationViews); nil otherwise.
-	view       *msbuild.ParsedProject
-	frameworks []string
-	name, to   string
-	held       *model.Blocker
-	// lowered is set when the move goes less far than its own target, and
-	// needs are the moves it goes with, for a version it shares
-	// (settleSharedProperties).
-	lowered bool
-	needs   []model.Blocker
-	// pins are the projects the move is for when it moves a central
-	// version none of them references (nuget.PinConsumers); project is
-	// then the central file.
-	pins []*msbuild.ParsedProject
-}
-
-// pinMove is the bulk move of a pin's row (loadCLINuGetPins), to the
-// version its update takes. ok is false when it moves nowhere.
-func pinMove(snapshot *workspaceSnapshot, l ecoListed, pastHolds bool) (_ nugetBulkMove, ok bool) {
-	if l.model == nil || l.ref.Project == nil {
-		return nugetBulkMove{}, false
-	}
-	to := l.model.UpdateTo()
-	if pastHolds {
-		to = l.model.UpdatePastHolds()
-	}
-	if to == "" {
-		to = l.model.PastHold // counted, not moved, without --include-pinned
-	}
-	file, err := msbuild.ParsePropsAsProject(l.ref.Project.Manifest)
-	if to == "" || err != nil {
-		return nugetBulkMove{}, false
-	}
-	move := nugetBulkMove{project: file, name: l.row.Package, to: to}
-	for _, p := range snapshot.ParsedProjects {
-		if slices.Contains(l.ref.Dependency().PinsFor, p.FilePath) {
-			move.pins = append(move.pins, p)
-		}
-	}
-	return move, len(move.pins) > 0
-}
-
-// settleNuGetBulk sets held on the moves that need another package of their
-// project at a version the run does not write, as Ctrl+U settles its
-// own (model.SettleBulk): each move sets its project and every project
-// sharing its version entry, and needs what the version's dependency groups
-// ask of each of them (nuget.Needs), itself or through packages no project
-// declares, as far as withIndirect read those. A move held back also holds back the
-// moves of its package in the projects its project builds against, where
-// they would end newer (NU1605). It returns a warning for each move held
-// back. everyProject is an update of all of them, where a move also needs
-// what the projects that restore with its own must have
-// (nuget.Indirect.LinkedNeeds).
-func settleNuGetBulk(projects []*msbuild.ParsedProject, metadata cliMetadata, moves []nugetBulkMove, everyProject bool) []string {
-	// One note per package and reason: the projects of a shared version
-	// entry are held back by the same need.
-	var order []string
-	held := map[string][]string{}
-	for i, need := range model.SettleBulk(nugetBulkMoves(projects, metadata, moves, everyProject)) {
-		if need == nil {
-			continue
-		}
-		moves[i].held = need
-		key := moves[i].name + "\x00" + blockerConflict(*need)
-		if _, ok := held[key]; !ok {
-			order = append(order, key)
-		}
-		if !slices.Contains(held[key], moves[i].project.FileName) {
-			held[key] = append(held[key], moves[i].project.FileName)
-		}
-	}
-	var notes []string
-	for _, key := range order {
-		name, reason, _ := strings.Cut(key, "\x00")
-		where := held[key][0]
-		if more := len(held[key]) - 1; more > 0 {
-			where += fmt.Sprintf(" and %d other %s", more, map[bool]string{true: "project", false: "projects"}[more == 1])
-		}
-		notes = append(notes, fmt.Sprintf("%s left unchanged in %s: %s", name, where, reason))
-	}
-	return notes
-}
-
-// nugetBulkMoves are moves as model.SettleBulk reads them.
-func nugetBulkMoves(projects []*msbuild.ParsedProject, metadata cliMetadata, moves []nugetBulkMove, everyProject bool) []model.BulkMove {
-	bulk := make([]model.BulkMove, len(moves))
-	graph := nuget.NewProjectGraph(projects, nil)
-	indirect := metadata.indirect()
-	infoFor := func(project *msbuild.ParsedProject, id string) *feed.PackageInfo {
-		return metadata.forProject(id, project.FilePath).Info
-	}
-	// Only a package something bounds from above can be capped, and the
-	// projects of a shared version entry ask the same question once per move.
-	upper := graph.UpperBounded(infoFor)
-	limits := map[[3]string][]nuget.Need{}
-	references := nuget.ProjectReferences(projects)
-	// referenced[j] are the owner keys of the projects projects[j] builds
-	// against, keyed once for every move.
-	referenced := make([]map[string]bool, len(projects))
-	for j, project := range projects {
-		if refs := references[project.FilePath]; len(refs) > 0 {
-			referenced[j] = make(map[string]bool, len(refs))
-			for _, path := range refs {
-				referenced[j][nuget.OwnerKey(filepath.Clean(path))] = true
-			}
-		}
-	}
-	for i, move := range moves {
-		consumers := move.consumers(projects)
-		b := model.BulkMove{Ecosystem: ecosystem.NuGet, Versioning: nugetversion.Versioning{}, Package: move.name, To: move.to, Needs: slices.Clone(move.needs)}
-		if move.held != nil {
-			b.Needs = append(b.Needs, *move.held)
-		}
-		if len(move.pins) > 0 {
-			b.Projects = append(b.Projects, move.project.FilePath)
-		}
-		// Where the move's project stays if it is held back, and the
-		// projects it then keeps below that version (NU1605).
-		for ref := range cmp.Or(move.view, move.project).Packages {
-			if strings.EqualFold(ref.Name, move.name) {
-				if at := rowVersion(ref, infoFor(move.project, move.name)); at.IsValid() && at.String() != "" {
-					b.At = at.String()
-				}
-				break
-			}
-		}
-		consumerKeys := make([]string, len(consumers))
-		for k, c := range consumers {
-			consumerKeys[k] = nuget.OwnerKey(filepath.Clean(c.FilePath))
-		}
-		for j, project := range projects {
-			if referenced[j] != nil && slices.ContainsFunc(consumerKeys, func(key string) bool { return referenced[j][key] }) {
-				b.Referencing = append(b.Referencing, project.FilePath)
-			}
-		}
-		want := nugetversion.ParseSemVer(move.to)
-		for _, consumer := range consumers {
-			b.Projects = append(b.Projects, consumer.FilePath)
-			if everyProject {
-				for _, need := range indirect.LinkedNeeds(graph, consumer, move.name, want) {
-					b.Needs = append(b.Needs, model.Blocker{Name: need.Name, Requested: need.Requested, Minimum: need.Minimum, Project: need.Project})
-				}
-			}
-			info := metadata.forProject(move.name, consumer.FilePath).Info
-			if info == nil {
-				info = metadata.forProject(move.name, move.project.FilePath).Info
-			}
-			if info == nil {
-				continue
-			}
-			for _, version := range info.Versions {
-				if !version.SemVer.Equal(want) {
-					continue
-				}
-				for _, need := range nuget.MergeNeeds(nuget.Needs(consumer, move.name, version.DependencyGroups), indirect.Needs(consumer, move.name, want)) {
-					at := consumer.FilePath
-					if need.Project != "" {
-						at = nuget.PinnedIn(projects, need)
-					}
-					b.Needs = append(b.Needs, model.Blocker{Name: need.Name, Requested: need.Requested, Minimum: need.Minimum, Project: at})
-				}
-				break
-			}
-			// The installed packages whose own dependencies cap the move,
-			// in every restore it reaches.
-			if !upper.Has(strings.ToLower(move.name)) {
-				continue
-			}
-			key := [3]string{consumer.FilePath, strings.ToLower(move.name), move.to}
-			found, known := limits[key]
-			if !known {
-				found = graph.Limits(consumer, move.name, want, infoFor)
-				limits[key] = found
-			}
-			for _, limit := range found {
-				need := model.Blocker{Name: limit.Name, Requested: limit.Requested, Minimum: limit.Minimum, Limit: limit.Limit, Project: limit.Project}
-				if !slices.Contains(b.Needs, need) {
-					b.Needs = append(b.Needs, need)
-				}
-			}
-		}
-		bulk[i] = b
-	}
-	return bulk
-}
-
 // ecoLimitNotes say, for each declaration of listed that another package
 // keeps below the version the update target would take (model.Row.Limits),
-// which version was passed over and why, as cappedMoveNotes do for NuGet.
+// which version was passed over and why.
 // moves are the rows the run moves, and held what holds each back.
 func ecoLimitNotes(listed, moves []ecoListed, held []*model.Blocker) []string {
 	// The projects of a workspace often share a limit: one line names them.
@@ -648,29 +450,6 @@ func ecoLimitNotes(listed, moves []ecoListed, held []*model.Blocker) []string {
 		out[i] = fmt.Sprintf(n.format, where)
 	}
 	return out
-}
-
-// plannedDefinition is the version an update without PACKAGE settled for a
-// package in file, or for the definition of it that frameworks read when the
-// file has one per group of target frameworks (nuget.DeclarationViews).
-type plannedDefinition struct {
-	file       string
-	frameworks []string
-	version    string
-}
-
-// settledPick is what a nested update writes: the version settled holds for
-// each declaration, and nothing where it has none.
-func settledPick(settled []plannedDefinition) model.UpdatePick {
-	return func(row model.Row) (string, bool) {
-		ref := row.Refs[0]
-		for _, p := range settled {
-			if sameOwnerFile(p.file, ref.Project.Manifest) && readBy(ref.Dependency(), p.frameworks) {
-				return versionUnlessAt(row, p.version), false
-			}
-		}
-		return "", false
-	}
 }
 
 // frameworkKey compares framework lists as sets of frameworks.

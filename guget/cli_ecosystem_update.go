@@ -21,17 +21,13 @@ import (
 // updateOne decides for both, and the adapter's UpdateVersion
 // plans the edits. What the TUI asks about, pins, other packages and failed
 // sources, confirmUpdate asks too.
-//
-// An update without PACKAGE nests it for each NuGet package, with the versions
-// it settled (settledVersions): no other is chosen and nothing is asked here.
-// The other ecosystems' packages go to updateTogether.
 func (r *cliRuntime) planEcoUpdateCommand(ctx context.Context, inv *cliInvocation, doc *planDocument, route mutationRoute) (mutationPlan, ExitCode) {
 	args := inv.args
 	refs, projects, warnings := route.refs, route.projects, route.warnings
 	packageID := args.positionals[0]
 	version := args.value("version", "")
-	// latest: this command chooses the version, and no run it is part of did.
-	latest := version == "" && r.settledVersions == nil
+	// latest: this command chooses the version.
+	latest := version == ""
 	name := refs[0].project.adapter.Info().DisplayName
 
 	if reason := readOnlyRefusal(packageID, refs); reason != "" {
@@ -91,7 +87,7 @@ func (r *cliRuntime) planEcoUpdateCommand(ctx context.Context, inv *cliInvocatio
 			}
 		}
 	}
-	if !latest && r.collectMoves == nil {
+	if !latest {
 		unchecked, ok := assessSharers(ctx, inv, packageID, version, projects, shares)
 		if !ok {
 			return mutationPlan{}, ExitInterrupted
@@ -103,12 +99,9 @@ func (r *cliRuntime) planEcoUpdateCommand(ctx context.Context, inv *cliInvocatio
 		}
 		warnings = append(warnings, marks...)
 	}
-	request := singleRequest{refs: refs, version: version, everyProject: !route.explicitFiles, settled: r.keepHolds, leavesPins: r.keepHolds && !args.bools["include-pinned"]}
+	request := singleRequest{refs: refs, version: version, everyProject: !route.explicitFiles}
 	if latest {
 		request.row = rowOf(refs)
-	}
-	if r.settledVersions != nil {
-		request.pick = settledPick(r.settledVersions)
 	}
 	var one singleUpdate
 	settle := func() ecoUpdate {
@@ -165,14 +158,11 @@ func (r *cliRuntime) planEcoUpdateCommand(ctx context.Context, inv *cliInvocatio
 			warnings = append(warnings, unchecked)
 		}
 	}
-	if r.collectMoves != nil {
-		up.along, up.alongVersions, up.lacks = nil, nil, nil // the run settled what shares a version
-	}
 	warnings = append(warnings, up.lacks...)
 	for _, note := range up.passed {
 		warnings = append(warnings, packageID+": "+note)
 	}
-	if route.explicitFiles && r.collectMoves == nil {
+	if route.explicitFiles {
 		same := func(id ecosystem.ID, dep ecosystem.Dependency) bool { return samePackage(id, dep.Name, packageID) }
 		if behind := behindNote(packageID, "update "+packageID+" --all updates", declarationsOf(projects, same), refs, up.edited, up.versions); behind != "" {
 			warnings = append(warnings, packageID+": "+behind)
@@ -192,18 +182,12 @@ func (r *cliRuntime) planEcoUpdateCommand(ctx context.Context, inv *cliInvocatio
 		warnings = append(warnings, pickWarnings...)
 	}
 	up.sharers = projects
-	up.deferLocks = r.deferLocks != nil
 	if err := up.makeChanges(ctx, &filePlan{}); err != nil {
 		code := ExitRefused
 		if errors.Is(err, ecosystem.ErrNoAnswer) {
 			code = ExitSource
 		}
 		return mutationPlan{}, inv.fail(code, "edit refused: %v", err)
-	}
-	if r.deferLocks != nil {
-		// The run writes the lockfiles at the end.
-		r.deferLocks.planned(slices.DeleteFunc(up.writes(), func(c edit.Change) bool { return c.ReadOnly }))
-		up.leaveDependents()
 	}
 	if note := readOnlyNote(up, packageID); note != "" {
 		warnings = append(warnings, note)
@@ -229,11 +213,9 @@ func (r *cliRuntime) planEcoUpdateCommand(ctx context.Context, inv *cliInvocatio
 	doc.Changes, doc.Skipped = append(doc.Changes, updateRows(up, packageID)...), up.skipped+len(up.pins)
 	pending := pendingChanges{}
 	touched := up.touched(projects, pending.add)
-	if r.collectMoves == nil {
-		for _, note := range linkedNotes(packageID, up.linked, up.capped) {
-			doc.Notes = append(doc.Notes, note)
-			fmt.Fprintln(r.stderr, "guget: "+note)
-		}
+	for _, note := range linkedNotes(packageID, up.linked, up.capped) {
+		doc.Notes = append(doc.Notes, note)
+		fmt.Fprintln(r.stderr, "guget: "+note)
 	}
 	warnings = append(warnings, up.held...)
 	warnings = append(warnings, lockNotesAt(doc.Workspace, up.lockLeft, up.lockLeftFiles)...)
@@ -558,16 +540,9 @@ func (r *cliRuntime) ecoMutationPlan(doc *planDocument, args cliArgs, changes []
 	if args.bools["restore"] {
 		return plan, nil
 	}
-	if r.collectMoves != nil && !args.bools["dry-run"] {
-		*r.collectMoves = append(*r.collectMoves, moves...)
-	}
 	// The lockfiles guget wrote with the change are not behind.
 	behind := slices.DeleteFunc(slices.Clone(touched), func(p *ecoProject) bool { return lockedIn(p, locked) })
 	doc.LockfilesBehind = lockfilesBehind(doc.Workspace, behind, projects, moves, len(changes) > 0)
-	if r.collectMoves != nil {
-		// An update without PACKAGE says it once for the run.
-		return plan, nil
-	}
 	warnings := lockfileWarnings(doc.Workspace, doc.LockfilesBehind, moves, len(changes) > 0)
 	if hint := workspaceRestoreHint(doc.Workspace, changes, touched, projects, pending, doc.LockfilesBehind); hint != "" {
 		warnings = append(warnings, hint)
@@ -841,7 +816,7 @@ func (r *cliRuntime) centralEntries(snapshot *workspaceSnapshot, workspace, pack
 func (r *cliRuntime) routeMutation(ctx context.Context, verb string, inv *cliInvocation, snapshot *workspaceSnapshot, workspace string, scope cliEcosystemScope) (mutationRoute, ExitCode) {
 	args := inv.args
 	packageID := args.positionals[0]
-	projects, loadWarnings := r.loadEcoProjects(snapshot, scope, cliUpdateTarget(args))
+	projects, loadWarnings := loadCLIEcoProjects(snapshot, scope, cliUpdateTarget(args))
 	if verb == "add" && len(args.values["file"]) == 0 {
 		chosen, code := r.addTargets(ctx, inv, scope, projects, snapshot, workspace)
 		if code != ExitSuccess {

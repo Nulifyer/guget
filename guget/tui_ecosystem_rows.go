@@ -103,8 +103,7 @@ func packageListRows(all, projects []*ecoProject, merge bool, filter ecosystem.I
 }
 
 // updatePackages are the rows of rows a bulk update covers, and the
-// declarations of each: what Ctrl+U, and update without PACKAGE outside NuGet,
-// settle. What stays, and why, is for model.Settle to say.
+// declarations of each: what Ctrl+U, and update without PACKAGE, settle. What stays, and why, is for model.Settle to say.
 func updatePackages(rows []packageRow) (shown []packageRow, packages [][]ecoRef) {
 	for _, row := range rows {
 		if row.rule == nil && row.eco != nil {

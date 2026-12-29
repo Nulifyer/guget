@@ -397,26 +397,9 @@ type cliRuntime struct {
 	// its nested restore, so NuGet also restores the projects they affect
 	// and regenerates their locked-mode lock files.
 	restoreChanged []string
-	// warned, when set, holds the warnings already printed, so an update
-	// without PACKAGE prints each one once for the run and not again for
-	// every package its nested updates write.
-	warned map[string]bool
-	// keepHolds, set for an update without PACKAGE's nested runs, keeps
-	// holds (ecosystem.Dependency.Held) for --file as --all does: a
-	// declaration moves to the newest version inside its hold, or stays.
-	keepHolds bool
-	// collectMoves, set for an update without PACKAGE's nested runs,
-	// gathers the moves inside declared specs the run leaves waiting, and
-	// restoreMoves hands them to its nested restore, which
-	// makes them. With collectMoves set, the nested updates leave the
-	// lockfile warnings to the run's one summary.
-	collectMoves *pendingMoves
+	// restoreMoves are the moves inside declared specs that update left
+	// waiting, which its nested restore makes.
 	restoreMoves pendingMoves
-	// deferLocks, set for an update without PACKAGE's nested runs without
-	// --restore, gathers what each nested update edits, instead of writing
-	// NuGet's lock files: the run writes each once at the end
-	// (writeDeferredLocks).
-	deferLocks *deferredLocks
 	// restored, when set, gathers the manifests of the projects each
 	// restore brought up to date, so the run knows them when another
 	// project's restore failed.
@@ -425,16 +408,6 @@ type cliRuntime struct {
 	// (lockfileRefresh.noticeOf); every document of the command lists them
 	// in its warnings (addRunWarnings). Nested runs share it.
 	restoreNotices *[]string
-	// settledVersions, set for one nested run of an update without PACKAGE,
-	// are the versions it settled for the package's declarations: the nested
-	// update writes those, and leaves a declaration it has none for.
-	settledVersions []plannedDefinition
-	// companionsAsked are the packages withCompanions asked for, by
-	// lower-cased ID and project, answered or not: none is asked for again.
-	companionsAsked map[[2]string]bool
-	// bulk, set for an update without PACKAGE and its nested runs, is
-	// what they read once and share (bulkShare).
-	bulk *bulkShare
 }
 
 // runTool runs a tool for the CLI through toolrun: logged, stopped with
@@ -758,12 +731,6 @@ func (inv *cliInvocation) guardOutputAgainst(inputs []string) ExitCode {
 
 func (r *cliRuntime) emitWarnings(warnings []string) {
 	for _, warning := range warnings {
-		if r.warned != nil {
-			if r.warned[warning] {
-				continue
-			}
-			r.warned[warning] = true
-		}
 		fmt.Fprintf(r.stderr, "guget: warning: %s\n", logging.RedactCredentials(warning))
 	}
 }
@@ -823,12 +790,7 @@ func (r *cliRuntime) loadCLIWorkspaceWith(ctx context.Context, inv *cliInvocatio
 	setWorkspace(root)
 	options := cliScanOptions(inv.args)
 	options.AllowEcosystemOnly = others
-	var snapshot *workspaceSnapshot
-	if r.bulk != nil {
-		snapshot, err = r.bulk.scan(root, options)
-	} else {
-		snapshot, err = scanWorkspaceWith(root, options)
-	}
+	snapshot, err := scanWorkspaceWith(root, options)
 	if ctx.Err() != nil {
 		return nil, ExitInterrupted
 	}
@@ -848,12 +810,6 @@ func (r *cliRuntime) loadCLIWorkspaceWith(ctx context.Context, inv *cliInvocatio
 type pathDisplay map[string]string
 
 func newPathDisplay(snapshot *workspaceSnapshot) pathDisplay {
-	return newPathDisplayWith(snapshot, outputPathIdentity)
-}
-
-// newPathDisplayWith is newPathDisplay with identity in place of
-// outputPathIdentity.
-func newPathDisplayWith(snapshot *workspaceSnapshot, identity func(string) string) pathDisplay {
 	display := make(pathDisplay)
 	add := func(path string) {
 		if path == "" {
@@ -864,7 +820,7 @@ func newPathDisplayWith(snapshot *workspaceSnapshot, identity func(string) strin
 			return
 		}
 		abs = filepath.Clean(abs)
-		id := identity(abs)
+		id := outputPathIdentity(abs)
 		if _, ok := display[id]; !ok {
 			display[id] = abs
 		}

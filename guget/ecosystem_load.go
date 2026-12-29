@@ -25,15 +25,6 @@ type ecosystemLoad struct {
 // has another ecosystem's projects (or keepVendored asks for them), so a
 // workspace with only .NET projects stays a NuGet workspace.
 func loadEcosystemProjects(root string, adapters []ecosystem.Adapter, ecosystemFiles, projectFiles []string, keepVendored bool) ecosystemLoad {
-	return loadEcosystemProjectsWith(loadAdapter, root, adapters, ecosystemFiles, projectFiles, keepVendored)
-}
-
-// adapterLoader loads files with adapter, as loadAdapter does.
-type adapterLoader func(adapter ecosystem.Adapter, root string, files []string) ([]ecosystem.Project, []string)
-
-// loadEcosystemProjectsWith is loadEcosystemProjects, each adapter's files
-// loaded with load.
-func loadEcosystemProjectsWith(loadFiles adapterLoader, root string, adapters []ecosystem.Adapter, ecosystemFiles, projectFiles []string, keepVendored bool) ecosystemLoad {
 	files := append(append([]string{}, ecosystemFiles...), projectFiles...)
 	load := ecosystemLoad{adapters: adapters, projects: make([][]ecosystem.Project, len(adapters))}
 	for i, adapter := range adapters {
@@ -46,7 +37,7 @@ func loadEcosystemProjectsWith(loadFiles adapterLoader, root string, adapters []
 		if len(wanted) == 0 {
 			continue
 		}
-		projects, warnings := loadFiles(adapter, root, wanted)
+		projects, warnings := loadAdapter(adapter, root, wanted)
 		load.projects[i] = projects
 		load.warnings = append(load.warnings, warnings...)
 	}

@@ -9,6 +9,7 @@ import (
 
 	"github.com/nulifyer/guget/internal/ecosystem/nuget/msbuild"
 	nugetversion "github.com/nulifyer/guget/internal/ecosystem/nuget/version"
+	"github.com/nulifyer/guget/internal/set"
 )
 
 // testVersion builds a listed version: "2.0.0" supports everything, a "@"
@@ -215,4 +216,9 @@ func TestParseUpdateTarget(t *testing.T) {
 	if updateTargetOrDefault("") != UpdateTargetCompatibleStable {
 		t.Fatal("empty policy is not the default")
 	}
+}
+
+// assessPackage is assessPackageCapped with nothing capping the update.
+func assessPackage(info *feed.PackageInfo, refs []msbuild.PackageReference, frameworks set.Set[framework.TargetFramework], policy UpdateTarget) PackageAssessment {
+	return assessPackageCapped(info, refs, frameworks, policy, moveLimits{})
 }

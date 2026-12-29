@@ -162,7 +162,7 @@ func TestIntegration_SERedis_CPMFileContents(t *testing.T) {
 	dir := seRedisDir(t)
 	cpmPath := filepath.Join(dir, "Directory.Packages.props")
 
-	proj, err := msbuild.ParsePropsAsProject(cpmPath)
+	proj, err := msbuild.ParsePropsAsProjectReading(cpmPath, nil)
 	if err != nil {
 		t.Fatalf("ParsePropsAsProject: %v", err)
 	}
@@ -222,7 +222,7 @@ func TestIntegration_OTel_PropertyResolution(t *testing.T) {
 	dir := otelDir(t)
 	cpmPath := filepath.Join(dir, "Directory.Packages.props")
 
-	proj, err := msbuild.ParsePropsAsProject(cpmPath)
+	proj, err := msbuild.ParsePropsAsProjectReading(cpmPath, nil)
 	if err != nil {
 		t.Fatalf("ParsePropsAsProject: %v", err)
 	}

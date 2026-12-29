@@ -299,7 +299,7 @@ func TestParsePropsFile_NotFound(t *testing.T) {
 
 func TestParsePropsAsProject_DirectoryBuildProps(t *testing.T) {
 	td := testDataDir(t)
-	proj, err := ParsePropsAsProject(filepath.Join(td, "Directory.Build.props"))
+	proj, err := ParsePropsAsProjectReading(filepath.Join(td, "Directory.Build.props"), nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -323,7 +323,7 @@ func TestParsePropsAsProject_DirectoryBuildProps(t *testing.T) {
 
 func TestParsePropsAsProject_SharedVersionsProps(t *testing.T) {
 	td := testDataDir(t)
-	proj, err := ParsePropsAsProject(filepath.Join(td, "shared_versions.props"))
+	proj, err := ParsePropsAsProjectReading(filepath.Join(td, "shared_versions.props"), nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -338,7 +338,7 @@ func TestParsePropsAsProject_SharedVersionsProps(t *testing.T) {
 
 func TestParsePropsAsProject_ImportedProps(t *testing.T) {
 	td := testDataDir(t)
-	proj, err := ParsePropsAsProject(filepath.Join(td, "ProjectB", "imported.props"))
+	proj, err := ParsePropsAsProjectReading(filepath.Join(td, "ProjectB", "imported.props"), nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -353,7 +353,7 @@ func TestParsePropsAsProject_ImportedProps(t *testing.T) {
 
 func TestParsePropsAsProject_SourceMapping(t *testing.T) {
 	td := testDataDir(t)
-	proj, err := ParsePropsAsProject(filepath.Join(td, "Directory.Build.props"))
+	proj, err := ParsePropsAsProjectReading(filepath.Join(td, "Directory.Build.props"), nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -365,7 +365,7 @@ func TestParsePropsAsProject_SourceMapping(t *testing.T) {
 }
 
 func TestParsePropsAsProject_NotFound(t *testing.T) {
-	_, err := ParsePropsAsProject("/nonexistent/file.props")
+	_, err := ParsePropsAsProjectReading("/nonexistent/file.props", nil)
 	if err == nil {
 		t.Fatal("expected error for nonexistent file")
 	}
@@ -422,7 +422,7 @@ func TestParseCsproj_CPMSource(t *testing.T) {
 
 func TestParsePropsAsProject_CPMDirectoryPackagesProps(t *testing.T) {
 	td := testDataDir(t)
-	proj, err := ParsePropsAsProject(filepath.Join(td, "CPMProject", "Directory.Packages.props"))
+	proj, err := ParsePropsAsProjectReading(filepath.Join(td, "CPMProject", "Directory.Packages.props"), nil)
 	if err != nil {
 		t.Fatal(err)
 	}

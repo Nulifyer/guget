@@ -199,3 +199,9 @@ func behindBulkWarnings(projects []*ecoProject, packages []*outdatedPackage) []s
 	who, them := linkedStay(names)
 	return []string{who + " lower for " + what + "; update --all updates " + them + " too"}
 }
+
+// stopsAt is "stops at 1.1.0 in pom.xml, not 1.3.0: it shares its version with
+// a".
+func stopsAt(to, project, own, with string) string {
+	return fmt.Sprintf("stops at %s in %s, not %s: it shares its version with %s", to, project, own, with)
+}

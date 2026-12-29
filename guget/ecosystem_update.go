@@ -725,18 +725,6 @@ func (up *ecoUpdate) writes() []edit.Change {
 	return append(slices.Clone(up.files.pending), up.locks...)
 }
 
-// leaveDependents counts the dependents whose lockfiles the update left to the
-// caller (deferLocks) as left to restore.
-func (up *ecoUpdate) leaveDependents() {
-	for _, plan := range up.lockPlans {
-		for _, e := range plan.entries {
-			if e.ref.index < 0 && !slices.Contains(up.lockLeftDependents, e.ref.project) {
-				up.lockLeftDependents = append(up.lockLeftDependents, e.ref.project)
-			}
-		}
-	}
-}
-
 // touched are the projects whose lockfiles the update changes
 // (touchedByUpdate) and the dependents whose lockfiles it left to
 // restore.

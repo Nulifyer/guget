@@ -8,8 +8,6 @@ import (
 	"strings"
 
 	"github.com/nulifyer/guget/internal/ecosystem"
-	"github.com/nulifyer/guget/internal/ecosystem/nuget/msbuild"
-	nugetversion "github.com/nulifyer/guget/internal/ecosystem/nuget/version"
 	"github.com/nulifyer/guget/internal/model"
 )
 
@@ -118,7 +116,7 @@ func (notes *projectNotes) addUnusable(adapter ecosystem.Adapter, project ecosys
 
 // addDropped notes that version of name, new to project, has stopped building
 // for one of its platforms, as versions say: restore falls back to another
-// build (nugetUnusableWarnings).
+// build.
 func (notes *projectNotes) addDropped(adapter ecosystem.Adapter, project ecosystem.Project, name, version string, versions []ecosystem.PublishedVersion) {
 	if i := indexOfVersion(adapter, version, versions); i >= 0 && versions[i].Compat == ecosystem.Dropped && versions[i].Reason != "" {
 		notes.add(name+" "+version+" has "+strings.TrimSuffix(versions[i].Reason, "."), "", project.Manifest)
@@ -160,44 +158,4 @@ func updateUnusableWarnings(up ecoUpdate, refs []ecoRef, projects []*ecoProject)
 		}
 	}
 	return unusableWarnings(takes, to, ecoManifests(projects))
-}
-
-// nugetUnusableWarnings are the unusableWarnings of .NET projects: a
-// version with no assets for a target framework, which fails restore
-// (NU1202), or one that stopped building for it, so that restore falls back
-// to its .NET Standard build. A project on such a version already is not
-// told again.
-func nugetUnusableWarnings(projects []*msbuild.ParsedProject, metadata cliMetadata, moves []nugetBulkMove) []string {
-	var notes projectNotes
-	for _, move := range moves {
-		if move.held != nil {
-			continue
-		}
-		for _, project := range move.consumers(projects) {
-			info := metadata.forProject(move.name, project.FilePath).Info
-			if info == nil {
-				continue
-			}
-			at := info.IndexOf(nugetversion.ParseSemVer(move.to))
-			if at < 0 {
-				continue
-			}
-			named := move.name + " " + move.to
-			if unusable := info.IncompatibleTargets(at, project.TargetFrameworks); len(unusable) > 0 {
-				notes.add(named+" does not support "+joinAnd(unusable), "; restore may fail", project.FilePath)
-				continue
-			}
-			dropped := info.DroppedTargets(at, project.TargetFrameworks)
-			for ref := range project.Packages {
-				if from := info.IndexOf(ref.Version); from >= 0 && strings.EqualFold(ref.Name, move.name) {
-					gone := info.DroppedTargets(from, project.TargetFrameworks)
-					dropped = slices.DeleteFunc(dropped, func(target string) bool { return slices.Contains(gone, target) })
-				}
-			}
-			if len(dropped) > 0 {
-				notes.add(named+" has no "+strings.Join(dropped, " or ")+" build", "", project.FilePath)
-			}
-		}
-	}
-	return notes.lines(nil)
 }

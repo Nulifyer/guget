@@ -52,10 +52,6 @@ type cliMetadata struct {
 	// whose sources failed rather than answering "not found".
 	failed, sourceFailed int
 	incomplete           bool // a package's metadata misses a failed source
-	// limits, when set, is where the packages that may cap an update
-	// are read from instead (capReader): fetched apart, so a package
-	// that fails there makes no warning.
-	limits *cliMetadata
 }
 
 // metadataContext bounds the metadata phase with the default timeout unless
@@ -146,9 +142,6 @@ func metadataTimedOut(parent, phase context.Context) bool {
 type metadataRequest struct {
 	ID       string
 	Projects []string // project file paths
-	// Unaudited skips the sources' vulnerability data, for a package read
-	// only for its dependencies.
-	Unaudited bool
 }
 
 // forProject returns packageID's metadata from the sources the project's
@@ -214,20 +207,8 @@ func (r *cliRuntime) fetchCLIMetadata(ctx context.Context, snapshot *workspaceSn
 			defer wg.Done()
 			for request := range jobs {
 				scopes := scopesOf[strings.ToLower(request.ID)]
-				key := metadataKey(request, scopes)
-				byScope, cached := map[int]feed.PackageMetadata(nil), false
-				if r.bulk != nil {
-					byScope, cached = r.bulk.cachedMetadata(snapshot, key)
-				}
-				if !cached {
-					byScope = feed.FetchScopedPackageMetadata(ctx, services, snapshot.SourceMapping, request.ID, scopes)
-					if !request.Unaudited {
-						byScope = feed.AuditScopedMetadata(ctx, snapshot.SourceMapping, byScope)
-					}
-					if r.bulk != nil && ctx.Err() == nil {
-						r.bulk.keepMetadata(snapshot, key, byScope)
-					}
-				}
+				byScope := feed.FetchScopedPackageMetadata(ctx, services, snapshot.SourceMapping, request.ID, scopes)
+				byScope = feed.AuditScopedMetadata(ctx, snapshot.SourceMapping, byScope)
 				mu.Lock()
 				result.packages[strings.ToLower(request.ID)] = byScope
 				mu.Unlock()
@@ -496,7 +477,7 @@ func assessListRows(rows []cliPackageRow, snapshot *workspaceSnapshot, metadata 
 		}
 		own := latestVersionSelector(snapshot, metadata, func(project *msbuild.ParsedProject) *feed.PackageInfo {
 			return metadata.forProject(packageID, project.FilePath).Info
-		}, policy, false)
+		}, policy)
 		chosen, _, _ := linkedChoices(snapshot, metadata, users, packageID, policy, true, own)
 		linkedByPackage[key] = chosen
 		return chosen
@@ -691,26 +672,17 @@ func nugetRowMatches(filter model.Filter, row cliPackageRow) bool {
 		filter.Deprecated && row.Deprecated != nil && *row.Deprecated
 }
 
-// latestVersionSelector returns update's per-project version choice for
-// --latest: the assessment target of the installed reference under policy,
+// latestVersionSelector returns the version list and show choose for each
+// project: the assessment target of the installed reference under policy,
 // from the metadata of the project's own sources (infoFor), judged against
 // the frameworks of every project sharing its version owner. It compares
 // with the requested lower bound, as dotnet package update does. An
 // installed package whose dependency range caps the move, in a restore
 // it reaches, keeps it below the cap (capReader), read from metadata.
-func latestVersionSelector(snapshot *workspaceSnapshot, metadata cliMetadata, infoFor func(*msbuild.ParsedProject) *feed.PackageInfo, policy UpdateTarget, pastHolds bool) versionSelector {
+func latestVersionSelector(snapshot *workspaceSnapshot, metadata cliMetadata, infoFor func(*msbuild.ParsedProject) *feed.PackageInfo, policy UpdateTarget) versionSelector {
 	assess := packageAssessor(snapshot, metadata, infoFor, policy)
 	return func(project *msbuild.ParsedProject, installed msbuild.PackageReference) (string, bool) {
-		assessment := assess(project, installed)
-		target := assessment.Target
-		if pastHolds && assessment.Unheld != nil {
-			// --include-pinned: past a range narrowed on purpose, when
-			// the editor can rewrite it in its own form, such as 1.* to
-			// 2.*. A bounded range it cannot rewrite stays and caps.
-			if _, ok := (nugetversion.Versioning{}).Rewrite(installed.Requested, assessment.Unheld.SemVer.String()); ok {
-				target = assessment.Unheld
-			}
-		}
+		target := assess(project, installed).Target
 		if target == nil {
 			return "", false
 		}

@@ -19,30 +19,6 @@ import (
 // whether there is one.
 type versionSelector func(*msbuild.ParsedProject, msbuild.PackageReference) (string, bool)
 
-// linkedVersions is how an update of packageID in targets gives projects
-// linked by ProjectReference one version, as the TUI's u does
-// (model.refTargets): the targets that reference the package in their own
-// file, unpinned and unheld, are grouped by the project references among
-// them. A group takes the newest version every one of its projects can
-// use, from the sources all of them may use; a project already newer
-// stays. When there is none, each takes own's version, except a project
-// that would then end newer than a project referencing it, which stays
-// (NU1605). select is own for every other reference, and linked lists the
-// versions a group shares where a project's own would differ.
-func linkedVersions(snapshot *workspaceSnapshot, metadata cliMetadata, targets []*msbuild.ParsedProject, packageID string, policy UpdateTarget, pinsStay bool, own versionSelector) (selectVersion versionSelector, linked, capped []string) {
-	chosen, linked, capped := linkedChoices(snapshot, metadata, targets, packageID, policy, pinsStay, own)
-	if chosen == nil {
-		return own, nil, nil
-	}
-	return func(project *msbuild.ParsedProject, installed msbuild.PackageReference) (string, bool) {
-		// The planner may pass an evaluated copy of the project.
-		if version, ok := linkedChoice(chosen, project); ok && strings.EqualFold(installed.Name, packageID) {
-			return version, version != ""
-		}
-		return own(project, installed)
-	}, linked, capped
-}
-
 // linkedDeclaration is one definition of a package in a project's own file:
 // the project as the frameworks reading it see it, the reference with the
 // version written for them, and the definition's key in linkedChoices.
@@ -84,7 +60,7 @@ func linkedChoice(chosen map[string]string, project *msbuild.ParsedProject) (ver
 	return version, ok
 }
 
-// linkedChoices is linkedVersions' choice: the version each project of a
+// linkedChoices are the versions list and show choose: the version each project of a
 // linked group takes, and each project capped by one referencing it,
 // empty where it stays, by linkedDeclaration.key. Other projects are
 // not in it, and it is nil when there are none. With pinsStay (an update
@@ -425,30 +401,6 @@ func linkedMemberChoices(snapshot *workspaceSnapshot, metadata cliMetadata, memb
 	return chosen, linked, groups
 }
 
-// behindLinkedWarning is the warning of an update of packageID in some
-// projects only, whose plan rows are rows, when it leaves projects linked
-// to a moved one by ProjectReference lower than that one: "Db:
-// S6.csproj and S8.csproj are linked and stay at 1.0.0; update Db --all
-// updates them too". Moving some projects only is the user's choice, so
-// the update goes ahead; restore may refuse a project that builds against
-// a newer one (NU1605) until it moves too. "" when there is none.
-func behindLinkedWarning(snapshot *workspaceSnapshot, metadata cliMetadata, packageID string, rows []nuget.PlanRow) string {
-	left := behindLinked(snapshot, metadata, packageID, rows)
-	if len(left) == 0 {
-		return ""
-	}
-	names, ats := make([]string, len(left)), make([]string, len(left))
-	for i, l := range left {
-		names[i], ats[i] = l.project.FileName, l.at
-	}
-	where := "lower"
-	if len(slices.Compact(slices.Sorted(slices.Values(ats)))) == 1 {
-		where = "at " + ats[0]
-	}
-	who, them := linkedStay(names)
-	return packageID + ": " + who + " " + where + "; update " + packageID + " --all updates " + them + " too"
-}
-
 // linkedStay is "S6.csproj and S8.csproj are linked and stay", and the
 // pronoun for them.
 func linkedStay(names []string) (who, them string) {
@@ -459,116 +411,6 @@ func linkedStay(names []string) (who, them string) {
 		return names[0] + " and " + names[1] + " are linked and stay", "them"
 	}
 	return names[0] + " and " + strconv.Itoa(len(names)-1) + " more linked projects stay", "them"
-}
-
-// behindLinkedBulkWarnings is behindLinkedWarning for an update without
-// PACKAGE of the projects targets, whose moves are moves: a warning per
-// package, or one for all of them when several leave projects lower: "S6.csproj
-// is linked and stays lower for Db and Log; update --all updates it too".
-// A target that stays has its own note.
-func behindLinkedBulkWarnings(snapshot *workspaceSnapshot, metadata cliMetadata, targets []*msbuild.ParsedProject, moves []nugetBulkMove) []string {
-	var order []string
-	rows := map[string][]nuget.PlanRow{}
-	for _, move := range moves {
-		if move.held != nil {
-			continue
-		}
-		if _, ok := rows[move.name]; !ok {
-			order = append(order, move.name)
-		}
-		rows[move.name] = append(rows[move.name], nuget.PlanRow{Operation: "update version", Package: move.name, Version: move.to, Path: move.project.SourceFileForPackage(move.name)})
-	}
-	var names, packages, warnings []string
-	for _, name := range order {
-		behind := false
-		for _, l := range behindLinked(snapshot, metadata, name, rows[name]) {
-			if slices.Contains(targets, l.project) {
-				continue
-			}
-			behind = true
-			if !slices.Contains(names, l.project.FileName) {
-				names = append(names, l.project.FileName)
-			}
-		}
-		if behind {
-			packages = append(packages, name)
-			warnings = append(warnings, behindLinkedWarning(snapshot, metadata, name, rows[name]))
-		}
-	}
-	if len(packages) < 2 {
-		return warnings
-	}
-	what := packages[0] + " and " + packages[1]
-	if len(packages) > 2 {
-		what = strconv.Itoa(len(packages)) + " packages"
-	}
-	who, them := linkedStay(names)
-	return []string{who + " lower for " + what + "; update --all updates " + them + " too"}
-}
-
-// behindProject is a project an update leaves lower than one it is linked
-// to, at version at.
-type behindProject struct {
-	project *msbuild.ParsedProject
-	at      string
-}
-
-// behindLinked are the projects behindLinkedWarning names, by file.
-func behindLinked(snapshot *workspaceSnapshot, metadata cliMetadata, packageID string, rows []nuget.PlanRow) []behindProject {
-	// The rows name files by their resolved path, the scan by the path it
-	// was given (a macOS temp folder's /var is /private/var), so both are
-	// keyed by the file's identity.
-	written := map[string]string{}
-	for _, row := range rows {
-		if row.Operation == "update version" && strings.EqualFold(row.Package, packageID) {
-			written[nuget.OwnerKey(outputPathIdentity(row.Path))] = row.Version
-		}
-	}
-	if len(written) == 0 {
-		return nil
-	}
-	v := nugetversion.Versioning{}
-	type declared struct {
-		project *msbuild.ParsedProject
-		at      string
-		to      string // the version it moves to, or ""
-	}
-	var all []declared
-	for _, project := range snapshot.ParsedProjects {
-		for ref := range project.Packages {
-			if !strings.EqualFold(ref.Name, packageID) {
-				continue
-			}
-			var info *feed.PackageInfo
-			if metadata.packages != nil {
-				info = metadata.forProject(packageID, project.FilePath).Info
-			}
-			d := declared{project: project, at: rowVersion(ref, info).String()}
-			if to, ok := written[nuget.OwnerKey(outputPathIdentity(project.SourceFileForPackage(packageID)))]; ok {
-				d.to = v.Floor(to)
-			}
-			all = append(all, d)
-			break
-		}
-	}
-	slices.SortFunc(all, func(a, b declared) int { return strings.Compare(a.project.FilePath, b.project.FilePath) })
-	references := nuget.ProjectReferences(snapshot.ParsedProjects)
-	var left []behindProject
-	for _, d := range all {
-		if d.to != "" || d.at == "" {
-			continue
-		}
-		for _, moved := range all {
-			if moved.to == "" || !slices.Contains(references[d.project.FilePath], moved.project.FilePath) && !slices.Contains(references[moved.project.FilePath], d.project.FilePath) {
-				continue
-			}
-			if c, ok := v.Compare(d.at, moved.to); ok && c < 0 {
-				left = append(left, behindProject{d.project, d.at})
-				break
-			}
-		}
-	}
-	return left
 }
 
 func sameOwnerFile(a, b string) bool {

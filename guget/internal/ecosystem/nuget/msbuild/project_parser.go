@@ -859,14 +859,9 @@ func parsePropsFileRecording(filePath string, result *ParsedProject, read func(s
 	return refs, project.Imports, project.PropertyGroups, nil
 }
 
-// ParsePropsAsProject parses a .props file and returns a ParsedProject
-// containing only the packages directly defined in that file.
-func ParsePropsAsProject(filePath string) (*ParsedProject, error) {
-	return ParsePropsAsProjectReading(filePath, nil)
-}
-
-// ParsePropsAsProjectReading is ParsePropsAsProject reading the file
-// through read (see Options.ReadFile). A nil read reads the file system.
+// ParsePropsAsProjectReading parses a .props file and returns a ParsedProject
+// containing only the packages directly defined in that file. It reads the
+// file through read (see Options.ReadFile); a nil read reads the file system.
 //
 // frameworks are the target frameworks of the projects importing the file,
 // for where the versions it sets under a TargetFramework condition are
