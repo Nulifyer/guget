@@ -147,7 +147,7 @@ func (r *cliRuntime) runUpdateOutdated(ctx context.Context, inv *cliInvocation, 
 	listed := slices.DeleteFunc(ecoListRows(ecoTargets, "", true), func(l ecoListed) bool {
 		// An imported file's declarations are its projects' rows, but for
 		// its pins.
-		return l.declared.project.project.Imported && len(l.ref.Dependency().PinsFor) == 0
+		return !ownsRow(l.declared)
 	})
 	problems, partial := ecoAssessmentProblems(ecoTargets, listedRows(listed))
 	warnings = append(warnings, problems...)
