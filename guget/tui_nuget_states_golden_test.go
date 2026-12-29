@@ -118,7 +118,7 @@ func TestNuGetStateFramesGolden(t *testing.T) {
 		{name: "project-picker-140x40", width: 140, height: 40, steps: in("All Projects", "Shared.Pkg", "/", "text:Golden", "enter", "enter")},
 	}
 	for _, f := range frames {
-		t.Run(f.name, func(t *testing.T) {
+		t.Run(f.name, bubble(func(t *testing.T) {
 			feed := newGoldenFeed(t, goldenNuGetPackages(), f.hang)
 			root := filepath.Join(t.TempDir(), "golden-nuget")
 			writeGoldenNuGetWorkspace(t, root, feed.indexURL())
@@ -134,7 +134,7 @@ func TestNuGetStateFramesGolden(t *testing.T) {
 			g := newGoldenAppWhen(t, root, f.width, f.height, settled)
 			f.steps(t, g)
 			assertGolden(t, "nuget-state-frames/"+f.name+".ans", g.frame(), stripFrame)
-		})
+		}))
 	}
 }
 

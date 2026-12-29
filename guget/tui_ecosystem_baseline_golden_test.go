@@ -52,7 +52,7 @@ func TestEcosystemBaselineFramesGolden(t *testing.T) {
 		}},
 	} {
 		for _, f := range eco.frames {
-			t.Run(f.name, func(t *testing.T) {
+			t.Run(f.name, bubble(func(t *testing.T) {
 				// A named root: the workspace root's directory name shows as
 				// a project, and t.TempDir's own names are numbers.
 				root := filepath.Join(t.TempDir(), "golden-"+eco.name)
@@ -61,7 +61,7 @@ func TestEcosystemBaselineFramesGolden(t *testing.T) {
 				g.selectProject(f.project)
 				g.selectPackage(f.pkg)
 				assertGolden(t, "ecosystem-baseline-frames/"+f.name+".ans", g.frame(), stripFrame)
-			})
+			}))
 		}
 	}
 }

@@ -54,7 +54,7 @@ func TestNuGetOnlyFramesMatchRecordedRelease(t *testing.T) {
 			m.restoringProjects = 1
 		}},
 	} {
-		t.Run(tc.name, func(t *testing.T) {
+		t.Run(tc.name, bubble(func(t *testing.T) {
 			m, _, path := newActionTestApp(t, "")
 			root := filepath.Dir(path)
 			m.ctx.Width, m.ctx.Height = tc.width, tc.height
@@ -79,7 +79,7 @@ func TestNuGetOnlyFramesMatchRecordedRelease(t *testing.T) {
 			if frame != string(want) {
 				t.Errorf("NuGet-only frame changed; diff the plain text:\n--- recorded\n%s\n--- now\n%s", stripFrame(string(want)), stripFrame(frame))
 			}
-		})
+		}))
 	}
 }
 

@@ -224,7 +224,7 @@ func TestClosingTheLogReturnsFocusToItsPanel(t *testing.T) {
 	initTheme("auto-dark", false)
 	for _, width := range []int{138, 75} {
 		for _, start := range []focusPanel{focusProjects, focusPackages, focusDetail} {
-			t.Run(fmt.Sprint(width, start), func(t *testing.T) {
+			t.Run(fmt.Sprint(width, start), bubble(func(t *testing.T) {
 				m := newComponentVisualApp(t)
 				m.HandleEvent(ui.ResizeEvent{Width: width, Height: 37})
 				m.focus = start
@@ -247,7 +247,7 @@ func TestClosingTheLogReturnsFocusToItsPanel(t *testing.T) {
 				if m.ctx.ShowLogs || m.focus != start {
 					t.Fatalf("after esc and l: logs %v, focus %v, want %v", m.ctx.ShowLogs, m.focus, start)
 				}
-			})
+			}))
 		}
 	}
 }

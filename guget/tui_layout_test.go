@@ -19,7 +19,7 @@ func TestCompactOverlaysKeepBordersAndMouseTargetsVisible(t *testing.T) {
 	const version = "12.0.0-preview.7.12345"
 	for _, height := range []int{12, 13, 16, 30} {
 		for _, kind := range []string{"remove", "pinned", "pinned-long", "projects", "locations", "versions", "notes", "dependencies", "help"} {
-			t.Run(fmt.Sprintf("%s/%d", kind, height), func(t *testing.T) {
+			t.Run(fmt.Sprintf("%s/%d", kind, height), bubble(func(t *testing.T) {
 				m, _, _ := newActionTestApp(t, "")
 				m.ctx.Width, m.ctx.Height = 80, height
 				m.relayout()
@@ -96,7 +96,7 @@ func TestCompactOverlaysKeepBordersAndMouseTargetsVisible(t *testing.T) {
 				if kind == "help" && !strings.Contains(view, "focus next panel") {
 					t.Fatal("short help viewport only shows headings")
 				}
-			})
+			}))
 		}
 	}
 }
@@ -289,7 +289,7 @@ func TestTransitiveDependencyVersionsSurviveNarrowLayouts(t *testing.T) {
 func TestResizeFramesStayWithinTerminalBeforeAndAfterDebounce(t *testing.T) {
 	initTheme("auto-dark", false)
 	for _, kind := range []string{"main", "logs", "help", "notes", "dependencies", "sources"} {
-		t.Run(kind, func(t *testing.T) {
+		t.Run(kind, bubble(func(t *testing.T) {
 			m, _, _ := newActionTestApp(t, "")
 			m.ctx.Width, m.ctx.Height = 180, 45
 			m.relayout()
@@ -331,7 +331,7 @@ func TestResizeFramesStayWithinTerminalBeforeAndAfterDebounce(t *testing.T) {
 					m.HandleEvent(resizeDebounceMsg{id: m.resizeDebounceID})
 				}
 			}
-		})
+		}))
 	}
 }
 

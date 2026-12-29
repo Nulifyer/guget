@@ -113,7 +113,7 @@ func TestComponentVisualFrames(t *testing.T) {
 		for _, theme := range []string{"auto-dark", "auto-light"} {
 			for _, state := range states {
 				name := fmt.Sprintf("%s-%s-%dx%d", theme, state, size[0], size[1])
-				t.Run(name, func(t *testing.T) {
+				t.Run(name, bubble(func(t *testing.T) {
 					initTheme(theme, false)
 					m := newComponentVisualApp(t)
 					m.HandleEvent(ui.ResizeEvent{Width: size[0], Height: size[1]})
@@ -137,7 +137,7 @@ func TestComponentVisualFrames(t *testing.T) {
 						}
 					}
 					m.Disconnect()
-				})
+				}))
 			}
 		}
 	}

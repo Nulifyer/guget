@@ -78,6 +78,10 @@ func newLogTestApp(t testing.TB, width, height int) *App {
 }
 
 func TestLogWindowMatchesTheMaterializedView(t *testing.T) {
+	bubble(testLogWindowMatchesTheMaterializedView)(t)
+}
+
+func testLogWindowMatchesTheMaterializedView(t *testing.T) {
 	for _, width := range []int{20, 76, 136} {
 		const height = 7
 		m := newLogTestApp(t, width, height)

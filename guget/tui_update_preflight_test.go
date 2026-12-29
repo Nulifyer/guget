@@ -104,7 +104,7 @@ func TestUpdateIndicatorFrames(t *testing.T) {
 	for _, theme := range []string{"auto-dark", "auto-light"} {
 		for _, width := range []int{180, 120, 80} {
 			for _, state := range []string{"selected", "all"} {
-				t.Run(fmt.Sprintf("%s-%s-%d", theme, state, width), func(t *testing.T) {
+				t.Run(fmt.Sprintf("%s-%s-%d", theme, state, width), bubble(func(t *testing.T) {
 					initTheme(theme, false)
 					m, _, _ := preflightTestApp(t)
 					if state == "all" {
@@ -133,7 +133,7 @@ func TestUpdateIndicatorFrames(t *testing.T) {
 							t.Fatal(err)
 						}
 					}
-				})
+				}))
 			}
 		}
 	}

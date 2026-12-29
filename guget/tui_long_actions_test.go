@@ -432,7 +432,7 @@ func TestSpinnerTurnsInEveryBusyState(t *testing.T) {
 			m.search.loading = true
 		}, true},
 	} {
-		t.Run(state.name, func(t *testing.T) {
+		t.Run(state.name, bubble(func(t *testing.T) {
 			m, _, _ := newActionTestApp(t, "")
 			m.HandleEvent(ui.ResizeEvent{Width: 120, Height: 30})
 			state.prepare(m)
@@ -454,7 +454,7 @@ func TestSpinnerTurnsInEveryBusyState(t *testing.T) {
 			if len(seen) != len(spinner.Dot) {
 				t.Fatalf("%d different frames over %d ticks", len(seen), len(spinner.Dot))
 			}
-		})
+		}))
 	}
 }
 

@@ -126,7 +126,7 @@ func TestUpdateVisibilityFrames(t *testing.T) {
 		for _, size := range [][2]int{{160, 42}, {120, 30}, {80, 24}, {80, 12}, {60, 10}} {
 			for _, policy := range []UpdateTarget{UpdateTargetCompatibleStable, UpdateTargetCompatible, UpdateTargetStable} {
 				for _, state := range []string{"main", "all", "help", "versions", "logs"} {
-					t.Run(fmt.Sprintf("%s-%s-%s-%dx%d", theme, policy, state, size[0], size[1]), func(t *testing.T) {
+					t.Run(fmt.Sprintf("%s-%s-%s-%dx%d", theme, policy, state, size[0], size[1]), bubble(func(t *testing.T) {
 						initTheme(theme, false)
 						m, _, _ := newActionTestAppFeed(t, `<Project Sdk="Microsoft.NET.Sdk"><PropertyGroup><TargetFramework>net8.0</TargetFramework></PropertyGroup><ItemGroup><PackageReference Include="A" Version="1.0.0" PrivateAssets="all"/><PackageReference Include="B" Version="9.0.0-preview.1.24080.9"/></ItemGroup></Project>`, packages)
 						setRowPolicy(m, policy)
@@ -161,7 +161,7 @@ func TestUpdateVisibilityFrames(t *testing.T) {
 							}
 						}
 						m.Disconnect()
-					})
+					}))
 				}
 			}
 		}
