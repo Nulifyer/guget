@@ -175,15 +175,8 @@ type singleRequest struct {
 	row  model.Row
 	// version is the version picked, or "" for the update target.
 	version string
-	// pick, when set, gives each declaration's version, which an update of
-	// every package settled.
-	pick model.UpdatePick
 	// everyProject is set for an update of all projects.
 	everyProject bool
-	// settled is set for a version an update of every package settled, which
-	// lowers nothing, and leavesPins when that update leaves pins and holds
-	// where they are.
-	settled, leavesPins bool
 }
 
 // singleUpdate is what an update of one package does, and what stands in its
@@ -201,20 +194,14 @@ type singleUpdate struct {
 // updateOne decides an update of one package for the TUI and the CLI, which
 // differ only in how they ask and what they print. rel shows a path.
 func updateOne(projects []*ecoProject, req singleRequest, rel func(string) string) singleUpdate {
-	if req.version == "" && req.pick == nil {
-		settle := keyRequest(req.everyProject, goesPastHold(req.row))
-		settle.Options.SkipPins = req.leavesPins
-		one := singleUpdate{ecoUpdate: settleEcoPackage(projects, req.refs, settle)}
+	if req.version == "" {
+		one := singleUpdate{ecoUpdate: settleEcoPackage(projects, req.refs, keyRequest(req.everyProject, goesPastHold(req.row)))}
 		one.refusal, one.failed = one.holdRefusal(rel), unansweredOf(one.edited)
 		return one
 	}
-	pick, refusal := req.pick, ""
-	if pick == nil {
-		pick, refusal = exactPick(req.version), unwritable(req)
-	}
-	one := singleUpdate{ecoUpdate: settleEcoPackage(projects, req.refs, model.SettleRequest{Pick: pick,
-		Options: model.UpdateOptions{SkipPins: req.leavesPins, Exact: true, Downgrade: !req.settled}, Needs: model.IgnoreNeeds, EveryProject: req.everyProject})}
-	one.refusal = cmp.Or(refusal, one.holdRefusal(rel))
+	one := singleUpdate{ecoUpdate: settleEcoPackage(projects, req.refs, model.SettleRequest{Pick: exactPick(req.version),
+		Options: model.UpdateOptions{Exact: true, Downgrade: true}, Needs: model.IgnoreNeeds, EveryProject: req.everyProject})}
+	one.refusal = cmp.Or(unwritable(req), one.holdRefusal(rel))
 	return one
 }
 
@@ -248,7 +235,7 @@ func keyRequest(everyProject, pastHold bool) model.SettleRequest {
 func unwritable(req singleRequest) string {
 	for _, ref := range req.refs {
 		dep, v := ref.project.project.Dependencies[ref.index], ref.project.adapter.Versioning()
-		if dep.Pinned && req.leavesPins || !dep.Edit.Supported || dep.Held {
+		if !dep.Edit.Supported || dep.Held {
 			continue
 		}
 		if _, version := v.Compare(req.version, req.version); !version && validAddVersion(ref.project, req.version) {
