@@ -358,29 +358,43 @@ func readListNeeds(ctx context.Context, projects []*ecoProject, listed []ecoList
 		_, up := settleKeyed(projects, refsOf[k], keyRequest(true, false), false)
 		return up.toRead()[0]
 	}
-	prereleases := policy.AlwaysPrerelease()
+	var unread []ecosystem.ReadFailure
+	for _, failure := range slices.Concat(readNeedsOf(ctx, policy.AlwaysPrerelease(), len(outdated), parallel.For, func(n int) ecoUpdate { return settled(outdated[n]) })...) {
+		if !slices.ContainsFunc(unread, func(f ecosystem.ReadFailure) bool { return f.Name == failure.Name }) {
+			unread = append(unread, failure)
+		}
+	}
+	return unread
+}
+
+// readNeedsOf reads what n updates need through packages nothing declares:
+// for the rows of list, and in the background for those of the TUI. settled(i)
+// is what the i-th moves as now known, before what it needs lowers it, and
+// each runs a function for every i. It returns the packages no source supplied
+// for each of them, then those for all together. One that failed is asked for
+// once.
+func readNeedsOf(ctx context.Context, prereleases bool, n int, each func(int, func(int)), settled func(int) ecoUpdate) [][]ecosystem.ReadFailure {
+	if ecosystem.FailedReadsOf(ctx) == nil {
+		ctx = ecosystem.WithFailedReads(ctx, &ecosystem.FailedReads{})
+	}
 	// Together first, which asks for a dependency of several once. Each then
 	// reads what it needs without the others' updates.
-	failures := make([][]ecosystem.ReadFailure, len(outdated)+1)
-	failures[len(outdated)] = readNeeded(ctx, prereleases, func() ecoUpdate {
-		ups := make([]ecoUpdate, len(outdated))
-		parallel.For(len(outdated), func(n int) { ups[n] = settled(outdated[n]) })
+	failures := make([][]ecosystem.ReadFailure, n+1)
+	failures[n] = readNeeded(ctx, prereleases, func() ecoUpdate {
+		ups := make([]ecoUpdate, n)
+		each(n, func(i int) { ups[i] = settled(i) })
 		var all ecoUpdate
 		for _, up := range ups {
 			all.edited, all.versions = append(all.edited, up.edited...), append(all.versions, up.versions...)
 		}
 		return all
 	})
-	parallel.For(len(outdated), func(n int) {
-		failures[n] = readNeeded(ctx, prereleases, func() ecoUpdate { return settled(outdated[n]) })
-	})
-	var unread []ecosystem.ReadFailure
-	for _, failure := range slices.Concat(failures...) {
-		if !slices.ContainsFunc(unread, func(f ecosystem.ReadFailure) bool { return f.Name == failure.Name }) {
-			unread = append(unread, failure)
+	each(n, func(i int) {
+		if ctx.Err() == nil {
+			failures[i] = readNeeded(ctx, prereleases, func() ecoUpdate { return settled(i) })
 		}
-	}
-	return unread
+	})
+	return failures
 }
 
 // unreadNeedWarning says that what the versions about to be written need of

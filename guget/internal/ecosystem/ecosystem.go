@@ -1036,8 +1036,8 @@ type PlannedMove struct {
 
 // UpdateReader is an UpdateBlockers and CompanionLimiter that can read what
 // Blockers and Companions do not know yet about moves: the dependencies of the versions about to be
-// written. Callers do so just before an update, as reading them for every
-// package shown would ask the sources for many more packages.
+// written. Callers do so just before an update, and for the packages shown
+// that have one (WithBackground in the TUI).
 type UpdateReader interface {
 	// Unread reports whether ReadForUpdate has anything to read for
 	// moves. It reads nothing itself.

@@ -174,9 +174,10 @@ func (a *Adapter) ReadForUpdate(ctx context.Context, moves []ecosystem.PlannedMo
 
 // readDependencies reads what unread names until it names nothing it has
 // not tried, and returns the packages no source supplied. Only those read
-// count as asked, so a later read tries the others again.
+// count as asked, so a later read tries the others again, unless it shares
+// ctx's FailedReads with this one.
 func (a *Adapter) readDependencies(ctx context.Context, unread func() []dependencyRequest) []ecosystem.ReadFailure {
-	tried := map[string]bool{}
+	tried, failed := map[string]bool{}, ecosystem.FailedReadsOf(ctx)
 	var failures []ecosystem.ReadFailure
 	fail := func(name string, err error) {
 		if !slices.ContainsFunc(failures, func(f ecosystem.ReadFailure) bool { return f.Name == name }) {
@@ -193,7 +194,12 @@ func (a *Adapter) readDependencies(ctx context.Context, unread func() []dependen
 		var requests []dependencyRequest
 		for _, request := range unread() {
 			request.scopes = slices.DeleteFunc(request.scopes, func(scope int) bool {
-				return tried[metadataKey(sources.Mapping, request.id, scope)]
+				key := metadataKey(sources.Mapping, request.id, scope)
+				if err := failed.Err(key); err != nil {
+					fail(request.name, err)
+					return true
+				}
+				return tried[key]
 			})
 			if err := partial[request.id]; err != nil {
 				fail(request.name, err)
@@ -232,6 +238,9 @@ func (a *Adapter) readDependencies(ctx context.Context, unread func() []dependen
 				tried[key] = true
 				metadata := fetched[i][scope]
 				err := unanswered(sources, request.id, scope, metadata)
+				if err != nil {
+					failed.Add(key, err)
+				}
 				if metadata.Info != nil || err == nil {
 					a.dependencies[key] = metadata
 				}

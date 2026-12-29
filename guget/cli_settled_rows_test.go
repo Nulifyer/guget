@@ -244,6 +244,22 @@ func TestListTargetsWhatUpdateWrites(t *testing.T) {
 	}
 }
 
+// list asks once for a package its source fails to give, however many rows
+// need it, and warns.
+func TestListAsksOnceForAFailedNeed(t *testing.T) {
+	isolateNuGetUser(t)
+	broken := needsC
+	broken.fail = "broken"
+	feed := newGoldenFeed(t, []goldenFeedPackage{needsB, feedLine("D", "B"), feedLine("E", "B"), broken, droppedC}, false)
+	root := t.TempDir()
+	mustWriteFile(t, filepath.Join(root, "app.csproj"), droppedProject("net8.0", []string{"A", "C", "D", "E"}))
+	mustWriteFile(t, filepath.Join(root, "NuGet.Config"), `<configuration><packageSources><clear/><add key="local" value="`+feed.indexURL()+`"/></packageSources></configuration>`)
+	code, _, stderr := runHermetic(t, "list", "--metadata", "--project", root)
+	if n := feed.registrationReadsOf("B"); code != ExitPartial || n != 1 || strings.Count(stderr, "could not read B") != 1 {
+		t.Errorf("exit %d, B asked for %d times:\n%s", code, n, stderr)
+	}
+}
+
 // Logs what the settled update targets cost list in a workspace of 300
 // projects of 41 packages, each with an update (go test -v). Under the race
 // detector it is timedProjects.

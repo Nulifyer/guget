@@ -12,6 +12,7 @@ import (
 	"testing/synctest"
 	"time"
 
+	"github.com/nulifyer/guget/internal/ecosystem"
 	nugetconfig "github.com/nulifyer/guget/internal/ecosystem/nuget/config"
 	"github.com/nulifyer/guget/internal/memhttp"
 )
@@ -83,6 +84,44 @@ func TestSourceRequestsAreBounded(t *testing.T) {
 	if got := most.Load(); got != maxSourceRequests {
 		t.Fatalf("at most %d requests were in flight at once, want %d", got, maxSourceRequests)
 	}
+}
+
+// Requests in the background take a third of a source's slots, so that one of
+// the user's goes ahead of any number of them.
+func TestBackgroundRequestsLeaveRoom(t *testing.T) {
+	isolateCredentials(t)
+	synctest.Test(t, func(t *testing.T) {
+		var held atomic.Int32
+		client := memhttp.Client(func(w http.ResponseWriter, r *http.Request) {
+			if r.URL.Path == "/background" {
+				held.Add(1)
+				<-r.Context().Done()
+				return
+			}
+			fmt.Fprint(w, `{}`)
+		})
+		service := NewServiceWithEndpoints(Endpoints{SourceName: "feed", SourceURL: memhttp.Host(), Client: client})
+		ctx, cancel := context.WithCancel(ecosystem.WithBackground(context.Background()))
+		var wg sync.WaitGroup
+		for range 3 * maxSourceRequests {
+			wg.Go(func() {
+				var out struct{}
+				if err := service.getJSONContext(ctx, "https://feed.example/background", &out); err == nil {
+					t.Error("a held request was answered")
+				}
+			})
+		}
+		synctest.Wait()
+		if got := held.Load(); got != maxBackgroundRequests {
+			t.Errorf("%d background requests in flight, want %d", got, maxBackgroundRequests)
+		}
+		var out struct{}
+		if err := service.getJSONContext(context.Background(), "https://feed.example/user", &out); err != nil {
+			t.Error(err)
+		}
+		cancel()
+		wg.Wait()
+	})
 }
 
 // A 429's Retry-After sets the wait before the retry, in place of the
