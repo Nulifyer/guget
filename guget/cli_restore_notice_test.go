@@ -34,6 +34,11 @@ func TestCLIRestoreSaysWhatNPMsSuccessHides(t *testing.T) {
 		} {
 			t.Run(output.name+"/"+args[0], func(t *testing.T) {
 				root, calls := lockfileEditWorkspace(t)
+				registry, _ := npmRegistry(t, map[string]string{
+					"left-pad": `{"name":"left-pad","dist-tags":{"latest":"1.3.0"},"versions":{"1.0.0":{},"1.3.0":{}}}`,
+					"shared":   `{"name":"shared","dist-tags":{"latest":"1.0.0"},"versions":{"1.0.0":{}}}`,
+				})
+				t.Setenv("npm_config_registry", registry.URL+"/")
 				npmPrints(t, output.file)
 				code, stdout, stderr := runHermetic(t, append(args, "--project", root, "--format", "json")...)
 				if code != ExitSuccess || len(runsIn(t, calls)) == 0 {
