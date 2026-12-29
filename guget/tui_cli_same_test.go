@@ -1,0 +1,32 @@
+package main
+
+import (
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/nulifyer/guget/internal/ecosystem"
+)
+
+// The TUI and the CLI are given the same workspace, and should do and say the
+// same of it.
+
+// A source that failed for a project outside the update, which shares the
+// version, is said by both. The update goes ahead without a question.
+func TestBothSayASourceFailedForAProjectSharingTheVersion(t *testing.T) {
+	bubble(func(t *testing.T) {
+		tc := singleCase{pkg: "a", bulkCase: bulkCase{files: cargoWorkspace, file: "one/Cargo.toml",
+			answers: map[string]ecosystem.Assessment{"two a": unanswered(listing("2.0.0", "1.0.0")), "a": listing("2.0.0", "1.0.0")}}}
+		tc.serve(t)
+		pressed, commanded := tc.pressed(t), tc.commanded(t)
+		if want := []string{"one a 2.0.0", "root a 2.0.0", "two a 2.0.0"}; !slices.Equal(pressed.moves, want) || !slices.Equal(commanded.moves, want) || pressed.failed {
+			t.Errorf("u moved %q, asked %t; update moved %q; want %q", pressed.moves, pressed.failed, commanded.moves, want)
+		}
+		if status, _, _ := strings.Cut(pressed.said, "\n"); !strings.HasPrefix(status, "▲") || !strings.Contains(status, "corp.example/ did not answer") && !strings.Contains(status, "corp.example/ failed") {
+			t.Errorf("u says %q", status)
+		}
+		if !commanded.failed || !strings.Contains(commanded.said, "metadata for a may be incomplete: connection refused") {
+			t.Errorf("update says %q", commanded.said)
+		}
+	})(t)
+}

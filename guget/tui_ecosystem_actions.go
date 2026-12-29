@@ -195,6 +195,10 @@ func (m *App) updateEcoPackageAsked(row packageRow, scope actionScope, asked []p
 		return effect
 	}
 	up.unread = m.takeUnreadNote()
+	if sources := sharersUnanswered(m.eco.projects, refs, one.failed); len(sources) > 0 {
+		// The question names one.failed.
+		up.unread = strings.TrimPrefix(up.unread+"; "+missingVersionsNote(sources), "; ")
+	}
 	for _, note := range limitStops(m.eco.projects, row.name, up) {
 		logging.Info("%s", note)
 	}

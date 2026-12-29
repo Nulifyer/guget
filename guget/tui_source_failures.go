@@ -31,6 +31,15 @@ func unansweredOf(refs []ecoRef) []ecosystem.SourceProblem {
 	return out
 }
 
+// sharersUnanswered are the sources that failed for refs, or for what takes its
+// version from the same place in projects, besides those in known: an update of
+// refs chose without their versions.
+func sharersUnanswered(projects []*ecoProject, refs []ecoRef, known []ecosystem.SourceProblem) []ecosystem.SourceProblem {
+	return slices.DeleteFunc(unansweredOf(slices.Concat(refs, declarationsOf(projects, versionSharers(refs)))), func(u ecosystem.SourceProblem) bool {
+		return slices.ContainsFunc(known, func(k ecosystem.SourceProblem) bool { return k.Source == u.Source })
+	})
+}
+
 // unansweredHead is "corp did not answer", or "corp, tools failed" when
 // one of them answered with an error.
 func unansweredHead(sources []ecosystem.SourceProblem) string {

@@ -1164,6 +1164,10 @@ a refused sign-in, shows as `corp failed` with the reason.
 and `Ctrl+U` leaves it alone. `v` writes the version you
 pick. `Ctrl+R` asks every source again.
 
+When the source failed only for a project outside the update that shares the
+version, `u` updates without asking, and the status names the source: `▲
+Updated a to 2.0.0; corp did not answer; newer versions may be missing`.
+
 [Package Source Mapping](sources.md#restrict-packages-to-sources) keeps a
 source that is down from affecting packages it does not serve.
 
