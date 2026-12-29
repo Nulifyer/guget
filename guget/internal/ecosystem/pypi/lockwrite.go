@@ -99,3 +99,25 @@ func (a *Adapter) WriteLock(ctx context.Context, lockfile string, changes []edit
 	}
 	return change, held, true, "", nil
 }
+
+// LockedVersion is the version data, the content of project's lockfile,
+// holds for project.Dependencies[index] declared as spec, or "".
+func (a *Adapter) LockedVersion(project ecosystem.Project, index int, spec string, data []byte) string {
+	name := project.Dependencies[index].Name
+	if lockFormats[filepath.Base(project.Lockfile)] == nil {
+		if c, why := parsePipCompiled(data); why == "" {
+			for _, e := range c.entries {
+				if normalize(e.name) == normalize(name) {
+					return e.version
+				}
+			}
+		}
+		return ""
+	}
+	l, err := parseTOMLLock(project.Lockfile, data)
+	if err != nil {
+		return ""
+	}
+	entry, _ := l.resolved(name, spec)
+	return entry.version
+}

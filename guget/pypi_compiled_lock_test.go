@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -81,6 +82,25 @@ func TestPipCompiledUpdateWritesBothOutputs(t *testing.T) {
 	}
 	if strings.Contains(stderr, "left to restore") {
 		t.Errorf("stderr:\n%s", stderr)
+	}
+}
+
+// pip-compile keeps a pin the new range still admits.
+func TestPipCompiledUpdateToALowerVersionSaysWhatTheOutputHolds(t *testing.T) {
+	root := pipCompiledProject(t, `"certifi"`)
+	code, stdout, stderr := runHermetic(t, "update", "idna", "--file", "pyproject.toml", "--version", "3.5", "--project", root, "--format", "json")
+	if code != ExitSuccess {
+		t.Fatalf("code %d: %s", code, stderr)
+	}
+	doc := decodePlan(t, stdout)
+	if row := lockRow(doc, "idna"); row != "" {
+		t.Errorf("update lockfile row %q", row)
+	}
+	if !slices.Contains(doc.Warnings, "idna stays at 3.7 in requirements.txt: >=3.5 admits it") {
+		t.Errorf("warnings %q", doc.Warnings)
+	}
+	if got := readFile(t, filepath.Join(root, "requirements.txt")); !strings.Contains(got, "idna==3.7\n") {
+		t.Errorf("requirements.txt:\n%s", got)
 	}
 }
 

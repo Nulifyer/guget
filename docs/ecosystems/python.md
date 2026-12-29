@@ -523,6 +523,15 @@ requirement is the tool's own move and changes only the lockfile: `uv lock
 update NAME --no-sync`. The environment waits for `r`. Guget never creates
 a lockfile that is not there.
 
+When you pick a version below the locked one, uv, Poetry, PDM, and
+pip-compile keep the locked version if the new requirement still allows it,
+and so does Guget. With `idna>=3.6` locked at 3.22 by Poetry, `guget update
+idna --version 3.7` writes `idna>=3.7` and warns `idna stays at 3.22 in
+poetry.lock: >=3.7 admits it`. To move the lockfile down, pin the version in
+`pyproject.toml`. `uv.lock` is the exception while the requirement already
+allows the version: it moves to it, as `uv lock --upgrade-package
+idna==3.7` does.
+
 Guget resolves `uv.lock` again the way uv does, without backtracking, in
 each fork the lock records (`resolution-markers`). It leaves `uv.lock` to
 the restore when a version it picked is ruled out later, or when the

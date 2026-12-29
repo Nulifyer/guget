@@ -3,12 +3,14 @@ package main
 import (
 	"context"
 	"fmt"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
 
 	"github.com/nulifyer/guget/internal/ecosystem"
 	"github.com/nulifyer/guget/internal/ecosystem/nuget"
+	"github.com/nulifyer/guget/internal/ecosystem/pypi"
 	"github.com/nulifyer/guget/internal/edit"
 	"github.com/nulifyer/guget/internal/logging"
 	"github.com/nulifyer/guget/internal/model"
@@ -643,19 +645,74 @@ func (up *ecoUpdate) writeLocks(ctx context.Context, locks []*lockPlan) error {
 				up.held = append(up.held, h)
 			}
 		}
-		if change.Path == "" {
-			continue // as it was: nothing moves in it
+		if change.Path != "" {
+			up.locks = append(up.locks, change)
 		}
-		up.locks = append(up.locks, change)
 		for _, e := range entries {
 			if e.ref.index < 0 {
 				continue // a dependent's lockfile: nothing of it moves
 			}
+			version, note := e.lockedAt(plan.lockfile, change)
+			// The adapter may have said why itself.
+			stays := e.ref.project.project.Dependencies[e.ref.index].Name + " stays at "
+			if note != "" && !slices.Contains(up.held, note) && !slices.ContainsFunc(held, func(h string) bool { return strings.HasPrefix(h, stays) }) {
+				up.held = append(up.held, note)
+			}
+			if change.Path == "" || version == "" {
+				continue // as it was: nothing moves in it
+			}
 			up.lockRefs = append(up.lockRefs, e.ref)
-			up.lockVersions = append(up.lockVersions, e.version)
+			up.lockVersions = append(up.lockVersions, version)
 		}
 	}
 	return nil
+}
+
+// lockReader is an adapter that reads the version a lockfile it writes
+// holds, so an update says what the lockfile ends with, not what was asked.
+type lockReader interface {
+	// LockedVersion is the version of project.Dependencies[index], declared
+	// as spec, in data, the content of project's lockfile, or "" when the
+	// adapter does not tell.
+	LockedVersion(project ecosystem.Project, index int, spec string, data []byte) string
+}
+
+var _ lockReader = (*pypi.Adapter)(nil)
+
+// lockedAt is the version e's lockfile moves its package to in change, or
+// "" when the package stays where it is. note says why that is not the
+// version asked for: the tool keeps or takes another one the declared range
+// admits. An adapter that is no lockReader is taken at its word.
+func (e lockEntry) lockedAt(lockfile string, change edit.Change) (version, note string) {
+	project := e.ref.project.project
+	reader, ok := e.ref.project.adapter.(lockReader)
+	if !ok {
+		return e.version, ""
+	}
+	data := change.After
+	if change.Path == "" {
+		data, _ = os.ReadFile(lockfile)
+	}
+	d, versioning := project.Dependencies[e.ref.index], e.ref.project.adapter.Versioning()
+	spec := d.EffectiveSpec
+	if !slices.ContainsFunc(e.moves, func(m ecosystem.LockMove) bool { return m.Refresh }) {
+		if edited, ok := versioning.Rewrite(spec, e.version); ok {
+			spec = edited
+		}
+	}
+	got := reader.LockedVersion(project, e.ref.index, spec, data)
+	if c, ok := versioning.Compare(got, e.version); got == "" || got == e.version || ok && c == 0 {
+		return e.version, ""
+	}
+	version, does := got, "goes to"
+	if got == d.Resolved {
+		version, does = "", "stays at"
+	}
+	note = fmt.Sprintf("%s %s %s in %s", d.Name, does, got, filepath.Base(lockfile))
+	if match, ok := versioning.Matches(spec, got); ok && match {
+		note += ": " + spec + " admits it"
+	}
+	return version, note
 }
 
 // writeLockfile is lockfile as writer writes it after changes, with moves
