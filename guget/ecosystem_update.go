@@ -768,8 +768,9 @@ func (up *ecoUpdate) touched(projects []*ecoProject, mark func(*ecoProject, int)
 
 // touchedByUpdate returns the projects whose lockfiles an update changes:
 // each edited declaration's project, every project a pin is for, and every
-// project using a shared catalog entry or property an edit changed. mark, when not nil, receives
-// each declaration the update changes.
+// project using a shared catalog entry or property an edit changed. An
+// imported file has no lockfile, so it is one only when edited itself.
+// mark, when not nil, receives each declaration the update changes.
 func touchedByUpdate(edited []ecoRef, projects []*ecoProject, mark func(*ecoProject, int)) []*ecoProject {
 	var touched []*ecoProject
 	for _, ref := range edited {
@@ -779,7 +780,7 @@ func touchedByUpdate(edited []ecoRef, projects []*ecoProject, mark func(*ecoProj
 				touched = append(touched, p)
 			}
 			for i, other := range p.project.Dependencies {
-				sameEntry := dep.VersionRef != "" && other.Via == dep.Via && other.VersionRef == dep.VersionRef && other.VersionOwner == dep.VersionOwner
+				sameEntry := !p.project.Imported && dep.VersionRef != "" && other.Via == dep.Via && other.VersionRef == dep.VersionRef && other.VersionOwner == dep.VersionOwner
 				if sameEntry || (p == ref.project && i == ref.index) {
 					if mark != nil {
 						mark(p, i)

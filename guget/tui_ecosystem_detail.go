@@ -1062,7 +1062,7 @@ func (m *App) detailProjectNames(e *ecoRow) []string {
 
 // sharedUses counts the projects whose version of dep is the same shared
 // entry, or the declarations when one project has several: "2 projects".
-// Empty when nothing shares it.
+// Empty when nothing shares it. An imported file's own rows are no use.
 func (m *App) sharedUses(dep ecosystem.Dependency) string {
 	if dep.VersionOwner == "" {
 		return ""
@@ -1070,7 +1070,7 @@ func (m *App) sharedUses(dep ecosystem.Dependency) string {
 	var projects, uses []string
 	for _, p := range m.eco.projects {
 		for _, other := range p.project.Dependencies {
-			if other.VersionOwner != dep.VersionOwner || other.VersionRef != dep.VersionRef || other.Via != dep.Via ||
+			if p.project.Imported || other.VersionOwner != dep.VersionOwner || other.VersionRef != dep.VersionRef || other.Via != dep.Via ||
 				dep.VersionRef == "" && !model.SamePackage(p.project.Ecosystem, other.Name, dep.Name) {
 				continue
 			}

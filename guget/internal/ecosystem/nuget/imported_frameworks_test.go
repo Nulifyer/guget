@@ -136,12 +136,42 @@ func TestFrameworkEntriesNameTheirProperty(t *testing.T) {
 		{"a property for one framework",
 			`<PropertyGroup><V>1.0.0</V></PropertyGroup><ItemGroup><PackageReference Include="A" Version="$(V)"` + net8 + ` /><PackageReference Include="A" Version="2.0.0"` + net9 + ` /></ItemGroup>`,
 			[]string{"A 1.0.0 property V", "A 2.0.0 import A"}},
+		{"a property named for a package",
+			`<PropertyGroup><A>1.0.0</A></PropertyGroup><ItemGroup><PackageReference Include="A" Version="2.0.0" /><PackageReference Include="B" Version="$(A)"` + net8 + ` /><PackageReference Include="B" Version="2.0.0"` + net9 + ` /></ItemGroup>`,
+			[]string{"A 2.0.0 import A", "B 1.0.0 property A", "B 2.0.0 import B"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			if got := entryNames(loadShared(t, tc.items)[0]); !slices.Equal(got, tc.want) {
 				t.Errorf("%q, want %q", got, tc.want)
 			}
 		})
+	}
+}
+
+// An imported file's own rows name the property and the file defining it as
+// the projects' rows do.
+func TestImportedFileNamesTheProperty(t *testing.T) {
+	dir := t.TempDir()
+	for name, text := range map[string]string{
+		"Versions.props": `<Project><PropertyGroup><V>1.0.0</V></PropertyGroup></Project>`,
+		"Shared.props":   `<Project><Import Project="Versions.props" /><ItemGroup><PackageReference Include="A" Version="$(V)" /><PackageReference Include="B" Version="2.0.0" /></ItemGroup></Project>`,
+		"App.csproj":     `<Project Sdk="Microsoft.NET.Sdk"><PropertyGroup><TargetFramework>net8.0</TargetFramework></PropertyGroup><Import Project="Shared.props" /></Project>`,
+	} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(text), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	projects, warnings := New(Options{}).Load(dir, []string{filepath.Join(dir, "App.csproj")})
+	if len(warnings) > 0 || len(projects) != 2 {
+		t.Fatalf("projects %+v, warnings %v", projects, warnings)
+	}
+	if got, want := entryNames(projects[1]), []string{"A 1.0.0 property V", "B 2.0.0  "}; !slices.Equal(got, want) {
+		t.Errorf("Shared.props: %q, want %q", got, want)
+	}
+	for _, project := range projects {
+		if got, want := project.Dependencies[0].VersionOwner, filepath.Join(dir, "Versions.props"); got != want {
+			t.Errorf("%s: A's version owner is %s, want %s", project.Name, got, want)
+		}
 	}
 }
 

@@ -391,7 +391,8 @@ func importedFiles(projects []*msbuild.ParsedProject) ([]*msbuild.ParsedProject,
 }
 
 // importedProject describes a .props file's own declarations. Each one's
-// version owner is the file. The file's consumers are the projects that
+// version owner is the file, or the one defining the property it takes its
+// version from. The file's consumers are the projects that
 // take a version from it: their frameworks are its Platforms, and their
 // configuration its source.
 func (a *Adapter) importedProject(file *msbuild.ParsedProject, projects []*msbuild.ParsedProject, sources nugetconfig.Workspace, configured bool) ecosystem.Project {
@@ -447,10 +448,24 @@ func (a *Adapter) importedProject(file *msbuild.ParsedProject, projects []*msbui
 		dep.Remote = dep.Source == ""
 		return dep
 	}
+	// written gives dep the version text in sites and, when a property holds
+	// it, names the property as the projects reading the file do.
+	written := func(dep *ecosystem.Dependency, sites []msbuild.VersionSite) {
+		text := sites[0].Text
+		dep.Spec, dep.EffectiveSpec, dep.Pinned = text, text, msbuild.IsExactLock(text)
+		dep.Held = !dep.Pinned && nugetversion.Held(text)
+		if property := sharedProperty(sites); property != "" {
+			dep.Via, dep.VersionRef, dep.VersionOwner = ecosystem.ViaProperty, property, sites[0].File
+		}
+	}
 	for i, ref := range refs {
 		groups := versionGroups(file, ref.Name)
 		if len(groups) == 0 || len(groups) == 1 && groups[0].Sites[0].Frameworks == nil {
-			out.Dependencies = append(out.Dependencies, describe(ref))
+			dep := describe(ref)
+			if entries[strings.ToLower(ref.Name)] == 1 && len(groups) == 1 && len(groups[0].Sites) == 1 {
+				written(&dep, groups[0].Sites)
+			}
+			out.Dependencies = append(out.Dependencies, dep)
 			continue
 		}
 		if i > 0 && strings.EqualFold(refs[i-1].Name, ref.Name) {
@@ -468,10 +483,8 @@ func (a *Adapter) importedProject(file *msbuild.ParsedProject, projects []*msbui
 				}
 			}
 			own := describe(declared)
-			own.Spec, own.EffectiveSpec, own.Pinned = text, text, msbuild.IsExactLock(text)
-			own.Held = !own.Pinned && nugetversion.Held(text)
-			own.Condition = frameworkCondition(group.Frameworks)
-			own.VersionRef = cmp.Or(sharedProperty(group.Sites), own.Name)
+			own.Condition, own.VersionRef = frameworkCondition(group.Frameworks), own.Name
+			written(&own, group.Sites)
 			out.Dependencies = append(out.Dependencies, own)
 		}
 	}

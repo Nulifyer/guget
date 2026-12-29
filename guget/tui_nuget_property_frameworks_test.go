@@ -87,3 +87,48 @@ func editedDeclarations(m *App) []string {
 	}
 	return out
 }
+
+// u on an imported file's own row marks the projects that read what it
+// wrote.
+func TestUpdateOfAnImportedFileMarksItsReaders(t *testing.T) {
+	const pinned = "TestUpdateMarksWhatSharesAFrameworksEntry expects the file alone to be marked for a version written on the reference; not decided"
+	for _, tc := range []struct{ name, shared, skip string }{
+		{"a property for each framework", sharedProperties("V8", "V9", "A"), ""},
+		{"a property defined for each framework", sharedProperties("V", "V", "A"), ""},
+		{"a property", `<Project><PropertyGroup><V>1.0.0</V></PropertyGroup><ItemGroup><PackageReference Include="A" Version="$(V)"/></ItemGroup></Project>`, ""},
+		{"a version for each framework", `<Project><ItemGroup><PackageReference Include="A" Version="1.0.0" Condition="'$(TargetFramework)' == 'net8.0'"/><PackageReference Include="A" Version="1.1.0" Condition="'$(TargetFramework)' == 'net9.0'"/></ItemGroup></Project>`, pinned},
+		{"a version", `<Project><ItemGroup><PackageReference Include="A" Version="1.0.0"/></ItemGroup></Project>`, pinned},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if tc.skip != "" {
+				t.Skip(tc.skip)
+			}
+			m, messages, root := newActionTestAppFiles(t, map[string]string{
+				"Shared.props": tc.shared, "One.csproj": bothFrameworks + importsShared, "Two.csproj": net8Framework + importsShared,
+			}, actionTestPackages())
+			selectProjectFile(t, m, filepath.Join(root, "Shared.props"))
+			m.selectPackageByName("A")
+			updateWithoutSDK(t, m, messages, 'u')
+			if got, want := editedDeclarations(m), []string{"One.csproj A", "Two.csproj A", "Shared.props A"}; !slices.Equal(got, want) {
+				t.Errorf("edited %q, want %q", got, want)
+			}
+		})
+	}
+}
+
+// u on an imported file's own row asks about the other packages on its
+// property, as u on a project's row does.
+func TestUpdateOfAnImportedFileAsksAboutItsProperty(t *testing.T) {
+	const one = `<Project><PropertyGroup><V>1.0.0</V></PropertyGroup><ItemGroup><PackageReference Include="A" Version="$(V)"/><PackageReference Include="B" Version="$(V)"/></ItemGroup></Project>`
+	for name, shared := range map[string]string{"a property for each framework": sharedProperties("V8", "V9", "A", "B"), "a property": one} {
+		t.Run(name, func(t *testing.T) {
+			m, messages, root := newActionTestAppFiles(t, map[string]string{"Shared.props": shared, "One.csproj": bothFrameworks + importsShared}, actionTestPackages())
+			selectProjectFile(t, m, filepath.Join(root, "Shared.props"))
+			m.selectPackageByName("A")
+			updateWithoutSDK(t, m, messages, 'u', "B 2.0.0 One.csproj")
+			if !strings.Contains(m.ctx.StatusLine, "also sets B") {
+				t.Errorf("status %q does not name B", m.ctx.StatusLine)
+			}
+		})
+	}
+}
