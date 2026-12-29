@@ -97,13 +97,16 @@ jobs:
           tools="$RUNNER_TEMP/tools"
           mkdir -p "$tools"
           npm install -g "pnpm@$PNPM_VERSION" "yarn@$YARN_CLASSIC_VERSION" corepack "bun@$BUN_VERSION"
-          curl -fsSLo "$tools/yarn-$YARN_BERRY_VERSION.cjs" "https://repo.yarnpkg.com/$YARN_BERRY_VERSION/packages/yarnpkg-cli/bin/yarn.js"
+          fetch() { curl -fsSL --retry 5 --retry-all-errors --connect-timeout 20 "$@"; }
+          fetch -o "$tools/yarn-$YARN_BERRY_VERSION.cjs" "https://repo.yarnpkg.com/$YARN_BERRY_VERSION/packages/yarnpkg-cli/bin/yarn.js"
           pipx install "uv==$UV_VERSION"
           pipx install "poetry==$POETRY_VERSION"
           uv venv --seed "$tools/py"
           uv pip install --python "$tools/py/bin/python" "pip==$PIP_VERSION"
-          curl -fsSL "https://archive.apache.org/dist/maven/maven-3/$MAVEN_VERSION/binaries/apache-maven-$MAVEN_VERSION-bin.tar.gz" | tar -xz -C "$tools"
-          curl -fsSLo "$tools/gradle.zip" "https://services.gradle.org/distributions/gradle-$GRADLE_VERSION-bin.zip"
+          # Maven Central has every release; archive.apache.org often fails to connect.
+          fetch -o "$tools/maven.tar.gz" "https://repo.maven.apache.org/maven2/org/apache/maven/apache-maven/$MAVEN_VERSION/apache-maven-$MAVEN_VERSION-bin.tar.gz"
+          tar -xzf "$tools/maven.tar.gz" -C "$tools"
+          fetch -o "$tools/gradle.zip" "https://services.gradle.org/distributions/gradle-$GRADLE_VERSION-bin.zip"
           unzip -q "$tools/gradle.zip" -d "$tools"
           dotnet tool install Microsoft.Web.LibraryManager.Cli --version "$LIBMAN_VERSION" --tool-path "$tools/libman"
           {
