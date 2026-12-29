@@ -12,10 +12,10 @@ import (
 // pins as data and the flag, except for a failed source: it writes, warns and
 // exits 7.
 func TestUpdateAsksWhatTheKeysAsk(t *testing.T) {
-	pinned, failed := bulkCase{files: pinInOne, answers: twoMajors}, bulkCase{files: cratesOf("1.0.0"), answers: oneSourceFails}
+	pinned, failed := bulkCase{files: pinInOne, answers: newMajor}, bulkCase{files: cratesOf("1.0.0"), answers: oneSourceFails}
 	both := bulkCase{files: cratesOf("=1.0.0"), answers: oneSourceFails}
-	inTwo := bulkCase{files: cratesOf("=1.0.0", "=1.0.0"), answers: twoMajors}
-	bounded := bulkCase{files: boundedInOne, answers: twoMajors}
+	inTwo := bulkCase{files: cratesOf("=1.0.0", "=1.0.0"), answers: newMajor}
+	bounded := bulkCase{files: boundedInOne, answers: newMajor}
 	json := []string{"--format", "json"}
 	for _, tc := range []struct {
 		name string
@@ -79,7 +79,7 @@ func TestUpdateAsksWhatTheKeysAsk(t *testing.T) {
 
 // The refusal's document names each pin, with the file it is in.
 func TestUpdateRefusedForAPinListsIt(t *testing.T) {
-	tc := bulkCase{files: cratesOf("~1.0.0", "~1.0.0"), answers: twoMajors}
+	tc := bulkCase{files: cratesOf("~1.0.0", "~1.0.0"), answers: newMajor}
 	tc.serve(t)
 	root := tc.write(t)
 	code, stdout, _ := runHermetic(t, "update", "a", "--project", root, "--format", "json")

@@ -10,7 +10,7 @@ import (
 
 var (
 	boundedInOne = cratesOf(">=1.0.0, <1.1.0", "^1.0.0")
-	twoMajors    = map[string]ecosystem.Assessment{"a": listing("2.0.0", "1.0.0")}
+	newMajor     = map[string]ecosystem.Assessment{"a": listing("2.0.0", "1.0.0")}
 	insideTilde  = map[string]ecosystem.Assessment{"a": listing("2.0.0", "1.0.4", "1.0.0")}
 )
 
@@ -39,9 +39,9 @@ func TestUpdateStaysInsideHoldsAsUDoes(t *testing.T) {
 			ExitSuccess, []string{"one a ~1.0.4", "two a ~1.0.4"}, ""},
 		{bulkCase{name: "past it with nothing inside", files: cratesOf("~1.0.4", "~1.0.4"), answers: insideTilde}, []string{"--include-pinned"},
 			ExitSuccess, []string{"one a ~2.0.0", "two a ~2.0.0"}, ""},
-		{bulkCase{name: "a bounded range beside a caret", files: boundedInOne, answers: twoMajors}, []string{"--include-pinned"},
+		{bulkCase{name: "a bounded range beside a caret", files: boundedInOne, answers: newMajor}, []string{"--include-pinned"},
 			ExitSuccess, []string{"two a ^2.0.0"}, ""},
-		{bulkCase{name: "a bounded range alone", files: boundedInOne, answers: twoMajors}, []string{"--file", "one/Cargo.toml", "--include-pinned"},
+		{bulkCase{name: "a bounded range alone", files: boundedInOne, answers: newMajor}, []string{"--file", "one/Cargo.toml", "--include-pinned"},
 			ExitRefused, nil, "by hand"},
 		{bulkCase{name: "one at the newest inside", files: cratesOf("~1.0.4", "~1.0.0"), answers: insideTilde}, []string{"--file", "one/Cargo.toml", "--file", "two/Cargo.toml"},
 			ExitSuccess, []string{"two a ~1.0.4"}, ""},
