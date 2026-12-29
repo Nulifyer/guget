@@ -91,7 +91,7 @@ Row 14 confirms the known difference (a) for removal.
 | --- | --- | --- | --- | --- |
 | 19 | In a mixed workspace `R` starts .NET and the other ecosystems at the same time. `restore --all` runs .NET first, then the others. | tui_actions.go:`startRestore`, `runRestoreSteps`, tui_ecosystem_refresh.go:`runLockfileSteps`. cli_restore.go:`runRestorePlan` | Read | Medium |
 | 20 | After an edit of a shared file, `r` also restores the projects it affects and regenerates a locked `packages.lock.json`. `guget restore --file` in a later run does only the named project, without `--force-evaluate`. `--restore` on the edit itself matches `r`. | tui_actions.go:`pendingRestoreChanges`. cli.go:`runRestore`. docs/cli.md:1190-1198 | Read | Large |
-| 21 | npm skips an install script. The TUI names the package in a notice. The CLI prints npm's own output and no line of its own. | ecosystem_refresh.go:`noticeOf`, used in `runLockfileSteps`. cli_restore.go:`runRefresh` | Read | Small |
+| 21 | npm skips an install script. The TUI names the package in a notice. The CLI prints npm's own output and no line of its own. | ecosystem_refresh.go:`noticeOf`, used in `runLockfileSteps`. cli_restore.go:`runRefresh` | Read | Fixed, e0a34f21 |
 
 Row 20 comes from state. The TUI remembers its unrestored edits, and a CLI run remembers nothing. I would leave it and call it an exception, unless `restore` learns to see a stale lock file by itself.
 
@@ -115,7 +115,7 @@ The comment on `fixCommand` is out of date. It says `update` without `--file` is
 
 | # | What a user sees | Code | Evidence | Size |
 | --- | --- | --- | --- | --- |
-| 24 | A Go search. The CLI can warn that the versions come from pkg.go.dev, not from the first `GOPROXY` entry. The TUI does not. | cli.go:`runSearch`. internal/ecosystem/gomod/manager.go:`SearchNote` | Read | Small, in the TUI |
+| 24 | A Go search. The CLI can warn that the versions come from pkg.go.dev, not from the first `GOPROXY` entry. The TUI does not. | cli.go:`runSearch`. internal/ecosystem/gomod/manager.go:`SearchNote` | Read | Fixed, 6ef57b13 |
 | 25 | Several projects with different registries. The TUI lists results in the order the registries answer, the CLI in the order of the projects. Both put an exact name first. | ecosystem_manager.go:`ecoSearchStream`, `ecoSearchWith` | Read | Small |
 
 I found no difference in sources outside NuGet. Both read `ecoRegistries`.
