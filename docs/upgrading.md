@@ -61,7 +61,9 @@ press `v` and pick a version.
 | `remove PACKAGE` with no `--file` or `--all` | Exit 1 | Removes it from the project that has it; asks first when several do |
 | `update` with no package | Exit 1 | Updates [every outdated package](cli.md#update-every-outdated-package) |
 | `add PACKAGE` with no version flag, or with `--latest` | Exit 1 | Adds the update target |
+| `add PACKAGE --latest-compatible` | Exit 4 | Adds the update target |
 | `update` of a version that a property sets, such as one in `Directory.Build.props` | Exit 4 | Edits the property |
+| `remove` of a package whose version a property sets | Exit 4 | Removes the reference and leaves the property |
 | `update` of a package with one version per target framework | Exit 4 | Edits each to its own target. `changes` has a row for each, with the framework in the new `targetFramework` key |
 | `update` of a package that no project references directly | Exit 4 | [Fixes a vulnerable one](cli.md#fix-a-vulnerable-transitive-package), or updates the [central version that pins it](cli.md#nuget-transitive-pins) |
 
@@ -72,11 +74,21 @@ press `v` and pick a version.
   exits 4, and lists them in `alsoUpdates`. Pass `--include-needed` to move
   them too. A script that updates one package at a time meets this most. See
   [packages that must move too](cli.md#packages-that-must-move-too).
-- A floating version such as `2.8.*` stays as it is. Pass `--include-pinned`
-  to move it. `update PACKAGE` exits 4 without it, where v1.12.0 exited 0.
-- A range with an upper bound moves inside the bound: `[7.0.0,8.0.0)` becomes
-  `[7.7.3,8.0.0)`, where v1.12.0 wrote `8.25.0`. See
-  [pinned ranges](cli.md#pinned-ranges).
+- A floating version such as `2.8.*` stays as it is. When no project has
+  anything newer to move to, `update PACKAGE` exits 4 until you pass
+  `--include-pinned`, where v1.12.0 exited 0. When another project can move,
+  only that one does, also with `--include-pinned`, and the command exits 0.
+  v1.12.0 moved both. To move the float then, name its project:
+  `update PACKAGE --file App/App.csproj --include-pinned`.
+- A float or range keeps its form when it moves: `3.*` becomes `4.*`, where
+  v1.12.0 wrote the version itself. This holds for `--version` too:
+  `--version 7.2.3` turns `[7.0.0,8.0.0)` into `[7.2.3,8.0.0)`.
+- A range with an upper bound moves inside the bound. For
+  `System.IdentityModel.Tokens.Jwt`, `[7.0.0,8.0.0)` becomes `[7.7.3,8.0.0)`,
+  where v1.12.0 wrote `8.26.0`. With nothing newer inside the bound, or with a
+  `--version` past it, `update PACKAGE` writes nothing and exits 4, also with
+  `--include-pinned`. v1.12.0 wrote the newer version and exited 0. Edit such a
+  range by hand to go past it. See [pinned ranges](cli.md#pinned-ranges).
 - The update target skips a version that
   [dropped its build for your .NET](settings.md#versions-without-a-build-for-your-net).
   A `net8.0` project gets a 10.x `Microsoft.Extensions` package where v1.12.0
@@ -102,6 +114,7 @@ ecosystem, and as in the TUI. For a script written against v1.12.0, besides
 | --- | --- | --- |
 | `--all` with an exact pin such as `[1.0.0]` in one project | Updates the others, adds a `skip (pinned)` row, and exits 0 | Exit 4, nothing written, and the pin in `alsoUpdates`. `--include-pinned` moves it too, and `--file` updates the other projects alone |
 | `--dry-run --file` for a project with an exact pin | Exit 4 | Exit 0. The plan has the pin, `alsoUpdates` lists it, and `notes` names `--include-pinned` |
+| `--all --dry-run` with an exact pin | A `skip (pinned)` row, exit 0 | An `update version` row, exit 0. The same command without `--dry-run` exits 4 until you pass `--include-pinned`, as `alsoUpdates` and `notes` say |
 | A version from an MSBuild property | Exit 4, edit the property yourself | Updates the property. When other packages use it, exit 4 and those packages in `alsoUpdates`, until you pass `--include-needed` |
 | `--version` with a version from an MSBuild property | Exit 4 | Updates the property for every package that uses it, with a row for each |
 | Several `--file` projects, where one does not have the package | Updates the others, exit 0 | Exit 4, `A is not declared in two/two.csproj`, nothing written |
@@ -110,9 +123,10 @@ ecosystem, and as in the TUI. For a script written against v1.12.0, besides
 | `--version` with the version the project has | No row | An `unchanged` row |
 | `skipped` | Counts exact pins left where they are | Counts declarations with nothing newer |
 | `--version` with an unlisted or deprecated version | Written | Written, with a warning |
-| `--file` for a project that another one references | No warning | A warning names each linked project that stays on an older version, or that now needs another package newer |
+| `--file` for a project that another one references, or that references another | No warning | A warning names each linked project that stays on an older version, or that now needs another package newer |
 | `update` without `--restore` | No warning | `warnings` names the projects to restore and the `guget restore` command for them, or counts them when you name no package. The exit code is still 0 |
 | No source has the package or answers | Exit 3, `no source supplied metadata for A` | Exit 3, `no registry supplied metadata for A` and the reason |
+| One source fails and another answers | Writes the update and exits 0, with a warning | Writes the update and exits 7, with a warning |
 | `package` in a `changes` row | As you typed it | As the project spells it |
 
 ## Add and remove
@@ -152,10 +166,11 @@ as before. For a script written against v1.12.0:
 | A package with one version per target framework | One `updateTarget` that has to suit every framework, or `null` | Each framework's row has its own |
 | A project restored at a newer version than its file asks for | `null` | The version `update` writes to the file |
 | A new version that needs a package, or a version of one, that no source has | The new version | The newest version that can be restored, or `null` |
-| A version an MSBuild expression computes, in a project that is not restored | The newest version | `null` |
+| A version an MSBuild expression computes | The newest version. `requestedExpression` has the computed version | `null`. `requestedExpression` has the expression as written |
 | A target framework Guget cannot read | The newest version | `null` |
-| A source's vulnerability data cannot be read | `vulnerable` is `false` | `vulnerable` is `null` when no other source reports an advisory. `advisoryError` has the reason, and `--vulnerable` counts these packages in a warning |
-| A source fails | `source NAME unavailable: ...` and `metadata for A unavailable: ...` in `warnings` | One line for each reason, starting with `nuget:` and naming the packages. The row has the reason in `metadataError`. The exit code is still 7, or 3 when every source fails |
+| A source's vulnerability data cannot be read | `vulnerable` is `false` | `vulnerable` is `null` when no other source reports an advisory. `advisoryError` has the reason, and `--vulnerable` counts these packages in a warning. The exit code is 7, where it was 0 |
+| A source fails | `source NAME unavailable: ...` and `metadata for A unavailable: ...` in `warnings` | One line for each reason, starting with `nuget:` and naming the packages. The row of each package the source was asked for has the reason in `metadataError`. The exit code is still 7, or 3 with no rows when every source fails |
+| `--format table` | VERSION OWNER has absolute paths | Paths relative to the workspace. TSV and JSON still have absolute paths |
 
 ## JSON output
 
@@ -180,10 +195,19 @@ document. These NuGet values mean something different:
 - `list` has a row for each central version that
   [pins a transitive package](cli.md#nuget-transitive-pins). No project
   references that package.
+- `updateTargetCompatibility` can also be `dropped`, for a version that
+  [dropped its build for your .NET](settings.md#versions-without-a-build-for-your-net).
+  v1.12.0 said `compatible`. You meet it with `--update-target stable`.
+- `updateTarget` at the top of a document is `null` after a timeout, and after
+  an `update` of a package no project has. v1.12.0 gave `compatible-stable`.
 
 Entries in `advisories` gained `id`, `aliases`, `title`, `range`, `fixed`,
 and `informational`. On NuGet rows only `id` is filled, from the GHSA ID in
 the advisory's `url`.
+
+An invalid `--version` now also prints a document, with `status` set to
+`invalid`. The exit code is still 1. Many messages in `error` are worded
+differently, so match the exit code or `status` instead.
 
 Standard error has more notes than before, for example about linked projects
 and packages left unchanged. Read the `warnings` and `notes` fields instead of
@@ -193,6 +217,6 @@ matching that text.
 
 - `Esc` no longer quits. It closes a view, stops a running command, or clears
   the status row. `q` and `Ctrl+C` quit.
-- `Ctrl+U` updates every outdated package the list shows.
+- `Ctrl+U` updates every outdated package the list shows, after one question.
 - `a` and `A` do nothing. Press `v` to pick a version past the update target.
 - `T` draws the [package graph](tui.md#browse-dependencies-and-release-notes).
