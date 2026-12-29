@@ -76,6 +76,9 @@ func TestFailedRepositoryBeforeCentralIsPartial(t *testing.T) {
 	if len(doc.Packages) != 1 || doc.Packages[0].UpdateTarget == nil || *doc.Packages[0].UpdateTarget != "2.0.20" {
 		t.Errorf("rows = %+v, want Central's 2.0.20", doc.Packages)
 	}
+	if len(doc.Packages) == 1 && deref(doc.Packages[0].MetadataError) != strings.TrimPrefix(srv.URL, "http://")+": 401 Unauthorized (credentials missing)" {
+		t.Errorf("metadataError = %q, want the failed repository", deref(doc.Packages[0].MetadataError))
+	}
 	if !anyContains(doc.Warnings, host+": 401 Unauthorized (credentials missing)") || !strings.Contains(stderr, host) {
 		t.Errorf("warnings = %q, stderr = %q; want the failed repository", doc.Warnings, stderr)
 	}

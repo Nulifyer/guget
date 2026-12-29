@@ -113,7 +113,15 @@ func nugetAssessed(row cliPackageRow, l ecoListed) ecoListed {
 		a = p.assessments[l.declared.index]
 	}
 	if of.MetadataError != nil {
-		l.row.MetadataError = stringPtr(logging.RedactCredentials(nugetProblem(a.Err)))
+		problem := a.Err
+		if of.metadataPartial {
+			var failed []string
+			for _, u := range a.Unanswered {
+				failed = append(failed, "source "+u.Source+" failed: "+u.Err)
+			}
+			problem = strings.Join(failed, "; ")
+		}
+		l.row.MetadataError, l.row.metadataPartial = stringPtr(logging.RedactCredentials(nugetProblem(problem))), of.metadataPartial
 	}
 	adapter, ok := p.adapter.(*nuget.Adapter)
 	if !ok || l.model == nil {

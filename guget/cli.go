@@ -940,11 +940,15 @@ type cliPackageRow struct {
 	Deprecated         *bool         `json:"deprecated"`
 	DeprecationReasons []string      `json:"deprecationReasons"`
 	AlternatePackage   *string       `json:"alternatePackage"`
-	// MetadataError says the registry could not answer for this row;
+	// MetadataError says the registry could not answer for this row, or which
+	// source failed while another answered (metadataPartial);
 	// AdvisoryError says advisories could not be checked (vulnerable is
 	// then null).
 	MetadataError *string `json:"metadataError"`
 	AdvisoryError *string `json:"advisoryError"`
+	// metadataPartial says MetadataError is of a source that failed while
+	// another answered: the row has that one's versions.
+	metadataPartial bool
 	// AdvisoryVersion is the version advisories and vulnerable are of when
 	// no lockfile has the package: the newest its declaration allows, as an
 	// install would take. Left out otherwise.

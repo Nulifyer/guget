@@ -75,6 +75,37 @@ func TestCLIReportsAFailedSourceOnce(t *testing.T) {
 	}
 }
 
+// A source that fails while another answers is in metadataError of the rows
+// it was asked for, beside the versions the other one has. The warnings and
+// the exit code say it once, as before.
+func TestListRowsNameASourceThatFailedBesideOneThatAnswered(t *testing.T) {
+	root := sourceFailureWorkspace(t, http.StatusInternalServerError, "")
+	config := filepath.Join(root, "NuGet.Config")
+	text := strings.Replace(readFile(t, config), `<package pattern="Acme.*"/>`, `<package pattern="Acme.*"/><package pattern="*"/>`, 1)
+	mustWriteFile(t, config, text)
+	code, stdout, stderr := runCLIWith(t, &cliRuntime{}, "list", "--project", root, "--metadata", "--format", "json")
+	if code != ExitPartial {
+		t.Fatalf("code %d, want %d\n%s", code, ExitPartial, stderr)
+	}
+	const want = "source company answered with a server error (500)"
+	seen := 0
+	for _, row := range decodeList(t, stdout).Packages {
+		if row.Package != "Current" {
+			continue
+		}
+		seen++
+		if deref(row.MetadataError) != want || deref(row.LatestStable) != "2.0.0" {
+			t.Errorf("Current metadataError %q latestStable %q, want %q and 2.0.0", deref(row.MetadataError), deref(row.LatestStable), want)
+		}
+	}
+	if seen != 1 {
+		t.Errorf("%d rows of Current, want 1", seen)
+	}
+	if strings.Count(stderr, "metadata may be incomplete: ") != 1 || strings.Contains(stderr, "(Acme.Widgets, Current)") {
+		t.Errorf("want Current's gap said once, apart from Acme.Widgets':\n%s", stderr)
+	}
+}
+
 // show --versions exits 3 when no source supplies a version, as list and
 // update do.
 func TestShowVersionsExitsThreeWhenNoSourceAnswers(t *testing.T) {

@@ -393,7 +393,7 @@ These fields are `null`, or `[]` for arrays, until metadata is fetched:
 | `deprecated` | `true` when the row's version is deprecated. |
 | `deprecationReasons` | Reasons the source gives, such as `Legacy` or `CriticalBugs`. |
 | `alternatePackage` | Package the source recommends instead, or `null`. |
-| `metadataError` | Why no source or registry could answer for the row, or `null`. |
+| `metadataError` | Why no source or registry could answer for the row, or which source failed while another answered, or `null`. |
 | `advisoryError` | Why advisories were not checked for the row, or `null`. `vulnerable` is then `null`. |
 | `advisoryVersion` | The version `vulnerable` and `advisories` describe when no lockfile has the package: the newest one the declaration allows, which an install would take. Left out otherwise. |
 | `lockfileBehind` | `true` when another ecosystem's lockfile resolves an older version than the manifest asks for. Always `false` for NuGet. |
@@ -1505,7 +1505,9 @@ rows too:
   `vulnerable` true, and `--vulnerable` does not list a row for them alone.
   Withdrawn advisories are left out.
 - `metadataError` says why the registry could not answer. The version fields
-  then stay `null`. A registry that limits requests, with a 429 or with a 403
+  then stay `null`. When one source failed and another answered, it names the
+  one that failed, and the version fields have what the other one lists, so a
+  newer version may be missing. A registry that limits requests, with a 429 or with a 403
   or 503 that says so, is named as a rate limit, such as
   `403 Forbidden (rate limited)`. When the wait it asks for outlasts the time
   limit, Guget reports the rate limit rather than a timeout, and the command

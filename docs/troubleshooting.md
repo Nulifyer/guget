@@ -149,9 +149,9 @@ guget: warning: nuget: vulnerabilities not checked: source company wants credent
 ```
 
 `metadata may be incomplete` means another source answered, so the package may
-have newer versions than Guget shows. With `--format json`, the row of a package
-no source answered for has the reason in `metadataError`, and a row whose
-vulnerabilities were not checked has it in `advisoryError`.
+have newer versions than Guget shows. With `--format json`, the package's row has
+the reason in `metadataError`, whether no source answered or only some did, and a
+row whose vulnerabilities were not checked has it in `advisoryError`.
 
 In the TUI, `u` on a package whose lookup failed, and the detail panel's
 `lookup failed`, say the same. The status line starts with

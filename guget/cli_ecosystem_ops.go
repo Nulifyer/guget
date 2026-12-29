@@ -487,6 +487,8 @@ func ecoListRowOf(r *model.Row, ref model.Ref, project string, assessed bool) ec
 		row.DeprecationReasons = []string{r.Deprecated}
 	}
 	row.AdvisoryVersion = a.AdvisoryVersion
+	row.MetadataError = stringPtr(unansweredReasons(a.Unanswered))
+	row.metadataPartial = row.MetadataError != nil
 	row.setAdvisories(r, a.AdvisoryErr)
 	return ecoListed{row: row, model: r, ref: ref}
 }
@@ -557,7 +559,7 @@ func ecoAssessmentProblems(projects []*ecoProject, rows []cliPackageRow) (warnin
 			partial = true
 		}
 		switch {
-		case row.MetadataError != nil && !ecosystem.Deliberate(*row.MetadataError):
+		case row.MetadataError != nil && !row.metadataPartial && !ecosystem.Deliberate(*row.MetadataError):
 			reason := strings.TrimPrefix(*row.MetadataError, row.Package+": ")
 			p := find(row.Ecosystem, "metadata unavailable: "+reason)
 			if !slices.Contains(p.packages, row.Package) {
@@ -634,11 +636,16 @@ func unansweredWarning(name string, sources []ecosystem.SourceProblem) string {
 	if len(sources) == 0 {
 		return ""
 	}
+	return fmt.Sprintf("metadata for %s may be incomplete: %s", name, unansweredReasons(sources))
+}
+
+// unansweredReasons is why each of sources failed, without credentials.
+func unansweredReasons(sources []ecosystem.SourceProblem) string {
 	reasons := make([]string, len(sources))
 	for i, u := range sources {
 		reasons[i] = logging.RedactCredentials(u.Err)
 	}
-	return fmt.Sprintf("metadata for %s may be incomplete: %s", name, strings.Join(reasons, "; "))
+	return strings.Join(reasons, "; ")
 }
 
 // vulnerabilitiesNotChecked is the warning list --vulnerable adds for the
