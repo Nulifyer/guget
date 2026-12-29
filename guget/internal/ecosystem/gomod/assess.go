@@ -689,17 +689,23 @@ func (a *Adapter) assessAdvisories(ctx context.Context, projects []ecosystem.Pro
 					out[r.i][r.j].AdvisoryErr = err.Error()
 					continue
 				}
-				advisories := make([]ecosystem.Advisory, len(found[at]))
-				for k, adv := range found[at] {
-					if adv.Fixed != "" && !strings.HasPrefix(adv.Fixed, "v") {
-						adv.Fixed = "v" + adv.Fixed
-					}
-					advisories[k] = adv
-				}
-				out[r.i][r.j].Advisories = advisories
+				out[r.i][r.j].Advisories = goAdvisories(found[at])
 			}
 		}
 	}
+}
+
+// goAdvisories is OSV's advisories with Go's spelling of the fixed version,
+// which OSV writes without the leading "v".
+func goAdvisories(found []ecosystem.Advisory) []ecosystem.Advisory {
+	out := make([]ecosystem.Advisory, len(found))
+	for i, adv := range found {
+		if adv.Fixed != "" && !strings.HasPrefix(adv.Fixed, "v") {
+			adv.Fixed = "v" + adv.Fixed
+		}
+		out[i] = adv
+	}
+	return out
 }
 
 // uncheckedReason says why dep's advisories are not looked up, or "" when
