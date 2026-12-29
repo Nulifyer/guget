@@ -372,9 +372,11 @@ func planEcoAddFrom(ctx context.Context, targets []*ecoProject, kinds []string, 
 
 // planEcoRemove plans deleting each declaration in refs. A declaration the
 // adapter refuses (inherited, vendored) is counted, not fatal. One that the
-// same removal takes care of is left out (removedWith).
+// same removal takes care of is left out (removedWith), and a workspace's
+// entry goes after the declarations that inherit it (inheritedLast).
 func planEcoRemove(ctx context.Context, refs []ecoRef, sharers []*ecoProject) (ecoChangePlan, error) {
 	plan := ecoChangePlan{sharers: sharers}
+	refs = inheritedLast(refs)
 	for i, ref := range refs {
 		if removedWith(refs, i) {
 			continue
@@ -395,6 +397,26 @@ func planEcoRemove(ctx context.Context, refs []ecoRef, sharers []*ecoProject) (e
 		return plan, plan.writeLocks(ctx, refs[0].project.project.Dependencies[refs[0].index].Name, "")
 	}
 	return plan, nil
+}
+
+// inheritedLast is refs with the entries that others of refs inherit their
+// version from (ecosystem.ViaWorkspace: Cargo's [workspace.dependencies])
+// after all the rest: the adapter removes such an entry only once no member
+// inherits it.
+func inheritedLast(refs []ecoRef) []ecoRef {
+	var first, last []ecoRef
+	for _, ref := range refs {
+		manifest, dep := ref.project.project.Manifest, ref.project.project.Dependencies[ref.index]
+		if dep.Role == ecosystem.RoleManaged && slices.ContainsFunc(refs, func(other ecoRef) bool {
+			user := other.project.project.Dependencies[other.index]
+			return user.Via == ecosystem.ViaWorkspace && samePath(user.VersionOwner, manifest)
+		}) {
+			last = append(last, ref)
+			continue
+		}
+		first = append(first, ref)
+	}
+	return append(first, last...)
 }
 
 // removedWith reports whether removing the other declarations in refs takes
