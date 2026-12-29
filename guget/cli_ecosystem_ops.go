@@ -397,7 +397,9 @@ func settleListed(projects []*ecoProject, listed []ecoListed) {
 // the update below the row's own target is its limit then.
 func (l *ecoListed) settle(settled settledRow, at int, ok bool) {
 	own, to := l.model.Update, settled.to[at]
-	if to == own {
+	if to == own || settled.why[at] == model.WhyReadOnly {
+		// A row Guget cannot edit keeps its own target, as in the TUI:
+		// editReason says why update leaves it.
 		return
 	}
 	row := *l.model
@@ -411,8 +413,6 @@ func (l *ecoListed) settle(settled settledRow, at int, ok bool) {
 	case own == "" || to != "" && ecosystem.Newer(row.Versioning(), to, own):
 	case !ok || settled.unanswered != "" || why == model.WhyUnanswered:
 		l.row.UpdateTargetLimit = stringPtr(string(updates.LimitUnchecked))
-	case why == model.WhyReadOnly:
-		// editReason says it.
 	default:
 		// Another package, another project's declaration on the same entry,
 		// or a linked project.

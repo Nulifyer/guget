@@ -123,7 +123,8 @@ func TestListTargetsWhatUpdateWrites(t *testing.T) {
 			var outdated []string
 			for _, row := range rows {
 				got, want := deref(row.UpdateTarget), writtenTo(moves, row)
-				if got != want {
+				// A read-only row keeps its own target, which update leaves.
+				if got != want && row.EditSupported {
 					t.Errorf("%s: list says %q, update writes %q (%q)", row.Project, got, want, moves)
 				}
 				if got != "" {
@@ -187,8 +188,8 @@ func TestListSettledTimes(t *testing.T) {
 }
 
 // The limit names what keeps a row's update target below its own: another
-// user of the version, or a source that failed. For a read-only row the edit
-// reason says it.
+// user of the version, or a source that failed. A read-only row keeps its own
+// target, as in the TUI, and the edit reason says why update leaves it.
 func TestListSaysWhyTheTargetIsLower(t *testing.T) {
 	for _, tc := range []struct {
 		bulkCase
@@ -196,7 +197,7 @@ func TestListSaysWhyTheTargetIsLower(t *testing.T) {
 	}{
 		{bulkCase{name: "another package on the definition", files: sharedInOne, answers: lackNewest}, "g:a", "1.1.0 dependency 1.2.0"},
 		{bulkCase{name: "a source that failed", files: sharedInOne, answers: map[string]ecosystem.Assessment{"g:a": lackNewest["g:a"], "g:b": {Err: "g:b: connection refused"}}}, "g:a", " unchecked 1.2.0"},
-		{bulkCase{name: "read-only", files: map[string]string{"one/pom.xml": pom("", "a 1.0.0")}, answers: lackNewest, readOnly: []string{"one g:a"}}, "g:a", "  1.2.0"},
+		{bulkCase{name: "read-only", files: map[string]string{"one/pom.xml": pom("", "a 1.0.0")}, answers: lackNewest, readOnly: []string{"one g:a"}}, "g:a", "1.2.0  1.2.0"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			tc.serve(t)

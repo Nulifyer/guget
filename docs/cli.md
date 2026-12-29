@@ -283,7 +283,7 @@ and deprecation fields of each row:
 
 | Flag | Rows kept |
 | --- | --- |
-| `--outdated` | Rows with an `updateTarget`: a newer version that `update PACKAGE` would write. |
+| `--outdated` | Rows with an `updateTarget`: a newer version that `update PACKAGE` would write, or that a read-only row could take. |
 | `--vulnerable` | Rows whose version has a known vulnerability. An informational advisory, such as an unmaintained crate, does not count. |
 | `--deprecated` | Rows whose version is deprecated. |
 | `--metadata` | Every row; only fills the fields. |
@@ -1374,9 +1374,10 @@ rows too:
   `stable` the latest version. When another package or project allows only an
   older version, it is that one, as in the TUI: with `plugin` allowing
   `host ^1.0.0`, `host` has the `updateTarget` `1.5.0` and the `latestStable`
-  `2.0.0`. It is `null` when `update PACKAGE` would write nothing, also for a
-  read-only row and when a source failed for a project that shares the version.
-  `--outdated` keeps rows that have one.
+  `2.0.0`. It is `null` when `update PACKAGE` would write nothing, also when a
+  source failed for a project that shares the version. A read-only row keeps
+  the newest version its project can use, and `editReason` says why `update`
+  leaves it. `--outdated` keeps rows that have one.
 - `updateTarget` covers every project, as `update PACKAGE` without `--file`
   does. For an exact pin it is the version `--include-pinned` writes, and for a
   package that needs others moved, the one `--include-needed` writes.
@@ -1387,7 +1388,7 @@ rows too:
   recommends, such as npm's `latest` tag. For a Python package that has
   published only prereleases, both are its newest prerelease, as pip
   installs it. `updateTargetLimit` says why `updateTarget` stops below it or is
-  `null`. For a read-only row `editReason` says why instead.
+  `null`.
 - `updateTargetCompatibility` is `compatible` when the registry states the
   platform the version needs and the project's `platform` meets it (npm's
   `engines.node`, Python's `Requires-Python`, Cargo's `rust-version`, Go's

@@ -118,12 +118,6 @@ Entries in `advisories` gained `id`, `aliases`, `title`, `range`, `fixed`,
 and `informational`. On NuGet rows only `id` is filled, from the GHSA ID in
 the advisory's `url`.
 
-On rows of the other ecosystems, `updateTarget` is the version `update PACKAGE`
-writes, which another package or project can keep below `latestStable`. When
-`update` would write nothing, it is `null` and `list --outdated` leaves the row
-out. The 2.0 release candidates gave the newest version the project alone could
-take.
-
 Standard error has more notes than before, for example about linked projects
 and packages left unchanged. Read the `warnings` and `notes` fields instead of
 matching that text.
