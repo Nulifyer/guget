@@ -168,10 +168,11 @@ type App struct {
 	// ran, oldest first.
 	actionQueue []queuedAction
 	// readingUpdate is set while an update's dependencies are read before
-	// it is written (readForUpdate), and readGaveUp once a read ran out of
-	// time, so that its update goes ahead without it.
-	readingUpdate, readGaveUp bool
-	// unreadNote says what the last read could not read, for the status
+	// it is written (readForUpdate), and updateRead is what they gave while
+	// that update runs again.
+	readingUpdate bool
+	updateRead    *updateRead
+	// unreadNote says what the reads could not read, for the status
 	// of the update that goes ahead without it (takeUnreadNote).
 	unreadNote string
 	// updating is the package whose update (u, U, v) runs: from its
@@ -427,7 +428,7 @@ func (m *App) HandleEvent(msg ui.Event) ui.Effect {
 		m.rowsSettled(msg)
 
 	case updateReadMsg:
-		m.updateRead(msg)
+		m.updateReadEnded(msg)
 
 	case shownWrittenMsg:
 		cmds = append(cmds, m.handleShownWritten(msg))

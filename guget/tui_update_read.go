@@ -3,7 +3,6 @@ package main
 import (
 	"context"
 	"errors"
-	"slices"
 	"strings"
 	"time"
 
@@ -29,19 +28,31 @@ const updateReadLimit = 30 * time.Second
 // failures are the packages no source supplied.
 type updateReadMsg struct {
 	timedOut bool
+	moves    []ecosystem.PlannedMove
 	failures []ecosystem.ReadFailure
+	read     *updateRead
+}
+
+// updateRead is what was read for one press of a key, over all its reads.
+type updateRead struct {
+	movesRead
+	// timedOut ends the reading: the update goes ahead.
+	timedOut bool
 }
 
 // readForUpdate starts reading what ups need before they are written, and
 // puts again at the head of the queue, to run when the read ends. It
 // reports false when there is nothing to read, and the caller goes ahead,
-// taking unreadNote for what the last read could not finish.
+// taking unreadNote for what the reads could not finish.
 func (m *App) readForUpdate(ups []ecoUpdate, again queuedAction) (ui.Effect, bool) {
-	if m.readGaveUp {
-		m.readGaveUp = false
+	done := m.updateRead
+	if done == nil {
+		done = &updateRead{}
+	}
+	m.unreadNote = readFailureNote(done.timedOut, done.failures)
+	if done.timedOut {
 		return nil, false
 	}
-	m.unreadNote = ""
 	type read struct {
 		reader      ecosystem.UpdateReader
 		moves       []ecosystem.PlannedMove
@@ -49,9 +60,10 @@ func (m *App) readForUpdate(ups []ecoUpdate, again queuedAction) (ui.Effect, boo
 	}
 	var reads []*read
 	for _, up := range ups {
+		planned := plannedMoves(up)
 		for i, ref := range up.edited {
 			reader, ok := ref.project.adapter.(ecosystem.UpdateReader)
-			if !ok {
+			if !ok || done.skips(planned[i]) {
 				continue
 			}
 			policy := ref.project.updateTarget
@@ -65,7 +77,7 @@ func (m *App) readForUpdate(ups []ecoUpdate, again queuedAction) (ui.Effect, boo
 				r = &read{reader: reader, prereleases: policy.AlwaysPrerelease()}
 				reads = append(reads, r)
 			}
-			r.moves = append(r.moves, ecosystem.PlannedMove{Project: ref.project.project, Dep: ref.index, To: up.versions[i], Linked: true})
+			r.moves = append(r.moves, planned[i])
 		}
 	}
 	var unread []*read
@@ -81,21 +93,25 @@ func (m *App) readForUpdate(ups []ecoUpdate, again queuedAction) (ui.Effect, boo
 	if again.label == "" {
 		again.label = again.name
 	}
+	run := again.run
+	again.run = func(m *App) ui.Effect {
+		m.updateRead = done
+		defer func() { m.updateRead = nil }()
+		return run(m)
+	}
 	m.actionQueue = append([]queuedAction{again}, m.actionQueue...)
 	logging.Debug("Reading the dependencies of the versions to write")
 	ctx := m.ecoContext()
 	return func() ui.Event {
 		ctx, cancel := context.WithTimeout(ctx, updateReadLimit)
 		defer cancel()
-		var failures []ecosystem.ReadFailure
+		msg := updateReadMsg{read: done}
 		for _, r := range unread {
-			for _, f := range r.reader.ReadForUpdate(ctx, r.moves, r.prereleases) {
-				if !slices.ContainsFunc(failures, func(known ecosystem.ReadFailure) bool { return known.Name == f.Name }) {
-					failures = append(failures, f)
-				}
-			}
+			msg.moves = append(msg.moves, r.moves...)
+			msg.failures = append(msg.failures, r.reader.ReadForUpdate(ctx, r.moves, r.prereleases)...)
 		}
-		return updateReadMsg{timedOut: errors.Is(ctx.Err(), context.DeadlineExceeded), failures: failures}
+		msg.timedOut = errors.Is(ctx.Err(), context.DeadlineExceeded)
+		return msg
 	}, true
 }
 
@@ -115,21 +131,16 @@ func (s bulkSettlement) toRead() ecoUpdate {
 	return up
 }
 
-// updateRead takes the end of a read: the rows choose again, and the queue
-// runs the update.
-func (m *App) updateRead(msg updateReadMsg) {
+// updateReadEnded takes the end of a read: the rows choose again, and the
+// queue runs the update, which reads what it now chooses instead.
+func (m *App) updateReadEnded(msg updateReadMsg) {
 	m.readingUpdate = false
-	m.unreadNote = readFailureNote(msg.timedOut, msg.failures)
-	if m.unreadNote != "" {
-		// The update goes ahead without them: once, as the read would
-		// otherwise start again for the same packages.
-		logReadFailures(msg.timedOut, msg.failures)
-		m.readGaveUp = len(m.actionQueue) > 0
-	}
+	msg.read.timedOut = msg.timedOut
+	logReadFailures(msg.timedOut, msg.read.add(msg.moves, msg.failures))
 	m.refreshRowsKeepingSelection()
 }
 
-// takeUnreadNote is what the read before the running update could not
+// takeUnreadNote is what the reads before the running update could not
 // finish, once.
 func (m *App) takeUnreadNote() string {
 	note := m.unreadNote

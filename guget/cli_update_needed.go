@@ -350,18 +350,52 @@ func uncheckedWarning(projects []*ecoProject, name string) string {
 	return fmt.Sprintf("could not read %s to check what must move with %s", list, name)
 }
 
+// movesRead are the moves whose needs were read before an update, in the TUI
+// and the CLI. What failed would fail again, so once a read failed only moves
+// chosen since are read; the update goes ahead with what is known of the rest.
+type movesRead struct {
+	asked    map[string]bool
+	failures []ecosystem.ReadFailure
+}
+
+func moveKey(move ecosystem.PlannedMove) string {
+	return fmt.Sprintf("%s\x00%d\x00%s", move.Project.Manifest, move.Dep, move.To)
+}
+
+// skips reports whether move is not read again.
+func (r *movesRead) skips(move ecosystem.PlannedMove) bool {
+	return len(r.failures) > 0 && r.asked[moveKey(move)]
+}
+
+// add records a read of moves, and returns those of failures not known yet.
+func (r *movesRead) add(moves []ecosystem.PlannedMove, failures []ecosystem.ReadFailure) (added []ecosystem.ReadFailure) {
+	if r.asked == nil {
+		r.asked = map[string]bool{}
+	}
+	for _, move := range moves {
+		r.asked[moveKey(move)] = true
+	}
+	for _, f := range failures {
+		if !slices.ContainsFunc(r.failures, func(known ecosystem.ReadFailure) bool { return known.Name == f.Name }) {
+			r.failures, added = append(r.failures, f), append(added, f)
+		}
+	}
+	return added
+}
+
 // readNeeded reads what the updates settle returns need through packages
 // nothing declares, for the adapters that can (ecosystem.UpdateReader), and
 // lets it settle again until nothing more is to read. It returns the packages
 // no source supplied.
 func readNeeded(ctx context.Context, prereleases bool, settle func() ecoUpdate) []ecosystem.ReadFailure {
+	var read movesRead
 	for {
 		up := settle()
 		var readers []ecosystem.UpdateReader
 		moves := map[ecosystem.UpdateReader][]ecosystem.PlannedMove{}
 		for i, move := range plannedMoves(up) {
 			reader, ok := up.edited[i].project.adapter.(ecosystem.UpdateReader)
-			if !ok {
+			if !ok || read.skips(move) {
 				continue
 			}
 			if moves[reader] == nil {
@@ -371,15 +405,10 @@ func readNeeded(ctx context.Context, prereleases bool, settle func() ecoUpdate) 
 		}
 		readers = slices.DeleteFunc(readers, func(reader ecosystem.UpdateReader) bool { return !reader.Unread(moves[reader], prereleases) })
 		if len(readers) == 0 || ctx.Err() != nil {
-			return nil
+			return read.failures
 		}
-		var failures []ecosystem.ReadFailure
 		for _, reader := range readers {
-			failures = append(failures, reader.ReadForUpdate(ctx, moves[reader], prereleases)...)
-		}
-		if len(failures) > 0 {
-			settle()
-			return failures // the same would fail again; what is known goes ahead
+			read.add(moves[reader], reader.ReadForUpdate(ctx, moves[reader], prereleases))
 		}
 	}
 }

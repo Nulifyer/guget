@@ -107,3 +107,54 @@ func TestBulkUpdatesLeaveWhatCannotRestore(t *testing.T) {
 		})
 	}
 }
+
+// A read that fails for one package leaves the others checked: D, lowered from
+// 2.0.0 by what E needs, is not written at 1.5.0 before what that needs in turn
+// is read. F goes ahead without what could not be read, which is said.
+func TestAFailedReadStillChecksALoweredVersion(t *testing.T) {
+	broken := goldenFeedPackage{id: "Bad", fail: "broken"}
+	needsA := func(id string) goldenFeedPackage { return nugetPackage(id, "1.0.0 A=[9.0.0,)") }
+	feed := func(d ...string) map[string][]goldenFeedPackage {
+		return oneFeed(nugetPackage("A", "1.0.0"), broken, needsA("E"), needsA("Mid"), nugetPackage("F", "1.0.0", "2.0.0 Bad=[1.0.0,)"), nugetPackage("D", d...))
+	}
+	for _, tc := range []struct {
+		bulkCase
+		single bool
+	}{
+		{bulkCase{name: "another package's read fails", feeds: feed("1.0.0", "1.5.0 Mid=[1.0.0,)", "2.0.0 E=[1.0.0,)"),
+			files: map[string]string{"one/one.csproj": netProject("A", "1.0.0", "D", "1.0.0", "F", "1.0.0")}, moves: []string{"one.csproj F 2.0.0"}}, false},
+		{bulkCase{name: "its own read fails in part", file: "one/one.csproj", feeds: feed("1.0.0", "1.5.0 Mid=[1.0.0,)", "2.0.0 E=[1.0.0,) Bad=[1.0.0,)"),
+			files: map[string]string{"one/one.csproj": netProject("A", "1.0.0", "D", "1.0.0")}}, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			tc.serve(t)
+			var pressed, commanded, said string
+			if tc.single {
+				root := tc.write(t)
+				before := declaredIn(t, root)
+				_, g := tc.pressedInOne(t, root, "D")
+				pressed = strings.Join(movedIn(t, root, before, nil), ", ")
+				if status := g.m.ctx.StatusLine; !strings.Contains(status, "Update A first") {
+					t.Errorf("u says %q", status)
+				}
+				root = tc.write(t)
+				_, _, said = runHermetic(t, "update", "D", "--project", root, "--file", filepath.Join(root, "one", "one.csproj"))
+				commanded = strings.Join(movedIn(t, root, before, nil), ", ")
+			} else {
+				keyed, status := tc.ctrlUMoves(t)
+				if !strings.Contains(status, "needs not checked: Bad") {
+					t.Errorf("Ctrl+U does not say what was not read:\n%s", status)
+				}
+				var moves []string
+				moves, said = tc.updateMoves(t)
+				pressed, commanded = strings.Join(keyed, ", "), strings.Join(moves, ", ")
+			}
+			if want := strings.Join(tc.moves, ", "); pressed != want || commanded != want {
+				t.Errorf("the key moves %q, the command %q, want %q", pressed, commanded, want)
+			}
+			if want := map[bool]string{true: "Update A first", false: "could not read Bad"}[tc.single]; strings.Count(said, want) != 1 {
+				t.Errorf("the command does not say %q once:\n%s", want, said)
+			}
+		})
+	}
+}
