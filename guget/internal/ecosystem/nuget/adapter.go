@@ -438,7 +438,7 @@ func (a *Adapter) importedProject(file *msbuild.ParsedProject, projects []*msbui
 			dep.Edit = ecosystem.EditSupport{Reason: undecided}
 		}
 		if ref.Global {
-			dep.Kind = "GlobalPackageReference"
+			dep.Kind = globalKind
 			dep.Notes = append(dep.Notes, globalNote(file.FilePath))
 		}
 		if configured {
@@ -691,7 +691,7 @@ func (a *Adapter) reference(p *msbuild.ParsedProject, ref msbuild.PackageReferen
 		dep.Via, dep.VersionRef = ecosystem.ViaImport, ref.Name
 	}
 	if ref.Global {
-		dep.Kind = "GlobalPackageReference"
+		dep.Kind = globalKind
 		dep.Notes = append(dep.Notes, globalNote(p.ReferenceFileForPackage(ref.Name)))
 	}
 	switch declaration.VersionSource {
@@ -777,6 +777,9 @@ func onlySourceFor(mapping *nugetconfig.PackageSourceMapping, sources []nugetcon
 	}
 	return url, name
 }
+
+// globalKind is the Kind of a reference every project importing its file has.
+const globalKind = "GlobalPackageReference"
 
 // globalNote explains a GlobalPackageReference declared in file.
 func globalNote(file string) ecosystem.Note {

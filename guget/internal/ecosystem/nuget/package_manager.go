@@ -659,9 +659,10 @@ func (a *Adapter) RemoveDependency(ctx context.Context, pending []edit.Change, p
 }
 
 // RemoveRefusal is why RemoveDependency refuses the declaration before
-// reading any file: a PackageDownload, or a row of an imported file (such
-// as Directory.Packages.props) that only sets the package's version for
-// projects that reference it themselves.
+// reading any file: a PackageDownload, a project's GlobalPackageReference,
+// which is removed from the file that declares it, or a row of an imported
+// file (such as Directory.Packages.props) that only sets the package's
+// version for projects that reference it themselves.
 func (a *Adapter) RemoveRefusal(project ecosystem.Project, dep int) string {
 	if dep < 0 || dep >= len(project.Dependencies) {
 		return ""
@@ -669,6 +670,9 @@ func (a *Adapter) RemoveRefusal(project ecosystem.Project, dep int) string {
 	d := project.Dependencies[dep]
 	if d.Role == ecosystem.RoleDownload {
 		return fmt.Sprintf("%s is a PackageDownload in %s; guget does not edit it", d.Name, filepath.Base(d.VersionOwner))
+	}
+	if !project.Imported && d.Kind == globalKind && d.ReferenceOwner != "" {
+		return fmt.Sprintf("%s is a GlobalPackageReference in %s; remove it from all projects", d.Name, filepath.Base(d.ReferenceOwner))
 	}
 	if project.Imported && !a.declaredForProjects(project, d.Name) {
 		return fmt.Sprintf("%s only sets %s's version; remove its reference from a project", filepath.Base(project.Manifest), d.Name)

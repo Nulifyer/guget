@@ -269,14 +269,13 @@ func updateLimitNotes(up ecoUpdate) []string {
 	return notes
 }
 
-// referenceFiles are the imported files of loaded that a PackageReference of
-// refs comes from. A GlobalPackageReference is left to its projects, whose
-// refusal names it: the file's own removal does not find it.
+// referenceFiles are the imported files of loaded that a PackageReference or
+// GlobalPackageReference of refs comes from.
 func referenceFiles(loaded []*ecoProject, refs []ecoRef) []*ecoProject {
 	return slices.DeleteFunc(slices.Clone(loaded), func(p *ecoProject) bool {
 		return !p.project.Imported || !slices.ContainsFunc(refs, func(ref ecoRef) bool {
 			dep := ref.project.project.Dependencies[ref.index]
-			return dep.Kind != "GlobalPackageReference" && dep.ReferenceOwner != "" && samePath(dep.ReferenceOwner, p.project.Manifest)
+			return dep.ReferenceOwner != "" && samePath(dep.ReferenceOwner, p.project.Manifest)
 		})
 	})
 }

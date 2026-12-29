@@ -1167,8 +1167,8 @@ guget remove Newtonsoft.Json --project ./src --file App/App.csproj --restore
 
 Removal leaves a shared central version in place. A reference that projects
 get from an imported props file is removed from that file with `--all`, for
-every project that imports it, and refused with `--file`. `remove` does not
-edit a `GlobalPackageReference` or a `PackageDownload`.
+every project that imports it, and refused with `--file`. The same goes for a
+`GlobalPackageReference`. `remove` does not edit a `PackageDownload`.
 
 When `remove` cannot edit some of the projects, it removes the package from the
 others, names each project it left with the reason in `warnings`, and exits 7.

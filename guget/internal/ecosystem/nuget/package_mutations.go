@@ -123,7 +123,9 @@ func PlanPackageMutation(verb, packageID, version string, targets []MutationTarg
 				copy := ref
 				installed = &copy
 				packageSeen = true
-				break
+				if ref.Global {
+					break // a file can have a PackageVersion of it too
+				}
 			}
 		}
 		switch verb {
@@ -180,7 +182,11 @@ func PlanPackageMutation(verb, packageID, version string, targets []MutationTarg
 			if installed == nil {
 				continue
 			}
-			declaration := project.Declarations[strings.ToLower(packageID)]
+			declaration, declared := project.Declarations[strings.ToLower(packageID)]
+			if !declared && installed.Global {
+				// A file read on its own (msbuild.ParsePropsAsProject).
+				declaration = msbuild.PackageDeclaration{Global: true, ReferenceOwner: project.FilePath}
+			}
 			if declaration.Global {
 				// A GlobalPackageReference applies to every project importing its
 				// file; removing it is always a shared-file edit.

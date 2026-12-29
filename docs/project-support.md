@@ -243,9 +243,9 @@ one in `Directory.Build.targets` has no effect.
 
 Guget lists global packages with `global: true` and `privateAssets: "All"`.
 Updating one edits its `Version` in that file. Removing one is a shared-file
-edit: `guget remove` refuses it with exit 4, and the TUI removes it from All
-Projects. Guget never adds a `PackageReference` or `PackageVersion` for an ID
-that is already global.
+edit: `guget remove --all`, or `d` on All Projects in the TUI, removes it there.
+For one project, both refuse. Guget never adds a `PackageReference` or
+`PackageVersion` for an ID that is already global.
 
 ### Removal compared with dotnet
 

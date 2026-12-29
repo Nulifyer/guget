@@ -122,8 +122,7 @@ ecosystem, and as in the TUI. For a script written against v1.12.0:
 
 | Case | In v1.12.0 | Now |
 | --- | --- | --- |
-| `remove` from several projects, where one has it as a `GlobalPackageReference` | Exit 4, nothing written | Removes it from the others, names each project it left in `warnings`, and exits 7 |
-| `remove --all` of a reference that projects get from an imported file | Exit 4, nothing written | Removes it from that file |
+| `remove --all` of a reference that projects get from an imported file, or of a `GlobalPackageReference` | Exit 4, nothing written | Removes it from that file |
 | `remove` of a package a project has only as a `PackageDownload` | Exit 4 for that project alone. Beside a project with a reference, exit 0 and no word about it | Exit 4 for that project alone, or exit 7 with a warning when a reference was removed too |
 | `remove` without `--restore` | No warning | `warnings` names the projects to restore and the `guget restore` command for them. The exit code is still 0 |
 | `remove` of a package the `--file` project does not have | Exit 4, `package "A" is not installed in the selected scope` | Exit 4, `A is not declared in App/App.csproj` |

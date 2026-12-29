@@ -582,10 +582,10 @@ With a project selected, Guget refuses to remove a reference that the project
 inherits from a props file. Select All Projects or the props file to remove it
 there.
 
-With a shared props file selected, `d` removes a `PackageReference` that file
-holds. It refuses, before asking, a row the file only versions (`▲ Not removed:
-Directory.Packages.props only sets Polly's version; remove its reference from
-a project`) and a `GlobalPackageReference`, which is removed from All Projects.
+With a shared props file selected, `d` removes a `PackageReference` or
+`GlobalPackageReference` that file holds. It refuses, before asking, a row the
+file only versions (`▲ Not removed: Directory.Packages.props only sets Polly's
+version; remove its reference from a project`).
 
 When Guget refuses or fails to save a change, the status line starts with
 `▲ Save failed`, `▲ Not added`, `▲ Not updated`, or `▲ Not removed` and gives
@@ -604,7 +604,7 @@ appears in every project that imports its file. The detail panel shows
 `Global reference` for it, and All Projects marks each project's version
 `global`. Updating it changes the shared file for all of those projects.
 Removing it from one project is refused, because the reference is not that
-project's own.
+project's own. `d` on All Projects removes it from the shared file.
 
 For a reference with `PrivateAssets`, the detail panel shows `Private assets`
 and the value.
