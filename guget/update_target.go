@@ -14,7 +14,7 @@ const (
 	UpdateTargetStable           = updates.Stable
 )
 
-// parseUpdateTarget accepts a policy name in any case.
+// parseUpdateTarget accepts a policy name or alias in any case.
 func parseUpdateTarget(value string) (UpdateTarget, bool) { return updates.ParsePolicy(value) }
 
 // updateTargetOrDefault parses a configured policy, falling back to the

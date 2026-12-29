@@ -109,6 +109,49 @@ func TestEffectiveSettingsExposeUpdateTarget(t *testing.T) {
 	}
 }
 
+// TestUpdateTargetSettingAliases checks that an alias in the file, the
+// environment, or config set works, shows as the canonical name, and that
+// guget leaves a file holding one as it is.
+func TestUpdateTargetSettingAliases(t *testing.T) {
+	content := "update-target = \"prerelease\"\n"
+	path := useSettingsFile(t, content)
+	get := func(want string) {
+		t.Helper()
+		if code, out, errOut := runConfigCLI(t, "get", "update-target"); code != ExitSuccess || out != want+"\n" || errOut != "" {
+			t.Fatalf("get = %d %q %q, want %q", code, out, errOut, want)
+		}
+		if got := effectiveSettings().UpdateTarget; got != want {
+			t.Fatalf("the TUI is given %q, want %q", got, want)
+		}
+	}
+	file := func(want string) {
+		t.Helper()
+		if data, err := os.ReadFile(path); err != nil || string(data) != want {
+			t.Fatalf("file = %q, %v, want %q", data, err, want)
+		}
+	}
+	get("compatible")
+	file(content)
+	if code, _, errOut := runConfigCLI(t, "set", "mouse", "false"); code != ExitSuccess {
+		t.Fatalf("set mouse = %d %q", code, errOut)
+	}
+	file(content + "mouse = false\n")
+	t.Setenv("GUGET_UPDATE_TARGET", "Latest")
+	get("stable")
+	t.Setenv("GUGET_UPDATE_TARGET", "")
+	if code, _, errOut := runConfigCLI(t, "set", "update-target", "latest"); code != ExitSuccess {
+		t.Fatalf("set = %d %q", code, errOut)
+	}
+	get("stable")
+	file("update-target = \"stable\"\nmouse = false\n")
+	for _, value := range []string{"rc", "beta", "unstable"} {
+		code, _, errOut := runConfigCLI(t, "set", "update-target", value)
+		if code != ExitUsage || !strings.Contains(errOut, "expected one of compatible-stable, compatible, stable") {
+			t.Errorf("set %s = %d %q", value, code, errOut)
+		}
+	}
+}
+
 func runConfigCLI(t *testing.T, args ...string) (ExitCode, string, string) {
 	t.Helper()
 	var stdout, stderr bytes.Buffer

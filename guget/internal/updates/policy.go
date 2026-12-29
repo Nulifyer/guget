@@ -38,13 +38,60 @@ const (
 	Stable           Policy = "stable"
 )
 
-// ParsePolicy accepts a policy name in any case.
+// policies are the names ParsePolicy accepts, in the order help lists them.
+// An alias is input only: a parsed Policy is always the canonical name.
+var policies = []struct {
+	policy     Policy
+	alias      string
+	definition string
+}{
+	{CompatibleStable, "", "the newest stable version the project can use"},
+	{Compatible, "prerelease", "the newest version the project can use, prereleases included"},
+	{Stable, "latest", "the newest stable version, whether or not the project can use it"},
+}
+
+// ParsePolicy accepts a policy name or its alias, in any case.
 func ParsePolicy(value string) (Policy, bool) {
-	switch p := Policy(strings.ToLower(strings.TrimSpace(value))); p {
-	case CompatibleStable, Compatible, Stable:
-		return p, true
+	name := strings.ToLower(strings.TrimSpace(value))
+	for _, p := range policies {
+		if name != "" && (name == string(p.policy) || name == p.alias) {
+			return p.policy, true
+		}
 	}
 	return "", false
+}
+
+// PolicyNames are the canonical policy names.
+func PolicyNames() []string {
+	var names []string
+	for _, p := range policies {
+		names = append(names, string(p.policy))
+	}
+	return names
+}
+
+// PolicyAliases are the other names ParsePolicy accepts.
+func PolicyAliases() []string {
+	var aliases []string
+	for _, p := range policies {
+		if p.alias != "" {
+			aliases = append(aliases, p.alias)
+		}
+	}
+	return aliases
+}
+
+// PolicyDefinitions says what each policy means, for help text.
+func PolicyDefinitions() string {
+	var out []string
+	for _, p := range policies {
+		name := string(p.policy)
+		if p.alias != "" {
+			name += " (alias " + p.alias + ")"
+		}
+		out = append(out, name+": "+p.definition)
+	}
+	return strings.Join(out, "; ")
 }
 
 // PolicyOrDefault parses a configured policy, falling back to the default

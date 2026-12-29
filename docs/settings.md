@@ -56,7 +56,7 @@ next source instead. When a key appears twice, the later line wins.
 | `update-check` | `true` | `true` or `false` | `--no-update-check` sets `false` |
 | `verbosity` | `"warn"` | `none`, `error`, `warn`, `info`, `debug`, `trace` | `--verbose` |
 | `color` | `true` | `true` or `false` | `--no-color` sets `false` |
-| `update-target` | `"compatible-stable"` | `compatible-stable`, `compatible`, `stable` | `--update-target` on `list`, `add`, and `update` |
+| `update-target` | `"compatible-stable"` | `compatible-stable`, `compatible` (alias `prerelease`), `stable` (alias `latest`) | `--update-target` on `list`, `add`, and `update` |
 | `ecosystems` | `"all"` | `all`, or a list of `nuget`, `npm`, `libman`, `go`, `cargo`, `pypi`, and `maven` separated by commas | |
 | `tool-timeout` | `"10m"` | A duration of at least `1s`, such as `90s`, `10m`, or `1h30m`, or `0` for no limit | |
 
@@ -91,11 +91,22 @@ and version-picker default, and the CLI's `updateTarget` field,
 `list --outdated`, and the version `update` and `add` write without
 `--version`.
 
-| Value | Update target |
-| --- | --- |
-| `compatible-stable` | The newest stable version that every target framework of the affected projects can use and that [did not drop its .NET build](#versions-without-a-build-for-your-net). |
-| `compatible` | The same, prereleases included. |
-| `stable` | The newest stable version, whatever frameworks it supports. This is what `dotnet package update` writes. |
+| Value | Alias | Meaning |
+| --- | --- | --- |
+| `compatible-stable` | | The newest stable version the project can use. The default. |
+| `compatible` | `prerelease` | The newest version the project can use, prereleases included. |
+| `stable` | `latest` | The newest stable version, whether or not the project can use it. |
+
+An alias works wherever the value does, in any case. Guget shows and saves the
+value, and leaves an alias you wrote in the settings file as it is.
+`--latest` on `add` and `update` is not the alias `latest`: it
+[writes the update target](cli.md#let-guget-choose-the-version), whichever
+value is set.
+
+For .NET, a project can use a version that every target framework of the
+affected projects can use and that
+[did not drop its .NET build](#versions-without-a-build-for-your-net). `stable`
+is what `dotnet package update` writes.
 
 A reference on a prerelease is one whose requested version, or the lower bound
 of its range, is a prerelease. A floating range such as `1.0.0-*` or `*-*`
@@ -200,12 +211,6 @@ update past it rewrites the range in its own style, so `^4.18.0` becomes
 `^5.3.0`. Under `compatible-stable` and `compatible`, a
 [pinned range](cli.md#pinned-ranges), such as `~1.2.3` or `~=1.4`, is the
 exception: the update stays inside it.
-
-| Value | `u`, `U`, and `update` without a selector write |
-| --- | --- |
-| `compatible-stable` | The newest stable version that passes the ecosystem's check, inside the declared range or past it. |
-| `compatible` | The same, but prereleases count too. |
-| `stable` | The latest version, whatever the ecosystem's check says. |
 
 Under `compatible-stable` and `compatible`:
 

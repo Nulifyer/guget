@@ -146,7 +146,7 @@ func TestParseUpdateTarget(t *testing.T) {
 			t.Fatalf("%q rejected", value)
 		}
 	}
-	if _, ok := parseUpdateTarget("latest"); ok {
+	if _, ok := parseUpdateTarget("newest"); ok {
 		t.Fatal("unknown policy accepted")
 	}
 	if updateTargetOrDefault("") != UpdateTargetCompatibleStable {

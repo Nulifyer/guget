@@ -575,6 +575,15 @@ guget update Newtonsoft.Json --version 13.0.3 --project ./src
 | `--latest-compatible` | The update target under `compatible-stable`, the same as `--update-target compatible-stable`. | `u` |
 | `--version VERSION` | That version, even when the project cannot use it. The project's sources [must have it](#name-a-version-yourself). | `v` |
 
+`--update-target` takes the values of the
+[`update-target` setting](settings.md#update-target), or their aliases:
+
+| Value | Alias | Meaning |
+| --- | --- | --- |
+| `compatible-stable` | | The newest stable version the project can use. The default. |
+| `compatible` | `prerelease` | The newest version the project can use, prereleases included. |
+| `stable` | `latest` | The newest stable version, whether or not the project can use it. |
+
 The update target compares with the requested lower bound, as
 `dotnet package update` does, and never lowers a version. A project with
 nothing newer keeps its version; the plan lists it with the operation
@@ -588,9 +597,10 @@ Exact pins follow the same rules as an explicit version. The document's
 `updateTarget` key names the policy used, or is `null` for `--version`.
 
 > [!NOTE]
-> `--latest` means the update target, as in v1.12.0 and earlier. The 2.0
-> release candidates used it for the latest stable version. Use
-> `--update-target stable` for that, or name the version with `--version`.
+> `--latest` means the update target, as in v1.12.0 and earlier. It is not
+> `--update-target latest`, which means `stable`. The 2.0 release candidates
+> used `--latest` for the latest stable version. Use `--update-target stable`
+> for that, or name the version with `--version`.
 
 With `--all`, each project gets its own target, as with `dotnet package
 update`, so projects can end on different versions. Projects linked by

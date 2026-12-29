@@ -74,7 +74,7 @@ func TestChoose(t *testing.T) {
 			updates.Offer{Candidate: "1.2.0", Prerelease: true, Update: "1.2.0", Latest: "2.0.0", LatestUpdate: "2.0.0", UpdateChange: minor, LatestChange: major, Limit: updates.LimitRange}},
 		{"npm stable leaves the range", semver, []string{"1.0.0", "1.2.0", "2.0.0"}, []updates.Floor{floor("1.0.0", "^1.0.0")}, false, "", updates.Stable,
 			updates.Offer{Candidate: "2.0.0", Update: "2.0.0", Latest: "2.0.0", LatestUpdate: "2.0.0", UpdateChange: major, LatestChange: major}},
-		{"unknown policy is compatible-stable", semver, []string{"1.0.0", "1.2.0", "2.0.0"}, []updates.Floor{floor("1.0.0", "^1.0.0")}, false, "", "latest",
+		{"unknown policy is compatible-stable", semver, []string{"1.0.0", "1.2.0", "2.0.0"}, []updates.Floor{floor("1.0.0", "^1.0.0")}, false, "", "newest",
 			updates.Offer{Candidate: "1.2.0", Update: "1.2.0", Latest: "2.0.0", LatestUpdate: "2.0.0", UpdateChange: minor, LatestChange: major, Limit: updates.LimitRange}},
 		// Recommended caps a, and u only under stable.
 		{"recommended caps a", semver, []string{"1.0.0", "1.2.0", "2.0.0", "3.0.0"}, []updates.Floor{floor("1.0.0", "^1.0.0")}, false, "2.0.0", updates.CompatibleStable,
@@ -201,8 +201,15 @@ func TestParsePolicy(t *testing.T) {
 			t.Fatalf("%q rejected", value)
 		}
 	}
-	if _, ok := updates.ParsePolicy("latest"); ok {
-		t.Fatal("unknown policy accepted")
+	for alias, want := range map[string]updates.Policy{"prerelease": updates.Compatible, " PreRelease ": updates.Compatible, "latest": updates.Stable, "Latest": updates.Stable} {
+		if got, ok := updates.ParsePolicy(alias); !ok || got != want {
+			t.Errorf("%q = %q, %v, want %q", alias, got, ok, want)
+		}
+	}
+	for _, value := range []string{"", "rc", "beta", "unstable", "compatable"} {
+		if _, ok := updates.ParsePolicy(value); ok {
+			t.Errorf("unknown policy %q accepted", value)
+		}
 	}
 	if updates.PolicyOrDefault("") != updates.CompatibleStable || updates.PolicyOrDefault("STABLE") != updates.Stable {
 		t.Fatal("PolicyOrDefault")

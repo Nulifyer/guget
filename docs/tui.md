@@ -171,11 +171,17 @@ press reads it again.
 Guget makes one package change at a time. A change you press while a save
 or reload runs waits in the [queue](#queued-changes) and runs when it ends.
 
-The update target follows the [`update-target` setting](settings.md#update-target).
-The default, `compatible-stable`, is the newest stable version every affected
-framework can use. It passes over a version that [has no build for the
+The update target follows the [`update-target` setting](settings.md#update-target):
+
+| Value | Alias | Meaning |
+| --- | --- | --- |
+| `compatible-stable` | | The newest stable version the project can use. The default. |
+| `compatible` | `prerelease` | The newest version the project can use, prereleases included. |
+| `stable` | `latest` | The newest stable version, whether or not the project can use it. |
+
+Under the first two, Guget passes over a version that [has no build for the
 project's .NET](settings.md#versions-without-a-build-for-your-net) when an older
-one does. The `stable` setting chooses what `dotnet package update` would.
+one does. `stable` chooses what `dotnet package update` would.
 
 A reference on a prerelease, such as `11.0.0-preview.6`, follows these rules:
 

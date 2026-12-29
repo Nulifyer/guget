@@ -279,6 +279,50 @@ func TestUpdateLatestPicksEachProjectsTarget(t *testing.T) {
 	}
 }
 
+// TestUpdateTargetFlagAliases checks the aliases of --update-target on every
+// verb that has it: the document names the policy, never the alias.
+func TestUpdateTargetFlagAliases(t *testing.T) {
+	covered := map[string]bool{"list": true, "add": true, "update": true}
+	for _, spec := range cliVerbsInOrder() {
+		for _, flag := range spec.Flags {
+			if flag.Name == "update-target" && !covered[spec.Name] {
+				t.Errorf("%s has --update-target and no case here", spec.Name)
+			}
+		}
+	}
+	root, projects := latestWorkspace(t)
+	bare := writeCLIProject(t, root, "Bare", `<Project><PropertyGroup><TargetFramework>net8.0</TargetFramework></PropertyGroup></Project>`)
+	verbs := [][]string{
+		{"list", "--outdated"},
+		{"update", "--dry-run"},
+		{"update", "Example", "--file", projects["Behind"], "--dry-run"},
+		{"add", "Example", "--file", bare, "--dry-run"},
+	}
+	for _, verb := range verbs {
+		for alias, want := range map[string]string{"prerelease": "compatible", "Latest": "stable"} {
+			run := func(target string) (ExitCode, string, string) {
+				return runHermetic(t, append(verb[:len(verb):len(verb)], "--project", root, "--format", "json", "--update-target", target)...)
+			}
+			code, stdout, stderr := run(alias)
+			var document struct {
+				UpdateTarget string `json:"updateTarget"`
+			}
+			if err := json.Unmarshal([]byte(stdout), &document); err != nil || document.UpdateTarget != want {
+				t.Errorf("%v %s: code=%d updateTarget %q, want %q\n%s%s", verb, alias, code, document.UpdateTarget, want, stdout, stderr)
+			}
+			if wantCode, wantOut, _ := run(want); code != wantCode || stdout != wantOut {
+				t.Errorf("%v %s differs from %s:\n%s\n%s", verb, alias, want, stdout, wantOut)
+			}
+		}
+		for _, value := range []string{"rc", "beta", "unstable"} {
+			code, _, stderr := runHermetic(t, append(verb[:len(verb):len(verb)], "--project", root, "--update-target", value)...)
+			if code != ExitUsage || !strings.Contains(stderr, "(expected compatible-stable, compatible, stable)") {
+				t.Errorf("%v %s: code=%d %s", verb, value, code, stderr)
+			}
+		}
+	}
+}
+
 func TestUpdateLatestSelectors(t *testing.T) {
 	cases := []struct {
 		args []string

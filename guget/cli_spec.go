@@ -6,6 +6,8 @@ import (
 	"sort"
 	"strings"
 	"time"
+
+	"github.com/nulifyer/guget/internal/updates"
 )
 
 // cliValueKind tells shell completion what a flag value or positional is.
@@ -29,6 +31,9 @@ type cliFlagSpec struct {
 	Repeatable  bool
 	Kind        cliValueKind
 	Choices     []string
+	// Aliases are values accepted besides Choices. Errors and completion
+	// leave them out.
+	Aliases []string
 	// List accepts several Choices in one value, separated by commas, as
 	// well as repeated flags.
 	List  bool
@@ -173,8 +178,8 @@ var (
 	flagNoColor = cliFlagSpec{Name: "no-color",
 		Description: "no color in help or in the output of the tools a restore runs; other CLI output is never colored"}
 	flagHelp         = cliFlagSpec{Name: "help", Short: "h", Description: "show this help"}
-	flagUpdateTarget = cliFlagSpec{Name: "update-target", Value: "TARGET", Kind: valueChoice, Choices: updateTargets, Group: groupFilter,
-		Description: "update-target policy: compatible-stable, compatible, or stable", Default: "the update-target setting"}
+	flagUpdateTarget = cliFlagSpec{Name: "update-target", Value: "TARGET", Kind: valueChoice, Choices: updates.PolicyNames(), Aliases: updates.PolicyAliases(), Group: groupFilter,
+		Description: "update-target policy. " + updates.PolicyDefinitions(), Default: "the update-target setting"}
 )
 
 // flagInteractiveSignIn lets NuGet credential providers prompt on the
@@ -296,7 +301,7 @@ func parseVerbArgs(spec *cliVerbSpec, argv []string) (cliArgs, error) {
 			}
 		}
 		for _, value := range values {
-			if flag.Kind == valueChoice && flag.Name != "format" && !containsFold(flag.Choices, value) {
+			if flag.Kind == valueChoice && flag.Name != "format" && !containsFold(flag.Choices, value) && !containsFold(flag.Aliases, value) {
 				return cliArgs{}, fmt.Errorf("invalid --%s %q (expected %s)", flag.Name, value, strings.Join(flag.Choices, ", "))
 			}
 			if flag.List {

@@ -30,6 +30,7 @@ import (
 	"github.com/nulifyer/guget/internal/selfupdate"
 	"github.com/nulifyer/guget/internal/timing"
 	"github.com/nulifyer/guget/internal/toolrun"
+	"github.com/nulifyer/guget/internal/updates"
 )
 
 type ExitCode int
@@ -319,10 +320,10 @@ func versionSelectorFlags(verb string) []cliFlagSpec {
 		what = "the new reference"
 	}
 	return []cliFlagSpec{
-		{Name: "latest", Description: "give " + what + " its update target under the update-target policy: by default the newest stable version the project's frameworks or other platform can use (u in the TUI); the same as no selector"},
+		{Name: "latest", Description: "give " + what + " its update target under the update-target policy: by default the newest stable version the project's frameworks or other platform can use (u in the TUI); the same as no selector, and not the same as --update-target latest, which is stable"},
 		{Name: "latest-compatible", Description: "give " + what + " the update target under the compatible-stable policy, the same as --update-target compatible-stable"},
-		{Name: "update-target", Value: "TARGET", Kind: valueChoice, Choices: updateTargets,
-			Description: "the update-target policy for the version written when no other selector is given: compatible-stable, compatible, or stable", Default: "the update-target setting"},
+		{Name: "update-target", Value: "TARGET", Kind: valueChoice, Choices: updates.PolicyNames(), Aliases: updates.PolicyAliases(),
+			Description: "the update-target policy for the version written when no other selector is given. " + updates.PolicyDefinitions(), Default: "the update-target setting"},
 	}
 }
 

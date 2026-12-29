@@ -5,6 +5,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/nulifyer/guget/internal/updates"
 	"github.com/nulifyer/guget/internal/userconfig"
 )
 
@@ -23,8 +24,6 @@ const (
 
 var verbosityLevels = []string{"none", "error", "err", "warn", "warning", "info", "debug", "dbg", "trace", "trc"}
 
-var updateTargets = []string{"compatible-stable", "compatible", "stable"}
-
 // oneOf returns a validator that accepts allowed values in any case and
 // normalizes them to lower case.
 func oneOf(allowed []string) func(string) (string, error) {
@@ -37,6 +36,15 @@ func oneOf(allowed []string) func(string) (string, error) {
 		}
 		return "", fmt.Errorf("expected one of %s", strings.Join(allowed, ", "))
 	}
+}
+
+// validUpdateTarget accepts an update-target policy name or alias and
+// returns the canonical name.
+func validUpdateTarget(value string) (string, error) {
+	if policy, ok := parseUpdateTarget(value); ok {
+		return string(policy), nil
+	}
+	return "", fmt.Errorf("expected one of %s", strings.Join(updates.PolicyNames(), ", "))
 }
 
 // settingKeys defines every user setting. Flags override these values; see
@@ -74,8 +82,8 @@ func settingKeys() []userconfig.Key {
 			Aliases: []userconfig.EnvAlias{{Name: "NO_COLOR", Map: func(string) (string, bool) { return "false", true }}},
 		},
 		{
-			Name: settingUpdateTarget, Default: "compatible-stable", Validate: oneOf(updateTargets),
-			Description: "versions package updates aim for: compatible-stable, compatible, or stable",
+			Name: settingUpdateTarget, Default: "compatible-stable", Validate: validUpdateTarget,
+			Description: "versions package updates aim for: " + strings.Join(updates.PolicyNames(), ", ") + "; aliases: " + strings.Join(updates.PolicyAliases(), ", "),
 		},
 		{
 			Name: settingEcosystems, Default: allEcosystems, Validate: parseEcosystems,
