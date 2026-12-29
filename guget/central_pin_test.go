@@ -172,6 +172,24 @@ func TestCentralPinsAreListedAndUpdated(t *testing.T) {
 			}
 		})
 	}
+	// Named, an exact pin is refused where nobody can answer, and listed.
+	t.Run("an exact pin by name", func(t *testing.T) {
+		root := linkedCLIRoot(t, files("true", "[1.0.0]", "Design"), centralPinFeed())
+		update := func(args ...string) (ExitCode, planDocument, string) {
+			code, stdout, stderr := runHermetic(t, append([]string{"update", "Relational", "--project", root, "--format", "json"}, args...)...)
+			return code, decodePlan(t, stdout), stderr
+		}
+		code, doc, stderr := update()
+		if got := neededText(doc.AlsoUpdates); code != ExitRefused || got != "Relational 1.0.0 > 2.0.0 pinned" || !strings.Contains(stderr, "--include-pinned") {
+			t.Errorf("exit %d, alsoUpdates %q\n%s", code, got, stderr)
+		}
+		if got := versions(root); got != "Design 1.0.0, Relational [1.0.0]; Abstractions 1.0.0" {
+			t.Errorf("the refusal wrote %s", got)
+		}
+		if code, _, stderr := update("--include-pinned"); code != ExitSuccess || versions(root) != "Design 1.0.0, Relational [2.0.0]; Abstractions 1.0.0" {
+			t.Errorf("--include-pinned: exit %d, %s\n%s", code, versions(root), stderr)
+		}
+	})
 	t.Run("list", func(t *testing.T) {
 		root := linkedCLIRoot(t, files("true", "1.0.0", "Design"), feed)
 		listed := func(args ...string) string {
