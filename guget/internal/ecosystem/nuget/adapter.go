@@ -434,6 +434,9 @@ func (a *Adapter) importedProject(file *msbuild.ParsedProject, projects []*msbui
 				dep.PinsFor = append(dep.PinsFor, consumer.FilePath)
 			}
 		}
+		if undecided := file.Versions[name].Undecided; undecided != "" {
+			dep.Edit = ecosystem.EditSupport{Reason: undecided}
+		}
 		if ref.Global {
 			dep.Kind = "GlobalPackageReference"
 			dep.Notes = append(dep.Notes, globalNote(file.FilePath))
@@ -742,6 +745,9 @@ func UpdateSupport(p *msbuild.ParsedProject, name string) ecosystem.EditSupport 
 	versions := p.Versions[strings.ToLower(name)]
 	if versions.Unwritten != "" {
 		return ecosystem.EditSupport{Reason: UnwrittenVersionError{Package: name, Project: p.FileName, Reason: versions.Unwritten}.Error()}
+	}
+	if versions.Undecided != "" {
+		return ecosystem.EditSupport{Reason: versions.Undecided}
 	}
 	if len(versions.Sites) == 0 {
 		return ecosystem.EditSupport{Reason: "no version is written for " + name + " in " + p.FileName + " or the files it imports"}

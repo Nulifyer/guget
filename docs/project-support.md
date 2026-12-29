@@ -73,12 +73,17 @@ An update edits the version where it is written:
 - A version taken from a property, such as `Version="$(XunitVersion)"`, is
   edited where the property is defined, in the project or a `.props` or
   `.targets` file. Guget names the other packages that read the same
-  property, since their version changes too.
+  property, since their version changes too. This includes a property with one
+  definition, under a condition Guget cannot decide: the package is listed with
+  that version.
 - `Directory.Build.targets` and other imported `.targets` files are edited
   like `.props` files.
 
-Guget refuses an update, with the reason, only when the version is not
-written anywhere it can edit: a property function such as
+Guget refuses an update, with the reason, when a property has several
+definitions and it cannot tell which one applies. The reason names the property
+and the file.
+It also refuses when the version is not written anywhere it can edit: a
+property function such as
 `$([System.String]::Copy('1.0.0'))`, a version built from parts such as
 `$(Major).0.0`, a property no file defines, or a property such as
 `$(TargetFramework)` that also decides how the project builds.

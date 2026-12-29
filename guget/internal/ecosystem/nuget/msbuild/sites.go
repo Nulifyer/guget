@@ -1,6 +1,7 @@
 package msbuild
 
 import (
+	"cmp"
 	"fmt"
 	"path/filepath"
 	"slices"
@@ -36,11 +37,14 @@ func (s Site) Key() string {
 type origin struct {
 	sites []Site
 	why   string // set when a possibility is computed or not written in a file
+	// undecided is set when the sites are several definitions of a property
+	// and static evaluation cannot tell which applies.
+	undecided string
 }
 
 // union is the origin of a value that is either a's or b's.
 func (a origin) union(b origin) origin {
-	out := origin{sites: slices.Clone(a.sites), why: a.why}
+	out := origin{sites: slices.Clone(a.sites), why: a.why, undecided: cmp.Or(a.undecided, b.undecided)}
 	for _, site := range b.sites {
 		if !slices.ContainsFunc(out.sites, func(s Site) bool { return s.Key() == site.Key() }) {
 			out.sites = append(out.sites, site)
@@ -85,7 +89,15 @@ func (e *evaluator) originOf(file string, element *node, attribute, raw string) 
 		// A definition under a condition static evaluation cannot decide
 		// is still where the version is written; where it does not apply,
 		// the property is empty and no version is written at all.
-		return p.origin
+		o := p.origin
+		if len(o.sites) > 1 && o.undecided == "" {
+			var files []string
+			for _, site := range o.sites {
+				files = appendUnique(files, filepath.Base(site.File))
+			}
+			o.undecided = fmt.Sprintf("$(%s) has %d definitions in %s, and guget cannot tell which applies", name, len(o.sites), strings.Join(files, " and "))
+		}
+		return o
 	}
 	return origin{why: fmt.Sprintf("no project file defines $(%s)", name)}
 }

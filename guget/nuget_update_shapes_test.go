@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/nulifyer/guget/internal/ecosystem"
 	ui "github.com/nulifyer/guget/internal/ui"
 )
 
@@ -80,10 +81,20 @@ var updateShapes = []updateShape{
 	{name: "overrides switched by a property",
 		files: shapeCentralFiles(`<PropertyGroup><CentralPackageVersionOverrideEnabled>$(AllowOverrides)</CentralPackageVersionOverrideEnabled></PropertyGroup><ItemGroup><PackageReference Include="A" VersionOverride="1.0.0"/></ItemGroup>`),
 		edits: []shapeEdit{{"App.csproj", `VersionOverride="1.0.0"`, `VersionOverride="2.0.0"`}}},
-	// Which version the project has cannot be said, so nothing is outdated.
 	{name: "version from a property defined under a condition",
 		files: map[string]string{"App.csproj": shapeProject(`<PropertyGroup Condition="'$(Configuration)' == 'Release'"><V>1.0.0</V></PropertyGroup><ItemGroup><PackageReference Include="A" Version="$(V)"/></ItemGroup>`)},
-		rows:  []string{"unchanged App.csproj"}},
+		edits: []shapeEdit{{"App.csproj", `<V>1.0.0</V>`, `<V>2.0.0</V>`}},
+		rows:  []string{"update property App.csproj V"}},
+	{name: "version from an imported property under a condition on an environment property",
+		files: map[string]string{"App.csproj": shapeProject(`<ItemGroup><PackageReference Include="A" Version="$(V)"/></ItemGroup>`),
+			"Directory.Build.props": `<Project><PropertyGroup><V Condition="'$(GUGET_TEST_UNSET)' == 'true'">1.0.0</V><V Condition="false">1.5.0</V></PropertyGroup></Project>`},
+		edits: []shapeEdit{{"Directory.Build.props", `>1.0.0</V>`, `>2.0.0</V>`}},
+		rows:  []string{"update property Directory.Build.props V"}},
+	{name: "central version from a property defined under a condition",
+		files: map[string]string{"App.csproj": shapeProject(shapeCentralReference),
+			"Directory.Packages.props": `<Project><PropertyGroup><ManagePackageVersionsCentrally>true</ManagePackageVersionsCentrally><V Condition="'$(Configuration)' == 'Release'">1.0.0</V></PropertyGroup><ItemGroup><PackageVersion Include="A" Version="$(V)"/></ItemGroup></Project>`},
+		edits: []shapeEdit{{"Directory.Packages.props", `>1.0.0</V>`, `>2.0.0</V>`}},
+		rows:  []string{"update property Directory.Packages.props V"}},
 	{name: "reference under a condition on a conditional property",
 		files: map[string]string{"App.csproj": shapeProject(`<PropertyGroup Condition="'$(Configuration)' == 'Release'"><UseA>true</UseA></PropertyGroup><ItemGroup><PackageReference Include="A" Version="1.0.0" Condition="'$(UseA)' == 'true'"/></ItemGroup>`)},
 		edits: []shapeEdit{{"App.csproj", `Version="1.0.0"`, `Version="2.0.0"`}}},
@@ -362,6 +373,64 @@ func TestUpdateWithoutDotnetRefusesAVersionNoFileWrites(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// A property with several definitions, where Guget cannot tell which applies,
+// has no one value to show or replace, in the project's row and in
+// that of the shared file that uses it.
+func TestAPropertyWithSeveralConditionalDefinitionsIsReadOnly(t *testing.T) {
+	const definitions = `<V Condition="'$(Configuration)' == 'Release'">1.0.0</V><V Condition="'$(Configuration)' == 'Debug'">1.5.0</V>`
+	const beside = `<V>1.5.0</V><V Condition="'$(Configuration)' == 'Release'">1.0.0</V>`
+	for name, files := range map[string]map[string]string{
+		"Directory.Build.props": {"App.csproj": shapeProject(`<ItemGroup><PackageReference Include="A" Version="$(V)"/></ItemGroup>`),
+			"Directory.Build.props": `<Project><PropertyGroup>` + beside + `</PropertyGroup></Project>`},
+		"App.csproj": {"App.csproj": shapeProject(`<PropertyGroup>` + definitions + `</PropertyGroup><ItemGroup><PackageReference Include="A" Version="$(V)"/></ItemGroup>`)},
+		"Directory.Packages.props": {"App.csproj": shapeProject(shapeCentralReference),
+			"Directory.Packages.props": `<Project><PropertyGroup><ManagePackageVersionsCentrally>true</ManagePackageVersionsCentrally>` + definitions + `</PropertyGroup><ItemGroup><PackageVersion Include="A" Version="$(V)"/></ItemGroup></Project>`},
+	} {
+		for _, flags := range [][]string{nil, {"--version", "2.0.0"}} {
+			root, before := writeShapeWorkspace(t, files)
+			code, _, stderr := runShapeUpdate(t, root, flags...)
+			if want := "A is read-only here: $(V) has 2 definitions in " + name + ", and guget cannot tell which applies"; code != ExitRefused || !strings.Contains(stderr, want) {
+				t.Errorf("%s %q: exit %d, want %q in %s", name, flags, code, want, stderr)
+			}
+			for file, content := range before {
+				if got := readFile(t, filepath.Join(root, file)); got != content {
+					t.Errorf("%s %q: %s changed:\n%s", name, flags, file, got)
+				}
+			}
+		}
+	}
+}
+
+// The row of a package whose version a conditional property holds shows the
+// property's value, and u and --version write it there.
+func TestUpdatesAPropertyDefinedUnderACondition(t *testing.T) {
+	files := map[string]string{"App.csproj": shapeProject(`<PropertyGroup Condition="'$(Configuration)' == 'Release'"><V>1.0.0</V></PropertyGroup><ItemGroup><PackageReference Include="A" Version="$(V)"/></ItemGroup>`)}
+	m, _, root := newActionTestAppFiles(t, files, actionTestPackages())
+	m.selectProjectByKey("")
+	m.rebuildPackageRows()
+	m.selectPackageByName("A")
+	row, ok := m.selectedPackageRow()
+	if !ok {
+		t.Fatal("no row for A")
+	}
+	text, tag := requestedText(&row.eco.Row)
+	if text != "1.0.0" || tag != "prop" || row.eco.Update != "2.0.0" {
+		t.Errorf("row shows %q %q, update %q", text, tag, row.eco.Update)
+	}
+	if notes := row.eco.Dep.Notes; !slices.ContainsFunc(notes, func(n ecosystem.Note) bool { return n.Label == "Condition" }) {
+		t.Errorf("notes %+v name no condition", notes)
+	}
+	executeActionCmd(t, m, m.HandleEvent(ui.KeyPress(ui.Key{Code: 'u', Text: "u"})))
+	if got := readFile(t, filepath.Join(root, "App.csproj")); got != strings.Replace(files["App.csproj"], "<V>1.0.0", "<V>2.0.0", 1) {
+		t.Errorf("wrote %s, status %q", got, m.ctx.StatusLine)
+	}
+	root, _ = writeShapeWorkspace(t, files)
+	code, _, stderr := runShapeUpdate(t, root, "--version", "1.5.0")
+	if got := readFile(t, filepath.Join(root, "App.csproj")); code != ExitSuccess || got != strings.Replace(files["App.csproj"], "<V>1.0.0", "<V>1.5.0", 1) {
+		t.Errorf("--version: exit %d, wrote %s: %s", code, got, stderr)
 	}
 }
 

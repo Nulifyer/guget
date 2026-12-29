@@ -33,6 +33,9 @@ type PackageVersions struct {
 	// so editing files cannot set it: it is computed by an expression, or
 	// taken from a property no file defines.
 	Unwritten string
+	// Undecided says why the version cannot be told, whatever framework
+	// reads it (Package.Undecided).
+	Undecided string
 }
 
 // evaluationFrameworks returns the frameworks restore evaluates the project
@@ -144,7 +147,10 @@ func packageVersions(uses []FrameworkUse, separate bool) map[string]PackageVersi
 			continue
 		}
 		key := strings.ToLower(use.ID)
-		versions := out[key]
+		versions, known := out[key]
+		if !known || use.Undecided == "" {
+			versions.Undecided = use.Undecided
+		}
 		if versions.Unwritten == "" {
 			versions.Unwritten = use.Unwritten
 		}
@@ -207,15 +213,20 @@ func fileUses(path string, options Options, framework string) ([]FrameworkUse, e
 	for _, kind := range []string{typeReference, typeVersion, typeGlobal} {
 		for _, it := range e.lists[kind] {
 			var written origin
+			open := false
 			for _, name := range []string{"versionoverride", "version"} {
 				if m := it.meta[name]; m != nil {
 					written = written.union(m.origin)
+					open = open || strings.Contains(m.Text, "$(")
 				}
 			}
 			if it.file != e.projectPath && !slices.ContainsFunc(written.sites, func(s Site) bool { return s.File == e.projectPath }) {
 				continue // declared in an import, not by the file itself
 			}
-			uses = append(uses, FrameworkUse{Framework: framework, Package: Package{ID: it.id, Sites: written.sites, Unwritten: written.why}})
+			if !open {
+				written.undecided = ""
+			}
+			uses = append(uses, FrameworkUse{Framework: framework, Package: Package{ID: it.id, Sites: written.sites, Unwritten: written.why, Undecided: written.undecided}})
 		}
 	}
 	return uses, nil

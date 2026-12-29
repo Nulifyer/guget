@@ -1,6 +1,7 @@
 package nuget
 
 import (
+	"errors"
 	"fmt"
 	"path/filepath"
 	"slices"
@@ -212,6 +213,9 @@ func planVersionSites(project *msbuild.ParsedProject, frameworks []string, packa
 	versions := project.Versions[key]
 	if versions.Unwritten != "" {
 		return nil, nil, UnwrittenVersionError{Package: packageID, Project: project.FileName, Reason: versions.Unwritten}
+	}
+	if versions.Undecided != "" {
+		return nil, nil, errors.New(versions.Undecided)
 	}
 	sites := groupSites(project, packageID, frameworks)
 	if len(sites) == 0 {

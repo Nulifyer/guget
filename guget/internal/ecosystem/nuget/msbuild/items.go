@@ -558,6 +558,13 @@ func (e *evaluator) finish(lists map[string][]*item) {
 			pkg.VersionKnown = true
 		}
 		pkg.Sites, pkg.Unwritten = written.sites, written.why
+		if strings.Contains(pkg.Version, "$(") {
+			if pkg.Undecided = written.undecided; len(written.sites) == 1 && written.why == "" && written.sites[0].Property != "" {
+				// The one text the property can have: a condition decides
+				// only whether it has any.
+				pkg.Version, pkg.Conditional = written.sites[0].Text, true
+			}
+		}
 		result.References = append(result.References, pkg)
 	}
 

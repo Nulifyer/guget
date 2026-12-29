@@ -159,6 +159,9 @@ type Package struct {
 	// a property no file defines; Sites then holds the rest.
 	Sites     []Site
 	Unwritten string
+	// Undecided says why Version still names a property that Sites are
+	// definitions of: static evaluation cannot tell which one applies.
+	Undecided string
 	// SDK names the SDK whose own files declare the reference, such as
 	// MSTest.Sdk, or is empty for a reference the project's files declare.
 	SDK string
