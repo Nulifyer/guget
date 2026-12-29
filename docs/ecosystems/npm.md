@@ -472,7 +472,9 @@ refuses that tree too. A package the project lists only in
 `peerDependencies`, which its consumer provides, does not count. Neither does a
 declaration whose installed version, or a version its range allows, satisfies the peer.
 Guget reads peers from the package documents it already fetched and runs
-no package manager. `v` can still choose the version.
+no package manager. `v` can still choose the version, with a
+[warning](../cli.md#name-a-version-the-project-cannot-meet) where the install
+would fail.
 
 Under the compatible policies, a package stops where its partner has to. When
 `vitest` 5 needs a newer Node.js than your `engines.node`, `u` offers the

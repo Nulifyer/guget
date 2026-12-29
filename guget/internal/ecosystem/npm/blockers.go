@@ -4,7 +4,9 @@ import (
 	"context"
 	"errors"
 	"maps"
+	"os"
 	"slices"
+	"sync"
 
 	"github.com/nulifyer/guget/internal/ecosystem"
 	"github.com/nulifyer/guget/internal/ecosystem/npm/npmsemver"
@@ -73,30 +75,113 @@ var _ ecosystem.AddLimiter = (*Adapter)(nil)
 // lockfile records version (landsOn). They are Tolerated under a tool that
 // only warns of an unmet peer (peerRules.refused). It reads only documents
 // Assess and Package fetched, and returns the declared peers it has none of.
-func (a *Adapter) AddLimits(_ context.Context, project ecosystem.Project, name, version, _ string, _ bool) ([]ecosystem.Blocker, []ecosystem.ReadFailure) {
+// For a name the project declares, that declaration moves to version, and what
+// may stand in its way is read (readPeers).
+func (a *Adapter) AddLimits(ctx context.Context, project ecosystem.Project, name, version, _ string, _ bool) ([]ecosystem.Blocker, []ecosystem.ReadFailure) {
 	cfg := a.client.projectConfig(project)
 	spec := a.client.savePrefix(project) + version
 	d := ecosystem.Dependency{Name: name, Spec: spec, EffectiveSpec: spec, Source: declaredRegistry(project, cfg, name)}
-	at := len(project.Dependencies)
-	project.Dependencies = append(slices.Clip(project.Dependencies), d)
+	at := slices.IndexFunc(project.Dependencies, func(d ecosystem.Dependency) bool {
+		return d.Name == name && d.Role != ecosystem.RolePeer && d.Source != ""
+	})
+	declared := at >= 0
+	if declared {
+		d = project.Dependencies[at]
+	} else {
+		at = len(project.Dependencies)
+		project.Dependencies = append(slices.Clip(project.Dependencies), d)
+	}
 	doc := a.cachedDocFor(cfg, d.Source, name)
 	if doc == nil {
 		return nil, nil
 	}
 	lands := landsOn(cfg, project, d, doc, version)
+	var failed []ecosystem.ReadFailure
+	if declared && cfg.peers.refused && !cfg.peers.legacy {
+		failed = a.readPeers(ctx, cfg, project, name, version, doc.Versions[lands].PeerDependencies.strings())
+	}
 	out := a.Blockers(project, at, ecosystem.PublishedVersion{Version: lands})
 	for i := range out {
 		out[i].Tolerated = !cfg.peers.refused
 	}
-	var unread []ecosystem.ReadFailure
+	if declared && !cfg.peers.refused {
+		return out, nil // what is not read could only be tolerated
+	}
+	unread := failed
 	peers := doc.Versions[lands].PeerDependencies.strings()
 	for _, peer := range slices.Sorted(maps.Keys(peers)) {
 		i := peerDeclaration(project, peer)
-		if i >= 0 && !cfg.peers.accepts(peer) && a.cachedDocFor(cfg, project.Dependencies[i].Source, peer) == nil {
+		known := slices.ContainsFunc(unread, func(f ecosystem.ReadFailure) bool { return f.Name == peer })
+		if i >= 0 && !known && !cfg.peers.accepts(peer) && a.cachedDocFor(cfg, project.Dependencies[i].Source, peer) == nil {
 			unread = append(unread, ecosystem.ReadFailure{Name: peer, Err: errNoDocument})
 		}
 	}
 	return out, unread
+}
+
+// readPeers fetches the documents not read yet that say whether name can move
+// to version: those of the declared packages among peers, which version asks
+// for, and of the ones that ask for name. The lockfile says which do, and with
+// what range; without one it is any declared package. It returns those whose
+// registry gave none.
+func (a *Adapter) readPeers(ctx context.Context, cfg *registryConfig, project ecosystem.Project, name, version string, peers map[string]string) []ecosystem.ReadFailure {
+	asks, locked := lockedAsks(project, name, version)
+	var names []string
+	for _, d := range project.Dependencies {
+		_, peer := peers[d.Name]
+		if d.Name == name || d.Role == ecosystem.RolePeer || d.Source == "" || slices.Contains(names, d.Name) ||
+			!(peer && !cfg.peers.accepts(d.Name)) && (locked && !asks[d.Name] || cfg.peers.accepts(name)) ||
+			a.cachedDocFor(cfg, d.Source, d.Name) != nil {
+			continue
+		}
+		names = append(names, d.Name)
+	}
+	errs := make([]error, len(names))
+	var wg sync.WaitGroup
+	for i, other := range names {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			_, errs[i] = a.client.packument(ctx, cfg, declaredRegistry(project, cfg, other), other, false)
+		}()
+	}
+	wg.Wait()
+	var failed []ecosystem.ReadFailure
+	for i, err := range errs {
+		if err != nil && ctx.Err() == nil {
+			failed = append(failed, ecosystem.ReadFailure{Name: names[i], Err: err})
+		}
+	}
+	return failed
+}
+
+// lockedAsks are the packages of project's lockfile with a peer range for name
+// that version does not match, or one the lockfile does not record. ok is
+// false when there is no lockfile to tell.
+func lockedAsks(project ecosystem.Project, name, version string) (asks map[string]bool, ok bool) {
+	data, err := os.ReadFile(project.Lockfile)
+	if err != nil {
+		return nil, false
+	}
+	r, err := openLockGraph(data, project)
+	if err != nil {
+		return nil, false
+	}
+	direct, err := r.roots(project)
+	if err != nil {
+		return nil, false
+	}
+	r.needs = map[int][]need{}
+	r.walk(direct)
+	asks = map[string]bool{}
+	for from, needs := range r.needs {
+		for _, n := range needs {
+			if n.peer && n.name == name && (n.spec == "" || !satisfiesRange(n.spec, version)) {
+				asks[r.graph.Nodes[from].Name] = true
+			}
+		}
+	}
+	return asks, true
 }
 
 var errNoDocument = errors.New("its registry gave no answer")

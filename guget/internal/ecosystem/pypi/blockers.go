@@ -530,14 +530,22 @@ var _ ecosystem.AddLimiter = (*Adapter)(nil)
 // requires, for a project uv, Poetry, or PDM resolves as a whole. As in
 // Blockers, only what is certain counts. There are none when the newest
 // version the written requirement allows has none, which the tool then takes.
-// It asks the index for the requirements of both.
-func (a *Adapter) AddLimits(ctx context.Context, project ecosystem.Project, name, version, _ string, _ bool) ([]ecosystem.Blocker, []ecosystem.ReadFailure) {
+// It asks the index for the requirements of both. For a name the project
+// declares, that requirement moves to version, and the locked packages that
+// leave version out count too (capped).
+func (a *Adapter) AddLimits(ctx context.Context, project ecosystem.Project, name, version, kind string, _ bool) ([]ecosystem.Blocker, []ecosystem.ReadFailure) {
 	switch toolOf(project) {
 	case "uv", "poetry", "pdm":
 	default:
 		return nil, nil
 	}
 	project = a.whole(project)
+	declared := slices.IndexFunc(project.Dependencies, func(d ecosystem.Dependency) bool {
+		return d.Source != "" && normalize(d.Name) == normalize(name) && d.Kind == kind
+	})
+	if declared >= 0 && (resolvedApart(project.Dependencies[declared]) || holds(project.Dependencies[declared].Condition, a.rulesFor(project).python) != yes) {
+		return nil, nil
+	}
 	skip, ok := overridden(cmp.Or(project.WorkspaceRoot, project.Manifest))
 	if !ok {
 		return nil, nil
@@ -563,23 +571,69 @@ func (a *Adapter) AddLimits(ctx context.Context, project ecosystem.Project, name
 		return l.clashes(project, requires), unread
 	}
 	out, unread := clashes(version)
-	if len(out) == 0 {
-		return nil, unread
+	var caps []ecosystem.Blocker
+	if declared >= 0 {
+		caps = a.lockedCaps(ctx, read, l, project, project.Dependencies[declared], version)
 	}
-	if newest := a.newestWritten(ctx, project, name, version); newest != "" && newest != version {
+	if len(out) == 0 {
+		return caps, unread
+	}
+	if newest := a.newestWritten(ctx, project, declared, name, version); newest != "" && newest != version {
 		if later, failed := clashes(newest); len(later) == 0 {
-			return nil, failed
+			return caps, failed
 		}
 	}
 	for i := range out {
 		out[i].Minimum, out[i].Limit = cmp.Or(out[i].Minimum, out[i].Limit), ""
 	}
-	return out, unread
+	return append(out, caps...), unread
+}
+
+// lockedCaps are the locked packages of project that leave version of d out
+// (capped), which it teaches l.
+func (a *Adapter) lockedCaps(ctx context.Context, read *requirementReader, l *projectLimits, project ecosystem.Project, d ecosystem.Dependency, version string) []ecosystem.Blocker {
+	name := normalize(d.Name)
+	to, err := ParseVersion(version)
+	if err != nil || project.Lockfile == "" || l.skip[name] {
+		return nil
+	}
+	packages, err := read.locked(ctx, project)
+	if err != nil {
+		return nil
+	}
+	rules, caps := a.rulesFor(project), make([]*lockCap, len(packages))
+	var wg sync.WaitGroup
+	for i, p := range packages {
+		spec, requires := p.requires[name]
+		twice := slices.ContainsFunc(packages, func(o lockedPackage) bool { return normalize(o.name) == normalize(p.name) && o.version != p.version })
+		if !requires || p.version == "" || l.skip[normalize(p.name)] || twice {
+			continue
+		}
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			if c, ok := a.lockCapOf(ctx, read, project, rules, p, name, spec, []Version{to}); ok {
+				caps[i] = &c
+			}
+		}()
+	}
+	wg.Wait()
+	l.caps = map[string][]lockCap{}
+	for _, c := range caps {
+		if c != nil {
+			l.caps[name] = append(l.caps[name], *c)
+		}
+	}
+	if len(l.caps) > 0 && l.versions[name] == nil {
+		l.versions[name], _, _ = a.declaredVersions(ctx, []ecosystem.Project{project}, name)
+	}
+	return l.capped(project, d, to)
 }
 
 // newestWritten is the newest version of name that the requirement an add of
-// version to project writes allows and the project can use, or "".
-func (a *Adapter) newestWritten(ctx context.Context, project ecosystem.Project, name, version string) string {
+// version to project writes, or an update of its dependency declared, allows
+// and the project can use, or "".
+func (a *Adapter) newestWritten(ctx context.Context, project ecosystem.Project, declared int, name, version string) string {
 	v, err := ParseVersion(version)
 	if err != nil {
 		return ""
@@ -588,7 +642,13 @@ func (a *Adapter) newestWritten(ctx context.Context, project ecosystem.Project, 
 	if err != nil {
 		return ""
 	}
-	written, err := parseConstraint(a.addBound(project, data, v))
+	bound := a.addBound(project, data, v)
+	if declared >= 0 {
+		if moved, ok := (Versioning{}).Rewrite(project.Dependencies[declared].EffectiveSpec, version); ok {
+			bound = moved
+		}
+	}
+	written, err := parseConstraint(bound)
 	rules := a.rulesFor(project)
 	found := a.lookup(ctx, name, a.indexesFor(project, name), rules.merge)
 	if err != nil || found.err != nil {

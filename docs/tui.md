@@ -413,12 +413,15 @@ it, or for an npm package beside it in one of its projects.
 
 Guget reads this from what the versions declare: NuGet dependency groups, npm
 `peerDependencies`, and Python requirements. Restore still validates the full
-dependency graph. `v` writes its version without this check.
+dependency graph. `v` writes the version you pick without asking. When the
+project's tool would refuse it, the status line and the history say why, as
+[`update --version`](cli.md#name-a-version-the-project-cannot-meet) does: `X
+2.0.0: it needs Y >=3.0.0, declared as 2.1.0 (App.csproj); restore may fail`.
 
 With All Projects selected, and with `U`, this also counts what .NET projects
 linked by `ProjectReference` declare. An update of one selected project
-leaves the linked projects alone. The status line warns when one of them needs
-a change, after `v` too: `Auto 1.0.0 in L.csproj needs >=2.0.0`. `Ctrl+U` on one
+leaves the linked projects alone. After `u`, the status line warns when one of them
+needs a change: `Auto 1.0.0 in L.csproj needs >=2.0.0`. `Ctrl+U` on one
 project logs one line for each such need, after the package's name.
 
 A requested version marked `pin` is an explicit exact-version pin such as

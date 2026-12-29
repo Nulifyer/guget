@@ -455,7 +455,8 @@ func (a restoresWith) LinkedBlockers(p ecosystem.Project, at int, to ecosystem.P
 }
 
 // An update of some projects says what the others need for it and moves all the
-// same; one of every project holds the move back.
+// same; one of every project holds the move back. What a version picked needs is
+// its caller's to say (ecoUpdate.unmet).
 func TestSettlePassesWhatALinkedProjectNeeds(t *testing.T) {
 	adapter := restoresWith{linkedNeeds{pastSpec(nugetAdapter)}}
 	one := settleProject(adapter, "one", offer("b", "1.0.0", "2.0.0", "1.0.0"), offer("a", "1.0.0", "2.0.0", "1.0.0"))
@@ -468,7 +469,7 @@ func TestSettlePassesWhatALinkedProjectNeeds(t *testing.T) {
 		move, passed string
 	}{
 		{"one project", model.SettleRequest{}, "one a 2.0.0", "1 host >=2.0.0"},
-		{"one project, a version picked", model.SettleRequest{Pick: picked, Needs: model.IgnoreNeeds}, "one a 2.0.0", "1 host >=2.0.0"},
+		{"one project, a version picked", model.SettleRequest{Pick: picked, Needs: model.IgnoreNeeds}, "one a 2.0.0", ""},
 		{"every project", model.SettleRequest{EveryProject: true}, "one a stays (needs host)", ""},
 		{"every project, a version picked", model.SettleRequest{Pick: picked, Needs: model.IgnoreNeeds, EveryProject: true}, "one a 2.0.0", ""},
 	} {

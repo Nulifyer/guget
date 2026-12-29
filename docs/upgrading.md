@@ -123,6 +123,7 @@ ecosystem, and as in the TUI. For a script written against v1.12.0, besides
 | `skipped` | Counts exact pins left where they are | Counts declarations with nothing newer |
 | `--version` with an unlisted or deprecated version | Written | Written, with a warning |
 | `--version` with a version the sources of a project do not have | Written | Exit 4, nothing written in any project |
+| `--version` with a version that needs a package the project declares lower, or that no source has | Written | Written, with a [warning](cli.md#name-a-version-the-project-cannot-meet) |
 | `--version` when a source that may have the version does not answer | Written, exit 0 | Written, with a warning, and exit 7 |
 | `--file` for a project that another one references, or that references another | No warning | A warning names each linked project that stays on an older version, or that now needs another package newer |
 | `update` without `--restore` | No warning | `warnings` names the projects to restore and the `guget restore` command for them, or counts them when you name no package. The exit code is still 0 |

@@ -1,10 +1,6 @@
 package main
 
 import (
-	"encoding/json"
-	"fmt"
-	"net/http"
-	"net/http/httptest"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -54,33 +50,14 @@ func (tc limitedAdd) run(t *testing.T, manifest, pkg string, write func(declares
 // requirement leaves out, when both name the one series Cargo takes a single
 // version of. Two series resolve side by side.
 func TestAddLeavesACrateThatCannotResolve(t *testing.T) {
-	type release struct{ version, needs string }
-	crates := map[string][]release{
+	crates := map[string][][2]string{
 		"rt":   {{"0.9.0", ""}, {"1.20.0", ""}, {"1.51.0", ""}},
 		"util": {{"0.6.0", "^1.0"}, {"0.7.0", "^1.51.0"}},
 		"only": {{"1.0.0", "^1.51.0"}},
 		// A build takes the newest version "1.0.0" allows.
 		"eased": {{"1.0.0", "^1.51.0"}, {"1.1.0", "^1.0"}},
 	}
-	index := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path == "/index/config.json" {
-			fmt.Fprintf(w, `{"dl":"http://%s/dl"}`, r.Host)
-			return
-		}
-		name := r.URL.Path[strings.LastIndex(r.URL.Path, "/")+1:]
-		if _, ok := crates[name]; !ok || r.URL.Path != "/index/"+sparsePath(name) {
-			http.NotFound(w, r)
-			return
-		}
-		for _, v := range crates[name] {
-			deps := ""
-			if v.needs != "" {
-				deps = fmt.Sprintf(`{"name":"rt","req":%q,"features":[],"optional":false,"default_features":true,"target":null,"kind":"normal"}`, v.needs)
-			}
-			fmt.Fprintf(w, `{"name":%q,"vers":%q,"deps":[%s],"cksum":"%064d","features":{},"yanked":false}`+"\n", name, v.version, deps, 0)
-		}
-	}))
-	t.Cleanup(index.Close)
+	index := serveCrates(t, crates)
 	for _, tc := range []struct {
 		pkg string
 		limitedAdd
@@ -96,7 +73,7 @@ func TestAddLeavesACrateThatCannotResolve(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			isolateEcosystemHome(t)
 			resetEcosystemsAfter(t)
-			config := "[source.crates-io]\nreplace-with = \"fake\"\n\n[source.fake]\nregistry = \"sparse+" + index.URL + "/index/\"\n"
+			config := cratesFrom(index)
 			tc.run(t, "Cargo.toml", tc.pkg, func(declares string) string {
 				return "[package]\nname = \"app\"\nversion = \"0.1.0\"\nedition = \"2021\"\n\n[dependencies]\nrt = \"" + declares + "\"\n"
 			}, ".cargo/config.toml", config)
@@ -115,45 +92,12 @@ func TestAddLeavesAPythonReleaseThatCannotResolve(t *testing.T) {
 		"extra":  {{"1.0.0", "clicky>=8.1.3; extra == 'cli'"}},
 		"broken": {{"1.0.0", "!"}},
 	}
-	var index *httptest.Server
-	index = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if file, ok := strings.CutPrefix(r.URL.Path, "/files/"); ok {
-			parts := strings.Split(file, "-")
-			for _, release := range releases[parts[0]] {
-				if release[1] == "!" {
-					http.Error(w, "down", http.StatusBadRequest)
-					return
-				}
-				if release[0] == parts[1] {
-					fmt.Fprintf(w, "Metadata-Version: 2.1\nName: %s\nVersion: %s\n", parts[0], release[0])
-					if release[1] != "" {
-						fmt.Fprintf(w, "Requires-Dist: %s\n", release[1])
-					}
-				}
-			}
-			return
-		}
-		name := strings.TrimPrefix(strings.Trim(r.URL.Path, "/"), "simple/")
-		if releases[name] == nil {
-			http.NotFound(w, r)
-			return
-		}
-		var files []map[string]any
-		var versions []string
-		for _, release := range releases[name] {
-			file := name + "-" + release[0] + "-py3-none-any.whl"
-			versions = append(versions, release[0])
-			files = append(files, map[string]any{"filename": file, "url": index.URL + "/files/" + file, "hashes": map[string]string{}, "core-metadata": true})
-		}
-		w.Header().Set("Content-Type", "application/vnd.pypi.simple.v1+json")
-		json.NewEncoder(w).Encode(map[string]any{"meta": map[string]string{"api-version": "1.1"}, "name": name, "files": files, "versions": versions})
-	}))
-	t.Cleanup(index.Close)
+	index := servePython(t, releases)
 	const narrow = ">=8.0,<8.1"
 	for tool, table := range map[string]string{
-		"uv":     "\n[[tool.uv.index]]\nname = \"fake\"\nurl = \"" + index.URL + "/simple/\"\ndefault = true\n",
-		"poetry": "\n[[tool.poetry.source]]\nname = \"fake\"\nurl = \"" + index.URL + "/simple/\"\npriority = \"primary\"\n",
-		"pdm":    "\n[[tool.pdm.source]]\nname = \"pypi\"\nurl = \"" + index.URL + "/simple/\"\n",
+		"uv":     "\n[[tool.uv.index]]\nname = \"fake\"\nurl = \"" + index + "/simple/\"\ndefault = true\n",
+		"poetry": "\n[[tool.poetry.source]]\nname = \"fake\"\nurl = \"" + index + "/simple/\"\npriority = \"primary\"\n",
+		"pdm":    "\n[[tool.pdm.source]]\nname = \"pypi\"\nurl = \"" + index + "/simple/\"\n",
 	} {
 		for _, tc := range []struct {
 			pkg string

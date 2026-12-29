@@ -430,19 +430,6 @@ func (m *App) applyEcoVersion(row packageRow, version string, scope actionScope)
 	if len(up.edited) == 0 {
 		return m.noticeStatus(up.nothingWritten(row.name, version))
 	}
-	again := queuedAction{key: "v", name: row.name, item: m.selectedItemKey(), ecosystem: e.project().project.Ecosystem, kind: e.Dep.Kind, manifests: m.rowManifests(row, scope)}
-	pressed := again
-	again.run = func(m *App) ui.Effect {
-		found, ok := m.queuedRow(pressed)
-		if !ok {
-			return m.queuedGone(pressed)
-		}
-		return m.applyEcoVersion(found, version, scope)
-	}
-	if effect, ok := m.readForUpdate(up.toRead(), again); ok {
-		return effect
-	}
-	up.unread = m.takeUnreadNote()
 	if scope != scopeAll {
 		up.behind = behindNote(row.name, "U in the version picker updates", m.ecoScopeRefs(e, scopeAll), refs, up.edited, up.versions, true)
 	}
@@ -493,6 +480,14 @@ func (m *App) applyEcoUpdate(up ecoUpdate, name, written string, follow bool) ui
 	up.sharers = projects
 	dir := m.projectDir
 	return m.writeEcoChanges("Not updated", start, name, func(ctx context.Context) ecoWrite {
+		unmet := ""
+		if len(up.picked) > 0 {
+			// Read here, off the event loop: u reads what it needs before it asks.
+			needsCtx, cancel := context.WithTimeout(ctx, updateReadLimit)
+			unmet = strings.Join(redactAll(up.unmet(needsCtx, projects)), "; ")
+			cancel()
+			unusable = strings.TrimPrefix(strings.TrimSuffix(unusable+"; "+unmet, "; "), "; ")
+		}
 		if err := up.makeChanges(ctx, &filePlan{}); err != nil {
 			return ecoWrite{problem: err.Error()}
 		}
@@ -514,6 +509,9 @@ func (m *App) applyEcoUpdate(up ecoUpdate, name, written string, follow bool) ui
 			w.movesDone = lockfileMoveSummary(name, up.movedVersions, up.moves)
 			if pinned > 0 {
 				w.movesDone += "; " + pinsSkippedNote(pinned)
+			}
+			if unmet != "" {
+				w.movesDone += "; " + unmet
 			}
 		}
 		w.summary = func(changed int) string {

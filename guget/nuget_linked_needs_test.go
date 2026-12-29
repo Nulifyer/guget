@@ -73,6 +73,8 @@ func TestUpdateAsksForPackagesLinkedProjectsDeclare(t *testing.T) {
 		all    = "Lib: Top 2.0.0; App: Base 2.0.0; Web: Extra 2.0.0; Far: Base 1.0.0"
 
 		appNeeds, webNeeds = "Base 1.0.0 in App.csproj needs >=2.0.0", "Extra 1.0.0 in Web.csproj needs >=2.0.0"
+		// A version picked warns as add does, in every scope.
+		appPicked, webPicked = "Top 2.0.0: it needs Base >=2.0.0, declared as 1.0.0 (App.csproj); restore may fail", "Top 2.0.0: it needs Extra >=2.0.0, declared as 1.0.0 (Web.csproj); restore may fail"
 	)
 	for _, tc := range []struct {
 		name, project, asked, want string
@@ -87,6 +89,7 @@ func TestUpdateAsksForPackagesLinkedProjectsDeclare(t *testing.T) {
 	} {
 		t.Run(tc.name, bubble(func(t *testing.T) {
 			m, messages, root := newActionTestAppFiles(t, files, linkedNeedsFeed())
+			m.ctx.Width = 300 // the status has every warning
 			m.selectProjectByKey("")
 			if tc.project != "" {
 				selectProjectFile(t, m, filepath.Join(root, "Lib", tc.project))
@@ -112,11 +115,15 @@ func TestUpdateAsksForPackagesLinkedProjectsDeclare(t *testing.T) {
 			}
 			// An update of one project says what the ones built against it need.
 			said := m.ctx.StatusLine
+			notes, picked := []string{appNeeds, webNeeds}, strings.HasPrefix(tc.name, "v ")
+			if picked {
+				notes = []string{appPicked, webPicked}
+			}
 			if strings.HasPrefix(tc.name, "Ctrl+U") {
 				said = m.logPlainText()
 			}
-			for _, note := range []string{appNeeds, webNeeds} {
-				if got := strings.Count(said, note); got != map[bool]int{true: 1}[tc.project != ""] {
+			for _, note := range notes {
+				if got := strings.Count(said, note); got != map[bool]int{true: 1}[tc.project != "" || picked] {
 					t.Errorf("said %q %d times, status %q\n%s", note, got, m.ctx.StatusLine, said)
 				}
 			}
@@ -144,7 +151,11 @@ func TestUpdateAsksForPackagesLinkedProjectsDeclare(t *testing.T) {
 			}
 			// --file names what a linked project now needs too.
 			warned := strings.Contains(stderr, "Top: "+appNeeds) && strings.Contains(stderr, "Top: "+webNeeds)
-			if want := strings.HasSuffix(tc.name, "--file"); warned != want {
+			want := strings.HasSuffix(tc.name, "--file")
+			if slices.Contains(tc.args, "--version") {
+				warned, want = strings.Contains(stderr, appPicked) && strings.Contains(stderr, webPicked), true
+			}
+			if warned != want {
 				t.Errorf("warned %v, want %v:\n%s", warned, want, stderr)
 			}
 		}))
@@ -164,21 +175,22 @@ func pickTwo(m *App) ui.Effect {
 	return m.applyEcoVersion(selectedRow(m), "2.0.0", scopeSelected)
 }
 
-// A picked version that needs another package of its own project newer is
-// written without a word of that, as before.
-func TestAPickedVersionSaysNothingOfItsOwnProjectsNeed(t *testing.T) {
+// A picked version that needs another package of its own project newer, here
+// through one it does not declare, is written with a warning.
+func TestAPickedVersionSaysWhatItsOwnProjectNeeds(t *testing.T) {
+	const want = "Top 2.0.0: it needs Base >=2.0.0, declared as 1.0.0 (Lib.csproj); restore may fail"
 	files := map[string]string{"Lib/Lib.csproj": linkedNeedsProject(nil, "Top 1.0.0", "Base 1.0.0")}
 	m, _, root := newActionTestAppFiles(t, files, linkedNeedsFeed())
 	selectProjectFile(t, m, filepath.Join(root, "Lib", "Lib.csproj"))
 	m.rebuildPackageRows()
 	m.selectPackageByName("Top")
 	executeActionCmd(t, m, pickTwo(m))
-	if got := versionsIn(t, filepath.Join(root, "Lib", "Lib.csproj")); got != "Top 2.0.0, Base 1.0.0" || strings.Contains(m.ctx.StatusLine, "Base") {
+	if got := versionsIn(t, filepath.Join(root, "Lib", "Lib.csproj")); got != "Top 2.0.0, Base 1.0.0" || strings.Count(m.ctx.StatusLine, want) != 1 {
 		t.Errorf("v: %s, status %q", got, m.ctx.StatusLine)
 	}
 	root = linkedCLIRoot(t, files, linkedNeedsFeed())
 	code, _, stderr := runHermetic(t, "update", "Top", "--version", "2.0.0", "--file", "Lib/Lib.csproj", "--project", root)
-	if code != ExitSuccess || strings.Contains(stderr, "Base") {
+	if code != ExitSuccess || strings.Count(stderr, want) != 1 {
 		t.Errorf("--version: exit %d: %s", code, stderr)
 	}
 }

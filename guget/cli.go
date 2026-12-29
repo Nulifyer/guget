@@ -245,7 +245,7 @@ func mutationVerbSpec(verb string, order int) cliVerbSpec {
 			helpTopic{"Packages that must move too", "When the new version needs another declared package newer, as @vitest packages need vitest, update asks once, listing every one, and writes them all in one edit or none.\n" +
 				"It asks only on a terminal and never with --format json or jsonl: there it exits 4 and lists them in alsoUpdates. --include-needed says yes in advance, with --include-pinned when one is pinned. --dry-run lists them without asking.\n" +
 				"It asks the same way before it moves a pin of PACKAGE, and on a terminal when one of the package's sources failed.\n" +
-				"--version writes PACKAGE alone."},
+				"--version writes PACKAGE alone, and warns when the project's own tool would refuse the result."},
 			helpTopic{"Scope", "Without --file, update covers every project that references PACKAGE, as U does in the TUI. The workspace is the current directory or --project, so running it in one project's directory covers that project. --all says the same. When more than one ecosystem declares PACKAGE, choose one with --ecosystem."},
 			helpTopic{"Without PACKAGE", "update moves every outdated package the projects of the workspace, or the --file targets, declare to its update target: the packages guget list --outdated reports, Go // indirect requirements included.\n" +
 				"Exact pins are skipped, and a pinned range moves only inside itself and is skipped when nothing newer is inside it, unless --include-pinned is given.\n" +

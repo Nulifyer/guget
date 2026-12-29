@@ -639,7 +639,8 @@ higher: `Db: M.csproj is linked and stays at 2.0.0; update Db --version 1.5.0
 When the new version needs another package of the project newer, `update`
 asks to move that one too; see
 [packages that must move too](#packages-that-must-move-too). With `--version`,
-Guget does not check this.
+Guget writes the version you name and
+[warns](#name-a-version-the-project-cannot-meet) instead of asking.
 
 `--update-target stable` warns about a version that a project's platform
 cannot use, for `update` and `add` in every ecosystem:
@@ -654,8 +655,9 @@ project the move reaches through `ProjectReference`, so the update stops at
 the newest version the range allows, and a warning says what it passed over:
 `Sub stops at 1.5.0 in T.csproj, not 2.0.0: Auto 1.0.0 allows Sub < 2.0.0
 only (T.csproj)`. This holds for `update PACKAGE`, with `--all` or `--file`,
-and for `update` without a package. `--version` goes past the limit, and so
-does `update PACKAGE --update-target stable`, without a warning.
+and for `update` without a package. `--version` and
+`update PACKAGE --update-target stable` go past the limit. The `stable` target
+does so without a warning.
 
 The same holds when the new version needs a package that the update target
 keeps at a [version with a build for the project's
@@ -736,6 +738,27 @@ and `update PACKAGE` exits 4: `edit refused: Contoso.Web needs Contoso.Core
 Guget does not read, so with one the check counts as not done, with the
 `could not read` warning. `--version` writes the version you name, exits 0, and
 warns with the same reason.
+
+#### Name a version the project cannot meet
+
+`update PACKAGE --version` warns when the project's own tool would refuse the
+version: `react-dom 18.3.1: it needs react ^18.3.1, declared as 17.0.2
+(package.json); restore may fail`. Guget still writes the version, and the
+warning does not change the exit code. The cases are those in the table for
+[`add --version`](#add-a-package). Two more count when you update a package that
+the project already declares:
+
+- Cargo: every version of another crate that your requirement allows needs a
+  different version of this one, as in `futures-core 0.3.21: futures =0.3.31
+  allows futures-core ^0.3.31 only (Cargo.toml); restore may fail`.
+- uv, Poetry, PDM: a package in the lockfile allows only older versions, and so
+  does its newest version.
+
+A package that the same command moves far enough gives no warning. NuGet restore
+installs a version above the range that another package allows, with a warning
+of its own (NU1608), so Guget does not warn about that in the project itself.
+When a registry does not answer for what the version needs, Guget writes the
+version and warns `could not read`. That does not change the exit code either.
 
 ### Packages that must move too
 

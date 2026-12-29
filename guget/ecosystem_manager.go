@@ -346,34 +346,87 @@ func (a *addRequest) leaveUnfit(limits *addLimits, policy updates.Policy) bool {
 // restore of the targets would refuse, and of what could not be read to tell.
 // It is written all the same.
 func (a *addRequest) unmet(ctx context.Context, version string, projects []*ecoProject) (warnings []string) {
+	named := make([]namedVersion, len(a.targets))
+	for i, p := range a.targets {
+		named[i] = namedVersion{p, a.name, version, a.kinds[i]}
+	}
+	return unmetBy(ctx, named, projects, nil)
+}
+
+// namedVersion is a version of name the user chose for project, in kind.
+type namedVersion struct {
+	project             *ecoProject
+	name, version, kind string
+}
+
+// unmetBy is addRequest.unmet for named, versions to write in projects,
+// without the needs that met says the same change meets.
+func unmetBy(ctx context.Context, named []namedVersion, projects []*ecoProject, met func(p *ecoProject, b ecosystem.Blocker) bool) (warnings []string) {
 	warn := func(text string) {
 		if !slices.Contains(warnings, text) {
 			warnings = append(warnings, text)
 		}
 	}
-	for i, p := range a.targets {
+	late := ""
+	for _, n := range named {
+		p := n.project
 		var blockers []ecosystem.Blocker
 		var failures []ecosystem.ReadFailure
 		switch adapter := p.adapter.(type) {
 		case ecosystem.AddChecker:
-			blockers, failures = adapter.AddUnmet(ctx, p.project, a.name, version, a.kinds[i])
+			blockers, failures = adapter.AddUnmet(ctx, p.project, n.name, n.version, n.kind)
 		case ecosystem.AddLimiter:
-			blockers, failures = adapter.AddLimits(ctx, p.project, a.name, version, a.kinds[i], true)
+			blockers, failures = adapter.AddLimits(ctx, p.project, n.name, n.version, n.kind, true)
 		}
 		for _, b := range blockers {
-			if b.Tolerated {
+			if b.Tolerated || met != nil && met(p, b) {
 				continue
 			}
-			warn(fmt.Sprintf("%s %s: %s; restore may fail", a.name, version, addConflict(projects, p, b)))
+			warn(fmt.Sprintf("%s %s: %s; restore may fail", n.name, n.version, addConflict(projects, p, b)))
 		}
 		for _, failure := range failures {
 			warn(unreadNeedWarning(p.project.Ecosystem, failure.Name, failure.Err))
 		}
+		if ctx.Err() != nil {
+			late = cmp.Or(late, n.name+" "+n.version)
+		}
 	}
-	if ctx.Err() != nil {
-		warn(fmt.Sprintf("could not check what %s %s needs: the sources took too long; restore may fail", a.name, version))
+	if late != "" {
+		warn(fmt.Sprintf("could not check what %s needs: the sources took too long; restore may fail", late))
 	}
 	return warnings
+}
+
+// unmet is addRequest.unmet for a version picked for the package (v, update
+// --version), in each project whose declarations it writes. What moves with
+// it, by a property or an entry they share, counts at its new version.
+func (up *ecoUpdate) unmet(ctx context.Context, projects []*ecoProject) []string {
+	refs, versions := slices.Concat(up.edited, up.along), slices.Concat(up.versions, up.alongVersions)
+	// The projects that use a shared file stand for it.
+	inProject := slices.ContainsFunc(refs, func(ref ecoRef) bool { return !ref.project.project.Imported })
+	var named []namedVersion
+	for i, ref := range refs {
+		dep := ref.project.project.Dependencies[ref.index]
+		n := namedVersion{ref.project, dep.Name, versions[i], dep.Kind}
+		if !model.FromRegistry(dep) || ref.project.project.Imported && inProject || slices.Contains(named, n) {
+			continue
+		}
+		named = append(named, n)
+	}
+	return unmetBy(ctx, named, projects, func(p *ecoProject, b ecosystem.Blocker) bool {
+		manifest, name := b.Project, b.Name
+		if b.Dep >= 0 {
+			manifest, name = p.project.Manifest, p.project.Dependencies[b.Dep].Name
+		}
+		for i, ref := range refs {
+			dep := ref.project.project.Dependencies[ref.index]
+			if samePackage(ref.project.project.Ecosystem, dep.Name, name) && (samePath(ref.project.project.Manifest, manifest) || samePath(dep.VersionOwner, manifest)) &&
+				model.MeetsMinimum(ref.project.adapter.Versioning(), versions[i], b.Minimum) {
+				return true
+			}
+		}
+		return false
+	})
 }
 
 // foundVersion is whether a project's registries have a version the user
