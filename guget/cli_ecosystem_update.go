@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"github.com/nulifyer/guget/internal/ecosystem"
+	"github.com/nulifyer/guget/internal/ecosystem/gomod"
 	"github.com/nulifyer/guget/internal/ecosystem/nuget"
 	"github.com/nulifyer/guget/internal/edit"
 	"github.com/nulifyer/guget/internal/logging"
@@ -596,11 +597,37 @@ func (r *cliRuntime) ecoMutationPlan(doc *planDocument, args cliArgs, changes []
 	// The lockfiles guget wrote with the change are not behind.
 	behind := slices.DeleteFunc(slices.Clone(touched), func(p *ecoProject) bool { return lockedIn(p, locked) })
 	doc.LockfilesBehind = lockfilesBehind(doc.Workspace, behind, projects, moves, len(changes) > 0)
+	for i := range doc.LockfilesBehind {
+		row := &doc.LockfilesBehind[i]
+		row.unimported = unimportedAdd(row.ProjectPath, doc.Changes, changes, touched)
+	}
 	warnings := lockfileWarnings(doc.Workspace, doc.LockfilesBehind, moves, len(changes) > 0)
 	if hint := workspaceRestoreHint(doc.Workspace, changes, touched, projects, pending, doc.LockfilesBehind); hint != "" {
 		warnings = append(warnings, hint)
 	}
 	return plan, warnings
+}
+
+// unimportedAdd is the module rows add to the go.mod at manifest, one of
+// changes, that no code imports yet, or "".
+func unimportedAdd(manifest string, rows []nuget.PlanRow, changes []edit.Change, touched []*ecoProject) string {
+	for _, p := range touched {
+		adapter, ok := p.adapter.(*gomod.Adapter)
+		if !ok || p.project.Manifest != manifest {
+			continue
+		}
+		for _, row := range rows {
+			if row.Operation != addOperation || row.RaisedBy != "" || row.Path != manifest {
+				continue
+			}
+			for _, c := range changes {
+				if c.Path == manifest && adapter.Unimported(manifest, c.After, row.Package) {
+					return row.Package
+				}
+			}
+		}
+	}
+	return ""
 }
 
 // workspaceRestoreSteps restore the .NET projects an edit leaves to restore,
@@ -674,6 +701,9 @@ type lockfileBehindRow struct {
 	// what names what the restore brings up to date, for warnings: the
 	// lockfile, or LibMan's libraries for a project with no lockfile.
 	what string
+	// unimported is a Go module the edit adds that no code imports, which
+	// the restore's go mod tidy would drop (unimportedAdd).
+	unimported string
 }
 
 // pendingMoveRow is one move inside a declared spec that did not run, and
@@ -745,6 +775,10 @@ func lockfileWarnings(workspace string, rows []lockfileBehindRow, moves []pendin
 	var lockfiles, restore []string
 	for _, row := range rows {
 		if !row.Edited {
+			continue
+		}
+		if row.unimported != "" {
+			warnings = append(warnings, fmt.Sprintf("%s is behind: import %s, then run %s, which drops a module no package needs; add --restore keeps it", row.what, row.unimported, row.Restore))
 			continue
 		}
 		lockfiles = append(lockfiles, row.what)

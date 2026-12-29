@@ -568,6 +568,15 @@ func splice(data []byte, start, end int, with string) []byte {
 	return append(out, data[end:]...)
 }
 
+// Unimported reports whether no code or tool directive of the module whose
+// go.mod is path, with data as its content, uses a package of the module
+// name: go mod tidy then drops its requirement, unless a package the code
+// imports needs it.
+func (a *Adapter) Unimported(path string, data []byte, name string) bool {
+	f, err := modfile.Parse(path, data, keepVersion)
+	return err == nil && usesOf(filepath.Dir(path), f, name) == ""
+}
+
 // usesOf describes the first use of a package of module target in the
 // module rooted at dir: an import in a .go file, or a tool directive. An
 // import belongs to the required module with the longest matching path, as

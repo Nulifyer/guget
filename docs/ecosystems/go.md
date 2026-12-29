@@ -505,10 +505,12 @@ deprecated module shows its deprecation message.
 1. `go mod tidy`, which records the checksums of every module the build
    needs, raises requirements the new versions need, and drops requirements
    nothing imports.
-2. `go get path@version` for each module Guget added or changed since the
-   last update that no `.go` file imports yet, with `GOWORK=off`. `go mod
-   tidy` drops such a module, so this puts it back the way `go get` adds a
-   module, marked `// indirect` until code imports it.
+2. `go get path@version` for each module the same command, or the TUI
+   since its last restore, added or changed that no `.go` file imports yet,
+   with `GOWORK=off`. `go mod tidy` drops such a module, so this puts it back
+   the way `go get` adds a module, marked `// indirect` until code imports
+   it. A separate `guget restore` knows no earlier edits and skips this step,
+   so the module stays dropped.
 3. `go mod vendor`, when the module has `vendor/modules.txt`. In a workspace
    it runs with `GOWORK=off`.
 4. `go work vendor` in the workspace's folder, when the workspace is
@@ -522,6 +524,13 @@ or `remove` without `--restore`, edits `go.mod` and writes `go.sum` (see
 leaves `go.sum` to the restore, it stays behind until the restore runs
 these steps. Guget plans them from `go.mod` as written, so `go get` fetches
 the version an update wrote and the module an add declared.
+
+After a `guget add` of a module no code imports, the warning says to import
+it first:
+
+```text
+go.sum is behind: import github.com/pkg/errors, then run guget restore --file go.mod, which drops a module no package needs; add --restore keeps it
+```
 
 Every command runs with `GOTOOLCHAIN=local`, so the go command never
 downloads the toolchain a `go.mod` asks for. A module with requirements but
@@ -661,8 +670,11 @@ would raise your project's minimum Go version. Press
 imports or the `tool` directive the message names, then remove it again.
 
 **An added module disappeared after `go mod tidy`.** Nothing imports it yet,
-and `go mod tidy` drops unused requirements. Guget's restore puts it back as
-`// indirect`. Import one of its packages to keep it for good.
+and `go mod tidy` drops unused requirements. `guget restore` runs it too, and
+drops the module as well. Import one of the module's packages to keep it.
+Until then, `guget add MODULE --restore` keeps the module as `// indirect`,
+and so does `r` in the TUI session that added it, up to the next `go mod
+tidy` or `guget restore`.
 
 **`go build` reports `missing go.sum entry`.** `go.sum` is out of date after
 an edit Guget left to the restore. Press `r` in the TUI or run

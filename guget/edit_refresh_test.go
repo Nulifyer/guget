@@ -126,14 +126,12 @@ func TestGoRestoreAfterAnAddGetsTheNewModule(t *testing.T) {
 	}
 }
 
-// guget add on a Go module with --restore keeps the module it added: the
-// restore it runs includes the go get the module needs.
-func TestGoAddWithRestoreKeepsTheModule(t *testing.T) {
+// goAddProject is a Go module, with main.go as code, whose proxy knows
+// example.com/new v1.2.0 and nothing else.
+func goAddProject(t *testing.T, code string) string {
+	t.Helper()
 	t.Setenv("HOME", t.TempDir())
-	// A module proxy that knows example.com/new v1.2.0 and nothing else.
-	var asked []string
 	proxy := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		asked = append(asked, r.URL.Path)
 		switch r.URL.Path {
 		case "/example.com/new/@v/list":
 			fmt.Fprint(w, "v1.2.0\n")
@@ -145,14 +143,21 @@ func TestGoAddWithRestoreKeepsTheModule(t *testing.T) {
 			http.NotFound(w, r)
 		}
 	}))
-	defer proxy.Close()
+	t.Cleanup(proxy.Close)
 	t.Setenv("GOPROXY", proxy.URL)
 	t.Setenv("GOSUMDB", "off")
 	t.Setenv("GOENV", "off")
 	root := t.TempDir()
 	mustWriteFile(t, filepath.Join(root, "go.mod"), "module example.com/app\n\ngo 1.22\n\nrequire example.com/lib v1.0.0 // indirect\n")
 	mustWriteFile(t, filepath.Join(root, "go.sum"), "")
-	mustWriteFile(t, filepath.Join(root, "main.go"), "package main\n\nfunc main() {}\n")
+	mustWriteFile(t, filepath.Join(root, "main.go"), code)
+	return root
+}
+
+// guget add on a Go module with --restore keeps the module it added: the
+// restore it runs includes the go get the module needs.
+func TestGoAddWithRestoreKeepsTheModule(t *testing.T) {
+	root := goAddProject(t, "package main\n\nfunc main() {}\n")
 	var ran []string
 	runtime := &cliRuntime{refresh: func(_ context.Context, step lockfileRefresh, _ io.Writer) error {
 		for _, c := range step.commands {
@@ -162,9 +167,37 @@ func TestGoAddWithRestoreKeepsTheModule(t *testing.T) {
 	}}
 	code, stdout, stderr := runCLIWith(t, runtime, "add", "example.com/new", "--version", "v1.2.0", "--file", "go.mod", "--restore", "--project", root, "--format", "json")
 	if code != ExitSuccess {
-		t.Fatalf("exit %d\nstdout %s\nstderr %s\nproxy asked %q", code, stdout, stderr, asked)
+		t.Fatalf("exit %d\nstdout %s\nstderr %s", code, stdout, stderr)
 	}
 	if !slices.Contains(ran, "go get example.com/new@v1.2.0") {
 		t.Errorf("commands %q, want the go get of the added module", ran)
+	}
+}
+
+// Without --restore, a later guget restore runs go mod tidy, which drops a
+// module nothing imports: the warning says so instead of recommending it. A
+// module the code imports stays, and gets the usual warning.
+func TestGoAddWarnsThatALaterRestoreDropsAnUnimportedModule(t *testing.T) {
+	const later = "or run guget restore --file go.mod later"
+	for _, c := range []struct{ name, code, want string }{
+		{"unimported", "package main\n\nfunc main() {}\n",
+			"go.sum is behind: import example.com/new, then run guget restore --file go.mod, which drops a module no package needs; add --restore keeps it"},
+		{"imported", "package main\n\nimport _ \"example.com/new/sub\"\n\nfunc main() {}\n",
+			"Guget runs no package manager; to bring go.sum up to date, pass --restore, " + later},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			root := goAddProject(t, c.code)
+			code, stdout, stderr := runHermetic(t, "add", "example.com/new", "--version", "v1.2.0", "--file", "go.mod", "--project", root, "--format", "json")
+			if code != ExitSuccess {
+				t.Fatalf("exit %d: %s", code, stderr)
+			}
+			doc := decodePlan(t, stdout)
+			if !slices.Contains(doc.Warnings, c.want) {
+				t.Errorf("warnings %q, want %q", doc.Warnings, c.want)
+			}
+			if c.name == "unimported" && strings.Contains(stderr, later) {
+				t.Errorf("stderr recommends the restore:\n%s", stderr)
+			}
+		})
 	}
 }
