@@ -187,3 +187,44 @@ func TestAddLeavesATargetWhoseRegistriesLackTheVersion(t *testing.T) {
 		}
 	}
 }
+
+// A target without the section asked for is left and named with the reason, by
+// / and by add. Only a section none of them has makes add exit 1.
+func TestAddLeavesATargetWithoutTheSection(t *testing.T) {
+	isolateNuGetUser(t)
+	feeds := newTestFeeds(t)
+	feeds.add("public", "New.Lib", testLeaf{Version: "1.0.0"})
+	const props, reason = "Directory.Build.props", `two.csproj has no "Directory.Build.props" section; choose PackageReference`
+	for _, tc := range []struct {
+		path, kind string
+		code       ExitCode
+	}{{"/", props, 0}, {"add", props, ExitPartial}, {"add", "Other.props", ExitUsage}} {
+		root := writeWorkspace(t, map[string]string{
+			"nuget.config": feeds.config([]string{"public"}, nil),
+			"one/" + props: "<Project><ItemGroup /></Project>", "one/one.csproj": sdkProject(""), "two/two.csproj": sdkProject(""),
+		})
+		one, two := filepath.Join(root, "one", "one.csproj"), filepath.Join(root, "two", "two.csproj")
+		if tc.path == "/" {
+			m := loadTestApp(t, root, BuiltFlags{SortBy: "status:asc", NoUpdateCheck: true})
+			executeActionCmd(t, m, m.addEcoPackage("New.Lib", "1.0.0", tc.kind, []*ecoProject{ecoProjectFile(t, m, one), ecoProjectFile(t, m, two)}))
+			if want := "1 not added: " + strings.Replace(reason, " ", ": ", 1); !strings.Contains(m.ctx.StatusLine, want) {
+				t.Errorf("/ says %q, want %q", m.ctx.StatusLine, want)
+			}
+		} else {
+			code, _, said := runHermetic(t, "add", "New.Lib", "--version", "1.0.0", "--kind", tc.kind, "--project", root, "--file", one, "--file", two)
+			want := "New.Lib not added to two/two.csproj: " + reason
+			if tc.code == ExitUsage {
+				want = `invalid --kind: one.csproj has no "Other.props" section; choose PackageReference, Directory.Build.props`
+			}
+			if code != tc.code || !strings.Contains(said, want) {
+				t.Errorf("add --kind %s: code %d, want %d: %s", tc.kind, code, tc.code, said)
+			}
+		}
+		if got := strings.Contains(readFile(t, filepath.Join(root, "one", props)), "New.Lib"); got != (tc.code != ExitUsage) {
+			t.Errorf("%s %s: written to one/%s: %v", tc.path, tc.kind, props, got)
+		}
+		if strings.Contains(readFile(t, one)+readFile(t, two), "New.Lib") {
+			t.Errorf("%s %s: a project file was written", tc.path, tc.kind)
+		}
+	}
+}

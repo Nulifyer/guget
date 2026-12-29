@@ -221,6 +221,26 @@ func (a *addRequest) leave(why func(i int) error) {
 	*a = kept
 }
 
+// place finds each target's section (addKind), leaves out a target without
+// it, and returns a note for each section the add creates.
+func (a *addRequest) place() map[*ecoProject]string {
+	notes := map[*ecoProject]string{}
+	a.kinds = slices.Clone(a.kinds)
+	a.leave(func(i int) error {
+		p := a.targets[i]
+		pm, err := packageManagerOf(p.adapter)
+		if err != nil {
+			return err
+		}
+		created := false
+		if a.kinds[i], created, err = addKind(pm, p, a.kinds[i]); created {
+			notes[p] = fmt.Sprintf("%s: new section %s", ecoProjectName(p), a.kinds[i])
+		}
+		return err
+	})
+	return notes
+}
+
 // read asks the registries of each target, once where several use the same,
 // and leaves out a target whose registries do not have the package. Without
 // version, each version is judged for the target. It warns of sources that

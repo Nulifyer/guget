@@ -1074,10 +1074,10 @@ The document's `updateTarget` names the policy. When no source supplies the
 package, `add` exits 3. When no version qualifies, it exits 4.
 
 With several projects, `add` leaves one that cannot take the package, such as a
-project whose sources do not have the version, or that already declares the
-package. The others get it, `warnings` names each project left with the reason,
-and the command exits 7. When no project can take it, `add` exits 4 and writes
-nothing.
+project whose sources do not have the version, that has no such `--kind`
+section, or that already declares the package. The others get it, `warnings`
+names each project left with the reason, and the command exits 7. When no
+project can take it, `add` exits 4 and writes nothing.
 
 In other ecosystems `add` picks the version `update` would: the newest one the
 project's platform can use, judged by `engines.node`, `rust-version`,
@@ -1129,8 +1129,8 @@ Cargo, a dependency group for Python, `testImplementation` and the other
 configurations for Gradle. For a .NET project it is `PackageReference`, or the
 name of a `.props` file the project imports. Without it, the package goes to the manifest's
 regular dependencies. A new Python group, or `optional:<extra>`, is created.
-A section the manifest cannot take exits 1, and the message lists the ones it
-can. LibMan has one section, `library`.
+A section that no chosen project can take exits 1, and the message lists the
+ones it can. LibMan has one section, `library`.
 
 `--source` chooses where the package comes from, for the ecosystems whose
 manifest records it: a LibMan provider (`cdnjs`, `jsdelivr`, or `unpkg`) or a

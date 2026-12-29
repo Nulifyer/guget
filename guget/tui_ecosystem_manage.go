@@ -779,6 +779,7 @@ func (m *App) addEcoPackageKinds(name, version string, kinds []string, targets [
 	return m.writeEcoChanges("Not added", start, name, func(ctx context.Context) ecoWrite {
 		req := addRequest{name: name, source: from, targets: targets, kinds: kinds}
 		req.leave(func(i int) error { return ecoAddSourceProblem(targets[i], source, sourceName, name, version) })
+		newSections := req.place()
 		if len(req.targets) == 0 {
 			return ecoWrite{problem: req.left[0].err.Error()}
 		}
@@ -802,6 +803,11 @@ func (m *App) addEcoPackageKinds(name, version string, kinds []string, targets [
 		}
 		hint := ecoLockfileHint(plan.touched, plan.locked...)
 		refused, refusal, touched, lockLeft := plan.refused, plan.refusal, plan.touched, lockNotesAt(dir, plan.lockLeft, plan.lockLeftFiles)
+		for _, p := range req.targets {
+			if note := newSections[p]; note != "" {
+				unasked = append(unasked, note)
+			}
+		}
 		lockLeft = append(unasked, lockLeft...)
 		raises := raisesNote(targets[0].adapter, changes, name)
 		return ecoWrite{changes: changes, selects: name, restores: slices.ContainsFunc(touched, workspaceRestore), eco: targets[0].project.Ecosystem, touched: touched, summary: func(changed int) string {
@@ -898,7 +904,7 @@ type addPlace struct {
 // addKinds are the kinds each target takes the add in, from the places it
 // offers: its own default when the chosen place was the default one, as
 // the CLI's add takes each project's default; otherwise the chosen kind,
-// which the adapter refuses, saying why, for a target without it. So a
+// and the add leaves a target without it (addRequest.place). So a
 // project under central package management gets its version in its own
 // Directory.Packages.props, and one without it a PackageReference.
 func addKinds(chosen addPlace, targetPlaces [][]ecosystem.AddPlace) []string {

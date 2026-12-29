@@ -71,26 +71,20 @@ func (r *cliRuntime) planEcoAddCommand(ctx context.Context, inv *cliInvocation, 
 	if version != "" && !validAddVersion(first, version) {
 		return mutationPlan{}, inv.fail(ExitUsage, "invalid --version %q: not a %s version", version, displayName)
 	}
-	req := addRequest{name: name, targets: targets, kinds: make([]string, len(targets))}
-	newSections := map[*ecoProject]string{}
-	for i, p := range targets {
+	req := addRequest{name: name, targets: targets, kinds: slices.Repeat([]string{args.value("kind", "")}, len(targets))}
+	for _, p := range targets {
 		chosen, err := chooseSource(p, args.value("source", ""))
 		if err != nil {
 			return mutationPlan{}, inv.fail(ExitUsage, "invalid --source: %v", err)
 		}
 		req.source = chosen
-		pm, err := packageManagerOf(p.adapter)
-		if err != nil {
+		if _, err := packageManagerOf(p.adapter); err != nil {
 			return mutationPlan{}, inv.fail(ExitRefused, "edit refused: %v", err)
 		}
-		kind, created, err := addKind(pm, p, args.value("kind", ""))
-		if err != nil {
-			return mutationPlan{}, inv.fail(ExitUsage, "invalid --kind: %v", err)
-		}
-		req.kinds[i] = kind
-		if created {
-			newSections[p] = fmt.Sprintf("%s: new section %s", ecoProjectName(p), kind)
-		}
+	}
+	newSections := req.place()
+	if targets = req.targets; len(targets) == 0 {
+		return mutationPlan{}, inv.fail(ExitUsage, "invalid --kind: %v", req.left[0].err)
 	}
 
 	metaCtx, cancel := metadataContext(ctx, inv)
