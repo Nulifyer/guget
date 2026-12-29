@@ -4,7 +4,6 @@ import (
 	"fmt"
 	"slices"
 
-	"github.com/nulifyer/guget/internal/ecosystem"
 	"github.com/nulifyer/guget/internal/logging"
 	"github.com/nulifyer/guget/internal/model"
 )
@@ -23,63 +22,41 @@ type ecoSettled struct {
 	partial bool
 }
 
-// alsoMoving are the indirect declarations of targets whose package has an
-// update for a direct one: a Go module moves in every go.mod.
-func alsoMoving(targets []*ecoProject, includePinned bool) []ecoRef {
-	moving := map[string]bool{}
-	for _, l := range ecoListRows(targets, "", true) {
-		if l.row.Direct && l.row.EditSupported && l.model != nil && (l.model.UpdateTo() != "" || l.model.PastHold != "") && (includePinned || !l.stays()) {
-			moving[model.PackageKey(l.ref.Project.Ecosystem, l.row.Package)] = true
-		}
-	}
-	var refs []ecoRef
-	for _, p := range targets {
-		for i, dep := range p.project.Dependencies {
-			if dep.Role == ecosystem.RoleIndirect && moving[model.PackageKey(p.project.Ecosystem, dep.Name)] {
-				refs = append(refs, ecoRef{p, i})
-			}
-		}
-	}
-	return refs
-}
-
-// settleEcoUpdate settles update without PACKAGE for targets, projects of the
-// workspace's projects, with the function Ctrl+U uses (model.Settle). listed
-// are the rows of targets. stable is set for a policy that takes versions a
-// project cannot use, which are then warned of.
+// settleEcoUpdate settles update without PACKAGE for targets, some of the
+// workspace's projects. It covers the rows the TUI's package list has
+// (packageListRows): of All Projects, of the one target as if it were selected,
+// or of several as All Projects has them. model.Settle settles them, as it does
+// for Ctrl+U. listed are the CLI's rows of targets. stable is set for a policy
+// that takes versions a project cannot use, which are then warned of.
 func settleEcoUpdate(projects, targets []*ecoProject, listed []ecoListed, all, includePinned, stable bool) ecoSettled {
 	var out ecoSettled
-	at := map[string]int{}
-	var packages [][]ecoRef
-	add := func(ref ecoRef) {
-		key := model.PackageKey(ref.project.project.Ecosystem, ref.project.project.Dependencies[ref.index].Name)
-		i, seen := at[key]
-		if !seen {
-			i = len(packages)
-			at[key], packages = i, append(packages, nil)
-		}
-		packages[i] = append(packages[i], ref)
+	var rows []packageRow
+	rowsBy := packageListRows(projects, targets, all || len(targets) > 1, "")
+	for _, id := range ecosystemOrder {
+		rows = append(rows, rowsBy[id]...)
 	}
-	var also []ecoRef
-	if all {
-		also = alsoMoving(targets, includePinned)
-	}
-	for _, p := range targets {
-		for i, dep := range p.project.Dependencies {
-			if ref := (ecoRef{p, i}); dep.Role != ecosystem.RoleIndirect || slices.Contains(also, ref) {
-				add(ref)
-			}
-		}
-	}
+	_, packages := updatePackages(rows)
 	s := settleEcoPackages(projects, packages, includePinned, all)
+	// A selected project has a row for each declaration; a package is written
+	// and reported once.
+	at := map[string]int{}
+	var settled [][]model.SettledMove
+	for _, moves := range s.packages {
+		for _, move := range moves {
+			key := model.PackageKey(move.Ref.Project.Ecosystem, move.Ref.Dependency().Name)
+			i, seen := at[key]
+			if !seen {
+				i = len(settled)
+				at[key], settled = i, append(settled, nil)
+			}
+			settled[i] = append(settled[i], move)
+		}
+	}
 
 	var movedRefs []model.Ref
 	var movedTo []string
 	byRef := map[ecoRef]model.SettledMove{}
-	for _, moves := range s.packages {
-		if len(moves) == 0 {
-			continue
-		}
+	for _, moves := range settled {
 		first := moves[0].Ref
 		name, id := first.Dependency().Name, string(first.Project.Ecosystem)
 		what := fmt.Sprintf("%s (%s)", name, id)

@@ -23,7 +23,7 @@ guget why PKG --project W --format json               # paths to a transitive pa
 guget graph [PKG] --project W --format json          # nodes + requires; which projects share a package
 guget add PKG --project W/app --dry-run --format json
 guget update PKG --project W --dry-run --format json
-guget update --project W --dry-run --format json      # every outdated package
+guget update --project W --dry-run --format json      # every outdated package, Go // indirect too
 guget remove PKG --project W --dry-run --format json
 guget restore --project W
 ```

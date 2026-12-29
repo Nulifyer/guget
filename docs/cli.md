@@ -807,9 +807,10 @@ guget update --project ./src --file App/App.csproj
 guget update --project ./src --restore
 ```
 
-`update` without a package moves every outdated direct package of the
-workspace, or of the `--file` targets, to its update target. A package is
-outdated when `list --outdated --direct` would list it. `--ecosystem` limits
+`update` without a package moves every outdated package the projects of the
+workspace, or the `--file` targets, declare to its update target. These are the
+packages `list --outdated` lists, and the ones the TUI's `Ctrl+U` covers on All
+Projects. Go's `// indirect` requirements are among them. `--ecosystem` limits
 the run to some ecosystems. Exact pins are skipped with a warning unless you
 pass `--include-pinned`, a [pinned range](#pinned-ranges) moves only inside
 itself and is skipped and counted when nothing newer is inside it, and

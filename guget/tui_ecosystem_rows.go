@@ -78,13 +78,53 @@ func (p *ecoProject) pins() bool {
 	return slices.ContainsFunc(p.project.Dependencies, func(dep ecosystem.Dependency) bool { return len(dep.PinsFor) > 0 })
 }
 
-// ecoRows builds the rows of projects' dependencies. In All Projects (merge)
+// packageListRows are the rows the package list shows, by ecosystem: those of
+// projects, some of the workspace's all. Merged, as in All Projects, the
+// declarations of a package are one row, and filter keeps one ecosystem;
+// otherwise they are the rows of a selected project. Update without PACKAGE
+// takes what it covers from here too (updatePackages).
+func packageListRows(all, projects []*ecoProject, merge bool, filter ecosystem.ID) map[ecosystem.ID][]packageRow {
+	rowsBy := make(map[ecosystem.ID][]packageRow)
+	for _, id := range ecosystemOrder {
+		if merge && filter != "" && filter != id {
+			continue
+		}
+		var of []*ecoProject
+		for _, p := range projects {
+			if p.project.Ecosystem == id {
+				of = append(of, p)
+			}
+		}
+		if len(of) > 0 {
+			rowsBy[id] = ecoRowsOf(all, of, merge)
+		}
+	}
+	return rowsBy
+}
+
+// updatePackages are the rows of rows a bulk update covers, and the
+// declarations of each: what Ctrl+U, and update without PACKAGE outside NuGet,
+// settle. What stays, and why, is for model.Settle to say.
+func updatePackages(rows []packageRow) (shown []packageRow, packages [][]ecoRef) {
+	for _, row := range rows {
+		if row.rule == nil && row.eco != nil {
+			shown, packages = append(shown, row), append(packages, row.eco.refs)
+		}
+	}
+	return shown, packages
+}
+
+func (m *App) ecoRows(projects []*ecoProject, merge bool) []packageRow {
+	return ecoRowsOf(m.eco.projects, projects, merge)
+}
+
+// ecoRowsOf builds the rows of projects' dependencies. In All Projects (merge)
 // the declarations of a package in several projects are one row; an
 // imported file's declarations are its importers' there, so it has rows of
-// its own only for its pins. A project's rows see the workspace's other projects of its
-// ecosystem, which can share a version entry with it. Dependencies the
-// list does not show (a NuGet PackageDownload) have no row.
-func (m *App) ecoRows(projects []*ecoProject, merge bool) []packageRow {
+// its own only for its pins. A project's rows see the other projects of its
+// ecosystem in all, the workspace's, which can share a version entry with it.
+// Dependencies the list does not show (a NuGet PackageDownload) have no row.
+func ecoRowsOf(all, projects []*ecoProject, merge bool) []packageRow {
 	ws := &model.Workspace{}
 	owners := make(map[*model.Project]*ecoProject)
 	views := make([]*model.Project, 0, len(projects))
@@ -108,7 +148,7 @@ func (m *App) ecoRows(projects []*ecoProject, merge bool) []packageRow {
 			views = append(views, add(p))
 			ids[p.project.Ecosystem] = true
 		}
-		for _, p := range m.eco.projects {
+		for _, p := range all {
 			if ids[p.project.Ecosystem] && !slices.Contains(projects, p) {
 				add(p)
 			}

@@ -16,7 +16,7 @@ func planSummary(document planDocument) string {
 	return strings.Join(rows, " | ")
 }
 
-// update without PACKAGE moves every outdated direct package of the scope to
+// update without PACKAGE moves every outdated package of the scope to
 // its update target (also with --latest). Exact pins are left alone unless --include-pinned
 // is given.
 func TestUpdateWithoutPackageUpdatesEveryOutdatedPackage(t *testing.T) {

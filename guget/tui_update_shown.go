@@ -84,13 +84,7 @@ type ecoCount struct {
 func (m *App) planShownUpdate() shownUpdatePlan {
 	var plan shownUpdatePlan
 	byEco := map[ecosystem.ID]int{}
-	var shown []packageRow
-	var packages [][]ecoRef
-	for _, row := range m.packages.rows {
-		if row.rule == nil && row.eco != nil {
-			shown, packages = append(shown, row), append(packages, row.eco.refs)
-		}
-	}
+	shown, packages := updatePackages(m.packages.rows)
 	plan.settled = settleEcoPackages(m.eco.projects, packages, false, m.updatesEveryProject(scopeSelected))
 	for i, row := range shown {
 		moves := plan.settled.packages[i]

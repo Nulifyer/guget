@@ -389,6 +389,10 @@ suggests `go work edit -dropreplace=<path>`.
 or the replacement version of a `go.work` `replace`. `go.mod` names one exact
 version, so the version replaces the old one.
 
+`Ctrl+U` and `guget update` without a module also update the `// indirect`
+requirements, each to its own update target. To move one module and only what
+it needs, use `u` or `guget update MODULE`.
+
 In a `go.mod`, Guget writes the rest of what `go get path@version` writes,
 following the module's own graph, as with `GOWORK=off`:
 

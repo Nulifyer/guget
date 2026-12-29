@@ -470,25 +470,15 @@ func renderNameCell(r *model.Row, width int, selected bool) string {
 // Projects every project's rows in one section per ecosystem.
 func (m *App) rebuildPackageRows() {
 	m.packages.settled.wanted = true
-	var rows []packageRow
+	projects, merge := m.eco.projects, true
 	if eco := m.selectedEco(); eco != nil {
-		rows = m.sortedPackageRows(m.ecoRows([]*ecoProject{eco}, false))
-	} else {
-		rowsBy := make(map[ecosystem.ID][]packageRow)
-		for _, id := range ecosystemOrder {
-			if m.eco.filter != "" && m.eco.filter != id {
-				continue
-			}
-			var projects []*ecoProject
-			for _, p := range m.eco.projects {
-				if p.project.Ecosystem == id {
-					projects = append(projects, p)
-				}
-			}
-			rowsBy[id] = m.sortedPackageRows(m.ecoRows(projects, true))
-		}
-		rows = sectionRows(ecosystemOrder, rowsBy)
+		projects, merge = []*ecoProject{eco}, false
 	}
+	rowsBy := packageListRows(m.eco.projects, projects, merge, m.eco.filter)
+	for _, rows := range rowsBy {
+		m.sortedPackageRows(rows) // in place
+	}
+	rows := sectionRows(ecosystemOrder, rowsBy)
 
 	m.packages.rows = rows
 	m.detailRow, m.detailUpdates = nil, nil

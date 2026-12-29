@@ -18,7 +18,8 @@ import (
 
 // answeringAdapter is a real adapter with the test's answers in place of a
 // registry's: versions by package name, or by "folder package" where one
-// project gets an answer of its own.
+// project gets an answer of its own, or by "folder package role" where one of
+// its sections does.
 type answeringAdapter struct {
 	ecosystem.Adapter
 	answers map[string]ecosystem.Assessment
@@ -50,7 +51,11 @@ func (a *answeringAdapter) Load(root string, files []string) ([]ecosystem.Projec
 func (a *answeringAdapter) Assess(_ context.Context, projects []ecosystem.Project, emit func(project, dep int, a ecosystem.Assessment)) {
 	for i, project := range projects {
 		for j, d := range project.Dependencies {
-			answer, ok := a.answers[filepath.Base(filepath.Dir(project.Manifest))+" "+d.Name]
+			dir := filepath.Base(filepath.Dir(project.Manifest))
+			answer, ok := a.answers[dir+" "+d.Name+" "+string(d.Role)]
+			if !ok {
+				answer, ok = a.answers[dir+" "+d.Name]
+			}
 			if !ok {
 				answer, ok = a.answers[d.Name]
 			}
@@ -93,15 +98,14 @@ type bulkCase struct {
 	answers          map[string]ecosystem.Assessment
 	readOnly         []string
 	references       map[string][]string
-	// file is the one project to update; empty updates all of them.
+	// file is the one project to update; empty updates all of them. only is the
+	// one ecosystem the list shows (e) and --ecosystem names.
 	file   string
+	only   ecosystem.ID
 	policy string
 	// moves are the declarations Ctrl+U leaves at another version, sorted,
-	// as "folder package spec". update leaves the same ones there, unless
-	// differs is set: updated are then its own.
-	moves   []string
-	differs bool
-	updated []string
+	// as "folder package spec". update leaves the same ones there.
+	moves []string
 }
 
 func (tc bulkCase) write(t *testing.T) string {
@@ -125,7 +129,7 @@ func (tc bulkCase) serve(t *testing.T) {
 	serveGoModules(t, tc.goMods, tc.goLatest)
 	useFakeManagers(t, func(a ecosystem.Adapter) ecosystem.Adapter {
 		switch a.ID() {
-		case ecosystem.Maven, ecosystem.Cargo, ecosystem.PyPI:
+		case ecosystem.Maven, ecosystem.Cargo, ecosystem.PyPI, ecosystem.LibMan:
 			return &answeringAdapter{Adapter: a, answers: tc.answers, readOnly: tc.readOnly, references: tc.references}
 		}
 		return a
@@ -183,6 +187,14 @@ func (tc bulkCase) ctrlUMoves(t *testing.T) (moves []string, said string) {
 	} else {
 		selectProjectFile(t, g.m, filepath.Join(root, filepath.FromSlash(tc.file)))
 	}
+	for range ecosystemOrder {
+		if g.m.eco.filter != tc.only {
+			g.m.cycleEcosystemFilter(1)
+		}
+	}
+	if g.m.eco.filter != tc.only {
+		t.Fatalf("the list shows %q, not %q", g.m.eco.filter, tc.only)
+	}
 	g.m.focus = focusPackages
 	g.handle(ctrl('u'))
 	g.settle()
@@ -209,6 +221,9 @@ func (tc bulkCase) updateMoves(t *testing.T) (moves []string, said string) {
 	args := []string{"update", "--project", root, "--format", "json"}
 	if tc.file != "" {
 		args = append(args, "--file", filepath.Join(root, filepath.FromSlash(tc.file)))
+	}
+	if tc.only != "" {
+		args = append(args, "--ecosystem", string(tc.only))
 	}
 	if tc.policy != "" {
 		args = append(args, "--update-target", tc.policy)
@@ -424,14 +439,11 @@ var bulkCases = []bulkCase{
 			"a/package.json": packageJSON("a", `"dependencies":{"plugin":"catalog:"}`), "b/package.json": packageJSON("b", `"dependencies":{"plugin":"catalog:","host":"^1.0.0"}`)},
 		npm:   peerDocs{"host": {{"1.0.0", ""}, {"2.0.0", ""}}, "plugin": {{"1.0.0", ""}, {"1.5.0", `"host":"^1.0.0"`}, {"2.0.0", `"host":"^2.0.0"`}}},
 		moves: []string{"a plugin ^1.5.0", "b plugin ^1.5.0"}},
-	// The one intended difference: Ctrl+U updates the rows it shows, and an
-	// indirect module has one; update covers the direct packages (docs/cli.md).
 	{name: "Go modules, one listed for another",
 		files:    map[string]string{"one/go.mod": "module example.com/one\n\ngo 1.21\n\nrequire example.com/a v1.0.0\n\nrequire example.com/b v1.0.0 // indirect\n"},
 		goMods:   map[string]string{"a@v1.0.0": "module example.com/a\n", "a@v1.1.0": "module example.com/a\n", "b@v1.0.0": "module example.com/b\n", "b@v1.1.0": "module example.com/b\n"},
 		goLatest: map[string]string{"a": "v1.1.0", "b": "v1.1.0"},
-		moves:    []string{"one example.com/a v1.1.0", "one example.com/b v1.1.0"},
-		differs:  true, updated: []string{"one example.com/a v1.1.0"}},
+		moves:    []string{"one example.com/a v1.1.0", "one example.com/b v1.1.0"}},
 	{name: "Go module direct in one project and indirect in another",
 		files: map[string]string{"one/go.mod": "module example.com/one\n\ngo 1.21\n\nrequire example.com/b v1.0.0\n",
 			"two/go.mod": "module example.com/two\n\ngo 1.21\n\nrequire example.com/b v1.0.0 // indirect\n"},
@@ -520,24 +532,100 @@ var bulkCases = []bulkCase{
 		files:   map[string]string{"one/requirements.txt": "-r ../base/requirements.txt\nb==1.0\n", "two/requirements.txt": "-r ../base/requirements.txt\nb===1.0\n", "base/requirements.txt": "a==1.0\n"},
 		answers: map[string]ecosystem.Assessment{"a": listing("2.0", "1.0"), "b": listing("2.0", "1.0")},
 		moves:   []string{"base a ==2.0", "one a ==2.0", "one b ==2.0", "two a ==2.0"}},
+	// Which declarations each side has in scope, by role.
+	{name: "npm sections",
+		files: map[string]string{"web/package.json": packageJSON("web", `"dependencies":{"a":"^1.0.0"},"devDependencies":{"b":"^1.0.0"},"peerDependencies":{"c":"^1.0.0"},"optionalDependencies":{"d":"^1.0.0"}`)},
+		npm:   peerDocs{"a": twoMajors, "b": twoMajors, "c": twoMajors, "d": twoMajors},
+		moves: []string{"web a ^2.0.0", "web b ^2.0.0", "web c ^2.0.0", "web d ^2.0.0"}},
+	{name: "Cargo sections",
+		files:   map[string]string{"one/Cargo.toml": crate("one", `a = "1.0.0"`, `b = { version = "1.0.0", optional = true }`) + "\n[dev-dependencies]\nc = \"1.0.0\"\n\n[build-dependencies]\nd = \"1.0.0\"\n"},
+		answers: map[string]ecosystem.Assessment{"a": listing("2.0.0", "1.0.0"), "b": listing("2.0.0", "1.0.0"), "c": listing("2.0.0", "1.0.0"), "d": listing("2.0.0", "1.0.0")},
+		moves:   []string{"one a 2.0.0", "one b 2.0.0", "one c 2.0.0", "one d 2.0.0"}},
+	{name: "Python sections",
+		files:   map[string]string{"one/pyproject.toml": "[build-system]\nrequires = [\"d==1.0\"]\n\n[project]\nname = \"one\"\nversion = \"1\"\ndependencies = [\"a==1.0\"]\n\n[project.optional-dependencies]\nx = [\"b==1.0\"]\n\n[dependency-groups]\ndev = [\"c==1.0\"]\n"},
+		answers: map[string]ecosystem.Assessment{"a": listing("2.0", "1.0"), "b": listing("2.0", "1.0"), "c": listing("2.0", "1.0"), "d": listing("2.0", "1.0")},
+		moves:   []string{"one a ==2.0", "one b ==2.0", "one c ==2.0", "one d ==2.0"}},
+	{name: "Maven parent, managed, BOM, provided, test and plugin",
+		files:   map[string]string{"one/pom.xml": mavenRoles},
+		answers: map[string]ecosystem.Assessment{"g:up": listing("2.0.0", "1.0.0"), "g:managed": listing("2.0.0", "1.0.0"), "g:bom": listing("2.0.0", "1.0.0"), "g:provided": listing("2.0.0", "1.0.0"), "g:test": listing("2.0.0", "1.0.0"), "g:plugin": listing("2.0.0", "1.0.0")},
+		moves:   []string{"one g:bom 2.0.0", "one g:managed 2.0.0", "one g:plugin 2.0.0", "one g:provided 2.0.0", "one g:test 2.0.0", "one g:up 2.0.0"}},
+	{name: "LibMan library and a vendored copy", only: ecosystem.LibMan,
+		files: map[string]string{"one/libman.json": `{"version":"1.0","defaultProvider":"cdnjs","libraries":[{"library":"jquery@3.6.0","destination":"wwwroot/lib/jq"}]}`,
+			"two/two.csproj":                           `<Project Sdk="Microsoft.NET.Sdk.Web"><PropertyGroup><TargetFramework>net8.0</TargetFramework></PropertyGroup></Project>`,
+			"two/wwwroot/lib/jquery/dist/jquery.js":    "/*! jQuery v3.5.0 */\n",
+			"two/wwwroot/lib/jquery/dist/package.json": "{}\n"},
+		answers: map[string]ecosystem.Assessment{"jquery": listing("3.7.0", "3.6.0", "3.5.0")},
+		moves:   []string{"one jquery 3.7.0"}},
+	{name: "one ecosystem of two", only: ecosystem.Cargo,
+		files:   map[string]string{"one/Cargo.toml": crate("one", `a = "1.0.0"`), "web/package.json": packageJSON("web", `"dependencies":{"a":"^1.0.0"}`)},
+		npm:     peerDocs{"a": twoMajors},
+		answers: map[string]ecosystem.Assessment{"a": listing("2.0.0", "1.0.0")},
+		moves:   []string{"one a 2.0.0"}},
+	{name: "pinned, held and read-only in one project", file: "one/Cargo.toml", readOnly: []string{"one d"},
+		files:   map[string]string{"one/Cargo.toml": crate("one", `a = "=1.0.0"`, `b = "~1.0.0"`, `c = "1.0.0"`, `d = "1.0.0"`), "two/Cargo.toml": crate("two", `c = "1.0.0"`)},
+		answers: map[string]ecosystem.Assessment{"a": listing("2.0.0", "1.0.0"), "b": listing("2.0.0", "1.0.0"), "c": listing("2.0.0", "1.0.0"), "d": listing("2.0.0", "1.0.0")},
+		moves:   []string{"one c 2.0.0"}},
+	{name: "one of two sections pinned, one project", file: "one/Cargo.toml",
+		files:   map[string]string{"one/Cargo.toml": crate("one", `a = "=1.0.0"`) + "\n[dev-dependencies]\na = \"1.0.0\"\n"},
+		answers: map[string]ecosystem.Assessment{"a": listing("2.0.0", "1.0.0")},
+		moves:   []string{"one a 2.0.0"}},
+	{name: "no answer for one of two sections", files: twoSections, answers: devFails},
+	{name: "no answer for one of two sections, one project", file: "one/Cargo.toml", files: twoSections, answers: devFails},
+	{name: "Go module only listed for another, one project", file: "two/go.mod",
+		files: map[string]string{"one/go.mod": "module example.com/one\n\ngo 1.21\n\nrequire example.com/b v1.0.0\n",
+			"two/go.mod": "module example.com/two\n\ngo 1.21\n\nrequire example.com/b v1.0.0 // indirect\n"},
+		goMods:   map[string]string{"b@v1.0.0": "module example.com/b\n", "b@v1.1.0": "module example.com/b\n"},
+		goLatest: map[string]string{"b": "v1.1.0"},
+		moves:    []string{"two example.com/b v1.1.0"}},
+	{name: "Go modules, no answer for one listed for another",
+		files:    map[string]string{"one/go.mod": "module example.com/one\n\ngo 1.21\n\nrequire example.com/a v1.0.0\n\nrequire example.com/gone v1.0.0 // indirect\n"},
+		goMods:   map[string]string{"a@v1.0.0": "module example.com/a\n", "a@v1.1.0": "module example.com/a\n"},
+		goLatest: map[string]string{"a": "v1.1.0"},
+		moves:    []string{"one example.com/a v1.1.0"}},
+	{name: "Go workspace replacement",
+		files: map[string]string{"go.work": "go 1.21\n\nuse ./one\n\nreplace example.com/b => example.com/b v1.0.0\n",
+			"one/go.mod": "module example.com/one\n\ngo 1.21\n\nrequire example.com/b v1.0.0 // indirect\n"},
+		goMods:   map[string]string{"b@v1.0.0": "module example.com/b\n", "b@v1.1.0": "module example.com/b\n"},
+		goLatest: map[string]string{"b": "v1.1.0"},
+		moves:    []string{"root example.com/b v1.1.0"}},
 }
 
-// Both settle with model.Settle. The one case that differs says why.
+var (
+	twoMajors   = [][2]string{{"1.0.0", ""}, {"2.0.0", ""}}
+	twoSections = map[string]string{"one/Cargo.toml": crate("one", `a = "1.0.0"`) + "\n[dev-dependencies]\na = \"1.0.0\"\n"}
+	devFails    = map[string]ecosystem.Assessment{"one a dev": {Err: "a: not found"}, "a": listing("2.0.0", "1.0.0")}
+)
+
+const mavenRoles = `<project>
+<parent><groupId>g</groupId><artifactId>up</artifactId><version>1.0.0</version><relativePath/></parent>
+<artifactId>one</artifactId>
+<dependencyManagement><dependencies>
+  <dependency><groupId>g</groupId><artifactId>managed</artifactId><version>1.0.0</version></dependency>
+  <dependency><groupId>g</groupId><artifactId>bom</artifactId><version>1.0.0</version><type>pom</type><scope>import</scope></dependency>
+</dependencies></dependencyManagement>
+<dependencies>
+  <dependency><groupId>g</groupId><artifactId>provided</artifactId><version>1.0.0</version><scope>provided</scope></dependency>
+  <dependency><groupId>g</groupId><artifactId>test</artifactId><version>1.0.0</version><scope>test</scope></dependency>
+</dependencies>
+<build><plugins>
+  <plugin><groupId>g</groupId><artifactId>plugin</artifactId><version>1.0.0</version></plugin>
+</plugins></build>
+</project>
+`
+
+// Both take what they cover from packageListRows and settle it with
+// model.Settle.
 func TestCtrlUAndUpdateWriteTheSameVersions(t *testing.T) {
 	for _, tc := range bulkCases {
 		t.Run(tc.name, func(t *testing.T) {
 			tc.serve(t)
 			shown, status := tc.ctrlUMoves(t)
 			updated, stderr := tc.updateMoves(t)
-			want := tc.moves
-			if tc.differs {
-				want = tc.updated
-			}
 			if !slices.Equal(shown, tc.moves) {
 				t.Errorf("ctrl+u moved %q, want %q\n%s", shown, tc.moves, status)
 			}
-			if !slices.Equal(updated, want) {
-				t.Errorf("update moved %q, want %q\n%s", updated, want, stderr)
+			if !slices.Equal(updated, tc.moves) {
+				t.Errorf("update moved %q, want %q\n%s", updated, tc.moves, stderr)
 			}
 		})
 	}

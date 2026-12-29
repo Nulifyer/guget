@@ -236,7 +236,7 @@ func mutationVerbSpec(verb string, order int) cliVerbSpec {
 	case "update":
 		spec.Summary = "update one package, or every outdated package"
 		spec.Positionals[0].Optional = true
-		spec.Description = "Update the version of PACKAGE where it is owned, in whichever ecosystem declares it: NuGet, or npm, LibMan, Go, Cargo, Python, and Maven/Gradle. Without PACKAGE, update every outdated direct package. Every project of the workspace is covered unless --file names some.\nWithout a version selector each declaration moves to its update target under the update-target policy, as u does in the TUI. One with nothing newer is left unchanged."
+		spec.Description = "Update the version of PACKAGE where it is owned, in whichever ecosystem declares it: NuGet, or npm, LibMan, Go, Cargo, Python, and Maven/Gradle. Without PACKAGE, update every outdated package the projects declare, as Ctrl+U does in the TUI. Every project of the workspace is covered unless --file names some.\nWithout a version selector each declaration moves to its update target under the update-target policy, as u does in the TUI. One with nothing newer is left unchanged."
 		selectors = append(selectors, versionSelectorFlags("update")...)
 		spec.Topics = append(spec.Topics,
 			helpTopic{"The version written", "--latest does the same as no selector, as in earlier releases. --version writes the version you name, even when the project's frameworks or platform cannot use it, as v does in the TUI.\n" +
@@ -245,7 +245,7 @@ func mutationVerbSpec(verb string, order int) cliVerbSpec {
 				"It asks only on a terminal and never with --format json or jsonl: there it exits 4 and lists them in alsoUpdates. --include-needed says yes in advance, with --include-pinned when one is pinned. --dry-run lists them without asking.\n" +
 				"--version writes PACKAGE alone."},
 			helpTopic{"Scope", "Without --file, update covers every project that references PACKAGE, as U does in the TUI. The workspace is the current directory or --project, so running it in one project's directory covers that project. --all says the same. When more than one ecosystem declares PACKAGE, choose one with --ecosystem."},
-			helpTopic{"Without PACKAGE", "update moves every outdated direct package of the workspace, or of the --file targets, to its update target: the packages guget list --outdated --direct reports.\n" +
+			helpTopic{"Without PACKAGE", "update moves every outdated package the projects of the workspace, or the --file targets, declare to its update target: the packages guget list --outdated reports, Go // indirect requirements included.\n" +
 				"Exact pins are skipped, and a pinned range moves only inside itself and is skipped when nothing newer is inside it, unless --include-pinned is given.\n" +
 				"Each package is planned and written on its own; with --restore, one restore runs at the end: of every project of the edited ecosystems, or of the --file targets and the projects their edits affect."},
 			helpTopic{"Exact pins", "Exact pins are skipped, and one in a manifest named with --file is refused (exit 4), unless --include-pinned is given, which moves it keeping its form.\n" +

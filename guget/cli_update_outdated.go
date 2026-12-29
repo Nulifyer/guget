@@ -172,8 +172,8 @@ type outdatedPackage struct {
 	up ecoUpdate
 }
 
-// runUpdateOutdated is update without PACKAGE: every outdated direct
-// package of the scope, each updated as update PACKAGE would. A package is
+// runUpdateOutdated is update without PACKAGE: every outdated package the
+// projects of the scope declare, as Ctrl+U covers them. A package is
 // outdated when it has an update target under the policy, as in guget list
 // --outdated. Each NuGet package is its own plan and write; the others are
 // planned together and written with one transaction for the projects that
@@ -259,7 +259,7 @@ func (r *cliRuntime) runUpdateOutdated(ctx context.Context, inv *cliInvocation, 
 		return inv.fail(ExitUsage, "--file target is not a project of the selected ecosystems: %s", rest[0])
 	}
 
-	// Ask every source about every direct package of the scope at once,
+	// Ask every source about every declared package of the scope at once,
 	// NuGet's while the other ecosystems' registries answer.
 	type nugetCandidate struct {
 		project *msbuild.ParsedProject
@@ -313,14 +313,12 @@ func (r *cliRuntime) runUpdateOutdated(ctx context.Context, inv *cliInvocation, 
 	ecoDone.Add(1)
 	go func() {
 		defer ecoDone.Done()
-		assessCLIEcoProjects(metaCtx, slices.Concat(ecoTargets, pins), func(_ ecosystem.ID, dep ecosystem.Dependency) bool { return dep.Role != ecosystem.RoleIndirect })
+		assessCLIEcoProjects(metaCtx, slices.Concat(ecoTargets, pins), nil)
 		if !all {
 			// What shares an entry or a definition with a target decides
 			// its version too.
 			users, keep := entryUsers(projects, ecoTargets)
 			assessCLIEcoProjects(metaCtx, users, keep)
-		} else if also := alsoMoving(ecoTargets, args.bools["include-pinned"]); len(also) > 0 {
-			assessAlso(metaCtx, also)
 		}
 	}()
 	asked := requests
@@ -1214,7 +1212,7 @@ func ecoLimitNotes(listed, moves []ecoListed, held []*model.Blocker) []string {
 	}
 	var notes []*note
 	for _, l := range listed {
-		if !l.row.Direct || !l.row.EditSupported || l.model == nil || l.model.Offer.Capped == "" || len(l.model.Limits) == 0 {
+		if !l.row.EditSupported || l.model == nil || l.model.Offer.Capped == "" || len(l.model.Limits) == 0 {
 			continue
 		}
 		at := slices.IndexFunc(moves, func(m ecoListed) bool { return m.model == l.model })

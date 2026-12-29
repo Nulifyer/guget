@@ -139,25 +139,6 @@ func (r *cliRuntime) updateTogether(ctx context.Context, inv *cliInvocation, doc
 	return done, code, failure
 }
 
-// assessAlso asks the registries about refs, whose projects are assessed
-// already, and leaves their other assessments as they are.
-func assessAlso(ctx context.Context, refs []ecoRef) {
-	projects := ecoProjectsIn(refs)
-	copies := make([]*ecoProject, len(projects))
-	for i, p := range projects {
-		c := *p
-		copies[i] = &c
-	}
-	assessCLIEcoProjects(ctx, copies, func(id ecosystem.ID, dep ecosystem.Dependency) bool {
-		return slices.ContainsFunc(refs, func(ref ecoRef) bool {
-			return ref.project.project.Ecosystem == id && ref.project.project.Dependencies[ref.index].Name == dep.Name
-		})
-	})
-	for _, ref := range refs {
-		ref.project.assessments[ref.index] = copies[slices.Index(projects, ref.project)].assessments[ref.index]
-	}
-}
-
 // noteUpdated adds to doc the rows and the lockfiles left behind of up, the
 // update of p, as far as kept says it was written.
 func (r *cliRuntime) noteUpdated(doc *planDocument, p *outdatedPackage, up, kept ecoUpdate, batch updateBatch, projects []*ecoProject, restore bool) {

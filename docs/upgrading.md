@@ -129,3 +129,11 @@ matching that text.
 - `Ctrl+U` updates every outdated package the list shows.
 - `a` and `A` do nothing. Press `v` to pick a version past the update target.
 - `T` draws the [package graph](tui.md#browse-dependencies-and-release-notes).
+
+## If you ran a release candidate
+
+- `guget update` without a package now also updates Go's `// indirect`
+  requirements, as `Ctrl+U` does, with `--file` too. A module Guget cannot look
+  up, such as a private one, now makes the run exit 7 when it is only an
+  indirect requirement. To update one module, name it:
+  `guget update example.com/module`.
