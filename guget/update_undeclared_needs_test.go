@@ -61,7 +61,7 @@ const vProperty = `<Project><PropertyGroup><V>1.0.0</V></PropertyGroup></Project
 // moves, and a second run changes nothing.
 func TestBulkUpdatesLeaveWhatCannotRestore(t *testing.T) {
 	for _, tc := range unmetNeedCases {
-		t.Run(tc.name, func(t *testing.T) {
+		t.Run(tc.name, bubble(func(t *testing.T) {
 			tc.feeds = map[string][]goldenFeedPackage{"feed": unmetNeedFeed}
 			tc.serve(t)
 			keyed, said := tc.ctrlUMoves(t)
@@ -104,7 +104,7 @@ func TestBulkUpdatesLeaveWhatCannotRestore(t *testing.T) {
 			if moves, _ := again.updateMoves(t); len(moves) > 0 {
 				t.Errorf("a second update moves %q", moves)
 			}
-		})
+		}))
 	}
 }
 

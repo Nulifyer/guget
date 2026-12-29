@@ -183,7 +183,7 @@ func TestListTargetsWhatUpdateWrites(t *testing.T) {
 			continue // the user's pick, not the update target
 		}
 		tc.file, tc.all = "", false // list covers every project
-		t.Run(tc.name, func(t *testing.T) {
+		t.Run(tc.name, bubble(func(t *testing.T) {
 			tc.serve(t)
 			if i >= nuget && tc.feeds == nil {
 				tc.serveNuGet(t)
@@ -237,7 +237,7 @@ func TestListTargetsWhatUpdateWrites(t *testing.T) {
 			if !slices.Equal(got, outdated) {
 				t.Errorf("list --outdated has %q, want %q", got, outdated)
 			}
-		})
+		}))
 	}
 	if targets == 0 {
 		t.Error("no row had an update target")

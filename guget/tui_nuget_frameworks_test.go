@@ -41,7 +41,7 @@ func TestUpdateGivesEachFrameworkDefinitionItsOwnNewest(t *testing.T) {
 		{"central, one framework each", "Directory.Packages.props", central, project(net8, versionA), project(net9, versionA)},
 	} {
 		for _, from := range []string{"One.csproj", tc.shared} {
-			t.Run(tc.name+"/"+from, func(t *testing.T) {
+			t.Run(tc.name+"/"+from, bubble(func(t *testing.T) {
 				m, messages, root := newActionTestAppFiles(t, map[string]string{tc.shared: tc.file, "One.csproj": tc.one, "Two.csproj": tc.two}, actionTestPackages())
 				selectProjectFile(t, m, filepath.Join(root, from))
 				m.selectPackageByName("A")
@@ -50,7 +50,7 @@ func TestUpdateGivesEachFrameworkDefinitionItsOwnNewest(t *testing.T) {
 				if got := readFile(t, filepath.Join(root, tc.shared)); got != want {
 					t.Errorf("status %q; %s:\n%s", m.ctx.StatusLine, tc.shared, got)
 				}
-			})
+			}))
 		}
 	}
 }

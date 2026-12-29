@@ -105,7 +105,7 @@ func TestAddTakesTheNewestVersionThatInstalls(t *testing.T) {
 		{"a version named", "pinia", older, []string{"--version", "4.1.1"}, "^4.1.1", ExitSuccess, "", ""},
 		{"the stable target", "pinia", older, []string{"--update-target", "stable"}, "^4.1.1", ExitSuccess, "", ""},
 	} {
-		t.Run(tc.name, func(t *testing.T) {
+		t.Run(tc.name, bubble(func(t *testing.T) {
 			registry := serveNpmAdds(t, piniaDocs)
 			root := t.TempDir()
 			manifest := filepath.Join(root, "package.json")
@@ -144,7 +144,7 @@ func TestAddTakesTheNewestVersionThatInstalls(t *testing.T) {
 			if tc.want != "" && !strings.Contains(strings.ReplaceAll(readFile(t, manifest), " ", ""), `"`+tc.pkg+`":"`+tc.want+`"`) {
 				t.Errorf("/ writes:\n%s", readFile(t, manifest))
 			}
-		})
+		}))
 	}
 }
 

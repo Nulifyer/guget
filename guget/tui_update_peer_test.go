@@ -136,7 +136,7 @@ func TestUpdateAsksOnceForEveryPackageItNeeds(t *testing.T) {
 			want: `{"name":"web","devDependencies":{"@vitest/ui":">=3.0.0","vitest":"^4.0.18"}}`},
 		{name: "nothing needed", press: "left-pad", manifest: four, want: strings.Replace(four, "^1.0.0", "^1.3.0", 1)},
 	} {
-		t.Run(tc.name, func(t *testing.T) {
+		t.Run(tc.name, bubble(func(t *testing.T) {
 			d := docs()
 			if tc.change != nil {
 				tc.change(d)
@@ -175,7 +175,7 @@ func TestUpdateAsksOnceForEveryPackageItNeeds(t *testing.T) {
 			if tc.asks != "" && (!strings.HasPrefix(m.ctx.StatusLine, "✓ Updated "+tc.press+" to 4.0.18") || !strings.Contains(m.ctx.StatusLine, "with @vitest/")) {
 				t.Fatalf("status %q", m.ctx.StatusLine)
 			}
-		})
+		}))
 	}
 }
 
@@ -249,7 +249,7 @@ func TestUpdateStopsWhereAPartnerMust(t *testing.T) {
 		return strings.Join(out, ", ")
 	}
 	for _, press := range []string{"vitest", "@vitest/ui", "ctrl+u"} {
-		t.Run(press, func(t *testing.T) {
+		t.Run(press, bubble(func(t *testing.T) {
 			m, manifest := newPeerApp(t, before, docs)
 			if got, want := updates(m), "@vitest/coverage-v8 3.2.7, @vitest/ui 3.2.7, vitest 3.2.7"; got != want {
 				t.Fatalf("offers %q, want %q", got, want)
@@ -267,7 +267,7 @@ func TestUpdateStopsWhereAPartnerMust(t *testing.T) {
 			if got, want := updates(m), "@vitest/coverage-v8 , @vitest/ui , vitest "; got != want {
 				t.Fatalf("still offers %q, want %q", got, want)
 			}
-		})
+		}))
 	}
 }
 

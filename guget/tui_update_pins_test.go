@@ -173,7 +173,7 @@ func TestUpdatesFromAllProjectsAskBeforeMovingExactPins(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			for _, key := range []rune{'u', 'U'} {
-				t.Run(string(key), func(t *testing.T) {
+				t.Run(string(key), bubble(func(t *testing.T) {
 					m, root := newEcoFilesApp(t, tc.files, map[string][]string{tc.pkg: tc.versions})
 					pinnedPath, freePath := filepath.Join(root, tc.pinned), filepath.Join(root, tc.free)
 					pinnedProject := ecoProjectAt(t, m, root, tc.pinned)
@@ -217,10 +217,10 @@ func TestUpdatesFromAllProjectsAskBeforeMovingExactPins(t *testing.T) {
 					if got := readFile(t, pinnedPath); !strings.Contains(got, tc.pinMovedByU) {
 						t.Errorf("%c moved the pin to:\n%s\nwant %s", key, got, tc.pinMovedByU)
 					}
-				})
+				}))
 			}
 
-			t.Run("in its own project", func(t *testing.T) {
+			t.Run("in its own project", bubble(func(t *testing.T) {
 				if tc.readOnly {
 					return
 				}
@@ -234,7 +234,7 @@ func TestUpdatesFromAllProjectsAskBeforeMovingExactPins(t *testing.T) {
 				if strings.Contains(got, tc.pin) || !strings.Contains(got, tc.pinMovedByU) {
 					t.Errorf("u in the project wrote:\n%s\nwant %s", got, tc.pinMovedByU)
 				}
-			})
+			}))
 		})
 	}
 }

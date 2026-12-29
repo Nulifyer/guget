@@ -66,7 +66,7 @@ var unrelatedConditionShapes = func() []updateShape {
 // u edits A where it is written with unrelated conditions around it.
 func TestQuickUpdateAllowsConditionsOnUnrelatedPropertiesAndItems(t *testing.T) {
 	for _, test := range unrelatedConditionShapes {
-		t.Run(test.name, func(t *testing.T) {
+		t.Run(test.name, bubble(func(t *testing.T) {
 			files := maps.Clone(test.files)
 			maps.Copy(files, restoredPackageImports("App.csproj"))
 			m, messages, root := newActionTestAppFiles(t, files, actionTestPackages())
@@ -79,7 +79,7 @@ func TestQuickUpdateAllowsConditionsOnUnrelatedPropertiesAndItems(t *testing.T) 
 			if after := readFile(t, path); after != want {
 				t.Fatalf("unexpected source edit:\n%s", after)
 			}
-		})
+		}))
 	}
 }
 
@@ -88,7 +88,7 @@ func TestQuickUpdateAllowsConditionsOnUnrelatedPropertiesAndItems(t *testing.T) 
 func TestReadySDKQuickUpdateNeedsNoSDKProcess(t *testing.T) {
 	for _, extension := range []string{".csproj", ".fsproj", ".vbproj"} {
 		for _, state := range []string{"fresh", "restored"} {
-			t.Run(extension+"/"+state, func(t *testing.T) {
+			t.Run(extension+"/"+state, bubble(func(t *testing.T) {
 				project := `<Project Sdk="Microsoft.NET.Sdk"><PropertyGroup><TargetFramework>net8.0</TargetFramework></PropertyGroup><ItemGroup><PackageReference Include="A" Version="1.0.0"/><PackageReference Include="B" Version="1.0.0"/></ItemGroup></Project>`
 				files := map[string]string{
 					"App" + extension:       project,
@@ -119,7 +119,7 @@ func TestReadySDKQuickUpdateNeedsNoSDKProcess(t *testing.T) {
 				if err != nil || plan.Len() != 1 {
 					t.Fatalf("the CLI's plan: len=%d err=%v", plan.Len(), err)
 				}
-			})
+			}))
 		}
 	}
 }

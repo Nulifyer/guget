@@ -526,6 +526,10 @@ func TestGraphOpensOnThePackageListsPackageOnly(t *testing.T) {
 // Under the drawing, a vulnerable package the project declares names the key
 // that moves it, if one does.
 func TestGraphNamesTheKeyThatMovesADeclaredPackage(t *testing.T) {
+	bubble(testGraphNamesTheKeyThatMovesADeclaredPackage)(t)
+}
+
+func testGraphNamesTheKeyThatMovesADeclaredPackage(t *testing.T) {
 	for _, tt := range []struct {
 		name     string
 		versions []ecosystem.PublishedVersion

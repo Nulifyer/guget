@@ -97,31 +97,31 @@ func TestRepeatedQuickUpdatesProcessEveryPackage(t *testing.T) {
 }
 
 func TestMutationSelectionPolicies(t *testing.T) {
-	t.Run("add selects new package", func(t *testing.T) {
+	t.Run("add selects new package", bubble(func(t *testing.T) {
 		m, messages, _ := newActionTestApp(t, "")
 		executeActionCmd(t, m, addToSelected(m, "C", "1.0.0"))
 		finishActionReload(t, m, messages)
 		if selectedActionPackage(m) != "C" {
 			t.Fatalf("selected=%s", selectedActionPackage(m))
 		}
-	})
-	t.Run("remove keeps neighboring row", func(t *testing.T) {
+	}))
+	t.Run("remove keeps neighboring row", bubble(func(t *testing.T) {
 		m, messages, _ := newActionTestApp(t, `<Project><ItemGroup><PackageReference Include="A" Version="1.0.0"/><PackageReference Include="B" Version="1.0.0"/><PackageReference Include="C" Version="1.0.0"/></ItemGroup></Project>`)
 		executeActionCmd(t, m, removeNamed(t, m, "A"))
 		finishActionReload(t, m, messages)
 		if selectedActionPackage(m) != "B" || m.packages.cursor != 0 {
 			t.Fatalf("selected=%s cursor=%d", selectedActionPackage(m), m.packages.cursor)
 		}
-	})
-	t.Run("remove last package", func(t *testing.T) {
+	}))
+	t.Run("remove last package", bubble(func(t *testing.T) {
 		m, messages, _ := newActionTestApp(t, `<Project><ItemGroup><PackageReference Include="A" Version="1.0.0"/></ItemGroup></Project>`)
 		executeActionCmd(t, m, removeNamed(t, m, "A"))
 		finishActionReload(t, m, messages)
 		if len(m.packages.rows) != 0 || m.packages.cursor != 0 {
 			t.Fatalf("rows=%v cursor=%d", m.packages.rows, m.packages.cursor)
 		}
-	})
-	t.Run("version picker preserves identity", func(t *testing.T) {
+	}))
+	t.Run("version picker preserves identity", bubble(func(t *testing.T) {
 		m, messages, _ := newActionTestApp(t, "")
 		openPicker(t, m)
 		m.ecoPicker.cursor = 1
@@ -130,8 +130,8 @@ func TestMutationSelectionPolicies(t *testing.T) {
 		if selectedActionPackage(m) != "A" || m.packages.cursor != 1 {
 			t.Fatalf("selected=%s cursor=%d", selectedActionPackage(m), m.packages.cursor)
 		}
-	})
-	t.Run("navigation during save wins", func(t *testing.T) {
+	}))
+	t.Run("navigation during save wins", bubble(func(t *testing.T) {
 		m, messages, _ := newActionTestApp(t, "")
 		cmd := m.handleKey(ui.KeyPress(ui.Key{Code: 'u'}))
 		m.movePackageCursor(1)
@@ -140,8 +140,8 @@ func TestMutationSelectionPolicies(t *testing.T) {
 		if selectedActionPackage(m) != "B" {
 			t.Fatalf("selected=%s", selectedActionPackage(m))
 		}
-	})
-	t.Run("ordinary reload preserves identity", func(t *testing.T) {
+	}))
+	t.Run("ordinary reload preserves identity", bubble(func(t *testing.T) {
 		m, messages, path := newActionTestApp(t, "")
 		data, err := os.ReadFile(path)
 		if err != nil {
@@ -156,7 +156,7 @@ func TestMutationSelectionPolicies(t *testing.T) {
 		if selectedActionPackage(m) != "A" || m.packages.cursor != 1 {
 			t.Fatalf("selected=%s cursor=%d", selectedActionPackage(m), m.packages.cursor)
 		}
-	})
+	}))
 }
 
 func TestFailedOrNoOpWritesReleaseSavingState(t *testing.T) {

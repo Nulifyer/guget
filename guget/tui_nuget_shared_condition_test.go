@@ -110,7 +110,7 @@ func TestUpdateMarksReadersOfAnEntryInAnotherFile(t *testing.T) {
 		{"the central entry from its other reader", "Two.csproj", "1.1.0", central, []string{"One.csproj A", "Two.csproj A"}},
 		{"an override", "One.csproj", "1.0.0", central, []string{"One.csproj A"}},
 	} {
-		t.Run(tc.name, func(t *testing.T) {
+		t.Run(tc.name, bubble(func(t *testing.T) {
 			m, messages, root := newActionTestAppFiles(t, tc.files, actionTestPackages())
 			selectProjectFile(t, m, filepath.Join(root, tc.from))
 			for i := range m.packages.rows {
@@ -126,6 +126,6 @@ func TestUpdateMarksReadersOfAnEntryInAnotherFile(t *testing.T) {
 			if got := editedDeclarations(m); !slices.Equal(got, tc.marked) {
 				t.Errorf("edited %q, want %q", got, tc.marked)
 			}
-		})
+		}))
 	}
 }

@@ -164,7 +164,7 @@ func TestUpdatePassesOverDroppedVersions(t *testing.T) {
 			"old/old.csproj":           "<Project><PropertyGroup><TargetFramework>net8.0</TargetFramework></PropertyGroup><ItemGroup><PackageReference Include=\"C\" /></ItemGroup></Project>",
 		}, []goldenFeedPackage{needsC, droppedC}, "Directory.Packages: B 10.0.0, C 10.0.0"},
 	} {
-		t.Run(tc.name, func(t *testing.T) {
+		t.Run(tc.name, bubble(func(t *testing.T) {
 			root := linkedCLIRoot(t, tc.files, tc.feed)
 			code, stdout, stderr := runHermetic(t, "update", "--all", "--project", root)
 			want := ExitSuccess
@@ -179,7 +179,7 @@ func TestUpdatePassesOverDroppedVersions(t *testing.T) {
 			if got := writtenVersions(t, root, tc.files); got != tc.want {
 				t.Errorf("ctrl+u: wrote %s, want %s", got, tc.want)
 			}
-		})
+		}))
 	}
 }
 

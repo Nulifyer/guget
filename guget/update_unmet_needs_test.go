@@ -55,7 +55,7 @@ func TestUpdatesLeaveAVersionWhoseDependencyIsMissing(t *testing.T) {
 			if beside {
 				name, refs, other = tc.name+", beside another", append(refs, "G", "1.0.0"), []string{"one.csproj G 2.0.0"}
 			}
-			t.Run(name, func(t *testing.T) {
+			t.Run(name, bubble(func(t *testing.T) {
 				work := bulkCase{file: "one/one.csproj", feeds: oneFeed(lackingFeed...), files: map[string]string{"one/one.csproj": netProject(refs...)}}
 				work.serve(t)
 				var own []string
@@ -129,7 +129,7 @@ func TestUpdatesLeaveAVersionWhoseDependencyIsMissing(t *testing.T) {
 				g.run(g.m.applyEcoVersion(selectedRow(g.m), "2.0.0", scopeSelected))
 				g.settle()
 				check("v", movedIn(t, root, before, nil), []string{"one.csproj " + tc.pkg + " 2.0.0"}, g.m.ctx.StatusLine, tc.why)
-			})
+			}))
 		}
 	}
 }
@@ -160,7 +160,7 @@ func TestAMissingDependencyIsCertainOnlyWhenEverySourceAnswered(t *testing.T) {
 		{"a folder may have it", "Ghosted", folder, nil, true, "could not read Ghost to check"},
 		{"a folder may have the version", "Future", folder, nil, true, "could not read CmpA to check"},
 	} {
-		t.Run(tc.name, func(t *testing.T) {
+		t.Run(tc.name, bubble(func(t *testing.T) {
 			work := bulkCase{file: "one/one.csproj", feeds: map[string][]goldenFeedPackage{"main": lackingFeed, "other": tc.other},
 				files: map[string]string{"NuGet.Config": tc.config, "one/one.csproj": netProject(tc.pkg, "1.0.0")}}
 			work.serve(t)
@@ -189,7 +189,7 @@ func TestAMissingDependencyIsCertainOnlyWhenEverySourceAnswered(t *testing.T) {
 			if moves, status := work.ctrlUMoves(t); !slices.Equal(moves, want) || !strings.Contains(status, said) {
 				t.Errorf("Ctrl+U moves %q:\n%s", moves, status)
 			}
-		})
+		}))
 	}
 }
 

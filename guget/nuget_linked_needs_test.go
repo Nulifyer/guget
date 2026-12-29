@@ -85,7 +85,7 @@ func TestUpdateAsksForPackagesLinkedProjectsDeclare(t *testing.T) {
 		{"Ctrl+U on one project", "Lib.csproj", "", alone, keyCtrlU},
 		{"Ctrl+U on All Projects", "", "", strings.Replace(all, "Far: Base 1", "Far: Base 2", 1), keyCtrlU},
 	} {
-		t.Run(tc.name, func(t *testing.T) {
+		t.Run(tc.name, bubble(func(t *testing.T) {
 			m, messages, root := newActionTestAppFiles(t, files, linkedNeedsFeed())
 			m.selectProjectByKey("")
 			if tc.project != "" {
@@ -120,7 +120,7 @@ func TestUpdateAsksForPackagesLinkedProjectsDeclare(t *testing.T) {
 					t.Errorf("said %q %d times, status %q\n%s", note, got, m.ctx.StatusLine, said)
 				}
 			}
-		})
+		}))
 	}
 	for _, tc := range []struct {
 		name, want string
@@ -136,7 +136,7 @@ func TestUpdateAsksForPackagesLinkedProjectsDeclare(t *testing.T) {
 		{"cli --version", alone, []string{"update", "Top", "--version", "2.0.0", "--all"}, ExitSuccess},
 		{"cli bulk", strings.Replace(all, "Far: Base 1", "Far: Base 2", 1), []string{"update", "--all"}, ExitSuccess},
 	} {
-		t.Run(tc.name, func(t *testing.T) {
+		t.Run(tc.name, bubble(func(t *testing.T) {
 			root := linkedCLIRoot(t, files, linkedNeedsFeed())
 			code, _, stderr := runHermetic(t, append(tc.args, "--project", root)...)
 			if got := versions(root); code != tc.code || got != tc.want {
@@ -147,7 +147,7 @@ func TestUpdateAsksForPackagesLinkedProjectsDeclare(t *testing.T) {
 			if want := strings.HasSuffix(tc.name, "--file"); warned != want {
 				t.Errorf("warned %v, want %v:\n%s", warned, want, stderr)
 			}
-		})
+		}))
 	}
 }
 

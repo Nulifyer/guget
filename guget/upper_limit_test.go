@@ -79,7 +79,7 @@ var limitCases = []limitCase{
 // When a newer Auto allows Sub 2.0.0, both move together.
 func TestUpperLimitStopsTheMoveBelowIt(t *testing.T) {
 	for _, tc := range limitCases {
-		t.Run(tc.name+"/update --all", func(t *testing.T) {
+		t.Run(tc.name+"/update --all", bubble(func(t *testing.T) {
 			root := linkedCLIRoot(t, limitFiles(), limitFeed(tc.lifted, tc.between))
 			if !tc.lifted {
 				target, limit := "", ""
@@ -110,8 +110,8 @@ func TestUpperLimitStopsTheMoveBelowIt(t *testing.T) {
 					t.Fatalf("run %d: note %q shown %d times\nstderr=%s", run, stops, strings.Count(stderr, stops), stderr)
 				}
 			}
-		})
-		t.Run(tc.name+"/u", func(t *testing.T) {
+		}))
+		t.Run(tc.name+"/u", bubble(func(t *testing.T) {
 			m, messages, root := newActionTestAppFiles(t, limitFiles(), limitFeed(tc.lifted, tc.between))
 			m.selectProjectByKey("")
 			m.rebuildPackageRows()
@@ -151,8 +151,8 @@ func TestUpperLimitStopsTheMoveBelowIt(t *testing.T) {
 			if got := limitVersionsIn(t, root); got != tc.want {
 				t.Fatalf("%s, want %s; status %q", got, tc.want, m.ctx.StatusLine)
 			}
-		})
-		t.Run(tc.name+"/ctrl+u", func(t *testing.T) {
+		}))
+		t.Run(tc.name+"/ctrl+u", bubble(func(t *testing.T) {
 			m, messages, root := newActionTestAppFiles(t, limitFiles(), limitFeed(tc.lifted, tc.between))
 			m.selectProjectByKey("")
 			m.rebuildPackageRows()
@@ -163,7 +163,7 @@ func TestUpperLimitStopsTheMoveBelowIt(t *testing.T) {
 			if got := limitVersionsIn(t, root); got != tc.want {
 				t.Fatalf("%s, want %s; status %q", got, tc.want, m.ctx.StatusLine)
 			}
-		})
+		}))
 	}
 }
 

@@ -104,11 +104,11 @@ func TestBulkUpdateSaysWhyRowsAreReadOnly(t *testing.T) {
 		{bulkCase{name: "a version Guget cannot tell", feeds: oneFeed(packageA, packageB), files: map[string]string{"one/one.csproj": undecided}},
 			[]string{"1 read-only declaration(s) of A not checked: $(V) has 2 definitions in one.csproj, and guget cannot tell which applies"}},
 	} {
-		t.Run(tc.name, func(t *testing.T) {
+		t.Run(tc.name, bubble(func(t *testing.T) {
 			for by, said := range bothSay(t, tc.bulkCase) {
 				saysOnce(t, by, said, about, tc.want...)
 			}
-		})
+		}))
 	}
 }
 
@@ -166,13 +166,13 @@ func TestBulkUpdateGroupsWhatProjectsHoldBack(t *testing.T) {
 			[]string{"Top: Base 1.0.0 in a.csproj and 1 other project needs >=2.0.0"},
 			[]string{"Top: Base 1.0.0 in a.csproj and 1 other project needs >=2.0.0"}},
 	} {
-		t.Run(tc.name, func(t *testing.T) {
+		t.Run(tc.name, bubble(func(t *testing.T) {
 			said := bothSay(t, tc.bulkCase)
 			// The status line and the entry's last line say the last case too.
 			lines := slices.DeleteFunc(strings.Split(said["Ctrl+U"], "\n"), func(line string) bool { return strings.Contains(line, "; r restores") })
 			saysOnce(t, "Ctrl+U", strings.Join(lines, "\n"), tc.about, tc.tui...)
 			saysOnce(t, "update", said["update"], tc.about, tc.cli...)
-		})
+		}))
 	}
 }
 
@@ -204,14 +204,14 @@ func TestBulkUpdateThatMovesNothingSaysWhy(t *testing.T) {
 			[]string{"g:a stays in app: it shares its version with g:b, and no newer version fits both", "g:b stays in app: it shares its version with g:a, and no newer version fits both"},
 			[]string{"g:a (maven) left unchanged in app: it shares its version with g:b, and no newer version fits both", "g:b (maven) left unchanged in app: it shares its version with g:a, and no newer version fits both"}},
 	} {
-		t.Run(tc.name, func(t *testing.T) {
+		t.Run(tc.name, bubble(func(t *testing.T) {
 			said := bothSay(t, tc.bulkCase)
 			if !strings.Contains(said["Ctrl+U"], "Nothing shown to update") || !strings.Contains(said["update"], "no outdated packages") {
 				t.Errorf("something moves:\n%s\n%s", said["Ctrl+U"], said["update"])
 			}
 			saysOnce(t, "Ctrl+U", said["Ctrl+U"], tc.about, tc.tui...)
 			saysOnce(t, "update", said["update"], tc.about, tc.cli...)
-		})
+		}))
 	}
 }
 

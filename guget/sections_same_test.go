@@ -81,7 +81,7 @@ func (c sectionCase) inSection(t *testing.T, root, kind string) *goldenApp {
 // project, as update does.
 func TestUpdateCoversEverySectionOfAProject(t *testing.T) {
 	for _, tc := range sectionCases {
-		t.Run(tc.name, func(t *testing.T) {
+		t.Run(tc.name, bubble(func(t *testing.T) {
 			tc.serve(t)
 			for _, path := range []string{"update", tc.kinds[0], tc.kinds[1]} {
 				root := tc.write(t)
@@ -98,7 +98,7 @@ func TestUpdateCoversEverySectionOfAProject(t *testing.T) {
 					t.Errorf("%s moved %q, want %q: %s", path, got, tc.moves, said)
 				}
 			}
-		})
+		}))
 	}
 }
 
@@ -116,7 +116,7 @@ func TestUpdateKeepsAHeldSectionInsideItsRange(t *testing.T) {
 // remove takes what d on that section's row takes.
 func TestKindChoosesTheSection(t *testing.T) {
 	for _, tc := range sectionCases {
-		t.Run(tc.name, func(t *testing.T) {
+		t.Run(tc.name, bubble(func(t *testing.T) {
 			tc.serve(t)
 			for _, kind := range tc.kinds {
 				root := tc.write(t)
@@ -126,10 +126,10 @@ func TestKindChoosesTheSection(t *testing.T) {
 					t.Errorf("update --kind %s: code %d, %q and %q: %s", kind, code, own, other, stderr)
 				}
 			}
-		})
+		}))
 	}
 	for _, tc := range sectionCases {
-		t.Run("remove "+tc.name, func(t *testing.T) {
+		t.Run("remove "+tc.name, bubble(func(t *testing.T) {
 			for i, kind := range tc.kinds {
 				root := tc.write(t)
 				_, before := tc.specs(root, kind)
@@ -155,7 +155,7 @@ func TestKindChoosesTheSection(t *testing.T) {
 					t.Errorf("d in %s leaves %q and %q: %s", kind, own, other, g.m.ctx.StatusLine)
 				}
 			}
-		})
+		}))
 	}
 }
 
