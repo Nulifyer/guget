@@ -56,10 +56,6 @@ type cliMetadata struct {
 	// are read from instead (capReader): fetched apart, so a package
 	// that fails there makes no warning.
 	limits *cliMetadata
-	// ceilings are the references the update target keeps back, set in
-	// limits once an update without PACKAGE has chosen its versions: its
-	// nested updates choose by the same ones (capReader.ceilings).
-	ceilings *[2]*nuget.Ceilings
 }
 
 // metadataContext bounds the metadata phase with the default timeout unless

@@ -276,7 +276,7 @@ func TestNuGetAdapterUpdateVersionMatchesStaticEditPlan(t *testing.T) {
 			}
 			edited++
 			change, err := manifestChange(adapter.UpdateVersion(context.Background(), nil, project, j, "9.0.0"))
-			plan, _, _, planErr := nuget.PlanPackageMutation("update", d.Name, "9.0.0", []nuget.MutationTarget{{Project: parsed[i]}}, nuget.MutationOptions{})
+			plan, _, planErr := nuget.PlanPackageMutation("update", d.Name, "9.0.0", []nuget.MutationTarget{{Project: parsed[i]}}, nuget.MutationOptions{})
 			if err != nil {
 				// A version past a held range is refused by both, the same way.
 				if planErr == nil || planErr.Error() != err.Error() {

@@ -149,7 +149,7 @@ func TestVersionOverrideEditsMatchDotnet(t *testing.T) {
 			cliRepo := oracle.workspace(t, test.files)
 			before := snapshotFiles(t, repo)
 			withoutDotnet(t, func() {
-				plan, _, _, err := nuget.PlanPackageMutation("update", "Oracle.A", "3.0.0", []nuget.MutationTarget{{Project: parsed}}, nuget.MutationOptions{})
+				plan, _, err := nuget.PlanPackageMutation("update", "Oracle.A", "3.0.0", []nuget.MutationTarget{{Project: parsed}}, nuget.MutationOptions{})
 				if err != nil {
 					t.Fatalf("TUI plan: %v", err)
 				}

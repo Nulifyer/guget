@@ -5,43 +5,21 @@ import (
 	"slices"
 
 	"github.com/nulifyer/guget/internal/ecosystem"
-	"github.com/nulifyer/guget/internal/updates"
 )
 
-// togetherTries bounds the sets of versions Together weighs.
+// togetherTries bounds the sets of versions coupling.together weighs.
 const togetherTries = 200
 
-// Together are the other declarations of ws that must move for refs[i] to
-// move to to[i], each with its version, by the adapter's
-// ecosystem.UpdateBlockers: what the new versions need, what those need in
-// turn, and so on, so that one question can name them all. A declaration
-// whose own range allows a version that fits is not one of them: only its
-// lockfile moves. moves is empty when nothing else has to change.
+// together is start and, after it, the other declarations that must move for
+// it, each with its version, by the adapter's ecosystem.UpdateBlockers: what
+// the new versions need, what those need in turn, and so on, so that one
+// question can name them all. A declaration whose own range allows a version
+// that fits is not one of them: only its lockfile moves.
 //
-// Each takes u's own version when that fits, else the newest usable
-// version that does. When none fits, or a declaration cannot be edited,
-// stop is the need that is left unmet. waiting names a package needed
-// whose versions have not arrived. With everyProject, an update of all
-// projects, what the ones that restore with refs' need counts too
-// (ecosystem.LinkedBlockers).
-func Together(ws *Workspace, refs []Ref, to []string, policy updates.Policy, everyProject bool) (moves []Move, stop *Blocker, waiting string) {
-	if len(refs) == 0 {
-		return nil, nil, ""
-	}
-	t := &coupling{ws: ws, sharers: newSharers(ws), policy: policy, everyProject: everyProject}
-	start := make([]Move, len(refs))
-	for i, ref := range refs {
-		start[i] = Move{ref, to[i]}
-	}
-	all, stop, ok := t.together(start)
-	if !ok {
-		return nil, stop, t.waiting
-	}
-	return all[len(refs):], nil, ""
-}
-
-// together is start and, after it, the moves it needs; ok is false when stop
-// or t.waiting keeps it from going ahead.
+// Each takes u's own version when that fits, else the newest usable version
+// that does. When none fits, or a declaration cannot be edited, ok is false
+// and stop is the need that is left unmet. With t.waiting set instead, the
+// versions of the package it names have not arrived.
 func (t *coupling) together(start []Move) (all []Move, stop *Blocker, ok bool) {
 	set := moveSet{}
 	for _, move := range start {
@@ -74,8 +52,9 @@ type moveSet map[place]string
 type coupling struct {
 	ws      *Workspace
 	sharers *sharers
-	policy  updates.Policy
-	// everyProject is Together's.
+	// everyProject is set for an update of all projects: what the ones that
+	// restore with a moved declaration's need counts too
+	// (ecosystem.LinkedBlockers).
 	everyProject bool
 	// definitions counts the other packages that take their version from the
 	// definition a move writes (VersionDefinition) as its consumers, and
@@ -105,7 +84,7 @@ func (t *coupling) offersOf(ref Ref) *offers {
 	if o := t.offers[ref]; o != nil {
 		return o
 	}
-	o := &offers{row: NewRow([]Ref{ref}, t.policy), consumers: t.consumers(ref), usable: map[string]bool{}}
+	o := &offers{row: NewRow([]Ref{ref}, ""), consumers: t.consumers(ref), usable: map[string]bool{}}
 	if t.offers == nil {
 		t.offers = map[Ref]*offers{}
 	}

@@ -429,13 +429,8 @@ type cliRuntime struct {
 	// are the versions it settled for the package's declarations: the nested
 	// update writes those, and leaves a declaration it has none for.
 	settledVersions []plannedDefinition
-	// limitMetadata, set for an update without PACKAGE's nested runs, is
-	// the run's metadata of every package that may cap an update
-	// (capReader), so the nested updates need not fetch it again.
-	limitMetadata *cliMetadata
 	// companionsAsked are the packages withCompanions asked for, by
-	// lower-cased ID and project, answered or not: a nested update does
-	// not ask again.
+	// lower-cased ID and project, answered or not: none is asked for again.
 	companionsAsked map[[2]string]bool
 	// bulk, set for an update without PACKAGE and its nested runs, is
 	// what they read once and share (bulkShare).

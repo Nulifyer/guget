@@ -26,8 +26,6 @@ type MutationTarget struct {
 // MutationOptions are the front end's choices for PlanPackageMutation.
 type MutationOptions struct {
 	Context         context.Context
-	SkipLocked      bool // bulk updates leave exact [x.y.z] pins alone
-	RefuseLocked    bool // explicit updates of an exact pin are refused
 	RemoveInherited bool
 	// SelectVersion, when set, chooses each update target's version instead
 	// of the plan's single version, from the project and its installed
@@ -74,15 +72,6 @@ const PinnedSkipOperation = "skip (pinned)"
 // operation.
 const UnchangedOperation = "unchanged"
 
-// PinnedPackageError refuses an explicit update of an exact version pin.
-type PinnedPackageError struct {
-	Package, Version, Owner string
-}
-
-func (e PinnedPackageError) Error() string {
-	return fmt.Sprintf("%q is pinned to %s in %s", e.Package, e.Version, e.Owner)
-}
-
 // BuildMutationPlan plans verb for packageID in every project with default
 // options.
 func BuildMutationPlan(verb, packageID, version string, projects []*msbuild.ParsedProject) (editplan.Plan, []PlanRow, error) {
@@ -94,24 +83,23 @@ func buildMutationPlanContext(ctx context.Context, verb, packageID, version stri
 	for _, project := range projects {
 		targets = append(targets, MutationTarget{Project: project})
 	}
-	plan, rows, _, err := PlanPackageMutation(verb, packageID, version, targets, MutationOptions{Context: ctx})
+	plan, rows, err := PlanPackageMutation(verb, packageID, version, targets, MutationOptions{Context: ctx})
 	return plan, rows, err
 }
 
 // PlanPackageMutation is the shared scope and ownership policy for both front
 // ends. Every file edit is prepared before the resulting transaction can apply.
-func PlanPackageMutation(verb, packageID, version string, targets []MutationTarget, options MutationOptions) (editplan.Plan, []PlanRow, int, error) {
+func PlanPackageMutation(verb, packageID, version string, targets []MutationTarget, options MutationOptions) (editplan.Plan, []PlanRow, error) {
 	if verb != "remove" && !(verb == "update" && options.SelectVersion != nil) {
 		if err := projectedit.ValidateVersion(version); err != nil {
-			return editplan.Plan{}, nil, 0, err
+			return editplan.Plan{}, nil, err
 		}
 	}
 	var operations []projectedit.Operation
 	values := make(map[string][]projectedit.ValueEdit) // by file
 	var valueFiles []string
 	var rows []PlanRow
-	var skippedRows []PlanRow
-	skipped := 0
+	var unchanged []PlanRow
 	packageSeen := false
 	appendOperation := func(kind projectedit.Kind, path, operation, targetVersion string) {
 		operations = append(operations, projectedit.Operation{Kind: kind, Path: path, Package: packageID, Version: targetVersion})
@@ -121,12 +109,12 @@ func PlanPackageMutation(verb, packageID, version string, targets []MutationTarg
 		project := target.Project
 		if verb == "update" || verb == "remove" {
 			if err := sdkProblem(project, packageID); err != nil {
-				return editplan.Plan{}, nil, skipped, err
+				return editplan.Plan{}, nil, err
 			}
 		}
 		if verb == "update" {
 			if err := declarationProblem(project, packageID); err != nil {
-				return editplan.Plan{}, nil, skipped, err
+				return editplan.Plan{}, nil, err
 			}
 		}
 		var installed *msbuild.PackageReference
@@ -150,15 +138,15 @@ func PlanPackageMutation(verb, packageID, version string, targets []MutationTarg
 				location = msbuild.AddTarget{Kind: msbuild.AddTargetCPM, FilePath: central}
 			}
 			if central := ProjectCPMTarget(project); central != "" && location.Kind != msbuild.AddTargetCPM {
-				return editplan.Plan{}, nil, skipped, fmt.Errorf("%s uses central package management; choose %s as the add location", project.FileName, central)
+				return editplan.Plan{}, nil, fmt.Errorf("%s uses central package management; choose %s as the add location", project.FileName, central)
 			}
 			if !supportedMutationOwner(location.FilePath) {
-				return editplan.Plan{}, nil, skipped, fmt.Errorf("unsupported add target %s; choose a project or .props file", location.FilePath)
+				return editplan.Plan{}, nil, fmt.Errorf("unsupported add target %s; choose a project or .props file", location.FilePath)
 			}
 			if location.Kind == msbuild.AddTargetCPM {
 				addCentral, err := planCentralAdd(options.Pending, project, location.FilePath, packageID, version)
 				if err != nil {
-					return editplan.Plan{}, nil, skipped, err
+					return editplan.Plan{}, nil, err
 				}
 				if addCentral {
 					appendOperation(projectedit.AddVersion, location.FilePath, "add central version", version)
@@ -171,13 +159,13 @@ func PlanPackageMutation(verb, packageID, version string, targets []MutationTarg
 			if installed == nil {
 				continue
 			}
-			edits, siteRows, err := planVersionSites(project, target.Frameworks, packageID, version, *installed, options, &skipped)
+			edits, siteRows, err := planVersionSites(project, target.Frameworks, packageID, version, *installed, options)
 			if err != nil {
-				return editplan.Plan{}, nil, skipped, err
+				return editplan.Plan{}, nil, err
 			}
 			for _, row := range siteRows {
-				if row.Operation == PinnedSkipOperation || row.Operation == UnchangedOperation {
-					skippedRows = append(skippedRows, row)
+				if row.Operation == UnchangedOperation {
+					unchanged = append(unchanged, row)
 				} else {
 					rows = append(rows, row)
 				}
@@ -197,56 +185,56 @@ func PlanPackageMutation(verb, packageID, version string, targets []MutationTarg
 				// A GlobalPackageReference applies to every project importing its
 				// file; removing it is always a shared-file edit.
 				if !options.RemoveInherited {
-					return editplan.Plan{}, nil, skipped, fmt.Errorf("package %q is a GlobalPackageReference in %s and applies to every project that imports that file; remove it from that file for all of them", packageID, declaration.ReferenceOwner)
+					return editplan.Plan{}, nil, fmt.Errorf("package %q is a GlobalPackageReference in %s and applies to every project that imports that file; remove it from that file for all of them", packageID, declaration.ReferenceOwner)
 				}
 				if !supportedMutationOwner(declaration.ReferenceOwner) {
-					return editplan.Plan{}, nil, skipped, fmt.Errorf("unsupported package owner %s; inherited removal is read-only", declaration.ReferenceOwner)
+					return editplan.Plan{}, nil, fmt.Errorf("unsupported package owner %s; inherited removal is read-only", declaration.ReferenceOwner)
 				}
 				appendOperation(projectedit.RemoveGlobalReference, declaration.ReferenceOwner, "remove global reference", "")
 				continue
 			}
 			local, err := projectedit.IncludesReferenceOn(options.Pending, project.FilePath, packageID)
 			if err != nil {
-				return editplan.Plan{}, nil, skipped, err
+				return editplan.Plan{}, nil, err
 			}
 			referenceOwner := project.ReferenceFileForPackage(packageID)
 			inherited := !sameMutationFile(referenceOwner, project.FilePath)
 			if inherited && !options.RemoveInherited {
-				return editplan.Plan{}, nil, skipped, fmt.Errorf("package %q is inherited by %s from %s; no project-owned reference can be removed safely", packageID, project.FileName, referenceOwner)
+				return editplan.Plan{}, nil, fmt.Errorf("package %q is inherited by %s from %s; no project-owned reference can be removed safely", packageID, project.FileName, referenceOwner)
 			}
 			if local {
 				appendOperation(projectedit.RemoveReference, project.FilePath, "remove reference", "")
 			}
 			if inherited {
 				if !supportedMutationOwner(referenceOwner) || !strings.HasSuffix(strings.ToLower(referenceOwner), ".props") {
-					return editplan.Plan{}, nil, skipped, fmt.Errorf("unsupported package owner %s; inherited removal is read-only", referenceOwner)
+					return editplan.Plan{}, nil, fmt.Errorf("unsupported package owner %s; inherited removal is read-only", referenceOwner)
 				}
 				appendOperation(projectedit.RemoveReference, referenceOwner, "remove reference", "")
 			}
 		default:
-			return editplan.Plan{}, nil, skipped, fmt.Errorf("unknown mutation %q", verb)
+			return editplan.Plan{}, nil, fmt.Errorf("unknown mutation %q", verb)
 		}
 	}
 	if verb != "add" && !packageSeen {
-		return editplan.Plan{}, nil, skipped, fmt.Errorf("package %q is not installed in the selected scope", packageID)
+		return editplan.Plan{}, nil, fmt.Errorf("package %q is not installed in the selected scope", packageID)
 	}
 	plan, err := projectedit.BuildPlanOn(options.Pending, operations...)
 	if err != nil {
-		return editplan.Plan{}, nil, skipped, err
+		return editplan.Plan{}, nil, err
 	}
 	if len(valueFiles) > 0 {
 		changes := plan.Changes()
 		for _, file := range valueFiles {
 			change, err := projectedit.PlanSetValues(file, values[file])
 			if err != nil {
-				return editplan.Plan{}, nil, skipped, err
+				return editplan.Plan{}, nil, err
 			}
 			if !bytes.Equal(change.Before, change.After) {
 				changes = append(changes, change)
 			}
 		}
 		if plan, err = editplan.NewPlan(changes...); err != nil {
-			return editplan.Plan{}, nil, skipped, err
+			return editplan.Plan{}, nil, err
 		}
 	}
 	// The plan reports paths as given; rows name each owner by its
@@ -260,7 +248,7 @@ func PlanPackageMutation(verb, packageID, version string, targets []MutationTarg
 	for _, row := range rows {
 		path, err := projectedit.CanonicalPath(row.Path)
 		if err != nil {
-			return editplan.Plan{}, nil, skipped, err
+			return editplan.Plan{}, nil, err
 		}
 		key := path + "\x00" + row.Operation + "\x00" + row.Version + "\x00" + row.Property
 		if changed[path] && !seenRows[key] {
@@ -269,19 +257,19 @@ func PlanPackageMutation(verb, packageID, version string, targets []MutationTarg
 			seenRows[key] = true
 		}
 	}
-	seenSkips := make(map[string]bool)
-	for _, row := range skippedRows {
+	seenUnchanged := make(map[string]bool)
+	for _, row := range unchanged {
 		path, err := projectedit.CanonicalPath(row.Path)
 		if err != nil {
-			return editplan.Plan{}, nil, skipped, err
+			return editplan.Plan{}, nil, err
 		}
-		if !seenSkips[path] {
+		if !seenUnchanged[path] {
 			row.Path = path
 			actualRows = append(actualRows, row)
-			seenSkips[path] = true
+			seenUnchanged[path] = true
 		}
 	}
-	return plan, actualRows, skipped, nil
+	return plan, actualRows, nil
 }
 
 func ProjectCPMTarget(project *msbuild.ParsedProject) string {

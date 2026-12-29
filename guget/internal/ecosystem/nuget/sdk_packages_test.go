@@ -46,7 +46,7 @@ func TestSDKPackagesAreListedReadOnly(t *testing.T) {
 		t.Fatalf("SDK package support = %+v", support)
 	}
 	for _, verb := range []string{"update", "remove"} {
-		_, _, _, err := PlanPackageMutation(verb, "Test.Framework", "4.0.0", []MutationTarget{{Project: project}}, MutationOptions{})
+		_, _, err := PlanPackageMutation(verb, "Test.Framework", "4.0.0", []MutationTarget{{Project: project}}, MutationOptions{})
 		var sdkErr SDKPackageError
 		if !errors.As(err, &sdkErr) {
 			t.Fatalf("%s: %v", verb, err)

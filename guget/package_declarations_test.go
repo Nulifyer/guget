@@ -142,7 +142,7 @@ func TestUpdateRefusesVersionOnCentrallyManagedReference(t *testing.T) {
 	if !strings.HasPrefix(project.Declarations["pkg"].Problem, "NU1008") {
 		t.Fatalf("declaration = %+v", project.Declarations["pkg"])
 	}
-	_, _, _, err = nuget.PlanPackageMutation("update", "Pkg", "2.0.0", []nuget.MutationTarget{{Project: project}}, nuget.MutationOptions{})
+	_, _, err = nuget.PlanPackageMutation("update", "Pkg", "2.0.0", []nuget.MutationTarget{{Project: project}}, nuget.MutationOptions{})
 	if err == nil || !strings.Contains(err.Error(), "NU1008") || !strings.Contains(err.Error(), "VersionOverride") {
 		t.Fatalf("err = %v", err)
 	}
@@ -224,7 +224,7 @@ func TestGlobalPackageReferenceRemovalIsSharedFileEdit(t *testing.T) {
 	if _, _, err := nuget.BuildMutationPlan("remove", "Analyzer", "", []*msbuild.ParsedProject{project}); err == nil || !strings.Contains(err.Error(), "GlobalPackageReference") {
 		t.Fatalf("selected-project removal of a global package: err = %v", err)
 	}
-	plan, _, _, err := nuget.PlanPackageMutation("remove", "Analyzer", "", []nuget.MutationTarget{{Project: project}}, nuget.MutationOptions{RemoveInherited: true})
+	plan, _, err := nuget.PlanPackageMutation("remove", "Analyzer", "", []nuget.MutationTarget{{Project: project}}, nuget.MutationOptions{RemoveInherited: true})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -250,7 +250,7 @@ func TestInheritedCentralReferenceIsRemovedFromItsReferenceOwner(t *testing.T) {
 	if project.ReferenceFileForPackage("Shared") != buildProps || project.SourceFileForPackage("Shared") != central {
 		t.Fatalf("owners = %s, %s", project.ReferenceFileForPackage("Shared"), project.SourceFileForPackage("Shared"))
 	}
-	plan, _, _, err := nuget.PlanPackageMutation("remove", "Shared", "", []nuget.MutationTarget{{Project: project}}, nuget.MutationOptions{RemoveInherited: true})
+	plan, _, err := nuget.PlanPackageMutation("remove", "Shared", "", []nuget.MutationTarget{{Project: project}}, nuget.MutationOptions{RemoveInherited: true})
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -967,7 +967,7 @@ func (a *Adapter) editVersion(ctx context.Context, pending []edit.Change, projec
 	if d.Condition != "" && target.Frameworks == nil {
 		return nil, fmt.Errorf("%s no longer declares %s for %s; reload", parsed.FileName, d.Name, d.Condition)
 	}
-	plan, _, _, err := PlanPackageMutation("update", d.Name, version, []MutationTarget{target}, MutationOptions{Context: ctx})
+	plan, _, err := PlanPackageMutation("update", d.Name, version, []MutationTarget{target}, MutationOptions{Context: ctx})
 	if err != nil {
 		return nil, err
 	}
@@ -995,8 +995,7 @@ func editPending(pending []edit.Change, project ecosystem.Project, name, version
 	values := map[string][]projectedit.ValueEdit{}
 	var files []string
 	for _, target := range targets {
-		skipped := 0
-		edits, _, err := planVersionSites(target.Project, target.Frameworks, name, version, msbuild.PackageReference{}, options, &skipped)
+		edits, _, err := planVersionSites(target.Project, target.Frameworks, name, version, msbuild.PackageReference{}, options)
 		if err != nil {
 			return nil, err
 		}
@@ -1110,7 +1109,7 @@ func (a *Adapter) UpdateVersions(ctx context.Context, pending []edit.Change, pro
 			version, ok := byFrameworks[frameworksKey(frameworks)]
 			return version, ok
 		}}
-	plan, _, _, err := PlanPackageMutation("update", name, "", targets, options)
+	plan, _, err := PlanPackageMutation("update", name, "", targets, options)
 	if err != nil {
 		return ecosystem.Update{}, err
 	}

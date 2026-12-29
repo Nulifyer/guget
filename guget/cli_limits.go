@@ -62,7 +62,7 @@ func newCapReader(snapshot *workspaceSnapshot, metadata cliMetadata) *capReader 
 	if c := snapshot.caps; c != nil && snapshot.capsFor == key {
 		return c
 	}
-	c := &capReader{graph: nuget.NewProjectGraph(snapshot.ParsedProjects, nil), limits: limits, info: map[[2]string]*feed.PackageInfo{}, bounded: map[[2]string]bool{}, answers: map[[3]string]bool{}, ceilings: cmp.Or(limits.ceilings, new([2]*nuget.Ceilings))}
+	c := &capReader{graph: nuget.NewProjectGraph(snapshot.ParsedProjects, nil), limits: limits, info: map[[2]string]*feed.PackageInfo{}, bounded: map[[2]string]bool{}, answers: map[[3]string]bool{}, ceilings: new([2]*nuget.Ceilings)}
 	snapshot.caps, snapshot.capsFor = c, key
 	return c
 }
@@ -249,27 +249,15 @@ func limitRequests(snapshot *workspaceSnapshot, targets []*msbuild.ParsedProject
 }
 
 // withLimits is metadata with the packages that may cap an update of
-// packageIDs in targets read from limits when set, as an update without
-// PACKAGE hands them to its nested updates, or else fetched: from have
-// and those limitRequests asks for. A package that fails is left out
-// without a warning: it caps nothing.
+// packageIDs in targets fetched: those limitRequests asks for. A package that
+// fails is left out without a warning: it caps nothing.
 func (r *cliRuntime) withLimits(ctx context.Context, snapshot *workspaceSnapshot, targets []*msbuild.ParsedProject, packageIDs []string, metadata cliMetadata) cliMetadata {
-	if r.limitMetadata != nil {
-		metadata.limits = r.limitMetadata
-		return metadata
-	}
 	if ctx.Err() != nil {
 		return metadata
 	}
 	requests := limitRequests(snapshot, targets, packageIDs, metadata)
 	if len(requests) == 0 {
-		// metadata already holds every package that may cap the update.
-		// Say so, so that an update without PACKAGE hands it to its
-		// nested updates instead of each fetching them again.
-		limits := metadata
-		limits.limits = nil
-		metadata.limits = &limits
-		return metadata
+		return metadata // it already holds every package that may cap the update
 	}
 	fetched := r.fetchCLIMetadata(ctx, snapshot, requests)
 	limits := metadata
@@ -298,8 +286,8 @@ type companionMove struct {
 // Only an update about to be written asks for it, as it asks the sources
 // for packages no project references. A package that fails is left out.
 func (r *cliRuntime) withCompanions(ctx context.Context, snapshot *workspaceSnapshot, metadata cliMetadata, policy UpdateTarget, planned func(cliMetadata) []companionMove) cliMetadata {
-	if !policy.ChecksCompatibility() || r.limitMetadata != nil {
-		return metadata // a nested update writes what its run settled
+	if !policy.ChecksCompatibility() {
+		return metadata
 	}
 	return r.readDependencies(ctx, snapshot, metadata, func(metadata cliMetadata) (map[string][]string, func(string) string) {
 		reader := newCapReader(snapshot, metadata)

@@ -568,7 +568,7 @@ func (a *Adapter) AddDependency(ctx context.Context, pending []edit.Change, proj
 		}
 		return append([]edit.Change{change}, guards()...), nil
 	}
-	plan, _, _, err := PlanPackageMutation("add", name, version, []MutationTarget{target}, MutationOptions{Context: ctx, Pending: pending})
+	plan, _, err := PlanPackageMutation("add", name, version, []MutationTarget{target}, MutationOptions{Context: ctx, Pending: pending})
 	if err != nil {
 		return nil, err
 	}
@@ -637,7 +637,7 @@ func (a *Adapter) RemoveDependency(ctx context.Context, pending []edit.Change, p
 	if project.Imported {
 		// The file's own declaration: remove it there, for every project
 		// that imports it.
-		plan, _, _, err := PlanPackageMutation("remove", d.Name, "", []MutationTarget{{Project: parsed}}, MutationOptions{
+		plan, _, err := PlanPackageMutation("remove", d.Name, "", []MutationTarget{{Project: parsed}}, MutationOptions{
 			Context:         ctx,
 			RemoveInherited: true,
 			Pending:         pending,
@@ -647,7 +647,7 @@ func (a *Adapter) RemoveDependency(ctx context.Context, pending []edit.Change, p
 		}
 		return changesOf(plan, "removing "+d.Name)
 	}
-	plan, _, _, err := PlanPackageMutation("remove", d.Name, "", []MutationTarget{{Project: parsed}}, MutationOptions{Context: ctx, Pending: pending})
+	plan, _, err := PlanPackageMutation("remove", d.Name, "", []MutationTarget{{Project: parsed}}, MutationOptions{Context: ctx, Pending: pending})
 	if err != nil {
 		return nil, err
 	}

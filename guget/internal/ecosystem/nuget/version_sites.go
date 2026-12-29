@@ -205,10 +205,9 @@ func (e UnwrittenVersionError) Error() string {
 // planVersionSites plans updating packageID in project: the text at every
 // place its version is written, or with frameworks, at the places only
 // those frameworks read. Each place keeps its form: an exact pin stays a
-// pin, a hold is rewritten in its own form or left alone (as the options
-// say). With options.SelectVersion each place gets the target its own
+// pin, and a hold is rewritten in its own form. With options.SelectVersion each place gets the target its own
 // frameworks allow.
-func planVersionSites(project *msbuild.ParsedProject, frameworks []string, packageID, version string, installed msbuild.PackageReference, options MutationOptions, skipped *int) ([]siteEdit, []PlanRow, error) {
+func planVersionSites(project *msbuild.ParsedProject, frameworks []string, packageID, version string, installed msbuild.PackageReference, options MutationOptions) ([]siteEdit, []PlanRow, error) {
 	key := strings.ToLower(packageID)
 	versions := project.Versions[key]
 	if versions.Unwritten != "" {
@@ -229,14 +228,6 @@ func planVersionSites(project *msbuild.ParsedProject, frameworks []string, packa
 		}
 		current := site.Text
 		locked := msbuild.IsExactLock(current)
-		if locked && options.RefuseLocked {
-			return nil, nil, PinnedPackageError{Package: packageID, Version: current, Owner: owner}
-		}
-		if locked && options.SkipLocked {
-			*skipped++
-			rows = append(rows, PlanRow{Operation: PinnedSkipOperation, Package: packageID, Version: current, Path: owner})
-			continue
-		}
 		targetVersion := version
 		if options.SelectVersion != nil {
 			ref := installed
@@ -265,18 +256,8 @@ func planVersionSites(project *msbuild.ParsedProject, frameworks []string, packa
 					rows = append(rows, PlanRow{Operation: UnchangedOperation, Package: packageID, Version: current, Path: owner})
 					continue
 				}
-			} else {
-				if options.RefuseLocked {
-					return nil, nil, PinnedPackageError{Package: packageID, Version: current, Owner: owner}
-				}
-				if options.SkipLocked {
-					*skipped++
-					rows = append(rows, PlanRow{Operation: PinnedSkipOperation, Package: packageID, Version: current, Path: owner})
-					continue
-				}
-				if !rewritten {
-					return nil, nil, fmt.Errorf("%s is pinned at %q, a range guget cannot rewrite; edit %s by hand to go past it", packageID, current, filepath.Base(owner))
-				}
+			} else if !rewritten {
+				return nil, nil, fmt.Errorf("%s is pinned at %q, a range guget cannot rewrite; edit %s by hand to go past it", packageID, current, filepath.Base(owner))
 			}
 			targetVersion = next
 		}

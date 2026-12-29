@@ -246,7 +246,7 @@ func TestVersionOverrideUsesTheStaticOwner(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			plan, _, _, err := nuget.PlanPackageMutation("update", "A", "3.0.0", []nuget.MutationTarget{{Project: parsed}}, nuget.MutationOptions{})
+			plan, _, err := nuget.PlanPackageMutation("update", "A", "3.0.0", []nuget.MutationTarget{{Project: parsed}}, nuget.MutationOptions{})
 			if err != nil || len(plan.Paths()) != 1 || !samePath(plan.Paths()[0], owner) {
 				t.Fatalf("the CLI's plan: paths=%v err=%v", plan.Paths(), err)
 			}
@@ -261,7 +261,7 @@ func TestVersionOverrideUsesTheStaticOwner(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		_, _, _, err = nuget.PlanPackageMutation("update", "A", "2.0.0", []nuget.MutationTarget{{Project: project}}, nuget.MutationOptions{})
+		_, _, err = nuget.PlanPackageMutation("update", "A", "2.0.0", []nuget.MutationTarget{{Project: project}}, nuget.MutationOptions{})
 		if err == nil || !strings.Contains(err.Error(), "NU1013") {
 			t.Fatalf("err = %v", err)
 		}

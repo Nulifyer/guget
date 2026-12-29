@@ -31,7 +31,7 @@ func TestPlanPackageMutationNeverMovesADefinitionDown(t *testing.T) {
 	everywhere := func(*msbuild.ParsedProject, msbuild.PackageReference) (string, bool) { return "3.0.0", true }
 	written := func(options MutationOptions) []string {
 		t.Helper()
-		_, rows, _, err := PlanPackageMutation("update", "Db", "", []MutationTarget{{Project: project}}, options)
+		_, rows, err := PlanPackageMutation("update", "Db", "", []MutationTarget{{Project: project}}, options)
 		if err != nil {
 			t.Fatal(err)
 		}
