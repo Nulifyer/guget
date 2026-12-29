@@ -62,7 +62,7 @@ func TestCommandsFailOnTheManifestTheyCannotRead(t *testing.T) {
 			{"update", "semver"}, {"remove", "semver"}, {"add", "zod"}, {"restore"},
 			{"update", "semver", "--file", tc.manifest}, {"remove", "semver", "--file", tc.manifest},
 			{"add", "zod", "--file", tc.manifest}, {"restore", "--file", tc.manifest}, {"restore", "--file", "."},
-			{"update", "--file", tc.manifest},
+			{"update"}, {"update", "--dry-run"}, {"update", "--file", tc.manifest},
 		} {
 			t.Run(tc.manifest+" "+strings.Join(args, " "), func(t *testing.T) {
 				isolateEcosystemHome(t)

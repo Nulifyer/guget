@@ -121,7 +121,10 @@ func (r *cliRuntime) runUpdateOutdated(ctx context.Context, inv *cliInvocation, 
 		return inv.fail(ExitUsage, "--file target is not a project of the selected ecosystems: %s", rest[0])
 	}
 
-	// A manifest Guget cannot read is not updated: the run is partial.
+	if len(ecoTargets) == 0 && len(asked) > 0 {
+		return r.failUnread(inv, &doc.Warnings, warnings, asked[0].warning)
+	}
+	// Beside others, a manifest Guget cannot read makes the run partial.
 	unreadable := unreadConcerns(warnings, unread, asked, projects, ecoTargets)
 
 	// Ask every source about every declared package of the scope at once.
