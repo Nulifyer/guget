@@ -372,6 +372,16 @@ replace github.com/other/dep => ../other
 	}
 }
 
+// A go.work that uses a directory without a go.mod is named by its workspace
+// path, as other messages name files.
+func TestLoadNamesTheGoWorkOfAMissingModuleByItsWorkspacePath(t *testing.T) {
+	root := writeTree(t, map[string]string{"svc/go.work": "go 1.21\n\nuse ./gone\n"})
+	_, warnings := testAdapter(nil).Load(root, []string{filepath.Join(root, "svc", "go.work")})
+	if want := []string{"svc/go.work uses ./gone, which has no go.mod"}; !slices.Equal(warnings, want) {
+		t.Errorf("warnings %q, want %q", warnings, want)
+	}
+}
+
 func TestLoadBadFilesWarn(t *testing.T) {
 	dir := writeTree(t, map[string]string{
 		"bad/go.mod":      "module x\n\nrequire github.com/a/b master\n",

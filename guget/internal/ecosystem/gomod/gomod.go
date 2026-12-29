@@ -160,7 +160,11 @@ func (a *Adapter) Load(root string, files []string) ([]ecosystem.Project, []stri
 				// handed it over.
 				gomod := filepath.Join(dir, "go.mod")
 				if _, err := os.Stat(gomod); err != nil {
-					warnings = append(warnings, fmt.Sprintf("%s uses %s, which has no go.mod", file, use.Path))
+					shown := file
+					if rel, err := filepath.Rel(root, file); err == nil && filepath.IsLocal(rel) {
+						shown = filepath.ToSlash(rel)
+					}
+					warnings = append(warnings, fmt.Sprintf("%s uses %s, which has no go.mod", shown, use.Path))
 					continue
 				}
 				modPaths[gomod] = true
