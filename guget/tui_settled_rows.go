@@ -68,17 +68,18 @@ func (r *ecoRow) settles() bool {
 
 // settled shows what u writes in a row, and reports whether the row changed.
 func (r *ecoRow) settled(s settledRow) bool {
-	if r.own != nil {
+	if r.own != nil && slices.Equal(r.writes, s.to) && slices.Equal(r.Blockers, s.needs) {
 		return false
 	}
-	own := r.Row
+	own, was := r.judged().Row, r.own
 	shown, changed := own.Settled(s.to, s.needs)
 	if !changed {
-		return false
+		r.own, r.Row = nil, own
+		return was != nil
 	}
 	// The column keeps the width the row's own target gave it.
 	r.ownWidth = style.Width(availableText(&own))
-	r.own, r.Row = &own, shown
+	r.own, r.Row, r.writes = &own, shown, s.to
 	return true
 }
 
@@ -87,7 +88,7 @@ func (r *ecoRow) settled(s settledRow) bool {
 func (m *App) showSettled(rows []packageRow) (changed bool) {
 	all := m.selectedEco() == nil
 	for _, row := range rows {
-		if row.eco == nil || !row.eco.settles() {
+		if row.eco == nil || !row.eco.judged().settles() {
 			continue
 		}
 		if s, ok := m.packages.settled.known[settledKey{row.eco.refs[0], all}]; ok {
@@ -111,38 +112,18 @@ func (m *App) settleRows() {
 	all := m.selectedEco() == nil
 	var rows []*ecoRow
 	for _, row := range m.packages.rows {
-		if row.eco == nil || row.eco.own != nil || !row.eco.settles() {
+		if row.eco == nil || !row.eco.judged().settles() {
 			continue
 		}
 		if _, ok := s.known[settledKey{row.eco.refs[0], all}]; !ok {
-			rows = append(rows, row.eco)
+			rows = append(rows, row.eco.judged())
 		}
 	}
 	if len(rows) == 0 {
+		m.readRowNeeds()
 		return
 	}
-	// Answers are written into these slices as they arrive.
-	copies := make(map[*ecoProject]*ecoProject, len(m.eco.projects))
-	projects := make([]*ecoProject, len(m.eco.projects))
-	for i, p := range m.eco.projects {
-		c := *p
-		c.assessments, c.stale = slices.Clone(p.assessments), slices.Clone(p.stale)
-		projects[i], copies[p] = &c, &c
-	}
-	type job struct {
-		key      settledKey
-		refs     []ecoRef
-		pastHold bool
-		failed   bool
-	}
-	jobs := make([]job, len(rows))
-	for i, r := range rows {
-		jobs[i] = job{key: settledKey{r.refs[0], all}, refs: slices.Clone(r.refs), pastHold: r.Update == "",
-			failed: r.State == model.Failed || r.State == model.NoCommonVersion}
-		for k := range jobs[i].refs {
-			jobs[i].refs[k].project = copies[r.refs[k].project]
-		}
-	}
+	projects, jobs := m.settleJobs(rows, all)
 	ctx, cancel := context.WithCancel(m.ecoContext())
 	s.cancel = cancel
 	run, every, send := s.run, m.updatesEveryProject(scopeSelected), m.send
@@ -167,6 +148,37 @@ func (m *App) settleRows() {
 	}()
 }
 
+// settleJob is a row to settle off the event loop, on copies of its projects.
+type settleJob struct {
+	key      settledKey
+	refs     []ecoRef
+	pastHold bool
+	failed   bool // u refuses
+	// reads are settledRow.reads, when the row was settled before.
+	reads ecoUpdate
+}
+
+// settleJobs are the jobs for rows, and copies of the projects to settle them
+// among: answers are written into the originals as they arrive.
+func (m *App) settleJobs(rows []*ecoRow, all bool) ([]*ecoProject, []settleJob) {
+	copies := make(map[*ecoProject]*ecoProject, len(m.eco.projects))
+	projects := make([]*ecoProject, len(m.eco.projects))
+	for i, p := range m.eco.projects {
+		c := *p
+		c.assessments, c.stale = slices.Clone(p.assessments), slices.Clone(p.stale)
+		projects[i], copies[p] = &c, &c
+	}
+	jobs := make([]settleJob, len(rows))
+	for i, r := range rows {
+		jobs[i] = settleJob{key: settledKey{r.refs[0], all}, refs: slices.Clone(r.refs), pastHold: r.Update == "",
+			failed: r.State == model.Failed || r.State == model.NoCommonVersion}
+		for k := range jobs[i].refs {
+			jobs[i].refs[k].project = copies[r.refs[k].project]
+		}
+	}
+	return projects, jobs
+}
+
 // rowsSettled shows what a run found. The rows keep their places as the sort
 // has them, and the cursor its package.
 func (m *App) rowsSettled(msg rowsSettledMsg) {
@@ -181,6 +193,13 @@ func (m *App) rowsSettled(msg rowsSettledMsg) {
 	for key, row := range msg.rows {
 		s.known[key] = row
 	}
+	m.showSettledAgain()
+	m.readRowNeeds()
+}
+
+// showSettledAgain shows what became known of the rows in the list and the
+// detail panel.
+func (m *App) showSettledAgain() {
 	if !m.showSettled(m.packages.rows) {
 		return
 	}

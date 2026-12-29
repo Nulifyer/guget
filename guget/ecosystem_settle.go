@@ -223,6 +223,8 @@ type settledRow struct {
 	compat []ecosystem.Compatibility
 	// unanswered is what a source said that failed; nothing is written then.
 	unanswered string
+	// reads are the moves u reads the needs of before it writes (toRead).
+	reads ecoUpdate
 }
 
 // settleRow is what u writes for the row of refs, among projects, as req asks
@@ -231,7 +233,7 @@ type settledRow struct {
 // show come from here. It reports false when an answer is still missing.
 func settleRow(projects []*ecoProject, refs []ecoRef, req model.SettleRequest, pastHold bool) (settledRow, bool) {
 	s, up := settleKeyed(projects, refs, req, false)
-	row := settledRow{to: make([]string, len(refs)), why: make([]model.Why, len(refs)), compat: make([]ecosystem.Compatibility, len(refs)), unanswered: up.unanswered}
+	row := settledRow{to: make([]string, len(refs)), why: make([]model.Why, len(refs)), compat: make([]ecosystem.Compatibility, len(refs)), unanswered: up.unanswered, reads: up.toRead()[0]}
 	if up.waiting != "" || up.loading > 0 || len(s.Moves) != len(refs) {
 		return row, false
 	}

@@ -253,38 +253,45 @@ func TestAnUndeclaredDependencyIsReadOnce(t *testing.T) {
 	}
 }
 
-// u reads what the list did not and then chooses again; esc meanwhile
-// drops it.
+// u pressed before the background read has what A needs reads it itself and
+// then chooses again; esc meanwhile drops it.
 func TestUpdateKeyChecksDependenciesFirst(t *testing.T) {
-	files := map[string]string{"app/app.csproj": droppedProject("net8.0", []string{"A", "C"})}
 	feed := []goldenFeedPackage{needsB, needsC, droppedC}
-	m, messages, root := newActionTestAppFiles(t, files, feed)
-	m.selectPackageByName("A")
-	if to := m.packages.rows[m.packages.cursor].eco.Update; to != "11.0.0" {
-		t.Fatalf("the list offers A %s", to)
+	pressed := func(t *testing.T) (*goldenApp, ui.Effect) {
+		gate, release := holdFirst("B") // the background read's
+		t.Cleanup(release)
+		g, _ := needsApp(t, aNeedsNewerC, feed, needsHeld, gate)
+		g.selectPackage("A")
+		if to := selectedRow(g.m).eco.Update; to != "11.0.0" {
+			t.Fatalf("the list offers A %s", to)
+		}
+		effect := g.m.HandleEvent(ui.KeyPress(ui.Key{Code: 'u', Text: "u"}))
+		if footer := g.m.renderFooter(); !g.m.readingUpdate || !strings.Contains(footer, "checking dependencies of A") || strings.Contains(footer, "queued") {
+			t.Fatalf("u does not check first: %q", footer)
+		}
+		return g, effect
 	}
-	effect := m.HandleEvent(ui.KeyPress(ui.Key{Code: 'u', Text: "u"}))
-	if footer := m.renderFooter(); !m.readingUpdate || !strings.Contains(footer, "checking dependencies of A") || strings.Contains(footer, "queued") {
-		t.Fatalf("u does not check first: %q", footer)
-	}
-	executeActionCmd(t, m, effect)
-	if got := askedNeeded(m); got != "C 9.0.0 → 10.0.0" {
-		t.Errorf("u asks for %q", got)
-	}
-	executeActionCmd(t, m, m.HandleEvent(ui.KeyPress(ui.Key{Code: 'y', Text: "y"})))
-	finishActionReload(t, m, messages)
-	if got := writtenVersions(t, root, files); got != "app: A 10.0.0, C 10.0.0" {
-		t.Errorf("u wrote %s", got)
-	}
-
-	m, _, root = newActionTestAppFiles(t, files, feed)
-	m.selectPackageByName("A")
-	effect = m.HandleEvent(ui.KeyPress(ui.Key{Code: 'u', Text: "u"}))
-	m.clearActionQueue()
-	executeActionCmd(t, m, effect)
-	if got := writtenVersions(t, root, files); got != "app: A 9.0.0, C 9.0.0" || m.readingUpdate {
-		t.Errorf("a dropped u wrote %s", got)
-	}
+	bubble(func(t *testing.T) {
+		g, effect := pressed(t)
+		g.run(effect)
+		g.settle()
+		if got := askedNeeded(g.m); got != "C 9.0.0 → 10.0.0" {
+			t.Errorf("u asks for %q", got)
+		}
+		g.press("y")
+		if got := writtenVersions(t, g.root, aNeedsNewerC); got != "app: A 10.0.0, C 10.0.0" {
+			t.Errorf("u wrote %s", got)
+		}
+	})(t)
+	bubble(func(t *testing.T) {
+		g, effect := pressed(t)
+		g.m.clearActionQueue()
+		g.run(effect)
+		g.settle()
+		if got := writtenVersions(t, g.root, aNeedsNewerC); got != "app: A 9.0.0, C 9.0.0" || g.m.readingUpdate {
+			t.Errorf("a dropped u wrote %s", got)
+		}
+	})(t)
 }
 
 // add and the version picker's default leave C where the project declares it:

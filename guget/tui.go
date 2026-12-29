@@ -429,6 +429,9 @@ func (m *App) HandleEvent(msg ui.Event) ui.Effect {
 	case rowsSettledMsg:
 		m.rowsSettled(msg)
 
+	case rowNeedsReadMsg:
+		m.rowNeedsRead(msg)
+
 	case updateReadMsg:
 		m.updateReadEnded(msg)
 

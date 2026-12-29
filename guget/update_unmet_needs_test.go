@@ -206,16 +206,16 @@ func TestAReferencedProjectIsNoMissingDependency(t *testing.T) {
 	}
 }
 
-// Until u reads what the new version needs, its row has the newest version;
-// the detail panel then says what is missing.
+// A row whose new version needs what no source has offers no update, and the
+// detail panel says what is missing. u writes nothing.
 func TestADetailSaysWhichDependencyIsMissing(t *testing.T) {
 	work := bulkCase{file: "one/one.csproj", feeds: oneFeed(lackingFeed...), files: map[string]string{"one/one.csproj": netProject("Ghosted", "1.0.0")}}
 	work.serve(t)
 	g := newGoldenApp(t, work.write(t), 200, 40)
 	g.m.focus = focusPackages
 	g.selectPackage("Ghosted")
-	if got := selectedRow(g.m).eco.Update; got != "2.0.0" {
-		t.Errorf("the row has %q before u", got)
+	if got, detail := selectedRow(g.m).eco.Update, g.detailText("Ghosted"); got != "" || !strings.Contains(detail, lacksGhost) {
+		t.Errorf("the row has %q before u:\n%s", got, detail)
 	}
 	g.handle(ui.KeyPress(ui.Key{Code: 'u', Text: "u"}))
 	g.settle()

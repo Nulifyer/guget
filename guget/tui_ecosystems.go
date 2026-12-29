@@ -271,6 +271,7 @@ func newTUIAdapters() []ecosystem.Adapter {
 func (m *App) startEcosystemLoad(snapshot *workspaceSnapshot) {
 	m.eco.generation++
 	generation := m.eco.generation
+	m.packages.needs.reset()
 	if m.eco.cancel != nil {
 		m.eco.cancel()
 		m.eco.cancel = nil

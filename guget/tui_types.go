@@ -292,6 +292,9 @@ type packagePanel struct {
 	columns packageColumnMemory
 	// settled is what u writes for the rows (settleRows).
 	settled settledRows
+	// needs is the background read of what those versions need
+	// (readRowNeeds).
+	needs rowNeeds
 }
 
 type detailPanel struct {

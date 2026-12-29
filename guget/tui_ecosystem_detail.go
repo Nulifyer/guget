@@ -368,6 +368,9 @@ func (m *App) detailIssues(row packageRow, info *ecosystem.PackageInfo, w int) [
 	for _, why := range m.detailStops(e) {
 		issue("!", styleYellow, why)
 	}
+	if note := m.packages.needs.notes[settledKey{e.refs[0], m.selectedEco() == nil}]; note != "" {
+		issue("?", styleYellow, note)
+	}
 	blocks = append(blocks, m.detailLimits(e, w))
 	if e.StableDropped() && e.StableReason != "" {
 		issue("!", styleYellow, e.Stable+" has "+e.StableReason)

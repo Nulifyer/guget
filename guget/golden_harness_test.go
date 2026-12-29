@@ -217,7 +217,7 @@ func loaded(m *App) bool {
 			return false
 		}
 	}
-	return m.packages.settled.cancel == nil // no run of settleRows
+	return m.packages.settled.cancel == nil && m.packages.needs.cancel == nil // no run of settleRows or readRowNeeds
 }
 
 // settle handles events until the app is idle: the settle condition holds,
@@ -389,6 +389,8 @@ type goldenFeed struct {
 	// package ID.
 	registrationMu    sync.Mutex
 	registrationReads map[string]int
+	// gate, when set, holds each registration request until it returns.
+	gate func(id string, r *http.Request)
 }
 
 // registrationReadsOf is how many times the feed served id's registration.
@@ -435,6 +437,9 @@ func (f *goldenFeed) serve(w http.ResponseWriter, r *http.Request) {
 		}
 		f.registrationReads[strings.ToLower(id)]++
 		f.registrationMu.Unlock()
+		if f.gate != nil {
+			f.gate(id, r)
+		}
 		f.registration(w, r, id)
 	case strings.HasPrefix(path, "/flat/") && strings.HasSuffix(path, ".nuspec"):
 		parts := strings.Split(strings.TrimPrefix(path, "/flat/"), "/")

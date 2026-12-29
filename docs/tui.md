@@ -155,18 +155,21 @@ Package details load after the list opens and can change its order. Until you
 select a row, the selection stays on the top row. After that it follows the
 package you selected.
 
-Before `u`, `U`, `v`, or `Ctrl+U` writes a NuGet package, the footer can show
-`checking dependencies of Polly...` while Guget reads what the new version
-needs. Those dependencies are not read before you press the key, so the version
-written can be older than the one in the Available column, and the status line
-or the log names the package that held it back.
+Once every package has loaded, Guget reads in the background what the new
+version of each NuGet package needs, for the rows shown first. A row can then
+change to an older version, the one `u` writes. If you press `u`, `U`, `v`, or
+`Ctrl+U` before that, the footer can show `checking dependencies of Polly...`
+while Guget reads what that update needs. Only then can `u` write an older
+version than the row showed.
 A version that needs a package no source has, or a version of it none has, is
 not written: `Contoso.Web needs Contoso.Core >=2.0.0, newest is 1.9.0
 (App.csproj)`. `v` writes it all the same and warns with that reason.
 When a source does not answer for one of those packages, the update goes ahead
 without it: the status line starts with `▲` and says `needs not checked:
 Polly.Core`, the log says why, and restore may fail with NU1605. The next
-press reads it again.
+press reads it again. The background read asks for such a package once per
+load. Its row keeps the newer version, and the detail panel says `? needs not
+checked: Polly.Core`.
 
 Guget makes one package change at a time. A change you press while a save
 or reload runs waits in the [queue](#queued-changes) and runs when it ends.
@@ -323,9 +326,11 @@ to 8.57.1. Only `(10.17.0)` means `u` writes nothing. The detail panel says why
 in one line, such as `! stops at 8.57.1 in web, not 10.17.0:
 eslint-config-airbnb-base ^15.0.0 allows eslint ^7.32.0 || ^8.2.0 only
 (package.json)`. Guget works this out in the background once every package has
-loaded. Until then the row shows the package's own update target. `Ctrl+U` can
-stop at a lower version than the row shows, since it does not take needed
-packages along (see [Update every package shown](#update-every-package-shown)).
+loaded. Until then the row shows the package's own update target. A NuGet row
+can change once more, when Guget has [read what the new version
+needs](#update-a-package). `Ctrl+U` can stop at a lower version than the row
+shows, since it does not take needed packages along (see [Update every package
+shown](#update-every-package-shown)).
 
 `- (12.2.0)` means no version qualifies as the update target. A version older
 than the one in use is never shown: its place holds `-`, or the parentheses
@@ -1115,6 +1120,11 @@ changed nothing, does not start the wait again: the
 `loading package data` count and time go on from where they were. A project
 whose files changed is looked up again. `Ctrl+R` always asks every source
 again, including the ones that failed.
+
+When the load ends, Guget reads what the new versions of NuGet packages need.
+This has no line of its own on the status row. It takes at most 8 of the 24
+requests Guget makes to a source at once, so that your own actions do not wait
+for it, and a reload ends it.
 
 The log has one line for each source with the number of its packages that
 failed and the first error. `u` on such a package says the same, for

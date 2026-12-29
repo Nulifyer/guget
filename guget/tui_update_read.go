@@ -137,6 +137,7 @@ func (m *App) updateReadEnded(msg updateReadMsg) {
 	m.readingUpdate = false
 	msg.read.timedOut = msg.timedOut
 	logReadFailures(msg.timedOut, msg.read.add(msg.moves, msg.failures))
+	m.packages.needs.checked = nil // it may have read what failed before
 	m.refreshRowsKeepingSelection()
 }
 

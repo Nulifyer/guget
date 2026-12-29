@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"fmt"
 	"path/filepath"
 	"slices"
@@ -30,6 +31,20 @@ func (tc bulkCase) opened(t *testing.T) *goldenApp {
 	g.handle(ui.ResizeEvent{Width: 200, Height: 40}) // the selection above is no event
 	g.settle()
 	return g
+}
+
+// dotnetCases are nugetCases, whose feed serveNuGet serves, with u in place of
+// U, and listNuGetCases.
+func dotnetCases() []singleCase {
+	cases := slices.Clone(nugetCases)
+	for i := range cases {
+		cases[i].all = false
+	}
+	for _, tc := range listNuGetCases {
+		tc.feeds = oneFeed(listNuGetFeed...)
+		cases = append(cases, tc)
+	}
+	return cases
 }
 
 // offered are the versions row shows that u writes: the update, or the one
@@ -79,18 +94,37 @@ func (out singleOutcome) written(name string) []string {
 // A row offers the versions u then writes, and keeps the marker of a newer
 // one when it stops below its package's own target.
 func TestARowShowsTheVersionUWrites(t *testing.T) {
-	for _, tc := range singleCases {
+	for i, tc := range slices.Concat(singleCases, dotnetCases()) {
 		if tc.version != "" || tc.all {
 			continue // v and U: the row speaks of u
 		}
 		t.Run(tc.name, bubble(func(t *testing.T) {
 			tc.serve(t)
+			dotnet := i >= len(singleCases)
+			if dotnet && tc.feeds == nil {
+				tc.serveNuGet(t)
+			}
 			g := tc.opened(t)
 			g.selectPackage(tc.pkg)
 			e := selectedRow(g.m).eco
 			shows, status := offered(&e.Row), e.Status()
 			own := e.judged()
-			writes := tc.pressed(t).written(tc.pkg)
+			if dotnet && (allReadOnly(e.refs) || tc.name == "bounded range with nothing newer inside") {
+				// A read-only row, or a range Guget cannot rewrite: u says so.
+				if moves := tc.pressed(t).moves; e.Update != "" || len(moves) > 0 {
+					t.Errorf("shows %q, u wrote %q", e.Update, moves)
+				}
+				return
+			}
+			out := tc.pressed(t)
+			writes := out.written(tc.pkg)
+			if dotnet {
+				writes = distinct(append(writes, out.written("V")...)) // the property of two packages
+				for i, spec := range writes {
+					writes[i] = nugetWritten(spec, cmp.Or(e.Update, e.PastHold))
+				}
+				writes = distinct(writes)
+			}
 			if got, want := ends(e.Versioning(), shows), ends(e.Versioning(), writes); got != want {
 				t.Errorf("the row shows %q, u wrote %q", got, want)
 			}
@@ -149,10 +183,16 @@ func TestRowsUAndCtrlUWriteApart(t *testing.T) {
 			singles = append(singles, tc.bulkCase)
 		}
 	}
+	var dotnet []bulkCase
+	for _, tc := range dotnetCases() {
+		if tc.version == "" && tc.feeds != nil {
+			dotnet = append(dotnet, tc.bulkCase)
+		}
+	}
 	for _, set := range []struct {
 		name  string
 		cases []bulkCase
-	}{{"single", singles}, {"bulk", bulkCases}} {
+	}{{"single", singles}, {"bulk", bulkCases}, {"dotnet", dotnet}} {
 		cases, apart, rows := 0, 0, 0
 		for _, tc := range set.cases {
 			t.Run(set.name+"/"+tc.name, bubble(func(t *testing.T) {

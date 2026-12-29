@@ -22,9 +22,11 @@ type ecoRow struct {
 	refs []ecoRef
 	// own is the row with its package's own target, once Row shows that u
 	// writes something else (settled), and ownWidth the width it had in the
-	// Available column. built is its place before the list was sorted.
+	// Available column. writes is what it was settled to. built is its place
+	// before the list was sorted.
 	own      *model.Row
 	ownWidth int
+	writes   []string
 	built    int
 }
 

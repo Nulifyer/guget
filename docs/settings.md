@@ -183,10 +183,12 @@ stay back with it, since restore would otherwise fail with NU1605. On `net8.0`,
 Microsoft.Extensions.Http.Polly stops at 10.0.16 because 11.0.1 needs
 Microsoft.Extensions.Http 11.0.1, which Guget keeps at 10.0.16.
 
-This need can be several packages deep. Guget reads those packages' metadata
-only right before it writes an update or an add, dry runs included. `list` and
-the TUI's Available column can therefore show a newer version than the one
-written. The update then names the package that held it back.
+This need can be several packages deep. The CLI reads those packages' metadata
+for `list --metadata`, `list --outdated`, an update and an add, dry runs
+included. The TUI reads it [in the background](tui.md#update-a-package) once
+the packages have loaded. Until then its Available column can show a newer
+version than the one `u` writes. The update then names the package that held it
+back.
 
 Guget checks only the frameworks of the projects that reference the package:
 
