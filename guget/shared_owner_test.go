@@ -82,6 +82,10 @@ func TestUpdateLatestOfASharedOwnerUsesVersionsEveryConsumerCanUse(t *testing.T)
 }
 
 func TestSharedOwnerWithAFailedConsumerSourceIsLeftUnchanged(t *testing.T) {
+	bubble(testSharedOwnerWithAFailedConsumerSourceIsLeftUnchanged)(t)
+}
+
+func testSharedOwnerWithAFailedConsumerSourceIsLeftUnchanged(t *testing.T) {
 	root, secure, _, feeds := sharedCentralWorkspace(t, false, true, false)
 	feeds.failing["public"] = true
 	code, stdout, stderr := runHermetic(t, "update", "Contoso.Lib", "--file", secure, "--project", root, "--format", "json")
@@ -113,6 +117,10 @@ func TestUpdateVersionOfASharedOwnerRefusesAVersionAConsumerCannotGet(t *testing
 // Projects that use the same sources take a version --version names when the
 // sources fail, and not one that no source has.
 func TestUpdateVersionInOneScopeIsCheckedAgainstItsSources(t *testing.T) {
+	bubble(testUpdateVersionInOneScopeIsCheckedAgainstItsSources)(t)
+}
+
+func testUpdateVersionInOneScopeIsCheckedAgainstItsSources(t *testing.T) {
 	for failing, want := range map[bool]ExitCode{false: ExitRefused, true: ExitPartial} {
 		root, secure, _, feeds := sharedCentralWorkspace(t, false, false, true)
 		feeds.failing["private"] = failing

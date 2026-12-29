@@ -63,6 +63,10 @@ func versionsToAdd(t *testing.T, root, project, name, policy string) *goldenApp 
 // --version, whatever the update target. Neither takes a deprecated version
 // while another one fits.
 func TestThePickerStartsOnTheVersionAddWrites(t *testing.T) {
+	bubble(testThePickerStartsOnTheVersionAddWrites)(t)
+}
+
+func testThePickerStartsOnTheVersionAddWrites(t *testing.T) {
 	serveAdds(t, nil,
 		ecosystem.PackageInfo{Name: "mixed", Versions: []ecosystem.PublishedVersion{
 			{Version: "3.0.0-rc.1", Prerelease: true}, {Version: "2.1.0", Deprecated: "broken"}, {Version: "2.0.0", Compat: ecosystem.Incompatible}, {Version: "1.0.0"}}},
@@ -152,6 +156,10 @@ func (f onlyInOne) Package(ctx context.Context, p ecosystem.Project, name string
 // A target whose registries lack the version, or the package, is left and
 // named with the reason. The others get it, from / on All Projects and add.
 func TestAddLeavesATargetWhoseRegistriesLackTheVersion(t *testing.T) {
+	bubble(testAddLeavesATargetWhoseRegistriesLackTheVersion)(t)
+}
+
+func testAddLeavesATargetWhoseRegistriesLackTheVersion(t *testing.T) {
 	versions := []ecosystem.PublishedVersion{{Version: "2.0.0"}, {Version: "1.0.0"}}
 	serveAdds(t, func(f *fakeManager) ecosystem.Adapter { return onlyInOne{f} },
 		ecosystem.PackageInfo{Name: "x", Versions: versions}, ecosystem.PackageInfo{Name: "y", Versions: versions})

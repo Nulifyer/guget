@@ -269,6 +269,10 @@ func TestListVulnerabilitiesFromPackageSourcesWithoutAuditSources(t *testing.T) 
 }
 
 func TestListWarnsAboutMissingOrFailedVulnerabilityData(t *testing.T) {
+	bubble(testListWarnsAboutMissingOrFailedVulnerabilityData)(t)
+}
+
+func testListWarnsAboutMissingOrFailedVulnerabilityData(t *testing.T) {
 	isolateNuGetUser(t)
 	server := newAuditServer(t)
 	server.addLeaf("feed", "Contoso.Lib", "1.0.0")

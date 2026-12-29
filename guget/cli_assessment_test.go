@@ -154,15 +154,15 @@ func TestListUpdateTargetSettingApplies(t *testing.T) {
 }
 
 func TestListMetadataFailuresExitCodes(t *testing.T) {
-	t.Run("every source failed", func(t *testing.T) {
+	t.Run("every source failed", bubble(func(t *testing.T) {
 		root, feeds := assessmentWorkspace(t)
 		feeds.failing["feed"] = true
 		code, stdout, stderr := runCLIWith(t, &cliRuntime{}, "list", "--project", root, "--outdated", "--format", "json")
 		if code != ExitSource || !strings.Contains(stderr, "every source failed") || decodeList(t, stdout).Status != "failed" {
 			t.Fatalf("code=%d stdout=%s stderr=%s", code, stdout, stderr)
 		}
-	})
-	t.Run("some packages missing", func(t *testing.T) {
+	}))
+	t.Run("some packages missing", bubble(func(t *testing.T) {
 		root, feeds := assessmentWorkspace(t)
 		feeds.mu.Lock()
 		delete(feeds.packages["feed"], "old")
@@ -175,8 +175,8 @@ func TestListMetadataFailuresExitCodes(t *testing.T) {
 		if got := rowSummary(document.Packages); strings.Contains(got, "Old") {
 			t.Fatalf("a package without metadata was listed:\n%s", got)
 		}
-	})
-	t.Run("default metadata timeout", func(t *testing.T) {
+	}))
+	t.Run("default metadata timeout", bubble(func(t *testing.T) {
 		root, feeds := assessmentWorkspace(t)
 		feeds.blocking["feed"] = true
 		saved := defaultMetadataTimeout
@@ -186,15 +186,15 @@ func TestListMetadataFailuresExitCodes(t *testing.T) {
 		if code != ExitTimeout || !strings.Contains(stderr, "fetching package metadata") || decodeList(t, stdout).Status != "timed-out" {
 			t.Fatalf("code=%d stdout=%s stderr=%s", code, stdout, stderr)
 		}
-	})
-	t.Run("--timeout bounds the metadata fetch", func(t *testing.T) {
+	}))
+	t.Run("--timeout bounds the metadata fetch", bubble(func(t *testing.T) {
 		root, feeds := assessmentWorkspace(t)
 		feeds.blocking["feed"] = true
 		code, _, stderr := runCLIWith(t, &cliRuntime{}, "list", "--project", root, "--timeout", "100ms", "--outdated")
 		if code != ExitTimeout || !strings.Contains(stderr, "timed out after 100ms") {
 			t.Fatalf("code=%d stderr=%s", code, stderr)
 		}
-	})
+	}))
 }
 
 func TestListWithoutMetadataStaysOffline(t *testing.T) {

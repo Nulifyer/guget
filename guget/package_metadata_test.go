@@ -224,6 +224,10 @@ func TestFetchPackageMetadataHonoursSourceMapping(t *testing.T) {
 }
 
 func TestFetchPackageMetadataToleratesFailingSources(t *testing.T) {
+	bubble(testFetchPackageMetadataToleratesFailingSources)(t)
+}
+
+func testFetchPackageMetadataToleratesFailingSources(t *testing.T) {
 	feeds := newTestFeeds(t)
 	feeds.add("good", "Example", testLeaf{Version: "1.0.0"})
 	feeds.failing["bad"] = true

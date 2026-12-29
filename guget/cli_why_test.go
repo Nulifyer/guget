@@ -32,6 +32,10 @@ func whyChains(document whyDocument) string {
 // why follows the npm lockfile from the declared package to the one asked
 // about, shortest path first, and says plainly when a project has no graph.
 func TestWhyShowsPathsFromTheLockfile(t *testing.T) {
+	bubble(testWhyShowsPathsFromTheLockfile)(t)
+}
+
+func testWhyShowsPathsFromTheLockfile(t *testing.T) {
 	t.Setenv("HOME", t.TempDir())
 	resetEcosystemsAfter(t)
 	root := t.TempDir()

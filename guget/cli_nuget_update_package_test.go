@@ -43,6 +43,10 @@ func TestUpdateVersionWritesAnUnlistedVersionWithAWarning(t *testing.T) {
 // A source that failed for a package others answered for: nobody can be
 // asked, so update PACKAGE writes what the others have, warns and exits 7.
 func TestUpdateNuGetPackageWithAFailedSource(t *testing.T) {
+	bubble(testUpdateNuGetPackageWithAFailedSource)(t)
+}
+
+func testUpdateNuGetPackageWithAFailedSource(t *testing.T) {
 	isolateNuGetUser(t)
 	feeds := newTestFeeds(t)
 	feeds.add("feed", "A", testLeaf{Version: "1.0.0"}, testLeaf{Version: "2.0.0"})

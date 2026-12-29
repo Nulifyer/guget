@@ -97,6 +97,10 @@ func TestGraphOfOneProjectAndAroundAPackage(t *testing.T) {
 // A project whose graph cannot be read is named, and the result is
 // partial.
 func TestGraphNamesAnUnreadProject(t *testing.T) {
+	bubble(testGraphNamesAnUnreadProject)(t)
+}
+
+func testGraphNamesAnUnreadProject(t *testing.T) {
 	root := graphWorkspace(t)
 	unreachablePyPI(t)
 	mustWriteFile(t, filepath.Join(root, "tool", "pyproject.toml"), "[project]\nname = \"tool\"\nversion = \"0.1.0\"\ndependencies = [\"leaf>=1\"]\n")

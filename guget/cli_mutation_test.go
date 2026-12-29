@@ -62,6 +62,10 @@ func npmLockedWorkspace(t *testing.T, names ...string) string {
 // warning. The registry gives no tarballs, so package-lock.json is left
 // to the restore.
 func TestUpdateVersionMakesNpmsOwnMoveInTheLockfile(t *testing.T) {
+	bubble(testUpdateVersionMakesNpmsOwnMoveInTheLockfile)(t)
+}
+
+func testUpdateVersionMakesNpmsOwnMoveInTheLockfile(t *testing.T) {
 	t.Setenv("HOME", t.TempDir())
 	resetEcosystemsAfter(t)
 	srv, _ := npmRegistry(t, map[string]string{

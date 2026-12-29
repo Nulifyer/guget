@@ -78,6 +78,10 @@ func TestCLIReportsAFailedSourceOnce(t *testing.T) {
 // it was asked for, beside the versions the other one has. The warnings and
 // the exit code say it once, as before.
 func TestListRowsNameASourceThatFailedBesideOneThatAnswered(t *testing.T) {
+	bubble(testListRowsNameASourceThatFailedBesideOneThatAnswered)(t)
+}
+
+func testListRowsNameASourceThatFailedBesideOneThatAnswered(t *testing.T) {
 	root := sourceFailureWorkspace(t, http.StatusInternalServerError, "")
 	config := filepath.Join(root, "NuGet.Config")
 	text := strings.Replace(readFile(t, config), `<package pattern="Acme.*"/>`, `<package pattern="Acme.*"/><package pattern="*"/>`, 1)
@@ -108,6 +112,10 @@ func TestListRowsNameASourceThatFailedBesideOneThatAnswered(t *testing.T) {
 // show --versions exits 3 when no source supplies a version, as list and
 // update do.
 func TestShowVersionsExitsThreeWhenNoSourceAnswers(t *testing.T) {
+	bubble(testShowVersionsExitsThreeWhenNoSourceAnswers)(t)
+}
+
+func testShowVersionsExitsThreeWhenNoSourceAnswers(t *testing.T) {
 	root := sourceFailureWorkspace(t, http.StatusInternalServerError, "")
 	code, _, stderr := runCLIWith(t, &cliRuntime{}, "show", "Acme.Widgets", "--versions", "--project", root)
 	if code != ExitSource || !strings.Contains(stderr, "source company") {

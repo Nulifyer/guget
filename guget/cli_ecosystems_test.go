@@ -213,6 +213,10 @@ func TestListWorksWithoutDotnetProjects(t *testing.T) {
 // the row model matches, and a registry failure is still reported for a
 // row the selection leaves out.
 func TestListSelectionsFollowTheRowModel(t *testing.T) {
+	bubble(testListSelectionsFollowTheRowModel)(t)
+}
+
+func testListSelectionsFollowTheRowModel(t *testing.T) {
 	t.Setenv("HOME", t.TempDir())
 	registry := serveHTTP(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
