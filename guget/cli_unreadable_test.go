@@ -224,3 +224,40 @@ func TestUpdateFileMindsItsOwnUnreadableLockfile(t *testing.T) {
 		}
 	}
 }
+
+// graph and why exit as the other commands do about a manifest Guget cannot
+// read: 2 with nothing else to read, and 7 beside others when it is in scope.
+func TestGraphAndWhyMindTheManifestTheyCannotRead(t *testing.T) {
+	for _, tc := range []struct {
+		args string
+		good bool // a project Guget reads is there too
+		code ExitCode
+	}{
+		{"graph", false, ExitWorkspace},
+		{"graph semver", false, ExitWorkspace},
+		{"graph --file bad", false, ExitWorkspace},
+		{"why semver", false, ExitWorkspace},
+		{"graph", true, ExitPartial},
+		{"graph --file good/package.json", true, ExitSuccess},
+		{"graph --file bad", true, ExitWorkspace},
+		{"why alpha", true, ExitPartial},
+		{"why semver", true, ExitPartial},
+		// A name npm cannot have is not in the package.json.
+		{"why com.example:semver", true, ExitSuccess},
+	} {
+		t.Run(tc.args+map[bool]string{true: " beside another", false: " alone"}[tc.good], func(t *testing.T) {
+			isolateEcosystemHome(t)
+			root := t.TempDir()
+			writeTestFile(t, filepath.Join(root, "bad", "package.json"), `{"name": "bad", dependencies: {}}`)
+			if tc.good {
+				writeTestFile(t, filepath.Join(root, "good", "package.json"), `{"name": "good", "dependencies": {"alpha": "^1.0.0"}}`)
+				writeTestFile(t, filepath.Join(root, "good", "package-lock.json"), `{"name": "good", "lockfileVersion": 3, "packages": {"": {"name": "good", "dependencies": {"alpha": "^1.0.0"}}, "node_modules/alpha": {"version": "1.0.0"}}}`)
+			}
+			code, stdout, stderr := runHermetic(t, append(strings.Fields(tc.args), "--project", root, "--format", "json")...)
+			failure, warnings := failureOf(t, stdout)
+			if code != tc.code || strings.Contains(failure, "cannot read") != (tc.code == ExitWorkspace) || strings.Count(stderr, "cannot read") != 1 {
+				t.Errorf("code=%d error=%q warnings=%q stderr=%s", code, failure, warnings, stderr)
+			}
+		})
+	}
+}

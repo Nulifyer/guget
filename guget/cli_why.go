@@ -89,6 +89,11 @@ func (r *cliRuntime) runWhy(ctx context.Context, inv *cliInvocation) ExitCode {
 	}
 	warnings := scope.turnedOff()
 	var unread []unreadGraph
+	projects, loadWarnings := loadCLIEcoProjects(snapshot, scope, UpdateTargetCompatibleStable)
+	unreadable := unreadManifests(snapshot, projects, loadWarnings)
+	if len(unreadable) > 0 && len(projects) == 0 && (len(snapshot.ParsedProjects) == 0 || !scope.wants(ecosystem.NuGet)) {
+		return r.failUnread(inv, &doc.Warnings, append(warnings, loadWarnings...), unreadable[0].warning)
+	}
 	if scope.wants(ecosystem.NuGet) {
 		rows, nugetWarnings, nugetUnread := ecoWhyRows(ctx, r.loadCLINuGetProjects(snapshot, UpdateTargetCompatibleStable), packageID)
 		doc.Paths = append(doc.Paths, rows...)
@@ -98,7 +103,6 @@ func (r *cliRuntime) runWhy(ctx context.Context, inv *cliInvocation) ExitCode {
 			return ExitInterrupted
 		}
 	}
-	projects, loadWarnings := loadCLIEcoProjects(snapshot, scope, UpdateTargetCompatibleStable)
 	warnings = append(warnings, loadWarnings...)
 	ecoRows, ecoWarnings, ecoUnread := ecoWhyRows(ctx, projects, packageID)
 	if ctx.Err() != nil {
@@ -109,7 +113,7 @@ func (r *cliRuntime) runWhy(ctx context.Context, inv *cliInvocation) ExitCode {
 	unread = append(unread, ecoUnread...)
 	unreadWarnings, partial := unreadThatMatter(unread, doc.Paths)
 	// A manifest Guget cannot read may hold the package too.
-	partial = partial || len(unreadableWarnings(loadWarnings)) > 0
+	partial = partial || unreadConcerns(loadWarnings, unreadable, thatTake(unreadable, queryEcosystem(packageID)), projects, projects)
 	warnings = append(warnings, unreadWarnings...)
 	if len(doc.Paths) == 0 {
 		warnings = append(warnings, fmt.Sprintf("%s is not installed in any project the workspace's graphs cover", packageID))

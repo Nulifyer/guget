@@ -106,12 +106,21 @@ func (r *cliRuntime) runGraph(ctx context.Context, inv *cliInvocation) ExitCode 
 	others, loadWarnings := loadCLIEcoProjects(snapshot, scope, UpdateTargetCompatibleStable)
 	projects = append(projects, others...)
 	warnings = append(warnings, loadWarnings...)
-	if code := resolveFileTargets(inv, scope, projects, snapshot.ParsedProjects, doc.Workspace, unreadManifests(snapshot, projects, loadWarnings), everyManifest); code != ExitSuccess {
+	unread := unreadManifests(snapshot, projects, loadWarnings)
+	asked := unread
+	if len(inv.args.values["file"]) > 0 {
+		asked = unreadAsked(inv, doc.Workspace, unread)
+	}
+	if code := resolveFileTargets(inv, scope, projects, snapshot.ParsedProjects, doc.Workspace, unread, everyManifest); code != ExitSuccess {
 		return code
 	}
+	loaded := projects
 	projects, err := graphTargets(projects, doc.Workspace, inv.args.values["file"])
 	if err != nil {
 		return inv.fail(ExitUsage, "%v", err)
+	}
+	if len(projects) == 0 && len(asked) > 0 {
+		return r.failUnread(inv, &doc.Warnings, warnings, asked[0].warning)
 	}
 	if len(projects) == 0 {
 		return inv.fail(ExitRefused, "nothing to draw: this workspace has no project with a package graph")
@@ -126,7 +135,7 @@ func (r *cliRuntime) runGraph(ctx context.Context, inv *cliInvocation) ExitCode 
 	if ctx.Err() != nil {
 		return ExitInterrupted
 	}
-	partial := false
+	partial := unreadConcerns(loadWarnings, unread, asked, loaded, projects)
 	for i, err := range errs {
 		if err != nil {
 			gps[i].unread, partial = true, true
