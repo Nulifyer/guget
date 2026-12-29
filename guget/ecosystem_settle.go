@@ -471,6 +471,67 @@ func (s bulkSettlement) stopReasons(moves []model.SettledMove, stays string) []s
 	return notes
 }
 
+// leveledNote is a line for the log.
+type leveledNote struct {
+	level logging.Level
+	text  string
+}
+
+// stopNotes are the stopReasons of moves, those of one package, for the log.
+// One that waits for another package is a warning.
+func (s bulkSettlement) stopNotes(moves []model.SettledMove) []leveledNote {
+	var notes []leveledNote
+	for _, stop := range s.stopReasons(moves, "stays") {
+		level := logging.LevelInfo
+		if stop.move.By != nil && stop.move.To == "" {
+			level = logging.LevelWarn
+		}
+		notes = append(notes, leveledNote{level, stop.move.Ref.Dependency().Name + " " + stop.text})
+	}
+	return notes
+}
+
+// stayNotes say why Ctrl+U leaves packages where they are: the read-only ones,
+// those none of whose declarations it moves, and those outside its scope.
+func (s bulkSettlement) stayNotes() []leveledNote {
+	var notes []leveledNote
+	for _, note := range s.readOnlyNotes() {
+		notes = append(notes, leveledNote{logging.LevelInfo, note})
+	}
+	for _, moves := range s.packages {
+		if writes(moves) {
+			continue
+		}
+		for _, note := range capNotes(capsOf(moves), s.owners, true) {
+			notes = append(notes, leveledNote{logging.LevelInfo, moves[0].Ref.Dependency().Name + ": " + note})
+		}
+		notes = append(notes, s.stopNotes(moves)...)
+		notes = append(notes, s.limitNotes(moves)...)
+	}
+	for _, moves := range s.outside() {
+		notes = append(notes, s.stopNotes(moves)...)
+	}
+	return notes
+}
+
+// limitNotes name the package that allows nothing newer of moves, those of one
+// package that stays, as ecoLimitNotes do for update.
+func (s bulkSettlement) limitNotes(moves []model.SettledMove) []leveledNote {
+	var stops limitedStops
+	for _, move := range moves {
+		row := newEcoPackageRow(s.owners[move.Ref.Project], move.Ref.Dep).eco
+		if move.By != nil || !move.Ref.Dependency().Edit.Supported || row.Offer.Capped == "" || len(row.Limits) == 0 {
+			continue
+		}
+		stops.add(limitedStop{by: row.Limits[0], project: s.project(move.Ref), manifest: move.Ref.Project.Manifest})
+	}
+	notes := make([]leveledNote, len(stops))
+	for i, stop := range stops {
+		notes[i] = leveledNote{logging.LevelInfo, moves[0].Ref.Dependency().Name + " stays in " + stop.project + andOthers(len(stop.others)) + ": " + conflictIn(s.projects, stop.by)}
+	}
+	return notes
+}
+
 // sameReason reports whether a, for the project of manifest inA, and b, for
 // that of inB, are one reason: the same, or alike in each project itself.
 func sameReason(a *model.Blocker, inA string, b *model.Blocker, inB string) bool {

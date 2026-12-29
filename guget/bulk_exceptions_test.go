@@ -131,7 +131,7 @@ func TestBulkUpdateGroupsWhatProjectsHoldBack(t *testing.T) {
 	for _, name := range []string{"p1", "p2", "p3"} {
 		linked[name+"/"+name+".csproj"] = linkedNeedsProject(nil, "A 1.5.0")
 	}
-	// Something else moves, as Ctrl+U logs nothing of a run without a move.
+	// Something else moves; TestBulkUpdateThatMovesNothingSaysWhy has the rest.
 	moves := nugetPackage("Z", "1.0.0", "2.0.0")
 	needsSub["z/z.csproj"], linked["z/z.csproj"] = netProject("Z", "1.0.0"), netProject("Z", "1.0.0")
 	for _, tc := range []struct {
@@ -171,6 +171,45 @@ func TestBulkUpdateGroupsWhatProjectsHoldBack(t *testing.T) {
 			// The status line and the entry's last line say the last case too.
 			lines := slices.DeleteFunc(strings.Split(said["Ctrl+U"], "\n"), func(line string) bool { return strings.Contains(line, "; r restores") })
 			saysOnce(t, "Ctrl+U", strings.Join(lines, "\n"), tc.about, tc.tui...)
+			saysOnce(t, "update", said["update"], tc.about, tc.cli...)
+		})
+	}
+}
+
+// A bulk update that moves nothing says why each package stays, grouped as in
+// one that moves something.
+func TestBulkUpdateThatMovesNothingSaysWhy(t *testing.T) {
+	three := func(refs ...string) map[string]string {
+		return map[string]string{"p1/p1.csproj": netProject(refs...), "p2/p2.csproj": netProject(refs...), "p3/p3.csproj": netProject(refs...)}
+	}
+	auto := nugetPackage("Auto", "1.0.0", "2.0.0 Sub=[2.0.0,)")
+	linked := map[string]string{"app/app.csproj": linkedNeedsProject([]string{"p1", "p2"}, "A [1.5.0]"), "p1/p1.csproj": linkedNeedsProject(nil, "A 1.5.0"), "p2/p2.csproj": linkedNeedsProject(nil, "A 1.5.0")}
+	for _, tc := range []struct {
+		bulkCase
+		// about is in every line on it, and tui and cli are the lines.
+		about    string
+		tui, cli []string
+	}{
+		{bulkCase{name: "a pin keeps what it needs", files: three("Auto", "1.0.0", "Sub", "[1.0.0]"), feeds: oneFeed(auto, nugetPackage("Sub", "1.0.0", "2.0.0"))}, "Update Sub first",
+			[]string{"Auto stays in p1.csproj and 2 other projects: Update Sub first: [1.0.0] -> >=2.0.0 (p1.csproj)"},
+			[]string{"Auto (nuget) left unchanged in p1.csproj and 2 other projects: Update Sub first: [1.0.0] -> >=2.0.0 (p1.csproj)"}},
+		{bulkCase{name: "another package allows nothing newer", files: three("Auto", "1.0.0", "Sub", "1.0.0"),
+			feeds: oneFeed(nugetPackage("Auto", "1.0.0 Sub=[1.0.0,2.0.0)"), nugetPackage("Sub", "1.0.0", "2.0.0"))}, "allows Sub",
+			[]string{"Sub stays in p1.csproj and 2 other projects: Auto 1.0.0 allows Sub < 2.0.0 only (p1.csproj)"},
+			[]string{"Sub (nuget) left unchanged in p1.csproj and 2 other projects: Auto 1.0.0 allows Sub < 2.0.0 only (p1.csproj)"}},
+		{bulkCase{name: "a linked project pins it", files: linked, feeds: oneFeed(packageA)}, "app.csproj pins A",
+			[]string{"A: p1.csproj and 1 other project stay at 1.5.0: app.csproj pins A to [1.5.0]"},
+			[]string{"A: p1.csproj and 1 other project stay at 1.5.0: app.csproj pins A to [1.5.0]"}},
+		{bulkCase{name: "a definition with nothing newer in common", files: sharedInOne, answers: noneShared}, "shares its version with",
+			[]string{"g:a stays in app: it shares its version with g:b, and no newer version fits both", "g:b stays in app: it shares its version with g:a, and no newer version fits both"},
+			[]string{"g:a (maven) left unchanged in app: it shares its version with g:b, and no newer version fits both", "g:b (maven) left unchanged in app: it shares its version with g:a, and no newer version fits both"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			said := bothSay(t, tc.bulkCase)
+			if !strings.Contains(said["Ctrl+U"], "Nothing shown to update") || !strings.Contains(said["update"], "no outdated packages") {
+				t.Errorf("something moves:\n%s\n%s", said["Ctrl+U"], said["update"])
+			}
+			saysOnce(t, "Ctrl+U", said["Ctrl+U"], tc.about, tc.tui...)
 			saysOnce(t, "update", said["update"], tc.about, tc.cli...)
 		})
 	}

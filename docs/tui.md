@@ -443,6 +443,10 @@ AutoFixture.AutoNSubstitute 4.18.1 allows NSubstitute < 6.0.0 only
 (Tests.csproj)`. When the limit allows nothing newer, the package stays and the
 question counts it as `capped by another package`.
 
+When nothing can move, no question opens. The status line counts what was
+skipped, as in `Nothing shown to update to the update target; skipped: 1 needs
+another package first`, and the log gives the same reasons.
+
 The run writes each project's edits in one transaction; projects that share a file, such as a pnpm catalog or a
 `Directory.Packages.props`, write together. A failed write leaves that
 project's files as they were and the other projects' edits in place. When Go

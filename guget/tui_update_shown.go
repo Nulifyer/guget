@@ -1,7 +1,6 @@
 package main
 
 import (
-	"cmp"
 	"context"
 	"fmt"
 	"path/filepath"
@@ -248,8 +247,12 @@ func (m *App) pressUpdateShown() ui.Effect {
 	}
 	plan.unread = m.takeUnreadNote()
 	if len(plan.rows) == 0 {
-		for _, note := range plan.settled.readOnlyNotes() {
-			logging.Info("%s", note)
+		for _, note := range plan.settled.stayNotes() {
+			if note.level == logging.LevelWarn {
+				logging.Warn("%s", note.text)
+			} else {
+				logging.Info("%s", note.text)
+			}
 		}
 		text := "Nothing shown to update to the update target"
 		if skipped := plan.skippedText(); skipped != "" {
@@ -378,28 +381,8 @@ func (m *App) startShownUpdate(plan shownUpdatePlan) ui.Effect {
 	if skipped := plan.skippedText(); skipped != "" {
 		action.Note(logging.LevelInfo, "skipped: "+skipped)
 	}
-	for _, note := range plan.settled.readOnlyNotes() {
-		action.Note(logging.LevelInfo, note)
-	}
-	// say logs why moves stop or stay, and returns the first need one of them
-	// waits for.
-	say := func(moves []model.SettledMove) (first *model.Blocker) {
-		for _, stop := range plan.settled.stopReasons(moves, "stays") {
-			level := logging.LevelInfo
-			if stop.move.By != nil && stop.move.To == "" {
-				level, first = logging.LevelWarn, cmp.Or(first, stop.move.By)
-			}
-			action.Note(level, stop.move.Ref.Dependency().Name+" "+stop.text)
-		}
-		return first
-	}
-	for i, moves := range plan.settled.packages {
-		if !slices.Contains(plan.of, i) {
-			for _, note := range capNotes(capsOf(moves), plan.settled.owners, true) {
-				action.Note(logging.LevelInfo, moves[0].Ref.Dependency().Name+": "+note)
-			}
-			say(moves)
-		}
+	for _, note := range plan.settled.stayNotes() {
+		action.Note(note.level, note.text)
 	}
 	for i, row := range plan.rows {
 		moves := plan.settled.packages[plan.of[i]]
@@ -410,16 +393,14 @@ func (m *App) startShownUpdate(plan shownUpdatePlan) ui.Effect {
 		for _, note := range limitStops(m.eco.projects, row.name, up) {
 			action.Note(logging.LevelInfo, note)
 		}
-		if need := say(moves); need != nil {
+		for _, note := range plan.settled.stopNotes(moves) {
+			action.Note(note.level, note.text)
+		}
+		if at := slices.IndexFunc(moves, func(m model.SettledMove) bool { return m.By != nil && m.To == "" }); at >= 0 {
 			// Held back in some projects only.
-			s.heldBack = addProblem(s.heldBack, waitReason(*need), row.name)
+			s.heldBack = addProblem(s.heldBack, waitReason(*moves[at].By), row.name)
 		}
 		s.items = append(s.items, shownItem{name: row.name, eco: row.eco.project().project.Ecosystem, up: up, all: m.ecoScopeRefs(row.eco, scopeAll), scope: row.eco.refs})
-	}
-	for _, moves := range plan.settled.outside() {
-		for _, stop := range plan.settled.stopReasons(moves, "stays") {
-			action.Note(logging.LevelWarn, stop.move.Ref.Dependency().Name+" "+stop.text)
-		}
 	}
 	for _, it := range s.items {
 		names, _ := leftBehind(it.name, it.all, it.scope, it.up.edited, it.up.versions)
