@@ -126,18 +126,19 @@ func buildDenoLock(ctx context.Context, a *Adapter, lockfile string, read func(s
 			return nil, nil, refuse("package.json has %s", field)
 		}
 	}
-	pins := map[string]string{}
 	for _, mv := range moves {
 		if mv.Refresh {
 			return nil, nil, refuse("deno moves only what package.json asks for")
 		}
-		pins[mv.Name] = mv.Version
 	}
+	all := lockPinsOf(dir, moves)
+	pins, picks := all.any, all.picked[""]
 
 	// The root's requirements, as deno writes them.
 	type rootReq struct {
 		name, rng, pin string
-		extra          bool // from deno.json, a jsr package or the code
+		pick           string // the version the user picked, which rng allows
+		extra          bool   // from deno.json, a jsr package or the code
 	}
 	roots := map[string]rootReq{}
 	for _, section := range []string{"dependencies", "devDependencies"} {
@@ -151,14 +152,21 @@ func buildDenoLock(ctx context.Context, a *Adapter, lockfile string, read func(s
 				return nil, nil, refuse("guget does not know how deno writes %q", spec.rng)
 			}
 			req := "npm:" + spec.name + "@" + norm
+			pick := picks[dep]
+			if pick != "" && !satisfiesRange(spec.rng, pick) {
+				pick = ""
+			}
 			if prev, ok := roots[req]; ok {
 				if prev.pin == "" {
 					prev.pin = pins[dep]
-					roots[req] = prev
 				}
+				if prev.pick == "" {
+					prev.pick = pick
+				}
+				roots[req] = prev
 				continue
 			}
-			roots[req] = rootReq{name: spec.name, rng: spec.rng, pin: pins[dep]}
+			roots[req] = rootReq{name: spec.name, rng: spec.rng, pin: pins[dep], pick: pick}
 		}
 	}
 
@@ -174,6 +182,13 @@ func buildDenoLock(ctx context.Context, a *Adapter, lockfile string, read func(s
 			removed[req] = true
 		}
 	}
+	// So does one locked at another version than the one picked for it.
+	repicked := false
+	for req, r := range roots {
+		if v := specs.String(req); r.pick != "" && v != "" && v != r.pick {
+			removed[req], repicked = true, true
+		}
+	}
 	unlocked := map[string]bool{}
 	for req := range removed {
 		if v := specs.String(req); v != "" {
@@ -186,6 +201,16 @@ func buildDenoLock(ctx context.Context, a *Adapter, lockfile string, read func(s
 			return v
 		}
 		return ""
+	}
+	// What a pick replaces leaves the graph, for the packages that need it
+	// too: those take what is there without it.
+	dropped := map[string]bool{}
+	for _, r := range roots {
+		for id := range unlocked {
+			if name, v := splitDescriptor(id); r.pick != "" && name == r.name && v != r.pick {
+				dropped[id] = true
+			}
+		}
 	}
 	// npm requirements package.json does not have stay as they are.
 	for _, req := range specs.Keys() {
@@ -258,7 +283,9 @@ func buildDenoLock(ctx context.Context, a *Adapter, lockfile string, read func(s
 		inGraph[id] = p
 		have(p.name, p.version)
 		for _, e := range p.deps {
-			reach(e.name + "@" + e.to)
+			if id := e.name + "@" + e.to; !dropped[id] {
+				reach(id)
+			}
 		}
 	}
 	for req, r := range roots {
@@ -275,7 +302,7 @@ func buildDenoLock(ctx context.Context, a *Adapter, lockfile string, read func(s
 	}
 
 	reg := &lockFetcher{reg: &lockRegistry{c: a.client, cfg: a.client.config(dir, "deno")}}
-	if slices.Equal(pkgReqs, lockStrings(ws.Obj("packageJson").Get("dependencies"))) {
+	if !repicked && slices.Equal(pkgReqs, lockStrings(ws.Obj("packageJson").Get("dependencies"))) {
 		// What deno resolves is as it was.
 		return data, nil, nil
 	}
@@ -324,13 +351,13 @@ func buildDenoLock(ctx context.Context, a *Adapter, lockfile string, read func(s
 		}
 	}
 	type need struct {
-		name, rng, pin string
+		name, rng, pin, pick string
 	}
 	var queue []need
 	for _, req := range slices.Sorted(maps.Keys(roots)) {
 		r := roots[req]
 		if lockedTo(req, r.name) == "" {
-			queue = append(queue, need{name: r.name, rng: r.rng, pin: r.pin})
+			queue = append(queue, need{name: r.name, rng: r.rng, pin: r.pin, pick: r.pick})
 		}
 	}
 	fresh := map[string]*denoPackage{}
@@ -347,7 +374,7 @@ func buildDenoLock(ctx context.Context, a *Adapter, lockfile string, read func(s
 	for len(queue) > 0 {
 		var round []need
 		for _, n := range queue {
-			if !satisfiedBy(base[n.name], n.rng) {
+			if n.pick != "" && !slices.Contains(base[n.name], n.pick) || n.pick == "" && !satisfiedBy(base[n.name], n.rng) {
 				round = append(round, n)
 			}
 		}
@@ -376,7 +403,12 @@ func buildDenoLock(ctx context.Context, a *Adapter, lockfile string, read func(s
 			if n.pin != "" && n.pin != v && satisfiesRange(n.rng, n.pin) && hasVersion(docs[n.name], n.pin) {
 				v = n.pin
 			}
-			if denoDeprecatedChoice(docs[n.name], n.rng, v) {
+			if n.pick != "" {
+				if v = n.pick; !hasVersion(docs[n.name], v) {
+					return nil, nil, refuse("the registry has no %s@%s", n.name, v)
+				}
+			}
+			if n.pick == "" && denoDeprecatedChoice(docs[n.name], n.rng, v) {
 				return nil, nil, refuse("guget does not know whether deno takes deprecated %s@%s", n.name, v)
 			}
 			adds = append(adds, addition{n, v})
@@ -419,6 +451,9 @@ func buildDenoLock(ctx context.Context, a *Adapter, lockfile string, read func(s
 	// whatever order deno takes them in only when no other new version
 	// allows it.
 	for _, ad := range additions {
+		if ad.n.pick != "" {
+			continue // asked for by its very version
+		}
 		for v := range versions[ad.n.name] {
 			if v != ad.v && !slices.Contains(base[ad.n.name], v) && satisfiesRange(ad.n.rng, v) {
 				return nil, nil, refuse("deno's order decides which %s it takes", ad.n.name)
@@ -447,7 +482,7 @@ func buildDenoLock(ctx context.Context, a *Adapter, lockfile string, read func(s
 			continue
 		}
 		for _, e := range p.deps {
-			if len(versions[e.name]) > 1 {
+			if len(versions[e.name]) > 1 || dropped[e.name+"@"+e.to] {
 				manifestNeeded = append(manifestNeeded, id)
 				break
 			}
@@ -498,6 +533,9 @@ func buildDenoLock(ctx context.Context, a *Adapter, lockfile string, read func(s
 		if rng != "" {
 			var ok bool
 			if v, ok = newest(name, rng); !ok {
+				if len(dropped) > 0 {
+					return "", refuse("deno resolves %s@%s again", name, rng)
+				}
 				return "", fmt.Errorf("no version of %s in the graph matches %q", name, rng)
 			}
 		}
@@ -525,6 +563,8 @@ func buildDenoLock(ctx context.Context, a *Adapter, lockfile string, read func(s
 		rng, fixed := r.rng, ""
 		if peerPkgs[r.name] {
 			rng, fixed = "", lockedTo(req, r.name)
+		} else if r.pick != "" {
+			rng, fixed = "", r.pick
 		}
 		v, err := visit(r.name, rng, fixed)
 		if err != nil {

@@ -729,7 +729,7 @@ func denoScenarios() []lockScenario {
 		}
 		out = append(out, sc)
 	}
-	for _, sc := range slices.Concat(denoProbes, denoJsrScenarios, denoNameScenarios, denoRefreshScenarios, denoRemoveProbes, denoPeerProbes) {
+	for _, sc := range slices.Concat(pickedScenarios, denoProbes, denoJsrScenarios, denoNameScenarios, denoRefreshScenarios, denoRemoveProbes, denoPeerProbes) {
 		switch sc.name {
 		case "probe-ranges":
 			sc.why = `guget does not know how deno writes ">=1.0.0 <2"`
