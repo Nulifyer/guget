@@ -37,7 +37,7 @@ Plan:
 7. Done: B1 to B5 of that report are fixed, each with a test that failed first (ddff1a57, 5db8e664, ea104955, 97c75c34, 17ca34ff).
 Dependencies: the owner's answers to the open questions below; until then the recommended answers stand as assumptions.
 Integration: workers (Opus, medium effort) build each step in a worktree; the supervisor reviews, runs the full checks of TESTING.md, and fast-forwards local main. Nothing is pushed.
-Next action: get the owner's answers below; they decide step 6. The findings marked before stable need no answer.
+Next action: review the two workers started 2026-12-28 from 50d93c22 (rows show the version `u` writes; NuGet framework versions from a shared property); the owner's answers below decide step 6.
 
 ## Decisions
 | Decision | Reason | Evidence |
