@@ -277,22 +277,26 @@ func passedNote(projects []*ecoProject, need model.Blocker, others int) string {
 
 // readOnlyNotes say what stays because Guget cannot edit it, once for each
 // reason: "2 outdated read-only declaration(s) of A, B left unchanged: ...".
+// One of a registry's package whose version Guget cannot tell is not checked
+// at all, and is said so with its reason.
 func (s bulkSettlement) readOnlyNotes() []string {
 	type group struct {
-		reason string
-		count  int
-		names  []string
+		reason  string
+		unknown bool
+		count   int
+		names   []string
 	}
 	var groups []*group
 	for _, move := range s.Moves {
-		if move.Why != model.WhyReadOnly || move.Own == "" {
+		d := move.Ref.Dependency()
+		unknown := move.Own == "" && move.At == "" && d.Edit.Reason != "" && model.FromRegistry(d) && !readsAsRange(move.Ref.Project.Adapter.Versioning(), d.EffectiveSpec)
+		if move.Why != model.WhyReadOnly || move.Own == "" && !unknown {
 			continue
 		}
-		d := move.Ref.Dependency()
 		reason := cmp.Or(strings.TrimSuffix(d.Edit.Reason, "."), "Guget cannot edit their version")
-		at := slices.IndexFunc(groups, func(g *group) bool { return g.reason == reason })
+		at := slices.IndexFunc(groups, func(g *group) bool { return g.reason == reason && g.unknown == unknown })
 		if at < 0 {
-			groups, at = append(groups, &group{reason: reason}), len(groups)
+			groups, at = append(groups, &group{reason: reason, unknown: unknown}), len(groups)
 		}
 		if groups[at].count++; !slices.Contains(groups[at].names, d.Name) {
 			groups[at].names = append(groups[at].names, d.Name)
@@ -301,8 +305,22 @@ func (s bulkSettlement) readOnlyNotes() []string {
 	notes := make([]string, len(groups))
 	for i, g := range groups {
 		notes[i] = fmt.Sprintf("%d outdated read-only declaration(s) of %s left unchanged: %s", g.count, namesText(g.names), g.reason)
+		if g.unknown {
+			notes[i] = fmt.Sprintf("%d read-only declaration(s) of %s not checked: %s", g.count, namesText(g.names), g.reason)
+		}
 	}
 	return notes
+}
+
+// readsAsRange reports whether spec is a range of versions, such as "*",
+// rather than text v cannot read, such as a property no file settles.
+func readsAsRange(v ecosystem.Versioning, spec string) bool {
+	for _, version := range []string{"1.0.0", "v1.0.0"} {
+		if _, ok := v.Matches(spec, version); ok {
+			return true
+		}
+	}
+	return false
 }
 
 // passedNotes are the passedNotes of an update of many packages, each after

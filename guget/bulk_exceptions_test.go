@@ -86,6 +86,7 @@ func TestBulkUpdateSaysWhyRowsAreReadOnly(t *testing.T) {
 	const about = "read-only declaration(s) of"
 	five := []string{`a = "1.0.0"`, `b = "1.0.0"`, `c = "1.0.0"`, `d = "1.0.0"`, `e = "1.0.0"`}
 	newer := listing("2.0.0", "1.0.0")
+	undecided := shapeProject(`<PropertyGroup><V>1.0.0</V><V Condition="'$(Configuration)' == 'X'">1.5.0</V></PropertyGroup><ItemGroup><PackageReference Include="A" Version="$(V)"/><PackageReference Include="B" Version="1.0.0"/></ItemGroup>`)
 	computed := shapeProject(`<PropertyGroup><Zero>0</Zero></PropertyGroup><ItemGroup><PackageReference Include="A" Version="1.0.$(Zero)"/><PackageReference Include="B" Version="1.0.0"/></ItemGroup>`)
 	for _, tc := range []struct {
 		bulkCase
@@ -100,6 +101,8 @@ func TestBulkUpdateSaysWhyRowsAreReadOnly(t *testing.T) {
 			[]string{"1 outdated read-only declaration(s) of a left unchanged: a script sets it"}},
 		{bulkCase{name: "a reason for each project", feeds: oneFeed(packageA, packageB), files: map[string]string{"one/one.csproj": computed, "two/two.csproj": computed}},
 			[]string{`1 outdated read-only declaration(s) of A left unchanged: the version of A in one.csproj is not written in any file guget can edit: "1.0.$(Zero)" in one.csproj is computed`, `1 outdated read-only declaration(s) of A left unchanged: the version of A in two.csproj is not written in any file guget can edit: "1.0.$(Zero)" in two.csproj is computed`}},
+		{bulkCase{name: "a version Guget cannot tell", feeds: oneFeed(packageA, packageB), files: map[string]string{"one/one.csproj": undecided}},
+			[]string{"1 read-only declaration(s) of A not checked: $(V) has 2 definitions in one.csproj, and guget cannot tell which applies"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			for by, said := range bothSay(t, tc.bulkCase) {
