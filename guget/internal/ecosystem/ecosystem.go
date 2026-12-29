@@ -1426,7 +1426,8 @@ type PublishedVersion struct {
 	Platforms []string `json:"platforms,omitempty"`
 	// Advisories are the version's known vulnerabilities, when the registry
 	// lists them for every version (NuGet's registration data), filtered as
-	// the asking project's audit settings filter them. Empty when unknown.
+	// the asking project's audit settings filter them, or when a
+	// VersionMarker looked them up. Empty when unknown.
 	Advisories []Advisory `json:"advisories,omitempty"`
 }
 
@@ -1540,6 +1541,9 @@ type PackageInfo struct {
 	Unserved []UnservedVersion `json:"-"`
 	// Unanswered are the sources that failed while another one answered.
 	Unanswered []SourceProblem `json:"-"`
+	// AdvisoryErr says why Versions' Advisories were not looked up, as
+	// Assessment.AdvisoryErr does. Only a VersionMarker sets it.
+	AdvisoryErr string `json:"-"`
 	// Deprecated is a deprecation of the whole package, such as npm's
 	// deprecation of every version or an archived Go module.
 	Deprecated string `json:"deprecated,omitempty"`
@@ -2016,6 +2020,46 @@ type AddAssessor interface {
 	// would not pick. It asks the registries Package asked, for as few
 	// versions as Assess does.
 	AssessAdd(ctx context.Context, project Project, name, kind string, info PackageInfo) []PublishedVersion
+}
+
+// VersionMarker is a PackageManager whose Package leaves out what is known
+// against each version, because telling takes requests of its own: the
+// advisories that affect it, and for Go, Maven, and Gradle whether the project
+// can use it. A version picker asks for them once it is open.
+type VersionMarker interface {
+	PackageManager
+	// MarkVersions is info, which Package returned for project, with each
+	// version's Advisories, Compat, and Reason filled as far as a bounded
+	// number of requests tells. dep is the declaration the versions are for,
+	// or for a new one its Name and the Source that listed it. It asks an
+	// advisory service only about a package Assess would ask it about, and
+	// AdvisoryErr says why it did not or could not.
+	MarkVersions(ctx context.Context, project Project, dep Dependency, info PackageInfo) PackageInfo
+}
+
+// WithAdvisories is a copy of versions with the vulnerabilities among
+// found[i] as the Advisories of versions[i]. Informational advisories do not
+// make a version vulnerable and are left out.
+func WithAdvisories(versions []PublishedVersion, found [][]Advisory) []PublishedVersion {
+	out := slices.Clone(versions)
+	for i := range out {
+		out[i].Advisories = nil
+		for _, a := range found[i] {
+			if a.Vulnerability() {
+				out[i].Advisories = append(out[i].Advisories, a)
+			}
+		}
+	}
+	return out
+}
+
+// VersionNames are the Version of each of versions, in order.
+func VersionNames(versions []PublishedVersion) []string {
+	out := make([]string, len(versions))
+	for i, v := range versions {
+		out[i] = v.Version
+	}
+	return out
 }
 
 // SectionCreator is a PackageManager whose users name sections of their

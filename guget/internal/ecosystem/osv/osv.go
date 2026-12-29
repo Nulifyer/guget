@@ -1,7 +1,8 @@
 // Package osv asks the OSV database (https://osv.dev) which known
 // vulnerabilities affect package versions. One batch query covers every
 // dependency of a workspace; the records it names are fetched once each and
-// kept for the life of the client.
+// kept for the life of the client. Affecting asks about one package instead,
+// for all of its versions.
 //
 // OSV aggregates GitHub advisories, the Go vulnerability database, RustSec,
 // PyPA, and others, so the same vulnerability can come back under several
@@ -70,6 +71,8 @@ type Client struct {
 	queries map[Query]cachedIDs
 	// vulns holds the records fetched, for the life of the client.
 	vulns *fetch.Cache[*Vuln]
+	// packages holds every record of a package Affecting asked about.
+	packages *fetch.Cache[[]*Vuln]
 }
 
 type cachedIDs struct {
@@ -79,7 +82,8 @@ type cachedIDs struct {
 
 func New(opts Options) *Client {
 	c := &Client{fetch: fetch.New(fetch.Options{HTTP: opts.HTTP, MaxBody: maxResponseSize}), api: opts.API,
-		queries: map[Query]cachedIDs{}, vulns: fetch.NewCache[*Vuln](0)}
+		queries: map[Query]cachedIDs{}, vulns: fetch.NewCache[*Vuln](0),
+		packages: fetch.NewCache[[]*Vuln](queryCacheTTL)}
 	if c.api == "" {
 		c.api = DefaultAPI
 	}
@@ -302,25 +306,7 @@ type Vuln struct {
 		Type  string `json:"type"`
 		Score string `json:"score"`
 	} `json:"severity"`
-	Affected []struct {
-		Package struct {
-			Ecosystem string `json:"ecosystem"`
-			Name      string `json:"name"`
-		} `json:"package"`
-		Ranges []struct {
-			Type   string  `json:"type"`
-			Events []Event `json:"events"`
-		} `json:"ranges"`
-		Versions          []string `json:"versions"`
-		EcosystemSpecific struct {
-			Severity string `json:"severity"`
-		} `json:"ecosystem_specific"`
-		DatabaseSpecific struct {
-			// Informational is RustSec's kind of an advisory that is not a
-			// vulnerability: unmaintained, unsound, or notice.
-			Informational string `json:"informational"`
-		} `json:"database_specific"`
-	} `json:"affected"`
+	Affected   []Affected `json:"affected"`
 	References []struct {
 		Type string `json:"type"`
 		URL  string `json:"url"`
@@ -328,6 +314,32 @@ type Vuln struct {
 	DatabaseSpecific struct {
 		Severity string `json:"severity"`
 	} `json:"database_specific"`
+}
+
+// Affected is what a record says of one package.
+type Affected struct {
+	Package struct {
+		Ecosystem string `json:"ecosystem"`
+		Name      string `json:"name"`
+	} `json:"package"`
+	Ranges []struct {
+		Type   string  `json:"type"`
+		Events []Event `json:"events"`
+	} `json:"ranges"`
+	Versions          []string `json:"versions"`
+	EcosystemSpecific struct {
+		Severity string `json:"severity"`
+	} `json:"ecosystem_specific"`
+	DatabaseSpecific struct {
+		// Informational is RustSec's kind of an advisory that is not a
+		// vulnerability: unmaintained, unsound, or notice.
+		Informational string `json:"informational"`
+	} `json:"database_specific"`
+}
+
+// of reports whether a is about q's package.
+func (a *Affected) of(q Query) bool {
+	return strings.EqualFold(a.Package.Ecosystem, q.Ecosystem) && samePackage(q.Ecosystem, a.Package.Name, q.Name)
 }
 
 // Event is one boundary of an affected range.
@@ -447,7 +459,7 @@ func names(v *Vuln) []string {
 // package (unmaintained, unsound, notice), or empty for a vulnerability.
 func informational(v *Vuln, q Query) string {
 	for _, a := range v.Affected {
-		if !strings.EqualFold(a.Package.Ecosystem, q.Ecosystem) || !samePackage(q.Ecosystem, a.Package.Name, q.Name) {
+		if !a.of(q) {
 			continue
 		}
 		if kind := strings.ToLower(strings.TrimSpace(a.DatabaseSpecific.Informational)); kind != "" {
@@ -535,7 +547,7 @@ func normalizeSeverity(s string) string {
 func affected(v *Vuln, q Query, compare Compare) (rangeText, fixed string) {
 	var parts []string
 	for _, a := range v.Affected {
-		if !strings.EqualFold(a.Package.Ecosystem, q.Ecosystem) || !samePackage(q.Ecosystem, a.Package.Name, q.Name) {
+		if !a.of(q) {
 			continue
 		}
 		for _, r := range a.Ranges {
@@ -606,6 +618,11 @@ func (s segment) contains(version string, compare Compare) bool {
 	}
 	if s.fixed != "" {
 		if c, ok := compare(version, s.fixed); !ok || c >= 0 {
+			return false
+		}
+	}
+	if s.lastAffected != "" {
+		if c, ok := compare(version, s.lastAffected); !ok || c > 0 {
 			return false
 		}
 	}
