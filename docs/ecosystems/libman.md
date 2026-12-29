@@ -183,6 +183,8 @@ project's `libman.json`, even when the file does not exist yet:
 guget add jquery --ecosystem libman --project ./src --file Web/libman.json --dry-run
 ```
 
+`guget update jquery` does not change a copy. It exits 4 and prints that command.
+
 Guget then:
 
 1. Takes the folder's name as the library's name, and the version from the

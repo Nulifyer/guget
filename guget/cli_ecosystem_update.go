@@ -30,7 +30,7 @@ func (r *cliRuntime) planEcoUpdateCommand(ctx context.Context, inv *cliInvocatio
 	latest := version == ""
 	name := refs[0].project.adapter.Info().DisplayName
 
-	if reason := readOnlyRefusal(packageID, refs); reason != "" {
+	if reason := readOnlyRefusal(doc.Workspace, packageID, version, refs); reason != "" {
 		return mutationPlan{}, inv.fail(ExitRefused, "%s", reason)
 	}
 	if version != "" && !validAddVersion(refs[0].project, version) {
@@ -283,8 +283,9 @@ func referenceFiles(loaded []*ecoProject, refs []ecoRef) []*ecoProject {
 }
 
 // readOnlyRefusal is why packageID cannot be updated when none of refs can be
-// edited, or "".
-func readOnlyRefusal(packageID string, refs []ecoRef) string {
+// edited, or "". For a copy that u offers to add to the manifest (adoptEco), it
+// is the command that does so, at version or the one its files show.
+func readOnlyRefusal(workspace, packageID, version string, refs []ecoRef) string {
 	reason := ""
 	for _, ref := range refs {
 		dep := ref.project.project.Dependencies[ref.index]
@@ -292,6 +293,19 @@ func readOnlyRefusal(packageID string, refs []ecoRef) string {
 			return ""
 		}
 		reason = cmp.Or(reason, dep.Edit.Reason)
+	}
+	if ref, _, offer, n := adoptTarget(packageRow{eco: &ecoRow{Row: rowOf(refs), refs: refs}}); n > 0 {
+		name, manifest := ref.project.project.Dependencies[ref.index].Name, ownManifest(ref.project)
+		command, what := "guget add "+name, strings.TrimSpace(name+" "+cmp.Or(version, offer.Version))
+		if version != "" || offer.Version == "" {
+			command += " --version " + cmp.Or(version, "VERSION")
+		}
+		copies := ""
+		if n > 1 {
+			copies = fmt.Sprintf(" (one of %d copies)", n)
+		}
+		return fmt.Sprintf("edit refused: %s is read-only here; %s --ecosystem %s --file %s adds %s to %s, and the files stay as they are%s", packageID,
+			command, ref.project.project.Ecosystem, relOrAbs(workspace, manifest), what, filepath.Base(manifest), copies)
 	}
 	return fmt.Sprintf("edit refused: %s is read-only here: %s", packageID, cmp.Or(strings.TrimSuffix(reason, "."), "Guget cannot edit its version"))
 }
