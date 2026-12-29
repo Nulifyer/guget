@@ -11,6 +11,7 @@ import (
 
 	"github.com/nulifyer/guget/internal/ecosystem"
 	"github.com/nulifyer/guget/internal/ecosystem/cargo"
+	"github.com/nulifyer/guget/internal/ecosystem/maven"
 	"github.com/nulifyer/guget/internal/ecosystem/npm"
 	"github.com/nulifyer/guget/internal/ecosystem/nuget"
 	"github.com/nulifyer/guget/internal/ecosystem/pypi"
@@ -516,6 +517,9 @@ func (up *ecoUpdate) makeChanges(ctx context.Context, files *filePlan) (err erro
 func (up *ecoUpdate) relock(ref ecoRef, version string) (update ecosystem.Update, ok bool) {
 	project := ref.project.project
 	d := project.Dependencies[ref.index]
+	if _, java := ref.project.adapter.(*maven.Adapter); java {
+		return ecosystem.Update{}, false // its adapter plans a kept "2.0.+" itself
+	}
 	if _, reads := ref.project.adapter.(lockReader); !reads || !slices.Contains(up.picked, ref) || !d.Edit.Supported || d.Pinned || d.Resolved == "" || d.Resolved == version {
 		return ecosystem.Update{}, false
 	}
@@ -762,12 +766,7 @@ func (up *ecoUpdate) writeLocks(ctx context.Context, locks []*lockPlan) error {
 				continue // a dependent's lockfile: nothing of it moves
 			}
 			version, note := e.lockedAt(plan.lockfile, change)
-			// The adapter may have said why itself.
-			name := e.ref.project.project.Dependencies[e.ref.index].Name
-			said := func(h string) bool {
-				return strings.HasPrefix(h, name+" stays at ") || strings.HasPrefix(h, name+" goes to ")
-			}
-			if note != "" && !slices.Contains(up.held, note) && !slices.ContainsFunc(held, said) {
+			if note != "" && !slices.Contains(up.held, note) && !e.saidIn(held) {
 				up.held = append(up.held, note)
 			}
 			if change.Path == "" || version == "" {
@@ -778,6 +777,15 @@ func (up *ecoUpdate) writeLocks(ctx context.Context, locks []*lockPlan) error {
 		}
 	}
 	return nil
+}
+
+// saidIn reports whether held, the notes of the adapter that wrote the
+// lockfile, say already why e's package is not at the version asked for.
+func (e lockEntry) saidIn(held []string) bool {
+	name := e.ref.project.project.Dependencies[e.ref.index].Name
+	return slices.ContainsFunc(held, func(h string) bool {
+		return strings.HasPrefix(h, name+" stays at ") || strings.HasPrefix(h, name+" goes to ")
+	})
 }
 
 // editedSpec is e's declaration as its edit leaves it.
@@ -814,6 +822,7 @@ type lockReader interface {
 
 var (
 	_ lockReader = (*cargo.Adapter)(nil)
+	_ lockReader = (*maven.Adapter)(nil)
 	_ lockReader = (*npm.Adapter)(nil)
 	_ lockReader = (*pypi.Adapter)(nil)
 )

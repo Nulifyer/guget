@@ -277,6 +277,7 @@ func writeUpdateBatch(ctx context.Context, updates []ecoUpdate, projects []*ecoP
 		}
 		manifests := slices.Clone(merged)
 		var stopped error
+		var said []string // the lockNotes of lockedAt
 		for _, lockfile := range lockfiles {
 			var writer ecosystem.LockWriter
 			var moves []ecosystem.LockMove
@@ -333,10 +334,19 @@ func writeUpdateBatch(ctx context.Context, updates []ecoUpdate, projects []*ecoP
 					if !slices.Contains(batch.touched, e.ref.project) {
 						batch.touched = append(batch.touched, e.ref.project)
 					}
-					if change.Path != "" && e.ref.index >= 0 {
-						ups[l.item].lockRefs = append(ups[l.item].lockRefs, e.ref)
-						ups[l.item].lockVersions = append(ups[l.item].lockVersions, e.version)
+					if e.ref.index < 0 {
+						continue
 					}
+					version, note := e.lockedAt(lockfile, change)
+					if text := lockfile + "\x00" + note; note != "" && !e.saidIn(held) && !slices.Contains(said, text) {
+						said = append(said, text)
+						batch.lockNotes = append(batch.lockNotes, lockNote{lockfile: lockfile, text: note})
+					}
+					if change.Path == "" || version == "" {
+						continue // as it was: nothing of it moves
+					}
+					ups[l.item].lockRefs = append(ups[l.item].lockRefs, e.ref)
+					ups[l.item].lockVersions = append(ups[l.item].lockVersions, version)
 				}
 			}
 		}

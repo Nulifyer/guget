@@ -185,19 +185,18 @@ func (a *Adapter) writeGradleLock(ctx context.Context, project ecosystem.Project
 	}
 	var held []string
 	for _, m := range moves {
-		got := ""
-		for _, c := range lock.confs {
-			if v, ok := now[c][m.Name]; ok && (got == "" || gradleCompare(v, got) > 0) {
-				got = v
-			}
-		}
+		got := newestLocked(lock.confs, now, m.Name)
 		if got == "" || got == m.Version || m.Version == "" {
 			continue
 		}
 		if m.Refresh || gradleCompare(got, m.Version) < 0 {
 			return nil, nil, refuse("Gradle would lock %s at %s", m.Name, got)
 		}
-		held = append(held, fmt.Sprintf("%s stays at %s: another dependency asks for %s", m.Name, got, got))
+		does := "goes to"
+		if lock.version(m.Name) == got {
+			does = "stays at"
+		}
+		held = append(held, fmt.Sprintf("%s %s %s: another dependency asks for %s", m.Name, does, got, got))
 	}
 	return formatGradleLock(gradleLockHeader(gradleVersion, ref.path), lock.confs, now), held, nil
 }
@@ -299,6 +298,31 @@ func lockDiff(locked, resolved map[string]string) string {
 type gradleLock struct {
 	confs   []string                     // sorted
 	entries map[string]map[string]string // conf -> group:artifact -> version
+}
+
+// version is the newest version l locks module at, or "".
+func (l *gradleLock) version(module string) string { return newestLocked(l.confs, l.entries, module) }
+
+// newestLocked is the newest version entries, by configuration, have of
+// module, or "".
+func newestLocked(confs []string, entries map[string]map[string]string, module string) string {
+	newest := ""
+	for _, c := range confs {
+		if v, ok := entries[c][module]; ok && (newest == "" || gradleCompare(v, newest) > 0) {
+			newest = v
+		}
+	}
+	return newest
+}
+
+// LockedVersion is the newest version data, the content of project's
+// gradle.lockfile, holds of project.Dependencies[index], or "".
+func (a *Adapter) LockedVersion(project ecosystem.Project, index int, _ string, data []byte) string {
+	lock, err := parseGradleLock(data)
+	if err != nil {
+		return ""
+	}
+	return lock.version(project.Dependencies[index].Name)
 }
 
 // parseGradleLock reads a lockfile as Gradle's LockFileReaderWriter does:
