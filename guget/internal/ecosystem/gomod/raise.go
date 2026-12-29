@@ -27,7 +27,8 @@ import (
 //     it imports (with any build tags but "ignore", without tests), and
 //     requires the module of each such package that go.mod does not
 //     require yet, // indirect, at its selected version; then it raises
-//     again, until nothing more is added.
+//     again, until nothing more is added. Guget skips this when it cannot
+//     change go.mod (importsAddNothing).
 //
 // go.sum is then written as go mod tidy writes it (tidysum.go), which also
 // checks the go line and everything else tidy would change.
@@ -54,6 +55,9 @@ func (a *Adapter) goGetEdit(ctx context.Context, dir string, data []byte, target
 		g, err := r.settle(ctx, roots, target)
 		if err != nil {
 			return nil, nil, err
+		}
+		if r.importsAddNothing(roots, g, target) {
+			return nil, nil, nil
 		}
 		added, err := r.rootImports(ctx, roots, g, target)
 		if err != nil {
@@ -111,6 +115,30 @@ func (r *tidyRun) settle(ctx context.Context, roots map[string]string, target mo
 			return g, nil
 		}
 	}
+}
+
+// importsAddNothing reports whether go.mod gets target's line and nothing
+// else whatever target's packages import, so that target's zip need not be
+// read: settling raised no requirement, and the graph g has no module that
+// roots lacks, so every package found is in a module go.mod already
+// requires. An import that is not found refuses the edit, which leaves the
+// same go.mod.
+func (r *tidyRun) importsAddNothing(roots map[string]string, g *mvsGraph, target module.Version) bool {
+	for _, m := range r.roots {
+		if m.Path != target.Path && roots[m.Path] != m.Version {
+			return false
+		}
+	}
+	required := map[string]bool{r.main: true, target.Path: true}
+	for _, m := range r.roots {
+		required[m.Path] = true
+	}
+	for p := range g.selected {
+		if !required[p] {
+			return false
+		}
+	}
+	return true
 }
 
 // rootImports loads target's root package, if it has one, and what it

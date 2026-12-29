@@ -401,8 +401,11 @@ func (r *tidyRun) sortedPkgs() []*tidyPkg {
 }
 
 // loadAll loads paths and every package they import (and, for the main
-// module's packages, their tests' imports) not loaded yet.
-func (r *tidyRun) loadAll(ctx context.Context, paths []string, mainTests bool) error {
+// module's packages, their tests' imports) not loaded yet. The first
+// failure to fetch stops the fetches still running and is returned.
+func (r *tidyRun) loadAll(parent context.Context, paths []string, mainTests bool) error {
+	ctx, cancel := context.WithCancel(parent)
+	defer cancel()
 	var wg sync.WaitGroup
 	sem := make(chan struct{}, maxPackageLoads)
 	var hardMu sync.Mutex
@@ -421,12 +424,16 @@ func (r *tidyRun) loadAll(ctx context.Context, paths []string, mainTests bool) e
 		go func() {
 			defer wg.Done()
 			sem <- struct{}{}
-			err := r.loadPkg(ctx, p)
+			err := ctx.Err()
+			if err == nil {
+				err = r.loadPkg(ctx, p)
+			}
 			<-sem
 			if err != nil {
 				hardMu.Lock()
 				if hard == nil {
 					hard = err
+					cancel()
 				}
 				hardMu.Unlock()
 				return
@@ -445,7 +452,7 @@ func (r *tidyRun) loadAll(ctx context.Context, paths []string, mainTests bool) e
 		enqueue(path)
 	}
 	wg.Wait()
-	if err := ctx.Err(); err != nil {
+	if err := parent.Err(); err != nil {
 		return err
 	}
 	return hard
