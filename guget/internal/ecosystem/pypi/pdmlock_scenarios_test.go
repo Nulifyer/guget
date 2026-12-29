@@ -38,7 +38,7 @@ func pdmScenarios() []lockScenario {
 	newer["iniconfig"] = []lockRelease{{version: "2.0.0", wheels: []string{"py3-none-any", "py2-none-any"}}}
 	two := []map[string][]lockRelease{b, newer}
 	dev := "\n[dependency-groups]\ndev = [\"pytest>=8\"]\n"
-	return []lockScenario{
+	return append([]lockScenario{
 		{name: "move inside range", stages: two, manifest: pdmDeps("certifi>=2024,<2025", "requests>=2"),
 			moves: []ecosystem.LockMove{{Name: "certifi", Version: "2024.6.2", Refresh: true}}},
 		{name: "transitive move", stages: two, manifest: pdmDeps("requests>=2") + dev,
@@ -66,7 +66,7 @@ func pdmScenarios() []lockScenario {
 		{name: "remove a dependency", stages: two, manifest: pdmDeps("click", "rich>=13"), after: pdmDeps("rich>=13")},
 		{name: "remove a shared dependency", stages: two, manifest: pdmDeps("click", "rich>=13") + dev, after: pdmDeps("rich>=13") + dev,
 			refuse: "pdm.lock needs a full resolution: colorama is also required elsewhere"},
-	}
+	}, pickScenarios("pdm", pdmDeps)...)
 }
 
 // TestPDMLockScenarios replays each recorded PDM run.

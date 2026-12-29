@@ -114,7 +114,7 @@ func poetry1Scenarios(poetry string) []lockScenario {
 		}
 		out = append(out, sc)
 	}
-	return out
+	return append(out, pickScenarios("poetry-"+poetry, func(deps ...string) string { return p(poetry1Deps(deps)...) })...)
 }
 
 // TestPoetry1LockScenarios replays each recorded Poetry 1 run.

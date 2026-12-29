@@ -46,7 +46,7 @@ func pipScenarios() []lockScenario {
 	hashes := []string{"--generate-hashes"}
 	in := "requirements.in"
 	pin := func(name, v string) []ecosystem.LockMove { return []ecosystem.LockMove{{Name: name, Version: v}} }
-	return []lockScenario{
+	return append([]lockScenario{
 		{name: "pip-compile edit past range", stages: two, input: in, manifest: pipIn("idna>=3.6,<3.8", "rich>=13"), after: pipIn("idna>=3.8,<4", "rich>=13"),
 			moves: pin("idna", "3.8")},
 		{name: "pip-compile edit the pins already meet", stages: two, input: in, manifest: pipIn("rich>=13.7.0"), after: pipIn("rich>=13.7.1"),
@@ -109,7 +109,22 @@ func pipScenarios() []lockScenario {
 			manifest: pipIn("setuptools", "idna"), after: pipIn("idna"), refuse: "pip-compile lists setuptools as an unsafe package"},
 		{name: "pip-compile line annotations", stages: two, input: in, manifest: pipIn("idna>=3.6,<3.8"), after: pipIn("idna>=3.8,<4"),
 			compile: []string{"--annotation-style=line"}, moves: pin("idna", "3.8"), refuse: "requirements.txt was compiled with options guget does not write"},
+	}, pipPicks(pickScenarios("pip-tools", pipIn))...)
+}
+
+// pipPicks are picks compiled from requirements.in, one with hashes, one
+// from pyproject.toml, and one that names no input.
+func pipPicks(picks []lockScenario) []lockScenario {
+	for i := range picks {
+		picks[i].name, picks[i].input = "pip-compile "+picks[i].name, "requirements.in"
 	}
+	hashed, project := picks[1], picks[0]
+	hashed.name, hashed.compile = "pip-compile with hashes pick lower", []string{"--generate-hashes"}
+	project.name, project.input = "pyproject pick lower, range as written", "pyproject.toml"
+	project.manifest = pipProject([]string{"idna>=3.6", "rich>=13"})
+	bare := picks[1]
+	bare.name, bare.noInput = "pip-compile pick lower with the default input", true
+	return append(picks, hashed, project, bare)
 }
 
 // pipProject is a pyproject.toml with deps and, in each extras line

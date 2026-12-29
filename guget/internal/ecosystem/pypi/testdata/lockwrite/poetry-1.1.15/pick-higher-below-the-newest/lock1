@@ -1,0 +1,22 @@
+[[package]]
+name = "idna"
+version = "3.7"
+description = "The idna package"
+category = "main"
+optional = false
+python-versions = ">=3.5"
+
+[package.source]
+type = "legacy"
+url = "http://127.0.0.1:38917/simple"
+reference = "fake"
+
+[metadata]
+lock-version = "1.1"
+python-versions = "^3.9"
+content-hash = "cf24c75edb2099322b90617a6955696932003d76be8d864db4f48aa7162baeba"
+
+[metadata.files]
+idna = [
+    {file = "idna-3.7-py3-none-any.whl", hash = "sha256:a467d299c78d2a1acab1b3268d16ffcd8501528e8280380f6c562b39c1b5eb24"},
+]

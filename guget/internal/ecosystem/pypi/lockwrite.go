@@ -100,6 +100,38 @@ func (a *Adapter) WriteLock(ctx context.Context, lockfile string, changes []edit
 	return change, held, true, "", nil
 }
 
+// lockPicks are the versions the user picked (LockMove.Picked), by
+// normalized name.
+func lockPicks(moves []ecosystem.LockMove) map[string]string {
+	picks := map[string]string{}
+	for _, m := range moves {
+		if m.Picked != "" && !m.Refresh {
+			picks[normalize(m.Name)] = m.Version
+		}
+	}
+	return picks
+}
+
+// pickBlocked says why a picked version of name is left to the tool: the
+// package by needs another, which the tool may move to fit, or refuse.
+func pickBlocked(by, name, spec string) string {
+	return by + " needs " + name + " " + spec
+}
+
+// pickRelease is version of name as page has it, for one the user picked.
+func pickRelease(name, version string, page *projectPage) (Version, string) {
+	v, err := ParseVersion(version)
+	switch {
+	case err != nil:
+		return Version{}, name + " " + version + " is not a version"
+	case v.IsPrerelease():
+		return Version{}, name + " " + version + " is a pre-release"
+	case !onIndex(page, v):
+		return Version{}, "the index has no files for " + name + " " + version + ", or they are yanked"
+	}
+	return v, ""
+}
+
 // LockedVersion is the version data, the content of project's lockfile,
 // holds for project.Dependencies[index] declared as spec, or "".
 func (a *Adapter) LockedVersion(project ecosystem.Project, index int, spec string, data []byte) string {

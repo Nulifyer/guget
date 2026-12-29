@@ -607,7 +607,8 @@ func pyJSON(b *strings.Builder, v any) bool {
 // writePoetryLock writes poetry.lock as the Poetry that wrote it does
 // after an edit: poetry lock (Poetry 1: poetry lock --no-update) after a
 // manifest edit, which keeps every locked version the
-// manifest still allows, and poetry update NAME --lock for a Refresh move,
+// manifest still allows, poetry add NAME==VERSION --lock for a version the
+// user picked, with the range pyproject.toml has, and poetry update NAME --lock for a Refresh move,
 // which takes the newest version every requirement allows. Either way
 // Poetry reads every locked version's files from its index again.
 //
@@ -799,8 +800,10 @@ func (w *poetryWriter) plan(before *poetryProject, moves []ecosystem.LockMove) (
 			return name + " is not in poetry.lock", nil
 		}
 	}
+	picks := lockPicks(moves)
 	// Each locked package keeps its version while every requirement
-	// allows it; a Refresh move, and one a requirement rules out, take
+	// allows it; one the user picked takes that version, as poetry add
+	// name==version locks it; a Refresh move, and one a requirement rules out, take
 	// the newest allowed.
 	for _, b := range w.lock.blocks {
 		if w.removed[b.name] {
@@ -810,6 +813,19 @@ func (w *poetryWriter) plan(before *poetryProject, moves []ecosystem.LockMove) (
 		locked, err := ParseVersion(b.version)
 		if err != nil {
 			return b.name + " is locked at a version guget does not read", nil
+		}
+		if pick, ok := picks[b.name]; ok {
+			if by, spec := w.blocker(b.name, pick); by != "" {
+				return pickBlocked(by, b.name, spec), nil
+			}
+			v, why := pickRelease(b.name, pick, w.pages[b.name])
+			if why != "" {
+				return why, nil
+			}
+			if v.String() != locked.String() {
+				w.to[b.name] = v
+			}
+			continue
 		}
 		target, wanted := refresh[b.name]
 		if !wanted && poetryAllows(specs, locked) {
@@ -830,6 +846,18 @@ func (w *poetryWriter) plan(before *poetryProject, moves []ecosystem.LockMove) (
 		}
 	}
 	return "", nil
+}
+
+// blocker is the locked package that rules version of name out, and what it
+// requires, or "".
+func (w *poetryWriter) blocker(name, version string) (by, spec string) {
+	v, err := ParseVersion(version)
+	for _, b := range w.lock.blocks {
+		if specs := b.requires[name]; !w.removed[b.name] && len(specs) > 0 && (err != nil || !poetryAllows(specs, v)) {
+			return b.name, strings.Join(specs, " or ")
+		}
+	}
+	return "", ""
 }
 
 // poetryAllows reports whether every constraint allows v.
@@ -1025,8 +1053,14 @@ func (w *poetryWriter) write() (string, error) {
 		text := b.text
 		if nv, moved := w.to[b.name]; moved {
 			f := metas[b.name]
-			if !sameStrings(f.requires, f.requiresOld) {
+			if !sameStrings(pdmPlainRequires(f.requires), pdmPlainRequires(f.requiresOld)) {
 				return fmt.Sprintf("%s %s requires other packages than %s", b.name, nv.String(), b.version), nil
+			}
+			if !sameStrings(f.requires, f.requiresOld) {
+				var ok bool
+				if text, ok = w.replaceExtras(text, f.requires); !ok {
+					return fmt.Sprintf("%s %s has other extras than %s", b.name, nv.String(), b.version), nil
+				}
 			}
 			text = strings.Replace(text, "\nversion = "+tomlString(b.version)+"\n", "\nversion = "+tomlString(nv.String())+"\n", 1)
 			var why string
@@ -1195,6 +1229,107 @@ func replaceLine(text, key, old, new string) (string, string) {
 		return text, "a " + strings.TrimSuffix(key, " = ") + " guget does not write as Poetry does"
 	}
 	return strings.Replace(text, from, "\n"+key+tomlString(new)+"\n", 1), ""
+}
+
+// replaceExtras is a block's text with the [package.extras] of a
+// version that requires requires. ok is false when an extra of the package
+// is in use, or guget does not write one as Poetry does.
+func (w *poetryWriter) replaceExtras(text string, requires []string) (string, bool) {
+	if strings.Contains(text, "optional = true") {
+		return text, false
+	}
+	extras := map[string][]string{}
+	for _, r := range requires {
+		if !extraOnly(r) {
+			continue
+		}
+		extra, item, marker, ok := poetryExtra(r)
+		// Lock version 1.1 has an extra's name as written from Poetry 1.1,
+		// normalized from 1.2.
+		if !ok || w.lock.v1 && w.lock.minor < 3 && normalize(extra) != extra {
+			return text, false
+		}
+		extra = normalize(extra)
+		if marker != "" && !w.lock.v1 && w.lock.minor > 0 { // from Poetry 2.1
+			item += " ; " + marker
+		}
+		extras[extra] = append(extras[extra], item)
+	}
+	const head = "\n[package.extras]\n"
+	at := strings.Index(text, head)
+	if at >= 0 {
+		end := strings.Index(text[at+1:], "\n\n")
+		if end < 0 {
+			return text, false
+		}
+		text = text[:at] + text[at+1+end+1:]
+	} else if at = strings.Index(text, "\n[package.source]\n"); at < 0 {
+		at = len(text)
+	}
+	if len(extras) == 0 {
+		return text, true
+	}
+	names := make([]string, 0, len(extras))
+	for name := range extras {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	section := head
+	for _, name := range names {
+		sort.Strings(extras[name])
+		quoted := make([]string, len(extras[name]))
+		for i, item := range extras[name] {
+			quoted[i] = tomlString(strings.ReplaceAll(item, `"`, `\"`))
+		}
+		section += name + " = [" + strings.Join(quoted, ", ") + "]\n"
+	}
+	return text[:at] + section + text[at:], true
+}
+
+// poetryExtraMarker is the marker of a requirement only an extra brings
+// in, with at most one condition on the platform before it.
+var poetryExtraMarker = regexp.MustCompile(`^(?:\(?((?:platform_python_implementation|platform_system|sys_platform|os_name) (?:==|!=) "[A-Za-z0-9_]+")\)? and )?extra == "([A-Za-z0-9._-]+)"$`)
+
+// poetryExtra is requirement r as Poetry lists it for its extra:
+// "h2 (>=4,<5)", and its marker without the extra. ok is false for a form
+// Poetry rewrites.
+func poetryExtra(r string) (extra, item, marker string, ok bool) {
+	q, err := parseRequirement(r)
+	if err != nil || q.url != "" || len(q.extras) > 0 {
+		return "", "", "", false
+	}
+	m := poetryExtraMarker.FindStringSubmatch(strings.ReplaceAll(strings.TrimSpace(q.marker), "'", `"`))
+	if m == nil {
+		return "", "", "", false
+	}
+	item = q.name
+	if q.spec != "" {
+		type clause struct {
+			text string
+			v    Version
+		}
+		var cs []clause
+		for _, c := range strings.Split(q.spec, ",") {
+			c = strings.ReplaceAll(c, " ", "")
+			v, err := ParseVersion(strings.TrimLeft(c, "<>=!~"))
+			if err != nil {
+				return "", "", "", false
+			}
+			cs = append(cs, clause{c, v})
+		}
+		sort.SliceStable(cs, func(i, j int) bool { return CompareVersions(cs[i].v, cs[j].v) < 0 })
+		texts := make([]string, len(cs))
+		for i, c := range cs {
+			op := strings.TrimSuffix(c.text, strings.TrimLeft(c.text, "<>=!~"))
+			first, last := i == 0, i == len(cs)-1
+			if !(op == ">=" && first || op == "<" && last || op == "!=" && !first) || !first && CompareVersions(cs[i-1].v, c.v) == 0 {
+				return "", "", "", false
+			}
+			texts[i] = c.text
+		}
+		item += " (" + strings.Join(texts, ",") + ")"
+	}
+	return m[2], item, m[1], true
 }
 
 // poetryFiles is a version's files = [...] as Poetry writes it: every

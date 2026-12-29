@@ -530,14 +530,19 @@ requirement is the tool's own move and changes only the lockfile: `uv lock
 update NAME --no-sync`. The environment waits for `r`. Guget never creates
 a lockfile that is not there.
 
-When you pick a version below the locked one, uv, Poetry, PDM, and
-pip-compile keep the locked version if the new requirement still allows it,
-and so does Guget. With `idna>=3.6` locked at 3.22 by Poetry, `guget update
-idna --version 3.7` writes `idna>=3.7` and warns `idna stays at 3.22 in
-poetry.lock: >=3.7 admits it`. To move the lockfile down, pin the version in
-`pyproject.toml`. `uv.lock` is the exception while the requirement already
-allows the version: it moves to it, as `uv lock --upgrade-package
-idna==3.7` does.
+When you pick a version with `v` or `--version`, the lockfile takes exactly
+that version, even below the locked one. With `idna>=3.6` locked at 3.22,
+`guget update idna --version 3.7` writes `idna>=3.7` and locks 3.7. The
+lockfile is the one `uv lock --upgrade-package idna==3.7`, `poetry add
+idna==3.7 --lock`, `pdm add idna==3.7 --no-sync`, or `pip-compile
+--upgrade-package idna==3.7` writes, except that the requirement stays a
+range and does not become `==3.7`. A later `uv lock`, `poetry lock`, `pdm
+lock --update-reuse`, or `pip-compile` keeps 3.7.
+
+When a locked package needs a newer version than the one you pick, Guget
+leaves the lockfile to the restore and says which: `pdm.lock is left to
+restore: lib needs idna >=3.8; restore may keep idna 3.22, which >=3.7
+admits`.
 
 Guget resolves `uv.lock` again the way uv does, without backtracking, in
 each fork the lock records (`resolution-markers`). It leaves `uv.lock` to
@@ -547,7 +552,10 @@ resolution would split further.
 For the other three, Guget writes only changes that keep the shape of the
 dependency graph. It leaves the lockfile to the restore when:
 
-- a new version requires other packages than the old one did
+- a new version requires other packages than the old one did, or other
+  version ranges of the same ones. `requests` 2.31.0 after 2.34.2 is such a
+  version. Requirements that only an extra adds do not count, except in
+  `poetry.lock` when Guget cannot write the extra as Poetry does
 - an added package requires anything
 - in `poetry.lock` or `pdm.lock`, a removed package leaves behind one that
   something else still needs.

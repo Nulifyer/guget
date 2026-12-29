@@ -129,7 +129,7 @@ func uvScenarios() []lockScenario {
 	cutoff := "\n[tool.uv]\nexclude-newer = \"2024-03-15T00:00:00Z\"\n"
 	perPackage := "\n[tool.uv]\nexclude-newer = \"2024-03-12T00:00:00Z\"\n\n[tool.uv.exclude-newer-package]\nidna = false\ncertifi = \"2024-04-01T00:00:00Z\"\n"
 	spans := "\n[tool.uv]\nexclude-newer = \"1 week\"\n\n[tool.uv.exclude-newer-package]\ncertifi = \"2 days\"\nidna = \"2024-03-15T00:00:00Z\"\n"
-	return []lockScenario{
+	return append([]lockScenario{
 		{name: "exclude-newer add", stages: excluded, manifest: deps("rich") + cutoff, after: deps("idna", "rich") + cutoff,
 			moves: []ecosystem.LockMove{{Name: "idna", Version: "3.8"}}},
 		{name: "exclude-newer as an age", stages: two,
@@ -234,7 +234,7 @@ func uvScenarios() []lockScenario {
 		{name: "move that conflicts", stages: two, manifest: deps("requests>=2", "urllib3<2.2.2"),
 			moves:  []ecosystem.LockMove{{Name: "urllib3", Version: "2.2.2", Refresh: true}},
 			refuse: "needs a full resolution: no version of urllib3 fits"},
-	}
+	}, pickScenarios("uv", deps)...)
 }
 
 // lockGolden is where a scenario's recording lives.

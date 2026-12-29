@@ -309,8 +309,8 @@ func primaryOutput(outs []compiledOutput) string {
 // pyproject.toml itself when its [project] table has a name and static
 // dependencies; otherwise it asks the build backend, which guget does not
 // run. unchanged is set when the edit leaves the metadata as it was: the
-// file then stays as it is.
-func pyprojectCompileInputs(run compileRun, read, readOld func(string) ([]byte, error)) (label string, before, after *pipInput, unchanged bool, why string, err error) {
+// file then stays as it is, unless a version is picked for a package in it.
+func pyprojectCompileInputs(run compileRun, picked bool, read, readOld func(string) ([]byte, error)) (label string, before, after *pipInput, unchanged bool, why string, err error) {
 	pp := filepath.Join(filepath.Dir(run.input), "pyproject.toml")
 	oldData, err := readOld(pp)
 	if err != nil {
@@ -322,7 +322,7 @@ func pyprojectCompileInputs(run compileRun, read, readOld func(string) ([]byte, 
 	}
 	// pip-compile and the build backend read the project's metadata: an
 	// edit that changes none of it leaves the file as it is.
-	if same, err := sameMetadata(pp, oldData, newData, read, readOld); err != nil || same {
+	if same, err := sameMetadata(pp, oldData, newData, read, readOld); err != nil || same && !picked {
 		return "", nil, nil, same, "", err
 	}
 	var extras []string

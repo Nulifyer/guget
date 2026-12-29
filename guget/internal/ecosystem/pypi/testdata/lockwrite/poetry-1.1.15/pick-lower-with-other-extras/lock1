@@ -1,0 +1,27 @@
+[[package]]
+name = "urlkit"
+version = "1.1"
+description = "The urlkit package"
+category = "main"
+optional = false
+python-versions = "*"
+
+[package.extras]
+brotli = ["brotli (>=1.0.9)"]
+h2 = ["anyio", "h2 (>=4,<5)"]
+socks_proxy = ["pysocks (>=1.5.6,!=1.5.7,<2.0)"]
+
+[package.source]
+type = "legacy"
+url = "http://127.0.0.1:38917/simple"
+reference = "fake"
+
+[metadata]
+lock-version = "1.1"
+python-versions = "^3.9"
+content-hash = "a702c7d57875e25887b6a189f169bfccf519af028bef483d1df51cfcc19706d0"
+
+[metadata.files]
+urlkit = [
+    {file = "urlkit-1.1-py3-none-any.whl", hash = "sha256:f7429368bfa6098e797616b7702413e3e701f72f6283dccde4a7ce01607b8433"},
+]

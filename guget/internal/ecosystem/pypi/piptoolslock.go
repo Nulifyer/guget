@@ -300,8 +300,11 @@ func writePipCompiled(ctx context.Context, a *Adapter, lockfile string, read, re
 			return refuse("the .in file's index changed")
 		}
 		w.input = "-r " + run.arg
+		if run.arg == "" { // pip-compile took requirements.in itself
+			w.input = "-r " + filepath.Base(manifest)
+		}
 	} else {
-		label, before, after, unchanged, why, err := pyprojectCompileInputs(run, read, readOld)
+		label, before, after, unchanged, why, err := pyprojectCompileInputs(run, len(lockPicks(moves)) > 0, read, readOld)
 		if err != nil {
 			return nil, nil, false, "", err
 		}
@@ -421,6 +424,7 @@ func (w *pipWriter) write(moves []ecosystem.LockMove) (string, error) {
 	if direct != len(w.before.reqs) {
 		return w.behind, nil
 	}
+	picks := lockPicks(moves)
 	pins := map[string]string{}
 	for _, mv := range moves {
 		pins[normalize(mv.Name)] = mv.Version
@@ -475,7 +479,7 @@ func (w *pipWriter) write(moves []ecosystem.LockMove) (string, error) {
 		old, had := w.before.reqs[name]
 		e := w.byName[name]
 		switch {
-		case had && old == spec:
+		case had && old == spec && (e == nil || picks[name] == "" || picks[name] == e.version):
 		case e == nil:
 			added = append(added, name)
 		default:
@@ -486,7 +490,7 @@ func (w *pipWriter) write(moves []ecosystem.LockMove) (string, error) {
 			if err != nil {
 				return e.name + " is pinned at a version guget does not read", nil
 			}
-			if !poetryAllows(nonEmpty(spec), v) {
+			if pick := picks[name]; pick != "" && pick != e.version || pick == "" && !poetryAllows(nonEmpty(spec), v) {
 				moved = append(moved, name)
 			}
 		}
@@ -530,7 +534,17 @@ func (w *pipWriter) write(moves []ecosystem.LockMove) (string, error) {
 			if err != nil || why != "" {
 				return why, err
 			}
+			if pick, err := ParseVersion(picks[name]); err == nil && !poetryAllows(nonEmpty(spec), pick) {
+				return pickBlocked(dep, name, spec), nil
+			}
 			specs = append(specs, nonEmpty(spec)...)
+		}
+		if pick := picks[name]; pick != "" {
+			// As pip-compile --upgrade-package name==version.
+			if _, why := pickRelease(name, pick, w.pages[name]); why != "" {
+				return why, nil
+			}
+			specs = append(specs, "=="+pick)
 		}
 		v, why := w.pick(name, specs)
 		if why != "" {

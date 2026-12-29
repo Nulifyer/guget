@@ -79,7 +79,7 @@ func TestRecordUVLock(t *testing.T) {
 			}
 			argv := []string{"uv", "lock"}
 			for _, m := range sc.moves {
-				if m.Refresh {
+				if m.Refresh || m.Picked != "" {
 					argv = append(argv, "--upgrade-package", m.Name+"=="+m.Version)
 				}
 			}
@@ -124,7 +124,9 @@ func TestRecordPoetryLock(t *testing.T) {
 			keep("lock0")
 			x.setStage(1)
 			argv := []string{"poetry", "lock"}
-			if sc.after != "" {
+			if picks := pickedArgs(sc); len(picks) > 0 {
+				argv = append(append([]string{"poetry", "add"}, picks...), "--lock")
+			} else if sc.after != "" {
 				putFile(t, filepath.Join(dir, "pyproject.toml"), sc.after)
 			} else {
 				argv = []string{"poetry", "update"}
@@ -175,7 +177,9 @@ func TestRecordPDMLock(t *testing.T) {
 			keep("lock0")
 			x.setStage(1)
 			argv := []string{"pdm", "lock", "--update-reuse"}
-			if sc.after != "" {
+			if picks := pickedArgs(sc); len(picks) > 0 {
+				argv = append(append([]string{"pdm", "add"}, picks...), "--no-sync")
+			} else if sc.after != "" {
 				putFile(t, filepath.Join(dir, "pyproject.toml"), sc.after)
 			} else {
 				argv = []string{"pdm", "update"}
@@ -235,7 +239,12 @@ func TestRecordPipCompile(t *testing.T) {
 			}
 			keep("lock0")
 			x.setStage(1)
-			putFile(t, filepath.Join(dir, sc.input), sc.after)
+			if sc.after != "" {
+				putFile(t, filepath.Join(dir, sc.input), sc.after)
+			}
+			for _, p := range pickedArgs(sc) {
+				argv = append(argv, "--upgrade-package", p)
+			}
 			out, err := inOracle(dir, env, argv...)
 			t.Logf("%v: %s", argv, out)
 			if err != nil {

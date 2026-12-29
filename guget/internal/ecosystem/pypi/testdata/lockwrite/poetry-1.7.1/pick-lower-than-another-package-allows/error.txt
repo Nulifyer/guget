@@ -1,0 +1,9 @@
+Creating virtualenv demo-0buMo1Rn-py3.12 in /tmp/poetry-cache/virtualenvs
+The --no-wheel and --wheel options are deprecated. They have no effect for Python > 3.8 as wheel is no longer bundled in virtualenv.
+
+Updating dependencies
+Resolving dependencies...
+
+Because needy (1.0) depends on idna (>=3.7)
+ and no versions of needy match !=1.0, every version of needy requires idna (>=3.7).
+So, because demo depends on both needy (*) and idna (3.6), version solving failed.

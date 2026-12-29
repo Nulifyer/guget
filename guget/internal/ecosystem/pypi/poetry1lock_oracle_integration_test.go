@@ -67,7 +67,9 @@ func TestRecordPoetry1Lock(t *testing.T) {
 				keep("lock0")
 				x.setStage(1)
 				argv := []string{"poetry", "lock", "--no-update"}
-				if sc.after != "" {
+				if picks := pickedArgs(sc); len(picks) > 0 {
+					argv = append(append([]string{"poetry", "add"}, picks...), "--lock")
+				} else if sc.after != "" {
 					putFile(t, filepath.Join(dir, "pyproject.toml"), sc.after)
 				} else {
 					argv = []string{"poetry", "update"}

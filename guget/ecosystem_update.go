@@ -410,9 +410,11 @@ func (up *ecoUpdate) makeChanges(ctx context.Context, files *filePlan) (err erro
 		for k, j := range members {
 			refs[k], versions[k] = up.edited[j], up.versions[j]
 		}
-		update, err := files.step(ctx, refs, versions)
-		if err != nil {
-			return err
+		update, relocked := up.relock(ref, up.versions[i])
+		if !relocked {
+			if update, err = files.step(ctx, refs, versions); err != nil {
+				return err
+			}
 		}
 		for _, change := range update.Changes {
 			up.changes = append(up.changes, change)
@@ -433,7 +435,7 @@ func (up *ecoUpdate) makeChanges(ctx context.Context, files *filePlan) (err erro
 				lockAt[lockfile] = plan
 				locks = append(locks, plan)
 			}
-			entry := lockEntry{ref: ref, version: up.versions[i], moves: update.Lock}
+			entry := lockEntry{ref: ref, version: up.versions[i], moves: update.Lock, only: relocked}
 			if hasCommands {
 				entry.commands = update.Commands
 			}
@@ -497,6 +499,35 @@ func (up *ecoUpdate) makeChanges(ctx context.Context, files *filePlan) (err erro
 		return nil
 	}
 	return up.writeLocks(ctx, locks)
+}
+
+// relock is the update of ref to a version the user picked that its
+// declaration admits as it is written ("^7.3.0" for 7.3.0, "5.4.x" for
+// 5.4.2): only the lockfile moves. ok is false for any other version, where
+// the adapter plans the update, and where guget does not write the lockfile.
+func (up *ecoUpdate) relock(ref ecoRef, version string) (update ecosystem.Update, ok bool) {
+	project := ref.project.project
+	d := project.Dependencies[ref.index]
+	if _, reads := ref.project.adapter.(lockReader); !reads || !slices.Contains(up.picked, ref) || !d.Edit.Supported || d.Pinned || d.Resolved == "" || d.Resolved == version {
+		return ecosystem.Update{}, false
+	}
+	if writer, writes := ref.project.adapter.(ecosystem.LockWriter); !writes || project.Lockfile == "" || !writer.WritesLock(project.Lockfile) {
+		return ecosystem.Update{}, false
+	}
+	if mover, moves := ref.project.adapter.(ecosystem.LockfileMover); moves && mover.MovesLockfileOnly(project, ref.index, version) {
+		return ecosystem.Update{}, false
+	}
+	v, spec := ref.project.adapter.Versioning(), d.EffectiveSpec
+	if match, known := v.Matches(spec, version); !known || !match {
+		return ecosystem.Update{}, false
+	}
+	if d.Constraints != "" {
+		spec = d.Spec // what a file outside the declaration adds is not rewritten
+	}
+	if edited, can := v.Rewrite(spec, version); can && edited != spec {
+		return ecosystem.Update{}, false
+	}
+	return ecosystem.Update{Lock: []ecosystem.LockMove{{Name: d.Name, Version: version}}}, true
 }
 
 // jointKey is the same for the declarations one change writes together
@@ -564,7 +595,14 @@ func (up *ecoUpdate) planDependentLocks(locks []*lockPlan, lockAt map[string]*lo
 				add(plan)
 			}
 			if !slices.ContainsFunc(plan.entries, func(e lockEntry) bool { return e.ref.project == p && e.ref.index < 0 && e.via == s.via }) {
-				plan.entries = append(plan.entries, lockEntry{ref: ecoRef{project: p, index: -1}, via: s.via, version: up.versions[slices.Index(up.edited, s.via)]})
+				entry := lockEntry{ref: ecoRef{project: p, index: -1}, via: s.via, version: up.versions[slices.Index(up.edited, s.via)]}
+				// Another output compiled from the edited manifest itself
+				// (pip-compile --extra=dev) takes the version picked there.
+				if lockfile == p.project.Manifest && slices.Contains(up.picked, s.via) {
+					from := s.via.project.project
+					entry.moves = []ecosystem.LockMove{{Name: from.Dependencies[s.via.index].Name, Version: entry.version, Picked: from.Manifest}}
+				}
+				plan.entries = append(plan.entries, entry)
 			}
 		}
 	}
@@ -617,6 +655,9 @@ type lockEntry struct {
 	version  string
 	moves    []ecosystem.LockMove
 	commands []ecosystem.Command
+	// only is set when the lockfile is all that moves (relock): one left to
+	// its tool would leave the update undone.
+	only bool
 	// via, when set, is the edited declaration whose file ref takes its
 	// version from: ref moves with it.
 	via ecoRef
@@ -640,6 +681,13 @@ func (up *ecoUpdate) writeLocks(ctx context.Context, locks []*lockPlan) error {
 			return err
 		}
 		if left != "" {
+			if at := slices.IndexFunc(entries, func(e lockEntry) bool { return e.only }); at >= 0 {
+				d := entries[at].ref.project.project.Dependencies[entries[at].ref.index]
+				return fmt.Errorf("%s %q already allows %s, and %s", d.Name, d.EffectiveSpec, entries[at].version, left)
+			}
+			for _, e := range entries {
+				left += e.keptByRestore()
+			}
 			up.lockLeft = append(up.lockLeft, left)
 			up.lockLeftFiles = append(up.lockLeftFiles, plan.lockfile)
 			for _, e := range entries {
@@ -684,6 +732,29 @@ func (up *ecoUpdate) writeLocks(ctx context.Context, locks []*lockPlan) error {
 	return nil
 }
 
+// editedSpec is e's declaration as its edit leaves it.
+func (e lockEntry) editedSpec() string {
+	spec := e.ref.project.project.Dependencies[e.ref.index].EffectiveSpec
+	if edited, ok := e.ref.project.adapter.Versioning().Rewrite(spec, e.version); ok {
+		return edited
+	}
+	return spec
+}
+
+// keptByRestore says, of a version the user picked in a lockfile left to
+// restore, that restore may keep the locked version, which the edited
+// declaration admits: "; restore may keep idna 3.22, which >=3.7 admits".
+func (e lockEntry) keptByRestore() string {
+	if e.ref.index < 0 || len(e.commands) > 0 || !slices.ContainsFunc(e.moves, func(m ecosystem.LockMove) bool { return m.Picked != "" }) {
+		return ""
+	}
+	d, spec := e.ref.project.project.Dependencies[e.ref.index], e.editedSpec()
+	if match, ok := e.ref.project.adapter.Versioning().Matches(spec, d.Resolved); !ok || !match || d.Resolved == "" {
+		return ""
+	}
+	return fmt.Sprintf("; restore may keep %s %s, which %s admits", d.Name, d.Resolved, spec)
+}
+
 // lockReader is an adapter that reads the version a lockfile it writes
 // holds, so an update says what the lockfile ends with, not what was asked.
 type lockReader interface {
@@ -716,9 +787,7 @@ func (e lockEntry) lockedAt(lockfile string, change edit.Change) (version, note 
 	d, versioning := project.Dependencies[e.ref.index], e.ref.project.adapter.Versioning()
 	spec := d.EffectiveSpec
 	if !slices.ContainsFunc(e.moves, func(m ecosystem.LockMove) bool { return m.Refresh }) {
-		if edited, ok := versioning.Rewrite(spec, e.version); ok {
-			spec = edited
-		}
+		spec = e.editedSpec()
 	}
 	got := reader.LockedVersion(project, e.ref.index, spec, data)
 	if c, ok := versioning.Compare(got, e.version); got == "" || got == e.version || ok && c == 0 {

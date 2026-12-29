@@ -1,0 +1,11 @@
+Adding packages to default dependencies: idna==3.6
+INFO: Virtualenv /w/.venv is reused.
+ERROR: Unable to find a resolution for idna
+because of the following conflicts:
+  idna==3.6 (from project)
+  idna>=3.7 (from needy@1.0)
+To fix this, you could loosen the dependency version constraints in pyproject.toml. See https://pdm-project.org/en/latest/usage/lockfile/#solve-the-locking-failure for more details.
+  0:00:00 🔒 Lock failed.  
+See /root/.local/state/pdm/log/pdm-lock-1im5sx9j.log for detailed debug log.
+[ResolutionError]: Unable to find a resolution
+WARNING: Add '-v' to see the detailed traceback

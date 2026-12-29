@@ -1,0 +1,21 @@
+Creating virtualenv demo-0buMo1Rn-py3.10 in /tmp/poetry-cache/virtualenvs
+
+Updating dependencies
+Resolving dependencies...
+
+  SolverProblemError
+
+  Because no versions of needy match !=1.0
+   and needy (1.0) depends on idna (>=3.7), every version of needy requires idna (>=3.7).
+  So, because demo depends on both idna (3.6) and needy (*), version solving failed.
+
+  at /usr/local/lib/python3.10/site-packages/poetry/puzzle/solver.py:241 in _solve
+      237│             packages = result.packages
+      238│         except OverrideNeeded as e:
+      239│             return self.solve_in_compatibility_mode(e.overrides, use_latest=use_latest)
+      240│         except SolveFailure as e:
+    → 241│             raise SolverProblemError(e)
+      242│ 
+      243│         results = dict(
+      244│             depth_first_search(
+      245│                 PackageNode(self._package, packages), aggregate_package_nodes

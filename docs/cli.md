@@ -1808,21 +1808,27 @@ them have no row, so `git diff` on the lockfile can show many more changes
 than the plan. A written lockfile is not in `lockfilesBehind`. A dry run
 writes and runs nothing.
 
-After `--version`, `uv.lock`,
-`poetry.lock`, `pdm.lock`, or pip-compile's output can end at another version
-than the one you name, because the tool takes any version the new range
-admits, or because another package needs a newer one. A lockfile that keeps
-its version gets no `update lockfile` row for the package, and one that takes
-a newer version gets a row with that version. A warning gives the reason:
+After `--version`, a lockfile Guget writes holds the version you name, higher
+or lower than the locked one, with the transitive packages the tool's own
+command moves with it: `npm install NAME@VERSION`, `cargo update -p NAME
+--precise VERSION`, or `uv lock --upgrade-package NAME==VERSION`. When the
+declared range already admits the version as written (`^7.3.0` for 7.3.0),
+only the lockfile changes, and the update is refused if Guget cannot write it.
+
+`Cargo.lock` and `gradle.lockfile` keep the locked version when another
+package needs a newer one, because Cargo and Gradle do. The package then gets
+no `update lockfile` row, and a warning gives the reason:
 
 ```text
-idna stays at 3.22 in poetry.lock: >=3.7 admits it
+log stays at 0.4.35 in Cargo.lock: lib needs ^0.4.20
 ```
 
 When Guget cannot write a lockfile the way its tool would, a warning says
 why, as in `bun.lockb is left to restore: binary format`, and the
-lockfile is left to the package manager. Without `--restore` it stays
-behind, and a warning on stderr names it and how to bring it up to date:
+lockfile is left to the package manager. After `--version`, the warning also
+says when the restore may keep the locked version, because the new range
+admits it. Without `--restore` the lockfile stays behind, and a warning on
+stderr names it and how to bring it up to date:
 
 ```text
 Guget runs no package manager; to bring web/package-lock.json up to date, pass --restore, or run guget restore --file web/package.json later

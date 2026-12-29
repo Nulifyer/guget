@@ -13,8 +13,9 @@ import (
 )
 
 // update --version with a version below the locked one: the declared range
-// moves to it, and the lockfile may keep the higher version, which the new
-// range still admits. The rows and warnings say what the lockfile holds.
+// moves to it, and the lockfile holds the version picked, as the tool's own
+// command for that version locks it. Where another package needs a newer one,
+// it stays, and the rows and warnings say so.
 
 // serveIdna is an index on the loopback interface with idna's releases.
 func serveIdna(t *testing.T, versions ...string) (simple string) {
@@ -189,6 +190,15 @@ func needsLog(t *testing.T) (root, lockfile string) {
 	return root, lockfile
 }
 
+// needsIdna adds to idnaProject's pdm.lock project the package lib 1.0, which
+// needs idna >=3.8.
+func needsIdna(t *testing.T) (root, lockfile string) {
+	t.Helper()
+	root, lockfile = idnaProject(t, "pdm", ">=3.6", "3.22", "3.6", "3.7", "3.22")
+	mustWriteFile(t, lockfile, readFile(t, lockfile)+"\n[[package]]\nname = \"lib\"\nversion = \"1.0\"\nsummary = \"\"\ngroups = [\"default\"]\ndependencies = [\n    \"idna>=3.8\",\n]\nfiles = [\n    {file = \"lib-1.0-py3-none-any.whl\", hash = \"sha256:"+strings.Repeat("0", 64)+"\"},\n]\n")
+	return root, lockfile
+}
+
 // lockRow is the update lockfile row of name, or "" for none.
 func lockRow(doc planDocument, name string) string {
 	for _, row := range doc.Changes {
@@ -212,14 +222,13 @@ func TestUpdateToALowerVersionSaysWhatTheLockHolds(t *testing.T) {
 		row, note          string
 		holds              string // in the lockfile afterwards
 	}{
-		{"poetry", "idna", "3.7", idna("poetry", ">=3.6", "3.22", "3.6", "3.7", "3.22"), "", "idna stays at 3.22 in poetry.lock: >=3.7 admits it", "version = \"3.22\""},
-		{"pdm", "idna", "3.7", idna("pdm", ">=3.6", "3.22", "3.6", "3.7", "3.22"), "", "idna stays at 3.22 in pdm.lock: >=3.7 admits it", "version = \"3.22\""},
-		// Poetry and PDM lock the newest version the new range admits.
-		{"poetry past the pick", "idna", "4.0", idna("poetry", ">=3.6", "3.6", "3.6", "4.0", "4.1"), "4.1 poetry.lock", "idna goes to 4.1 in poetry.lock: >=4.0 admits it", "version = \"4.1\""},
-		// uv lock --upgrade-package idna==3.7 lowers it inside the range;
-		// past the range, uv lock keeps it.
+		{"poetry", "idna", "3.7", idna("poetry", ">=3.6", "3.22", "3.6", "3.7", "3.22"), "3.7 poetry.lock", "", "version = \"3.7\""},
+		{"pdm", "idna", "3.7", idna("pdm", ">=3.6", "3.22", "3.6", "3.7", "3.22"), "3.7 pdm.lock", "", "version = \"3.7\""},
+		{"poetry past the pick", "idna", "4.0", idna("poetry", ">=3.6", "3.6", "3.6", "4.0", "4.1"), "4.0 poetry.lock", "", "version = \"4.0\""},
 		{"uv in range", "idna", "3.7", idna("uv", ">=3.6", "3.22", "3.6", "3.7", "3.22"), "3.7 uv.lock", "", "version = \"3.7\""},
-		{"uv past the range", "idna", "3.7", idna("uv", ">=3.8", "3.22", "3.7", "3.8", "3.22"), "", "idna stays at 3.22 in uv.lock: >=3.7 admits it", "version = \"3.22\""},
+		{"uv past the range", "idna", "3.7", idna("uv", ">=3.8", "3.22", "3.7", "3.8", "3.22"), "3.7 uv.lock", "", "version = \"3.7\""},
+		// PDM would refuse, or move lib: the restore's to decide.
+		{"pdm, needed by another", "idna", "3.7", needsIdna, "", "pdm.lock is left to restore: lib needs idna >=3.8; restore may keep idna 3.22, which >=3.7 admits", "version = \"3.22\""},
 		{"cargo", "log", "0.4.17", logProject, "0.4.17 Cargo.lock", "", "version = \"0.4.17\""},
 		{"cargo, needed by another", "log", "0.4.17", needsLog, "", "log stays at 0.4.35 in Cargo.lock: lib needs ^0.4.20", "version = \"0.4.35\""},
 		{"npm", "semver", "7.3.0", semver("package-lock.json"), "7.3.0 package-lock.json", "", "semver-7.3.0.tgz"},
@@ -229,6 +238,14 @@ func TestUpdateToALowerVersionSaysWhatTheLockHolds(t *testing.T) {
 		{"bun", "semver", "7.3.0", semver("bun.lock"), "7.3.0 bun.lock", "", "semver@7.3.0"},
 		{"bun past the pick", "semver", "7.3.0", lowerBun, "7.3.0 bun.lock", "", "semver@7.3.0"},
 		{"yarn", "semver", "7.3.0", semver("yarn.lock"), "7.3.0 yarn.lock", "", "version \"7.3.0\""},
+		{"poetry, range as written", "idna", "3.7", idna("poetry", ">=3.7", "3.22", "3.6", "3.7", "3.22"), "3.7 poetry.lock", "", "version = \"3.7\""},
+		{"pdm, range as written", "idna", "3.7", idna("pdm", ">=3.7", "3.22", "3.6", "3.7", "3.22"), "3.7 pdm.lock", "", "version = \"3.7\""},
+		// The declared range is the one guget writes for the version already.
+		{"npm, range as written", "semver", "7.6.0", semver("package-lock.json"), "7.6.0 package-lock.json", "", "semver-7.6.0.tgz"},
+		{"pnpm, range as written", "semver", "7.6.0", semver("pnpm-lock.yaml"), "7.6.0 pnpm-lock.yaml", "", "semver@7.6.0"},
+		{"bun, range as written", "semver", "7.6.0", semver("bun.lock"), "7.6.0 bun.lock", "", "semver@7.6.0"},
+		{"yarn, range as written", "semver", "7.6.0", semver("yarn.lock"), "7.6.0 yarn.lock", "", "version \"7.6.0\""},
+		{"cargo, range as written", "log", "0.4.20", logProject, "0.4.20 Cargo.lock", "", "version = \"0.4.20\""},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			root, lockfile := c.project(t)
@@ -243,6 +260,9 @@ func TestUpdateToALowerVersionSaysWhatTheLockHolds(t *testing.T) {
 			var want []string
 			if c.note != "" {
 				want = []string{c.note}
+			}
+			if strings.Contains(c.note, " is left to restore") {
+				want = append(want, "Guget runs no package manager; to bring "+filepath.Base(lockfile)+" up to date, pass --restore, or run guget restore --file pyproject.toml later")
 			}
 			if !slices.Equal(doc.Warnings, want) {
 				t.Errorf("warnings %q, want %q", doc.Warnings, want)

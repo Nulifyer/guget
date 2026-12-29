@@ -1,0 +1,26 @@
+[[package]]
+name = "urlkit"
+version = "2.0"
+description = "The urlkit package"
+category = "main"
+optional = false
+python-versions = "*"
+
+[package.extras]
+all = ["idna (>=3.6)"]
+h2 = ["h2 (>=5,<6)"]
+
+[package.source]
+type = "legacy"
+url = "http://127.0.0.1:38917/simple"
+reference = "fake"
+
+[metadata]
+lock-version = "1.1"
+python-versions = "^3.9"
+content-hash = "f91171829e8484b8ff98e3aa0b1f8e019e0adc6e7da73cab6a3e820f94bc3af4"
+
+[metadata.files]
+urlkit = [
+    {file = "urlkit-2.0-py3-none-any.whl", hash = "sha256:959fca6a442a8251f46635417b9af7385c0577bf89cb1a8703a2b4d6a3731699"},
+]

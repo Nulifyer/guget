@@ -40,7 +40,7 @@ func poetryScenarios() []lockScenario {
 	two := []map[string][]lockRelease{b, newer}
 	dev := "\n[tool.poetry.group.dev.dependencies]\npytest = \">=8\"\n"
 	legacy := "[tool.poetry]\nname = \"demo\"\nversion = \"0.1.0\"\ndescription = \"\"\nauthors = []\npackage-mode = false\n\n[tool.poetry.dependencies]\npython = \"^3.9\"\nrich = \"^13.7\"\nrequests = {version = \">=2\", extras = [\"socks\"]}\n" + poetryFakeSource
-	return []lockScenario{
+	return append([]lockScenario{
 		{name: "move inside range", stages: two, manifest: poetryDeps("certifi>=2024,<2025", "requests>=2"),
 			moves: []ecosystem.LockMove{{Name: "certifi", Version: "2024.6.2", Refresh: true}}},
 		{name: "transitive move", stages: two, manifest: poetryDeps("requests>=2") + dev,
@@ -73,7 +73,7 @@ func poetryScenarios() []lockScenario {
 			moves: []ecosystem.LockMove{{Name: "certifi", Version: "2024.6.2", Refresh: true}}},
 		{name: "caret python and a new requires-python", stages: two, manifest: legacy,
 			moves: []ecosystem.LockMove{{Name: "mdurl", Version: "0.1.3", Refresh: true}}},
-	}
+	}, pickScenarios("poetry", poetryDeps)...)
 }
 
 // TestPoetryLockScenarios replays each recorded Poetry run.
@@ -141,6 +141,7 @@ func replayFixedLock(t *testing.T, lockName string, sc lockScenario, lock0, want
 	if change.Path != "" {
 		got = change.After
 	}
+	want = []byte(rangedHash(t, lockName, sc, string(want)))
 	if string(got) != string(want) {
 		t.Errorf("held %v\n%s", held, lineDiff(string(want), string(got)))
 	}

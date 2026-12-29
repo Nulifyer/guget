@@ -18,7 +18,8 @@ import (
 // writeUVLock writes uv.lock after an edit as uv lock would: every package
 // resolved again from the index in each fork the lock records, the locked
 // versions kept where the requirements still allow them (uv's
-// preferences), a Refresh move as uv lock --upgrade-package name==version,
+// preferences), a Refresh move and a version the user picked as uv lock
+// --upgrade-package name==version,
 // and the file lists read from the index again. It covers one project (no
 // workspace) whose packages come from one index, and refuses a change
 // that would make uv split the resolution further.
@@ -128,6 +129,11 @@ func writeUVLock(ctx context.Context, a *Adapter, lockfile string, read, _ func(
 	for _, m := range moves {
 		if m.Refresh {
 			upgrade[normalize(m.Name)] = m.Version
+		}
+	}
+	for name, v := range lockPicks(moves) {
+		if _, locked := prefs[name]; locked {
+			upgrade[name] = v
 		}
 	}
 	rootReqs, why := proj.allRequirements(c)

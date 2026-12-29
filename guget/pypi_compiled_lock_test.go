@@ -6,7 +6,6 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
-	"slices"
 	"strings"
 	"testing"
 
@@ -19,7 +18,7 @@ import (
 // of its own, whose lockfile is written with the same edit.
 
 // pipCompiledProject writes pyproject.toml, its pip-compile outputs, and
-// an index on the loopback interface with idna 3.7 and 3.8 and certifi.
+// an index on the loopback interface with idna 3.5, 3.7, and 3.8 and certifi.
 // dev is the dev extra.
 func pipCompiledProject(t *testing.T, dev string) string {
 	t.Helper()
@@ -85,22 +84,25 @@ func TestPipCompiledUpdateWritesBothOutputs(t *testing.T) {
 	}
 }
 
-// pip-compile keeps a pin the new range still admits.
-func TestPipCompiledUpdateToALowerVersionSaysWhatTheOutputHolds(t *testing.T) {
+// Both outputs hold the version picked, as pip-compile --upgrade-package
+// idna==3.5 locks it.
+func TestPipCompiledUpdateToALowerVersionWritesBothOutputs(t *testing.T) {
 	root := pipCompiledProject(t, `"certifi"`)
 	code, stdout, stderr := runHermetic(t, "update", "idna", "--file", "pyproject.toml", "--version", "3.5", "--project", root, "--format", "json")
 	if code != ExitSuccess {
 		t.Fatalf("code %d: %s", code, stderr)
 	}
 	doc := decodePlan(t, stdout)
-	if row := lockRow(doc, "idna"); row != "" {
+	if row := lockRow(doc, "idna"); !strings.HasPrefix(row, "3.5 ") {
 		t.Errorf("update lockfile row %q", row)
 	}
-	if !slices.Contains(doc.Warnings, "idna stays at 3.7 in requirements.txt: >=3.5 admits it") {
-		t.Errorf("warnings %q", doc.Warnings)
+	if len(doc.Warnings) != 0 || len(doc.LockfilesBehind) != 0 {
+		t.Errorf("warnings %q, lockfilesBehind %+v", doc.Warnings, doc.LockfilesBehind)
 	}
-	if got := readFile(t, filepath.Join(root, "requirements.txt")); !strings.Contains(got, "idna==3.7\n") {
-		t.Errorf("requirements.txt:\n%s", got)
+	for _, name := range []string{"requirements.txt", "requirements-dev.txt"} {
+		if got := readFile(t, filepath.Join(root, name)); !strings.Contains(got, "idna==3.5\n") {
+			t.Errorf("%s:\n%s", name, got)
+		}
 	}
 }
 

@@ -273,7 +273,9 @@ func anyStrings(list []string) []any {
 
 // writePDMLock writes pdm.lock as PDM 2 does after an edit: pdm lock
 // --update-reuse (what pdm install runs when the manifest moved), which
-// keeps every locked version the manifest still allows, and pdm update
+// keeps every locked version the manifest still allows, pdm add
+// NAME==VERSION --no-sync for a version the user picked, with the range
+// pyproject.toml has, and pdm update
 // NAME --no-sync for a Refresh move, which takes the newest version every
 // requirement allows. Packages that keep their version keep their entries.
 //
@@ -493,8 +495,12 @@ func (w *pdmWriter) plan(before *pdmProject, moves []ecosystem.LockMove) (string
 			}
 		}
 	}
+	picks := lockPicks(moves)
 	names := map[string]bool{}
 	for name := range refresh {
+		names[name] = true
+	}
+	for name := range picks {
 		names[name] = true
 	}
 	for _, q := range w.added {
@@ -519,6 +525,23 @@ func (w *pdmWriter) plan(before *pdmProject, moves []ecosystem.LockMove) (string
 		if err != nil {
 			return b.name + " is locked at a version guget does not read", nil
 		}
+		if pick, ok := picks[b.name]; ok {
+			for _, o := range w.lock.blocks {
+				for _, r := range o.requires {
+					if v, err := ParseVersion(pick); !w.removed[o.name] && normalize(r.name) == b.name && (err != nil || !poetryAllows([]string{r.spec}, v)) {
+						return pickBlocked(o.name, b.name, r.spec), nil
+					}
+				}
+			}
+			v, why := pickRelease(b.name, pick, w.pages[b.name])
+			if why != "" {
+				return why, nil
+			}
+			if why := w.move(b, locked, v); why != "" {
+				return why, nil
+			}
+			continue
+		}
 		target, wanted := refresh[b.name]
 		if !wanted && poetryAllows(specs, locked) {
 			continue
@@ -530,17 +553,25 @@ func (w *pdmWriter) plan(before *pdmProject, moves []ecosystem.LockMove) (string
 		if wanted && v.String() != target {
 			return fmt.Sprintf("pdm update moves %s to %s, not %s", b.name, v.String(), target), nil
 		}
-		if v.String() == locked.String() {
-			continue
+		if why := w.move(b, locked, v); why != "" {
+			return why, nil
 		}
-		for _, e := range w.lock.blocks {
-			if e.extras && e.name == b.name {
-				return "pdm.lock needs a full resolution: " + b.name + " is locked with extras", nil
-			}
-		}
-		w.to[b.name] = v
 	}
 	return "", nil
+}
+
+// move plans b going from locked to v.
+func (w *pdmWriter) move(b *pdmBlock, locked, v Version) (why string) {
+	if v.String() == locked.String() {
+		return ""
+	}
+	for _, e := range w.lock.blocks {
+		if e.extras && e.name == b.name {
+			return "pdm.lock needs a full resolution: " + b.name + " is locked with extras"
+		}
+	}
+	w.to[b.name] = v
+	return ""
 }
 
 // pdmPlainRequires drops the requirements only an extra brings in, which

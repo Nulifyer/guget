@@ -1,0 +1,4 @@
+Using CPython 3.12.16 interpreter at: /usr/local/bin/python3
+error: No solution found when resolving dependencies
+  cause: Because all versions of needy depend on idna>=3.7 and your project depends on idna==3.6, we can conclude that your project and all versions of needy are incompatible.
+         And because your project depends on needy, we can conclude that your project's requirements are unsatisfiable.

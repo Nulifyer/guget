@@ -83,7 +83,7 @@ func TestEstimateMatchesTheTools(t *testing.T) {
 				check("no-lockfile", 0, sc.manifest, none, lock0)
 			}
 			refresh := slices.ContainsFunc(sc.moves, func(m ecosystem.LockMove) bool { return m.Refresh })
-			if len(lock1) > 0 && sc.after != "" && !refresh {
+			if len(lock1) > 0 && sc.after != "" && !refresh && len(pickedArgs(sc)) == 0 { // an estimate does not know the version picked
 				check("outdated", len(sc.stages)-1, sc.after, lock0, lock1)
 			}
 		}

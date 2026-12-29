@@ -1,0 +1,44 @@
+  ERROR: Cannot install -r requirements.in (line 3), idna==3.6 and idna>=3.6 because these package versions have conflicting dependencies.
+Traceback (most recent call last):
+  File "/usr/local/lib/python3.12/site-packages/pip/_internal/resolution/resolvelib/resolver.py", line 103, in resolve
+    result = self._result = resolver.resolve(
+                            ^^^^^^^^^^^^^^^^^
+  File "/usr/local/lib/python3.12/site-packages/pip/_vendor/resolvelib/resolvers/resolution.py", line 601, in resolve
+    state = resolution.resolve(requirements, max_rounds=max_rounds)
+            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/usr/local/lib/python3.12/site-packages/pip/_vendor/resolvelib/resolvers/resolution.py", line 542, in resolve
+    raise ResolutionImpossible(self.state.backtrack_causes)
+pip._vendor.resolvelib.resolvers.exceptions.ResolutionImpossible: [RequirementInformation(requirement=SpecifierRequirement('idna>=3.6'), parent=None), RequirementInformation(requirement=SpecifierRequirement('idna==3.6'), parent=None), RequirementInformation(requirement=SpecifierRequirement('idna>=3.7'), parent=LinkCandidate('http://127.0.0.1:38917/files/needy-1.0-py3-none-any.whl (from http://127.0.0.1:38917/simple/needy/)'))]
+
+The above exception was the direct cause of the following exception:
+
+Traceback (most recent call last):
+  File "/usr/local/bin/pip-compile", line 8, in <module>
+    sys.exit(cli())
+             ^^^^^
+  File "/usr/local/lib/python3.12/site-packages/click/core.py", line 1653, in __call__
+    return self.main(*args, **kwargs)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/usr/local/lib/python3.12/site-packages/click/core.py", line 1560, in main
+    rv = self.invoke(ctx)
+         ^^^^^^^^^^^^^^^^
+  File "/usr/local/lib/python3.12/site-packages/click/core.py", line 1414, in invoke
+    return ctx.invoke(self.callback, **ctx.params)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/usr/local/lib/python3.12/site-packages/click/core.py", line 911, in invoke
+    return callback(*args, **kwargs)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/usr/local/lib/python3.12/site-packages/click/decorators.py", line 34, in new_func
+    return f(get_current_context(), *args, **kwargs)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/usr/local/lib/python3.12/site-packages/piptools/scripts/compile.py", line 500, in cli
+    results = resolver.resolve(max_rounds=max_rounds)
+              ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/usr/local/lib/python3.12/site-packages/piptools/resolver.py", line 633, in resolve
+    is_resolved = self._do_resolve(
+                  ^^^^^^^^^^^^^^^^^
+  File "/usr/local/lib/python3.12/site-packages/piptools/resolver.py", line 668, in _do_resolve
+    resolver.resolve(
+  File "/usr/local/lib/python3.12/site-packages/pip/_internal/resolution/resolvelib/resolver.py", line 112, in resolve
+    raise error from e
+pip._internal.exceptions.DistributionNotFound: ResolutionImpossible: for help visit https://pip.pypa.io/en/latest/topics/dependency-resolution/#dealing-with-dependency-conflicts
