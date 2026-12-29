@@ -1,6 +1,7 @@
 package model_test
 
 import (
+	"slices"
 	"testing"
 
 	"github.com/nulifyer/guget/internal/ecosystem"
@@ -171,5 +172,25 @@ func TestChooseUpdateGivesASharedEntryOneVersion(t *testing.T) {
 	}
 	if row := model.NewRow([]model.Ref{recent, old}, updates.CompatibleStable); row.Update != "2.0.0" || row.RefUpdates != nil {
 		t.Errorf("row offers %q %v", row.Update, row.RefUpdates)
+	}
+}
+
+// A version the user named goes into linked projects as it is, also below what
+// they are at, and what stays above it in a linked project is left behind too.
+func TestPickedVersionOfLinkedProjects(t *testing.T) {
+	app := settleProject(nugetAdapter, "app", offer("a", "2.0.0", "2.0.0", "1.5.0", "1.0.0"))
+	lib := settleProject(nugetAdapter, "lib", offer("a", "1.0.0", "2.0.0", "1.5.0", "1.0.0"))
+	app.References = []string{lib.Manifest}
+	refs := []model.Ref{{Project: app}, {Project: lib}}
+	c := model.ChooseUpdate(refs, model.UpdateOptions{Exact: true, Downgrade: true}, func(model.Row) (string, bool) { return "1.5.0", false })
+	if !slices.Equal(c.Edited, refs) || !slices.Equal(c.Versions, []string{"1.5.0", "1.5.0"}) || len(c.Capped)+len(c.Linked) > 0 {
+		t.Errorf("choice %+v", c)
+	}
+	if left := model.LeftBehind(refs, refs[1:], []string{"1.5.0"}, false); len(left) > 0 {
+		t.Errorf("an update leaves %+v", left)
+	}
+	left := model.LeftBehind(refs, refs[1:], []string{"1.5.0"}, true)
+	if len(left) != 1 || left[0].Ref != refs[0] || left[0].At != "2.0.0" || left[0].Referenced {
+		t.Errorf("a pick leaves %+v", left)
 	}
 }

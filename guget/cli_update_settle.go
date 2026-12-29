@@ -193,12 +193,12 @@ func behindBulkWarnings(projects []*ecoProject, packages []*outdatedPackage) []s
 		same := func(id ecosystem.ID, dep ecosystem.Dependency) bool {
 			return string(id) == p.ecosystem && samePackage(id, dep.Name, p.name)
 		}
-		who, ats := leftBehind(p.name, declarationsOf(projects, same), p.up.edited, p.up.edited, p.up.versions)
+		who, ats := leftBehind(p.name, declarationsOf(projects, same), p.up.edited, p.up.edited, p.up.versions, false)
 		if len(who) == 0 {
 			continue
 		}
 		left = append(left, p.name)
-		warnings = append(warnings, p.name+": "+behindText(who, ats, "update "+p.name+" --all updates"))
+		warnings = append(warnings, p.name+": "+behindText(who, ats, "lower", "update "+p.name+" --all updates"))
 		for _, name := range who {
 			if !slices.Contains(names, name) {
 				names = append(names, name)

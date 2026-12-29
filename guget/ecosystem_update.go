@@ -142,17 +142,19 @@ type ecoUpdate struct {
 // choice. It logs each such declaration, and which ones restore may refuse
 // as a downgrade. "" when there are none.
 //
-// moves is how to update them too: "U updates".
-func behindNote(name, moves string, all, scope, edited []ecoRef, versions []string) string {
-	names, ats := leftBehind(name, all, scope, edited, versions)
+// moves is how to update them too: "U updates". With picked, versions are the
+// one the user named, and the projects left higher are named too.
+func behindNote(name, moves string, all, scope, edited []ecoRef, versions []string, picked bool) string {
+	names, ats := leftBehind(name, all, scope, edited, versions, picked)
 	if len(names) == 0 {
 		return ""
 	}
-	return behindText(names, ats, moves)
+	return behindText(names, ats, map[bool]string{true: "at other versions", false: "lower"}[picked], moves)
 }
 
-// behindText is behindNote's text for the projects leftBehind names.
-func behindText(names, ats []string, moves string) string {
+// behindText is behindNote's text for the projects leftBehind names. where is
+// how they stay when they are not all at one version.
+func behindText(names, ats []string, where, moves string) string {
 	who := strings.Join(names, " and ")
 	if len(names) > 2 {
 		who = fmt.Sprintf("%s and %d more linked projects", names[0], len(names)-1)
@@ -164,12 +166,12 @@ func behindText(names, ats []string, moves string) string {
 	if len(slices.Compact(slices.Sorted(slices.Values(ats)))) == 1 {
 		return fmt.Sprintf("%s %s at %s; %s %s too", who, verb, ats[0], moves, map[bool]string{true: "it", false: "them"}[len(names) == 1])
 	}
-	return fmt.Sprintf("%s %s lower; %s %s too", who, verb, moves, map[bool]string{true: "it", false: "them"}[len(names) == 1])
+	return fmt.Sprintf("%s %s %s; %s %s too", who, verb, where, moves, map[bool]string{true: "it", false: "them"}[len(names) == 1])
 }
 
 // leftBehind are the projects behindNote names and the version each stays
 // at, and logs them.
-func leftBehind(name string, all, scope, edited []ecoRef, versions []string) (names, ats []string) {
+func leftBehind(name string, all, scope, edited []ecoRef, versions []string, picked bool) (names, ats []string) {
 	mall, owners := modelRefs(all)
 	index := make(map[ecoRef]int, len(all))
 	for i, r := range all {
@@ -195,7 +197,7 @@ func leftBehind(name string, all, scope, edited []ecoRef, versions []string) (na
 	for _, r := range medited {
 		written[r.Dependency().VersionOwner] = true
 	}
-	for _, b := range model.LeftBehind(mall, medited, mversions) {
+	for _, b := range model.LeftBehind(mall, medited, mversions, picked) {
 		if owner := b.Ref.Dependency().VersionOwner; owner != "" && written[owner] {
 			continue
 		}
@@ -205,7 +207,9 @@ func leftBehind(name string, all, scope, edited []ecoRef, versions []string) (na
 		project := ecoProjectName(owners[b.Ref.Project])
 		names = append(names, project)
 		ats = append(ats, b.At)
-		if b.References {
+		if b.Referenced {
+			logging.Warn("a project updated alone builds against %s, which stays at %s %s; restore may refuse it as a downgrade until both have one version", project, name, b.At)
+		} else if b.References {
 			logging.Warn("%s builds against a project updated alone and stays at %s %s; restore may refuse it as a downgrade until it moves too", project, name, b.At)
 		} else {
 			logging.Warn("%s is linked to a project updated alone and stays at %s %s", project, name, b.At)

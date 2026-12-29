@@ -32,17 +32,12 @@ import (
 // not: writing it moves them all (entryTargets).
 func refTargets(refs []Ref, policy updates.Policy, pick UpdatePick, pinsStay bool, rows rowMemo) refPlan {
 	n := len(refs)
-	p := refPlan{targets: make([]string, n), loading: make([]bool, n), shared: make([]bool, n), capped: make([]int, n), group: make([]int, n)}
-	targets, loading := p.targets, p.loading
-	own := make([]string, n)
-	for i, ref := range refs {
-		own[i], loading[i] = pick(rows.of(ref, policy))
-		targets[i] = own[i]
-		p.capped[i], p.group[i] = -1, -1
-	}
+	p := ownTargets(refs, policy, pick, rows)
 	if n < 2 {
 		return p
 	}
+	targets := p.targets
+	own := slices.Clone(targets)
 	entries := entryGroups(refs)
 	for _, members := range entries {
 		entryTargets(refs, members, policy, pick, &p)
@@ -101,6 +96,35 @@ func refTargets(refs []Ref, policy updates.Policy, pick UpdatePick, pinsStay boo
 		levelEntry(refs, members, &p)
 		for _, i := range members {
 			p.shared[i] = p.shared[i] || mine[i] != targets[i]
+		}
+	}
+	return p
+}
+
+// ownTargets is what pick gives each of refs from its own row.
+func ownTargets(refs []Ref, policy updates.Policy, pick UpdatePick, rows rowMemo) refPlan {
+	n := len(refs)
+	p := refPlan{targets: make([]string, n), loading: make([]bool, n), shared: make([]bool, n), capped: make([]int, n), group: make([]int, n)}
+	for i, ref := range refs {
+		p.targets[i], p.loading[i] = pick(rows.of(ref, policy))
+		p.capped[i], p.group[i] = -1, -1
+	}
+	return p
+}
+
+// pickedTargets is refTargets for a pick of one version the user named
+// (UpdateOptions.Exact): it goes into every declaration that is not at it.
+// Writing an entry moves all that share it, those installed at the version
+// already too.
+func pickedTargets(refs []Ref, policy updates.Policy, pick UpdatePick, rows rowMemo) refPlan {
+	p := ownTargets(refs, policy, pick, rows)
+	for _, members := range entryGroups(refs) {
+		at := slices.IndexFunc(members, func(i int) bool { return p.targets[i] != "" })
+		if at < 0 {
+			continue
+		}
+		for _, i := range members {
+			p.targets[i] = p.targets[members[at]]
 		}
 	}
 	return p

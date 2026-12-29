@@ -403,7 +403,7 @@ func (m *App) startShownUpdate(plan shownUpdatePlan) ui.Effect {
 		s.items = append(s.items, shownItem{name: row.name, eco: row.eco.project().project.Ecosystem, up: up, all: m.ecoScopeRefs(row.eco, scopeAll), scope: row.eco.refs})
 	}
 	for _, it := range s.items {
-		names, _ := leftBehind(it.name, it.all, it.scope, it.up.edited, it.up.versions)
+		names, _ := leftBehind(it.name, it.all, it.scope, it.up.edited, it.up.versions, false)
 		for _, name := range names {
 			if !slices.Contains(s.linked, name) {
 				s.linked = append(s.linked, name)

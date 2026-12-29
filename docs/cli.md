@@ -612,6 +612,13 @@ its own (NU1605). Without PACKAGE, one warning covers every package:
 `S6.csproj is linked and stays lower for Db and Log; update --all updates it
 too`.
 
+`--version` writes the version you name into every project in scope, linked or
+not, also when it is lower than the one a project has. A version several
+projects share, in `Directory.Packages.props` or an MSBuild property, changes
+for all of them. With `--file`, the warning then also names linked projects left
+higher: `Db: M.csproj is linked and stays at 2.0.0; update Db --version 1.5.0
+--all updates it too`.
+
 When the new version needs another package of the project newer, `update`
 asks to move that one too; see
 [packages that must move too](#packages-that-must-move-too). With `--version`,

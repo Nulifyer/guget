@@ -185,7 +185,11 @@ func (r *cliRuntime) planEcoUpdateCommand(ctx context.Context, inv *cliInvocatio
 	}
 	if route.explicitFiles {
 		same := func(id ecosystem.ID, dep ecosystem.Dependency) bool { return samePackage(id, dep.Name, packageID) }
-		if behind := behindNote(packageID, "update "+packageID+" --all updates", declarationsOf(projects, same), refs, up.edited, up.versions); behind != "" {
+		again := "update " + packageID
+		if version != "" {
+			again += " --version " + version
+		}
+		if behind := behindNote(packageID, again+" --all updates", declarationsOf(projects, same), refs, up.edited, up.versions, version != ""); behind != "" {
 			warnings = append(warnings, packageID+": "+behind)
 		}
 	}

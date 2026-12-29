@@ -20,8 +20,10 @@ type UpdateOptions struct {
 	// update of every row or every project never crosses either.
 	SkipPins bool
 	// Exact reports that the pick names the one version the user asked
-	// for (v, --version): under SkipPins a held declaration it would carry
-	// past its hold stays, rather than moving to another version inside.
+	// for (v, --version): each declaration takes it, whatever projects
+	// linked to its own are at or can use, and under SkipPins a held one it
+	// would carry past its hold stays, rather than moving to another
+	// version inside.
 	Exact bool
 	// Policy is the update-target policy for projects that name none.
 	Policy updates.Policy
@@ -102,13 +104,18 @@ type UpdateChoice struct {
 // ChooseUpdate picks each declaration's target with pick, from the
 // declaration's own row, so one project's target is never written into
 // another, except that projects linked by project references share the
-// newest version they all can use (refTargets). Every entry of a file
-// moves, each once: a declaration that shares an entry with an earlier one
+// newest version they all can use (refTargets), unless opts.Exact. Every
+// entry of a file moves, each once: a declaration that shares an entry with an earlier one
 // moves with it.
 func ChooseUpdate(refs []Ref, opts UpdateOptions, pick UpdatePick) UpdateChoice {
 	var c UpdateChoice
 	owners := make(map[string][]Ref)
-	plan := refTargets(refs, opts.Policy, pick, opts.SkipPins, opts.rows)
+	var plan refPlan
+	if opts.Exact {
+		plan = pickedTargets(refs, opts.Policy, pick, opts.rows)
+	} else {
+		plan = refTargets(refs, opts.Policy, pick, opts.SkipPins, opts.rows)
+	}
 	targets, loads, shared := plan.targets, plan.loading, plan.shared
 	for i, by := range plan.capped {
 		if by >= 0 {

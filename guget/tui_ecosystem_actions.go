@@ -196,7 +196,7 @@ func (m *App) updateEcoPackageAsked(row packageRow, scope actionScope, asked []p
 		logging.Info("%s %s", row.name, note)
 	}
 	if scope != scopeAll {
-		up.behind = behindNote(row.name, "U updates", m.ecoScopeRefs(e, scopeAll), refs, up.edited, up.versions)
+		up.behind = behindNote(row.name, "U updates", m.ecoScopeRefs(e, scopeAll), refs, up.edited, up.versions, false)
 	}
 	written := up.written(version)
 	update := func() ui.Effect {
