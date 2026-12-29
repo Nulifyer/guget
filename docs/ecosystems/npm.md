@@ -554,8 +554,9 @@ project unable to build, so the TUI's restore says so after its success:
 `✓ Restored web · npm skipped esbuild's install script (allowScripts); l for
 logs`. The log says how to allow the script; restore again after allowing
 it. npm 11 only warns that a script is "not yet covered by allowScripts"
-and still runs it, so that warning is no notice. `guget restore` shows the
-tool's own warning among its output.
+and still runs it, so that warning is no notice. `guget restore`, and
+`--restore` after an edit, warn with the text the log has, on stderr and in
+the JSON `warnings`.
 
 Guget edits manifests, catalogs, and overrides itself, and runs nothing
 after an edit. An add, a removal, or an update, in the TUI or with

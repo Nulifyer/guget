@@ -1849,6 +1849,15 @@ files without a lockfile, and a LibMan project of copied libraries without a
 all, the command exits 4. A failed restore does not stop the others; the
 command exits 6.
 
+A restore that succeeded can still leave something to do. Guget then warns
+after the tool's output, and in the JSON `warnings`, for `restore` and for
+`--restore` alike. It names install scripts that npm, pnpm, or Bun skipped, and
+peer requirements that npm overrode:
+
+```text
+guget: warning: web: npm skipped esbuild's install script (allowScripts); npm install-scripts ls reviews them
+```
+
 Each restore or lockfile command has a time limit, 10
 minutes unless the `tool-timeout` setting gives another; see
 [settings](settings.md#keys). A command that passes it is stopped, together

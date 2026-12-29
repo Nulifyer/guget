@@ -251,13 +251,14 @@ func (r *cliRuntime) runRestorePlan(ctx context.Context, steps []cliRestoreStep,
 			row.Lockfile = stringPtr(s.Label)
 		}
 		step := s.refresh()
+		var notice string
 		var err error
 		if s.Interactive {
 			row.Command, err = r.runInteractiveRestore(ctx, s.Commands, interactive)
 		} else {
 			row.Command = step.String()
 			fmt.Fprintf(r.stderr, "guget: %s %s: %s\n", step.gerund(), step.lockfile, row.Command)
-			err = r.runRefresh(ctx, step)
+			notice, err = r.runRefresh(ctx, step)
 		}
 		if err != nil {
 			row.Status = "failed"
@@ -275,6 +276,12 @@ func (r *cliRuntime) runRestorePlan(ctx context.Context, steps []cliRestoreStep,
 			continue
 		}
 		rows = append(rows, row)
+		if notice != "" {
+			r.emitWarnings([]string{notice})
+			if r.restoreNotices != nil {
+				*r.restoreNotices = append(*r.restoreNotices, notice)
+			}
+		}
 		if r.restored != nil {
 			*r.restored = append(*r.restored, s.Manifests...)
 		}
@@ -428,13 +435,17 @@ func (r *cliRuntime) runInteractiveRestore(ctx context.Context, commands []ecosy
 // runRefresh runs one lockfile update or library restore through refresh
 // (runRefreshWith unless a test replaces it), with the tools' output on
 // stderr. Its time limit is the tool-timeout setting ctx carries
-// (toolrun.WithLimit, set by dispatch).
-func (r *cliRuntime) runRefresh(ctx context.Context, step lockfileRefresh) error {
+// (toolrun.WithLimit, set by dispatch). notice is what the TUI's log says
+// of the same run (lockfileRefresh.noticeOf), or empty.
+func (r *cliRuntime) runRefresh(ctx context.Context, step lockfileRefresh) (notice string, err error) {
 	if r.refresh != nil {
-		return r.refresh(ctx, step, r.stderr)
+		return "", r.refresh(ctx, step, r.stderr)
 	}
 	result := runRefreshWith(ctx, step, refreshRun{output: r.stderr})
-	return toolLineError(result.Tail, result.Err)
+	if _, full := step.noticeOf(result); full != "" {
+		notice = step.lockfile + ": " + full
+	}
+	return notice, toolLineError(result.Tail, result.Err)
 }
 
 // toolFailure is a tool that exited with an error, told by the line of its

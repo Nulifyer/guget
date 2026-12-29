@@ -421,6 +421,10 @@ type cliRuntime struct {
 	// restore brought up to date, so the run knows them when another
 	// project's restore failed.
 	restored *[]string
+	// restoreNotices gathers what successful restores of the command hide
+	// (lockfileRefresh.noticeOf); every document of the command lists them
+	// in its warnings (addRunWarnings). Nested runs share it.
+	restoreNotices *[]string
 	// definitionVersions, set for one nested run of an update without
 	// PACKAGE, are the versions it settled for each definition of the
 	// package in a file that defines it more than once (one per target
@@ -462,6 +466,7 @@ func (r *cliRuntime) dispatch(ctx context.Context, argv []string) ExitCode {
 	setEnabledEcosystems(settings.Ecosystems)
 	r.settingWarnings = settingWarnings(settings.Values)
 	r.toolTimeout = settings.ToolTimeout
+	r.restoreNotices = new([]string)
 	// Tools an adapter starts (mvn, gradle) take the same limit.
 	ctx = toolrun.WithLimit(ctx, r.toolTimeout)
 	if r.newService == nil {
@@ -624,7 +629,7 @@ func (inv *cliInvocation) writeErrorDocument(code ExitCode) {
 	if document == nil {
 		document = &cliErrorDocument{cliDocHeader: newDocHeader(inv.spec.Name, ""), Warnings: []string{}}
 	}
-	inv.addSettingWarnings(document)
+	inv.addRunWarnings(document)
 	header := document.header()
 	header.Status = failureStatus(code)
 	message := inv.failure
@@ -644,10 +649,14 @@ func (inv *cliInvocation) writeErrorDocument(code ExitCode) {
 	inv.write(data)
 }
 
-// addSettingWarnings puts the warnings about ignored settings first in a
-// result document's warnings, once.
-func (inv *cliInvocation) addSettingWarnings(document any) {
-	if len(inv.settingWarnings) == 0 || document == nil {
+// addRunWarnings puts the warnings about ignored settings first in a
+// result document's warnings, and what restores hid last, each once.
+func (inv *cliInvocation) addRunWarnings(document any) {
+	var notices []string
+	if inv.runtime.restoreNotices != nil {
+		notices = *inv.runtime.restoreNotices
+	}
+	if len(inv.settingWarnings)+len(notices) == 0 || document == nil {
 		return
 	}
 	v := reflect.ValueOf(document)
@@ -665,12 +674,18 @@ func (inv *cliInvocation) addSettingWarnings(document any) {
 			add = append(add, warning)
 		}
 	}
-	field.Set(reflect.ValueOf(append(add, current...)))
+	current = append(add, current...)
+	for _, notice := range redactAll(notices) {
+		if !slices.Contains(current, notice) {
+			current = append(current, notice)
+		}
+	}
+	field.Set(reflect.ValueOf(current))
 }
 
 // emit renders a result in the selected format and writes it.
 func (inv *cliInvocation) emit(result cliResult) ExitCode {
-	inv.addSettingWarnings(result.Document)
+	inv.addRunWarnings(result.Document)
 	if result.Base == "" {
 		result.Base = documentWorkspace(result.Document)
 	}
@@ -685,7 +700,7 @@ func (inv *cliInvocation) emit(result cliResult) ExitCode {
 // files, such as an applied edit or a restore. A render failure is then an
 // output failure (exit 5), not a usage error: the change is in place.
 func (inv *cliInvocation) emitAfterWrite(result cliResult) ExitCode {
-	inv.addSettingWarnings(result.Document)
+	inv.addRunWarnings(result.Document)
 	if result.Base == "" {
 		result.Base = documentWorkspace(result.Document)
 	}
