@@ -604,6 +604,7 @@ func (r *cliRuntime) ecoMutationPlan(doc *planDocument, args cliArgs, changes []
 	// The lockfiles guget wrote with the change are not behind.
 	behind := slices.DeleteFunc(slices.Clone(touched), func(p *ecoProject) bool { return lockedIn(p, locked) })
 	doc.LockfilesBehind = lockfilesBehind(doc.Workspace, behind, projects, moves, len(changes) > 0)
+	joinMoveCommands(doc, args)
 	for i := range doc.LockfilesBehind {
 		row := &doc.LockfilesBehind[i]
 		if row.unimported = unimportedAdd(row.ProjectPath, doc.Changes, changes, touched); row.unimported != "" {
@@ -796,6 +797,39 @@ func lockfilesBehind(workspace string, touched, projects []*ecoProject, moves []
 		}
 	}
 	return rows
+}
+
+// joinMoveCommands gives the moves doc leaves waiting in one lockfile, when
+// they are of several packages, one command that makes them all: this one,
+// with --restore. They were settled together, and a tool that keeps the other
+// locked versions, as pdm update NAME does, refuses one alone that needs
+// another.
+func joinMoveCommands(doc *planDocument, args cliArgs) {
+	packages, files := map[string][]string{}, map[string][]string{}
+	for _, row := range doc.LockfilesBehind {
+		for _, move := range row.PendingMoves {
+			if !slices.Contains(packages[row.Lockfile], move.Package) {
+				packages[row.Lockfile] = append(packages[row.Lockfile], move.Package)
+			}
+			if file := "--file " + relOrAbs(doc.Workspace, row.ProjectPath); !slices.Contains(files[row.Lockfile], file) {
+				files[row.Lockfile] = append(files[row.Lockfile], file)
+			}
+		}
+	}
+	for _, row := range doc.LockfilesBehind {
+		if len(packages[row.Lockfile]) < 2 {
+			continue
+		}
+		command := append([]string{"guget", "update"}, args.positionals...)
+		command = append(command, passFlags(args, "version", "update-target", "latest-compatible", "include-pinned")...)
+		if len(args.positionals) > 0 && len(doc.Fixes) == 0 {
+			command = append(command, "--"+includeNeededFlag)
+		}
+		command = append(append(command, files[row.Lockfile]...), "--restore")
+		for i := range row.PendingMoves {
+			row.PendingMoves[i].Command = strings.Join(command, " ")
+		}
+	}
 }
 
 // lockfileWarnings say what rows leave behind and how to bring it along:

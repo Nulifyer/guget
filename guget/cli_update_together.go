@@ -120,6 +120,8 @@ func (r *cliRuntime) updateTogether(ctx context.Context, inv *cliInvocation, doc
 		})
 	}), projects)
 
+	joinMoveCommands(doc, args)
+
 	code, failure := ExitSuccess, ""
 	var written []edit.Change
 	for _, t := range batch.transactions {

@@ -351,3 +351,36 @@ func TestOutdatedLockfileWarningsCountsDotnetProjects(t *testing.T) {
 		}
 	}
 }
+
+// Moves of several packages in one lockfile can need one another, which a
+// package manager that is asked for one alone refuses: the command of each
+// makes them all. One move alone names its package.
+func TestPendingMovesOfOneLockfileShareACommand(t *testing.T) {
+	root, _ := lockedWorkspace(t)
+	for _, tc := range []struct {
+		args string
+		want []string
+	}{
+		{"update", []string{"guget update --file other/pyproject.toml --restore", "guget update --file py/pyproject.toml --restore"}},
+		{"update --update-target stable --file py/pyproject.toml", []string{"guget update --update-target stable --file py/pyproject.toml --restore"}},
+		{"update idna --file py/pyproject.toml", []string{"guget update idna --file py/pyproject.toml --restore"}},
+	} {
+		code, stdout, stderr := runHermetic(t, append(strings.Fields(tc.args), "--ecosystem", "pypi", "--project", root, "--format", "json")...)
+		var got []string
+		for _, row := range decodePlan(t, stdout).LockfilesBehind {
+			for _, move := range row.PendingMoves {
+				got = append(got, move.Command)
+			}
+		}
+		slices.Sort(got)
+		if got = slices.Compact(got); code != ExitSuccess || !slices.Equal(got, tc.want) {
+			t.Errorf("%s: code %d, commands %q, want %q: %s", tc.args, code, got, tc.want, stderr)
+		}
+	}
+	doc := &planDocument{Workspace: root, LockfilesBehind: []lockfileBehindRow{{ProjectPath: filepath.Join(root, "p", "pyproject.toml"), Lockfile: "pdm.lock",
+		PendingMoves: []pendingMoveRow{{Package: "urllib3"}, {Package: "requests"}}}}}
+	joinMoveCommands(doc, cliArgs{positionals: []string{"urllib3"}})
+	if got := doc.LockfilesBehind[0].PendingMoves[0].Command; got != "guget update urllib3 --include-needed --file p/pyproject.toml --restore" {
+		t.Errorf("update PACKAGE with one it needs: %q", got)
+	}
+}
