@@ -247,7 +247,7 @@ func (m *App) pressUpdateShown() ui.Effect {
 	}
 	plan.unread = m.takeUnreadNote()
 	if len(plan.rows) == 0 {
-		for _, note := range plan.settled.stayNotes() {
+		for _, note := range plan.settled.withoutFollowers().stayNotes() {
 			if note.level == logging.LevelWarn {
 				logging.Warn("%s", note.text)
 			} else {
@@ -381,7 +381,7 @@ func (m *App) startShownUpdate(plan shownUpdatePlan) ui.Effect {
 	if skipped := plan.skippedText(); skipped != "" {
 		action.Note(logging.LevelInfo, "skipped: "+skipped)
 	}
-	for _, note := range plan.settled.stayNotes() {
+	for _, note := range plan.settled.withoutFollowers().stayNotes() {
 		action.Note(note.level, note.text)
 	}
 	for i, row := range plan.rows {

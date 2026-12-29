@@ -261,13 +261,13 @@ func (m *App) settleKey(e *ecoRow, refs []ecoRef, scope actionScope) singleUpdat
 	if scope == scopeAll {
 		row = rowOf(refs)
 	}
-	return updateOne(m.eco.projects, singleRequest{refs: refs, row: row, everyProject: m.updatesEveryProject(scope)}, m.relativePath)
+	return updateOne(m.eco.projects, singleRequest{refs: refs, row: row, everyProject: m.updatesEveryProject(scope)}, m.relativePath).withoutFollowers(refs)
 }
 
 // settlePick is what v does to refs from the row e: version, whatever it
 // needs.
 func (m *App) settlePick(e *ecoRow, refs []ecoRef, scope actionScope, version string) singleUpdate {
-	return updateOne(m.eco.projects, singleRequest{refs: refs, row: e.Row, version: version, everyProject: m.updatesEveryProject(scope)}, m.relativePath)
+	return updateOne(m.eco.projects, singleRequest{refs: refs, row: e.Row, version: version, everyProject: m.updatesEveryProject(scope)}, m.relativePath).withoutFollowers(refs)
 }
 
 // written names what an update writes: its one target, or for

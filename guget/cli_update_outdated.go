@@ -179,7 +179,7 @@ func (r *cliRuntime) runUpdateOutdated(ctx context.Context, inv *cliInvocation, 
 	if n := outdated.bound; n > 0 {
 		notes = append(notes, fmt.Sprintf("%d pinned range(s) kept: Guget cannot rewrite the range of %s; edit by hand to go past it", n, namesText(outdated.boundIn)))
 	}
-	notes = append(notes, settled.readOnlyNotes()...)
+	notes = append(notes, settled.withoutFollowers().readOnlyNotes()...)
 	if names := outdated.unanswered; len(names) > 0 {
 		notes = append(notes, fmt.Sprintf("%s left unchanged: a source failed for %s, so a newer version may be missing", strings.Join(names, ", "), map[bool]string{true: "it", false: "them"}[len(names) == 1]))
 		partial = true
