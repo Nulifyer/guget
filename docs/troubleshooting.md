@@ -323,9 +323,10 @@ Other warnings that make a listing partial:
   the project can use. Define the property, or set `TargetFramework` in a file
   Guget reads.
 - `package-lock.json is out of date: REASON` (or another lockfile), with
-  `Restore it with`: the lockfile no longer fits the manifest and Guget could
-  not resolve the difference, often because the registry did not answer. The
-  graph shown is the old one. Run the command the warning names.
+  `Restore it with` when `guget restore` can restore the project: the lockfile
+  no longer fits the manifest and Guget could not resolve the difference, often
+  because the registry did not answer. The graph shown is the old one. Run the
+  command the warning names, or the project's own tool when it names none.
 - `the graph is incomplete: PACKAGE: REASON`: a package could not be looked
   up, or no version of it fits every requirement on it.
 
@@ -335,7 +336,9 @@ These warnings do not make a listing partial, and the command exits 0:
   not restored, so Guget [resolved its
   graph](cli.md#where-a-package-graph-comes-from).
 - `no lockfile has PACKAGE; vulnerabilities are those of the newest version
-  the project allows`: restore the project to check what it installs.
+  the project allows`: restore the project to check what it installs. The
+  warning names the `guget restore` command when there is one. A POM, or a
+  Python project that uses no lockfile tool, has none.
 
 A missing restored version remains unknown. Do not treat the requested version
 expression as proof of the version resolved by restore. JSONL and text formats

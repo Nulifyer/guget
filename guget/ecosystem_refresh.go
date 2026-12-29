@@ -366,6 +366,18 @@ func ecoRefreshRefusal(p *ecoProject) string {
 	return "Guget does not know how to restore with " + filepath.Base(p.project.Lockfile)
 }
 
+// canRestore reports whether guget restore, --restore, and r restore p.
+func canRestore(p *ecoProject) bool { return workspaceRestore(p) || ecoRefreshRefusal(p) == "" }
+
+// restoreHint ends warning, about p, with the command that restores p from
+// root, when there is one that can.
+func restoreHint(warning, root string, p *ecoProject) string {
+	if !canRestore(p) {
+		return warning
+	}
+	return strings.TrimSuffix(warning, ".") + ". Restore it with: " + restoreCommand(root, p.project.Manifest)
+}
+
 // refreshRun is how runRefreshWith runs one lockfile update.
 type refreshRun struct {
 	// output, when set, receives the tools' output as they run (the CLI's

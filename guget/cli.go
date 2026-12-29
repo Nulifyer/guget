@@ -1603,7 +1603,7 @@ func frameworkUnknownWarning(project *msbuild.ParsedProject) string {
 // unlockedNotes say, once per project, which of its packages in rows no
 // lockfile has, so that their vulnerabilities are those of the newest
 // version each declaration allows (cliPackageRow.AdvisoryVersion), and the
-// command that locks them.
+// command that locks them, if guget restore does.
 func unlockedNotes(root string, projects []*ecoProject, rows []cliPackageRow) []string {
 	var notes []string
 	for _, p := range projects {
@@ -1620,7 +1620,8 @@ func unlockedNotes(root string, projects []*ecoProject, rows []cliPackageRow) []
 		if p.project.Lockfile != "" {
 			where = filepath.Base(p.project.Lockfile) + " lacks "
 		}
-		notes = append(notes, fmt.Sprintf("%s: %s%s; vulnerabilities are those of the newest version the project allows. Restore it with: %s", ecoProjectName(p), where, nameList(names), restoreCommand(root, p.project.Manifest)))
+		note := fmt.Sprintf("%s: %s%s; vulnerabilities are those of the newest version the project allows", ecoProjectName(p), where, nameList(names))
+		notes = append(notes, restoreHint(note, root, p))
 	}
 	return notes
 }
@@ -2164,7 +2165,7 @@ func (r *cliRuntime) runRestore(ctx context.Context, inv *cliInvocation) ExitCod
 	restorable := func(manifests []string) []string {
 		return slices.DeleteFunc(slices.Clone(manifests), func(path string) bool {
 			return slices.ContainsFunc(projects, func(p *ecoProject) bool {
-				return sameOwnerFile(ownManifest(p), path) && ecoRefreshRefusal(p) != ""
+				return sameOwnerFile(ownManifest(p), path) && !canRestore(p)
 			})
 		})
 	}

@@ -424,7 +424,7 @@ func (m *App) restoreEverything(key string) ui.Effect {
 	m.actionTitle = "restore all"
 	m.noRestore = nil
 	for _, p := range m.eco.projects {
-		if !workspaceRestore(p) && !p.project.Imported && ecoRefreshRefusal(p) != "" {
+		if !p.project.Imported && !canRestore(p) {
 			m.noRestore = append(m.noRestore, m.relativePath(p.project.Manifest))
 		}
 	}

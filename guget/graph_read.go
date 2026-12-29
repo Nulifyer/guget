@@ -84,7 +84,7 @@ func graphWarning(p *ecoProject, g ecosystem.Graph) string {
 	}
 	warning := ecoProjectName(p) + ": " + problem
 	if g.Outdated != "" {
-		warning = strings.TrimSuffix(warning, ".") + ". Restore it with: " + restoreCommand(filepath.Dir(p.project.Manifest), p.project.Manifest)
+		warning = restoreHint(warning, filepath.Dir(p.project.Manifest), p)
 	}
 	return warning
 }

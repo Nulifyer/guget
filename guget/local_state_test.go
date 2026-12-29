@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"github.com/nulifyer/guget/internal/ecosystem"
+	"github.com/nulifyer/guget/internal/ecosystem/npm"
 	"github.com/nulifyer/guget/internal/model"
 	"github.com/nulifyer/guget/internal/updates"
 )
@@ -54,7 +55,7 @@ func TestNotOfferedWhyNamesAnUnknownFramework(t *testing.T) {
 
 func TestUnlockedNotesOncePerProject(t *testing.T) {
 	project := func(name, lockfile string) *ecoProject {
-		return &ecoProject{project: ecosystem.Project{Ecosystem: ecosystem.NPM, Name: name, Manifest: "/w/" + name + "/package.json", Lockfile: lockfile}}
+		return &ecoProject{adapter: npm.New(npm.Options{}), project: ecosystem.Project{Ecosystem: ecosystem.NPM, Name: name, Manifest: "/w/" + name + "/package.json", Lockfile: lockfile}}
 	}
 	row := func(project, name, version string) cliPackageRow {
 		return cliPackageRow{Ecosystem: string(ecosystem.NPM), Project: project, ProjectPath: "/w/" + project + "/package.json", Package: name, AdvisoryVersion: version}

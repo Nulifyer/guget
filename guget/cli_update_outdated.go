@@ -334,7 +334,7 @@ func outdatedRestoreFiles(targets []*ecoProject, edited []string, behind []lockf
 	for _, p := range targets {
 		switch {
 		case !slices.Contains(edited, string(p.project.Ecosystem)):
-		case !workspaceRestore(p) && ecoRefreshRefusal(p) != "":
+		case !canRestore(p):
 			refused = append(refused, p.project.Manifest)
 		default:
 			files = append(files, p.project.Manifest)

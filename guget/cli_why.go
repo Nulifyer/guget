@@ -200,7 +200,7 @@ func ecoWhyRows(ctx context.Context, projects []*ecoProject, packageID string) (
 				})
 				break
 			}
-			unread = append(unread, unreadGraph{ecosystem: string(id), warning: notRestoredHint(fmt.Sprintf("%s: cannot show transitive paths to %s: %v", ecoProjectName(p), packageID, errs[i]), errs[i], p.project.Manifest)})
+			unread = append(unread, unreadGraph{ecosystem: string(id), warning: notRestoredHint(fmt.Sprintf("%s: cannot show transitive paths to %s: %v", ecoProjectName(p), packageID, errs[i]), errs[i], p)})
 			continue
 		}
 		g, before := graphs[i], len(rows)

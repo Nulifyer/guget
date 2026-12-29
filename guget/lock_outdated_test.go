@@ -25,7 +25,7 @@ func TestProjectDescriptionSaysTheLockfileIsBehind(t *testing.T) {
 // What a graph's title and warnings say of where it came from.
 func TestGraphNotes(t *testing.T) {
 	project := func(name, outdated string) *ecoProject {
-		return &ecoProject{project: ecosystem.Project{Name: name, Manifest: "/w/" + name + "/package.json", LockOutdated: outdated}}
+		return &ecoProject{adapter: npm.New(npm.Options{}), project: ecosystem.Project{Ecosystem: ecosystem.NPM, Name: name, Manifest: "/w/" + name + "/package.json", LockOutdated: outdated}}
 	}
 	behind := "bun.lock is out of date: it lacks zod"
 	projects := []*ecoProject{project("a", behind), project("b", ""), project("c", behind), project("d", "")}
