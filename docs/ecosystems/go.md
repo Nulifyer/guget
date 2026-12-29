@@ -402,7 +402,10 @@ following the module's own graph, as with `GOWORK=off`:
 - When the module has a package at its root, the module of each package that
   package imports, directly or not, is required too when `go.mod` lacks it:
   `// indirect`, in the last `// indirect` block, or on a `require` line of
-  its own when `go.mod` has no `// indirect` line.
+  its own when `go.mod` has no `// indirect` line. To find those packages,
+  Guget reads the module's zip, from the module cache or its proxy. It skips
+  this when no requirement rises and `go.mod` already names every module of
+  the graph, because nothing could be added.
 
 The status line names them, such as `raises golang.org/x/net to v0.30.0;
 adds golang.org/x/image v0.45.0`. The CLI plan has an `update version` or
