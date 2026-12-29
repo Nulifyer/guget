@@ -37,7 +37,7 @@ Plan:
 7. Done: B1 to B5 of the [NuGet report](one-update-flow/nuget-cli-gap.md) are fixed (ddff1a57, 5db8e664, ea104955, 97c75c34, 17ca34ff).
 Dependencies: none.
 Integration: workers (Opus, medium effort) build each step in a worktree; the supervisor reviews, runs the full checks of TESTING.md, and fast-forwards local main. Nothing is pushed.
-Next action: report to the owner and get the open decisions (Risks); then the findings marked before stable, rows 7, 9 to 20, 22 and 25 of the [differences list](one-update-flow/tui-cli-differences.md), and final acceptance (built binary per ecosystem, the NuGet review against v1.12.0, integration-tagged tests in a container).
+Next action: review three workers started 2026-12-29 from 2d0ea651: differences rows 7, 10 to 13, 15 and 16 (sections, the add default, targets' registries); rows and bulk updates reading undeclared needs before they choose; Go planning a bulk update without one zip at a time. Then the owner's open decisions (Risks), the other findings marked before stable, and final acceptance (built binary per ecosystem, the NuGet review against v1.12.0, integration-tagged tests in a container).
 
 ## Decisions
 | Decision | Reason | Evidence |
