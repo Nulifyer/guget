@@ -99,7 +99,7 @@ func TestLimitNotes(t *testing.T) {
 	rows := []ecoListed{listed("a", "httpx", shared), listed("b", "httpx", shared), listed("b", "httpx", shared), listed("a", "ruff", own)}
 	want := []string{
 		"httpx (pypi) left unchanged in a and 1 other project: client 4.0 allows httpx <2 only (pyproject.toml)",
-		"ruff (pypi) left unchanged in a: " + filepath.Join("lib", "pyproject.toml") + " pins ruff to ~=0.13.1",
+		"ruff (pypi) left unchanged in a: lib/pyproject.toml pins ruff to ~=0.13.1",
 	}
 	if got := ecoLimitNotes(nil, rows, nil, nil); !slices.Equal(got, want) {
 		t.Errorf("notes = %q", got)

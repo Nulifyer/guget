@@ -79,7 +79,7 @@ func blockerConflict(b model.Blocker) string {
 	if b.OwnPin() {
 		// The package's own declaration, in this project or another that
 		// resolves with it.
-		return fmt.Sprintf("%s pins %s to %s", filepath.Join(filepath.Base(filepath.Dir(b.Project)), filepath.Base(b.Project)), b.Name, b.Requested)
+		return fmt.Sprintf("%s pins %s to %s", shortPath(b.Project), b.Name, b.Requested)
 	}
 	if b.Ceiling != "" {
 		return fmt.Sprintf("it needs %s %s, kept at %s (%s)", b.Name, b.Minimum, b.Ceiling, filepath.Base(b.Project))
@@ -98,13 +98,13 @@ func conflictIn(projects []*ecoProject, b model.Blocker) string {
 	text := blockerConflict(b)
 	file := filepath.Base(b.Project)
 	if !b.Shares && b.Lack == "" {
-		short := filepath.Join(filepath.Base(filepath.Dir(b.Project)), file)
+		short := shortPath(b.Project)
 		switch {
 		case b.Stays:
 			return projectAmong(projects, b.Project) + strings.TrimPrefix(text, file)
 		case b.OwnPin() && slices.ContainsFunc(projects, func(p *ecoProject) bool {
 			m := p.project.Manifest
-			return m != b.Project && strings.HasSuffix(m, string(filepath.Separator)+short)
+			return m != b.Project && strings.HasSuffix(filepath.ToSlash(m), "/"+short)
 		}):
 			return pathAmong(projects, b.Project) + strings.TrimPrefix(text, short)
 		}
@@ -156,6 +156,12 @@ func projectAmong(projects []*ecoProject, manifest string) string {
 // pathAmong is manifest's path in the workspace of projects.
 func pathAmong(projects []*ecoProject, manifest string) string {
 	return relOrAbs(commonDir(append(ecoManifests(projects), manifest)), manifest)
+}
+
+// shortPath is a manifest's folder and file name, with forward slashes on every
+// system, as the other paths guget prints.
+func shortPath(manifest string) string {
+	return filepath.ToSlash(filepath.Join(filepath.Base(filepath.Dir(manifest)), filepath.Base(manifest)))
 }
 
 // projectNameAmong is ecoProjectName, or p's path in the workspace of projects
