@@ -6,6 +6,7 @@
 package model
 
 import (
+	"cmp"
 	"slices"
 	"strings"
 	"time"
@@ -623,10 +624,10 @@ func versionOf(dep ecosystem.Dependency, v ecosystem.Versioning) refVersion {
 	r := refVersion{current: dep.Resolved}
 	if requested, behind := LockBehind(dep, v); behind {
 		r.behind, r.current = true, requested
-	} else if floor := v.Floor(dep.EffectiveSpec); dep.PeerRange() && floor != "" && !allows(v, dep.EffectiveSpec, r.current) {
+	} else if dep.PeerRange() && !allows(v, dep.EffectiveSpec, r.current) {
 		// Another section installs a version the peer range does not have:
 		// the range is still at its own.
-		r.current = floor
+		r.current = cmp.Or(v.Floor(dep.EffectiveSpec), r.current)
 	} else if r.current == "" && dep.Role != ecosystem.RoleVendored {
 		r.current = v.Floor(dep.EffectiveSpec)
 	}
