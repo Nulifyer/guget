@@ -276,3 +276,23 @@ func TestRestoreToolsPrintNoColorWhenAsked(t *testing.T) {
 		})
 	}
 }
+
+// The help of add, update, and remove says that guget writes the lockfiles
+// it can, and leaves none to a restore outright.
+func TestEditHelpSaysGugetWritesLockfiles(t *testing.T) {
+	writes := map[string][]string{
+		"add":    {"npm", "Go", "Cargo", "Python", "Maven/Gradle"},
+		"update": {"Maven/Gradle"},
+		"remove": {"npm", "Go", "Cargo", "Python"},
+	}
+	for verb, ecosystems := range writes {
+		for _, row := range verbEcosystemHelp[verb] {
+			if slices.Contains(ecosystems, row.Ecosystem) && !strings.Contains(row.Text, "where guget can write it") {
+				t.Errorf("%s, %s: %q", verb, row.Ecosystem, row.Text)
+			}
+			if strings.Contains(row.Text, "guget restore") || strings.Contains(row.Text, "waits for restore") {
+				t.Errorf("%s, %s leaves the lockfile to a restore: %q", verb, row.Ecosystem, row.Text)
+			}
+		}
+	}
+}

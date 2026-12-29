@@ -1257,8 +1257,9 @@ declarations still use stays in place. A `--file` manifest that does not
 declare the package is left alone, as NuGet's `remove` leaves such a project.
 `remove` leaves, in the same way, a declaration it cannot remove by editing the
 target's own files, such as a Go module that code still imports, a Maven
-parent POM or BOM import, or a vendored client library. The lockfile stays
-behind until a restore, as after `add`; `--restore` restores the projects.
+parent POM or BOM import, or a vendored client library. Guget writes the
+lockfile too, as after `add`, and a warning names one it leaves to a restore.
+`--restore` restores the projects.
 
 Plan rows, in `changes`, have these fields:
 
