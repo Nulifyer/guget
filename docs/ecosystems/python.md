@@ -38,18 +38,18 @@ A lockfile wins over a `[tool.*]` table. Guget does not read Pipenv's
 | `uv.lock`, `poetry.lock`, `pdm.lock` | The installed version of each package, which index served it (uv and Poetry record this), and the dependency graph. |
 | A compiled `requirements.txt` beside a `.in` | The pinned versions, the `# via` lines, and the command in its header. |
 | A requirements file `pip-compile` compiled from `pyproject.toml` | The same. Its header names the input, or names none when `pip-compile` took its default (the first of `requirements.in`, `setup.py`, `pyproject.toml`, `setup.cfg` beside it). Output from `setup.py` or `setup.cfg` counts only when the `pyproject.toml` has a `[project]` table. |
-
-A `pyproject.toml` without another lockfile takes its only compiled
-output as its lockfile, or the one that selects no extras. Each other
-output, and every output of a project with `uv.lock`, `poetry.lock`, or
-`pdm.lock`, stays a project of its own: an edit of `pyproject.toml` writes
-it too, and restoring the `pyproject.toml` reruns its command.
 | `uv.toml` | Beside the project and at the workspace root, then `UV_CONFIG_FILE`, the user's (`$XDG_CONFIG_HOME/uv/uv.toml`, or `~/.config/uv/uv.toml`), and the system's (`/etc/xdg/uv/uv.toml`, `/etc/uv/uv.toml`). On Windows, `%APPDATA%\uv\uv.toml` and `%ProgramData%\uv\uv.toml`. |
 | `.netrc` | `NETRC`, else `~/.netrc`, else `~/_netrc`, for every tool. |
 | uv's credentials store | The `credentials.toml` that `uv auth login` writes: in `UV_CREDENTIALS_DIR`, or in `credentials` under uv's data directory (`$XDG_DATA_HOME/uv` or `~/.local/share/uv`; `%APPDATA%\uv` on Windows). uv projects only. |
 | Poetry's `config.toml` and `auth.toml` | In `POETRY_CONFIG_DIR`, or Poetry's directory: `$XDG_CONFIG_HOME/pypoetry` or `~/.config/pypoetry` on Linux, `~/Library/Application Support/pypoetry` on macOS, and `%APPDATA%\pypoetry` on Windows. The `http-basic` entries and `keyring.enabled`. |
 | PDM's `pdm.toml` and `config.toml` | The project's `pdm.toml` (and the older `.pdm.toml`), then `PDM_CONFIG_FILE` or the user's `config.toml` (`$XDG_CONFIG_HOME/pdm` or `~/.config/pdm` on Linux, `~/Library/Application Support/pdm` on macOS, `%LOCALAPPDATA%\pdm\pdm` on Windows). The `[pypi]` settings and `[pypi.<name>]` sources. |
 | `pip.conf` (`pip.ini` on Windows) | The files pip reads, in pip's order: `/etc/xdg/pip/pip.conf`, `/etc/pip.conf`, `~/.pip/pip.conf`, `~/.config/pip/pip.conf` (or under `$XDG_CONFIG_HOME`), `$VIRTUAL_ENV/pip.conf`, then `PIP_CONFIG_FILE`. A `PIP_CONFIG_FILE` that exists replaces the user files, as in pip. Guget reads `index-url`, `extra-index-url`, `keyring-provider`, and `uploaded-prior-to`. |
+
+A `pyproject.toml` without another lockfile takes its only compiled
+output as its lockfile, or the one that selects no extras. Each other
+output, and every output of a project with `uv.lock`, `poetry.lock`, or
+`pdm.lock`, stays a project of its own: an edit of `pyproject.toml` writes
+it too, and restoring the `pyproject.toml` reruns its command.
 
 Each dependency's kind is where it is declared: `dependencies`, `optional`
 for an extra, `build-system`, or the name of its dependency group, such as

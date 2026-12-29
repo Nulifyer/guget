@@ -663,6 +663,8 @@ restore when:
 
 - its lockfile version is not 9.0, or the project pins pnpm 8 or earlier,
   13 or later, or pnpm 12 before 12.15.0;
+- a release-age gate holds back the latest version of a package pnpm has to
+  resolve, which pnpm 11 and 12 do for a day unless a setting says otherwise;
 - under pnpm 9, `pnpm-workspace.yaml` sets `overrides` or
   `minimumReleaseAge`, which pnpm 9 does not read, or a catalog is used
   before pnpm 9.5.0;
