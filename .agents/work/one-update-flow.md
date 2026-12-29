@@ -37,7 +37,7 @@ Plan:
 7. Done: B1 to B5 of the [NuGet report](one-update-flow/nuget-cli-gap.md) are fixed (ddff1a57, 5db8e664, ea104955, 97c75c34, 17ca34ff).
 Dependencies: none.
 Integration: workers (Opus, medium effort) build each step in a worktree; the supervisor reviews, runs the full checks of TESTING.md, and fast-forwards local main. Nothing is pushed.
-Next action: get the owner's word on the open decisions (Risks), then give workers the findings marked before stable, and run final acceptance: built binary per ecosystem, the NuGet review against v1.12.0, integration-tagged tests in a container. No worker is running.
+Next action: get the owner's word on the open decisions (Risks), then give workers the findings marked before stable, and run final acceptance: built binary per ecosystem, the NuGet review against v1.12.0, integration-tagged tests in a container. Two workers started 2026-12-29 from 7bea4b82: NuGet planning a project's moves on one parse, with a trace of the `Ctrl+U` block; a side-by-side run of v1.12.0 and main on scratch .NET projects (evidence for the NuGet review, to land in one-update-flow/v1.12-compare/).
 
 ## Decisions
 | Decision | Reason | Evidence |
