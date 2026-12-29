@@ -28,7 +28,7 @@ func TestStablePolicyWarnsWhatAFrameworkCannotUse(t *testing.T) {
 	for name, tf := range map[string]string{"old": "net8.0", "now": "net10.0"} {
 		central[name+"/"+name+".csproj"] = `<Project><PropertyGroup><TargetFramework>` + tf + `</TargetFramework></PropertyGroup><ItemGroup><PackageReference Include="New" /></ItemGroup></Project>`
 	}
-	const newOn8 = "New 2.0.0 does not support net8.0 (%s.csproj); restore may fail"
+	const newOn8 = "New 2.0.0 does not support net8.0 (%s.csproj)"
 	app := func(frameworks string, refs ...string) map[string]string {
 		return map[string]string{"app/app.csproj": droppedProject(frameworks, refs)}
 	}

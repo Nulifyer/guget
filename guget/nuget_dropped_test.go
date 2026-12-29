@@ -225,7 +225,7 @@ func TestDependenciesAreReadOnlyForAnUpdate(t *testing.T) {
 	if strings.Contains(stdout, "11.0.0") || feed.registrationReadsOf("B") != 1 {
 		t.Errorf("the dry run read B %d times:\n%s", feed.registrationReadsOf("B"), stdout)
 	}
-	if want := "A stops at 10.0.0 in app.csproj, not 11.0.0: it needs C >=11.0.0, kept at 10.0.0 (app.csproj)"; !strings.Contains(stderr, want) {
+	if want := "A (nuget) stops at 10.0.0 in app.csproj, not 11.0.0: it needs C >=11.0.0, kept at 10.0.0 (app.csproj)"; !strings.Contains(stderr, want) {
 		t.Errorf("the dry run does not say %q:\n%s", want, stderr)
 	}
 	before := feed.registrationReadsOf("B")
@@ -393,7 +393,7 @@ func TestUpdateSaysWhyAReferenceStays(t *testing.T) {
 		argv []string
 		want string
 	}{
-		{[]string{"update", "--all", "--dry-run"}, "A stays at 10.0.0 in app.csproj, not 11.0.0: it needs C >=11.0.0, kept at 10.0.0"},
+		{[]string{"update", "--all", "--dry-run"}, "A (nuget) left unchanged in app.csproj: it needs C >=11.0.0, kept at 10.0.0"},
 		{[]string{"update", "A", "--all", "--dry-run"}, "app.csproj: nothing newer that fits C 10.0.0; --version 11.0.0 updates A anyway"},
 	} {
 		root := linkedCLIRoot(t, files, feed)

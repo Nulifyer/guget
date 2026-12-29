@@ -105,7 +105,7 @@ func TestUpperLimitStopsTheMoveBelowIt(t *testing.T) {
 					t.Fatalf("second run changed something\nstdout=%s\nstderr=%s", stdout, stderr)
 				}
 				// The run says what the limit passed over, once.
-				stops := "Sub stops at 1.5.0 in T.csproj, not 2.0.0: Auto 1.0.0 allows Sub < 2.0.0 only (T.csproj)"
+				stops := "Sub (nuget) stops at 1.5.0 in T.csproj, not 2.0.0: Auto 1.0.0 allows Sub < 2.0.0 only (T.csproj)"
 				if want := run == 1 && !tc.lifted && tc.u != ""; strings.Count(stderr, stops) != map[bool]int{true: 1}[want] || !want && strings.Contains(stderr, "stops at") {
 					t.Fatalf("run %d: note %q shown %d times\nstderr=%s", run, stops, strings.Count(stderr, stops), stderr)
 				}
@@ -306,11 +306,10 @@ func TestBulkWordsALimitAsALimit(t *testing.T) {
 	}
 }
 
-// The note names the limit that holds after the run. Auto 1.0.0 allows
-// Sub < 2.0.0, and Auto 2.0.0 allows Sub < 3.0.0, so update --all moves
-// Auto to 2.0.0 and Sub to 2.5.0, not 3.0.0. The note reads Auto 2.0.0's
-// limit, not 1.0.0's, which the move to 2.5.0 is already past.
-func TestCappedNoteReadsTheLimitAfterTheRun(t *testing.T) {
+// Auto 1.0.0 allows Sub < 2.0.0, and Auto 2.0.0 allows Sub < 3.0.0, so update
+// --all moves Auto to 2.0.0 and Sub to 2.5.0, not 3.0.0, and says so once. The
+// limit it names is the installed Auto's, as Ctrl+U's log does.
+func TestALimitThatMovesWithTheRunIsNotedOnce(t *testing.T) {
 	packages := []goldenFeedPackage{
 		{id: "Auto", versions: []goldenFeedVersion{
 			{version: "1.0.0", frameworks: []string{"net8.0"}, deps: map[string]string{"Sub": "[1.0.0, 2.0.0)"}},
@@ -330,7 +329,7 @@ func TestCappedNoteReadsTheLimitAfterTheRun(t *testing.T) {
 	if got := limitVersionsIn(t, root); got != "Auto 2.0.0, Sub 2.5.0" {
 		t.Fatalf("versions %s\nstderr=%s", got, stderr)
 	}
-	want := "Sub stops at 2.5.0 in T.csproj, not 3.0.0: Auto 2.0.0 allows Sub < 3.0.0 only (T.csproj)"
+	want := "Sub (nuget) stops at 2.5.0 in T.csproj, not 3.0.0: Auto 1.0.0 allows Sub < 2.0.0 only (T.csproj)"
 	if strings.Count(stderr, want) != 1 || strings.Count(stderr, "stops at") != 1 {
 		t.Fatalf("want one note %q\nstderr=%s", want, stderr)
 	}

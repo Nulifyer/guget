@@ -350,22 +350,38 @@ func uncheckedWarning(projects []*ecoProject, name string) string {
 	return fmt.Sprintf("could not read %s to check what must move with %s", list, name)
 }
 
-// readNeeded reads, with reader, what the update settle gives needs through
-// packages nothing declares, and lets it settle again until nothing more is
-// to read. It returns the packages no source supplied.
-func readNeeded(ctx context.Context, reader ecosystem.UpdateReader, prereleases bool, settle func() ecoUpdate) []ecosystem.ReadFailure {
-	for ctx.Err() == nil {
+// readNeeded reads what the updates settle returns need through packages
+// nothing declares, for the adapters that can (ecosystem.UpdateReader), and
+// lets it settle again until nothing more is to read. It returns the packages
+// no source supplied.
+func readNeeded(ctx context.Context, prereleases bool, settle func() ecoUpdate) []ecosystem.ReadFailure {
+	for {
 		up := settle()
-		moves := plannedMoves(up.toRead()[0])
-		if len(moves) == 0 || !reader.Unread(moves, prereleases) {
+		var readers []ecosystem.UpdateReader
+		moves := map[ecosystem.UpdateReader][]ecosystem.PlannedMove{}
+		for i, move := range plannedMoves(up) {
+			reader, ok := up.edited[i].project.adapter.(ecosystem.UpdateReader)
+			if !ok {
+				continue
+			}
+			if moves[reader] == nil {
+				readers = append(readers, reader)
+			}
+			moves[reader] = append(moves[reader], move)
+		}
+		readers = slices.DeleteFunc(readers, func(reader ecosystem.UpdateReader) bool { return !reader.Unread(moves[reader], prereleases) })
+		if len(readers) == 0 || ctx.Err() != nil {
 			return nil
 		}
-		if failures := reader.ReadForUpdate(ctx, moves, prereleases); len(failures) > 0 {
+		var failures []ecosystem.ReadFailure
+		for _, reader := range readers {
+			failures = append(failures, reader.ReadForUpdate(ctx, moves[reader], prereleases)...)
+		}
+		if len(failures) > 0 {
 			settle()
 			return failures // the same would fail again; what is known goes ahead
 		}
 	}
-	return nil
 }
 
 // plannedMoves are the edits of up as an UpdateReader takes them.

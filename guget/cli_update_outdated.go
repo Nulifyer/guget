@@ -6,11 +6,9 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"maps"
 	"path/filepath"
 	"slices"
 	"strings"
-	"sync"
 
 	"github.com/nulifyer/guget/internal/ecosystem"
 	"github.com/nulifyer/guget/internal/ecosystem/fetch"
@@ -59,31 +57,21 @@ func passFlags(args cliArgs, names ...string) []string {
 	return argv
 }
 
-// outdatedPackage is one package update without PACKAGE moves: in one
-// ecosystem, and in the --file targets (absolute paths) that have it
-// outdated.
+// outdatedPackage is one package update without PACKAGE moves, in one
+// ecosystem, with the update settleEcoUpdate settled for it.
 type outdatedPackage struct {
 	ecosystem, name string
-	files           []string
-	// narrowed is set when some projects keep the package where it is
-	// (settleNuGetBulk): the update names the others with --file, even
-	// under --all.
-	narrowed bool
-	// definitions are, for a NuGet package, the version settled for each
-	// declaration, which its update writes.
-	definitions []plannedDefinition
-	// up is, for another ecosystem's package, what settleEcoUpdate settled.
-	up ecoUpdate
+	up              ecoUpdate
 }
 
 // runUpdateOutdated is update without PACKAGE: every outdated package the
 // projects of the scope declare, as Ctrl+U covers them. A package is
 // outdated when it has an update target under the policy, as in guget list
-// --outdated. Each NuGet package is its own plan and write; the others are
-// planned together and written with one transaction for the projects that
-// share a file (writeUpdateBatch). A package that fails is reported and the
-// rest go on. A timeout, an interrupt, or a failed write of a NuGet package
-// stops the run.
+// --outdated. The packages of every ecosystem settle together (settleOutdated),
+// are planned on top of each other, and are written with one transaction for
+// the projects that share a file (writeUpdateBatch). A package that is refused
+// or not written is reported and the rest go on. A timeout or an interrupt
+// stops the run, and a failed write ends it once the others are written.
 func (r *cliRuntime) runUpdateOutdated(ctx context.Context, inv *cliInvocation, doc *planDocument) ExitCode {
 	ctx, sp := timing.Start(ctx, timing.Phase, "update.all", "")
 	defer sp.End()
@@ -92,38 +80,9 @@ func (r *cliRuntime) runUpdateOutdated(ctx context.Context, inv *cliInvocation, 
 		// asked once.
 		ctx = fetch.WithMemo(ctx, fetch.NewMemo())
 	}
-	if r.bulk == nil {
-		// The nested updates share the scan while no input changes, the
-		// adapters, and the NuGet metadata (bulkShare).
-		r.bulk = &bulkShare{}
-		defer func() { r.bulk = nil }()
-	}
-	if r.warned == nil {
-		// The nested runs copy r and share this set.
-		r.warned = map[string]bool{}
-		defer func() { r.warned = nil }()
-	}
 	args := inv.args
 	dryRun := args.bools["dry-run"]
 	all := args.bools["all"]
-	// The nested runs keep holds for --file too: many packages at once
-	// never cross one.
-	r.keepHolds = true
-	defer func() { r.keepHolds = false }()
-	// The updates leave their moves inside declared specs here, for the
-	// restore at the end, and the nested ones the lockfile warnings to the run.
-	var moves pendingMoves
-	r.collectMoves = &moves
-	defer func() { r.collectMoves = nil }()
-	// Without --restore the nested updates leave their lockfiles to the
-	// end, which writes each once (writeDeferredLocks): a later update
-	// guget cannot write a lockfile for never leaves it half updated.
-	var deferred *deferredLocks
-	if !args.bools["restore"] {
-		deferred = &deferredLocks{}
-		r.deferLocks = deferred
-		defer func() { r.deferLocks = nil }()
-	}
 	policy := cliUpdateTarget(args)
 	doc.UpdateTarget = stringPtr(string(policy))
 	scope := newCLIEcosystemScope(args)
@@ -153,95 +112,33 @@ func (r *cliRuntime) runUpdateOutdated(ctx context.Context, inv *cliInvocation, 
 			}
 		}
 	}
-	var targets []*msbuild.ParsedProject
 	if scope.wants(ecosystem.NuGet) && (all || len(rest) > 0) {
-		var err error
-		if targets, err = mutationTargets(snapshot, doc.Workspace, rest, all, ""); err != nil {
+		targets, loaded, err := r.nugetTargets(snapshot, doc.Workspace, rest, all, policy)
+		if err != nil {
 			return inv.fail(ExitUsage, "%v", err)
 		}
+		if all {
+			// The files projects import too: a central version of a package
+			// none of them references is an entry of its file alone.
+			targets = loaded
+		}
+		projects, ecoTargets = append(slices.Clip(projects), loaded...), append(slices.Clip(ecoTargets), targets...)
 	} else if len(rest) > 0 {
 		return inv.fail(ExitUsage, "--file target is not a project of the selected ecosystems: %s", rest[0])
 	}
 
-	// Ask every source about every declared package of the scope at once,
-	// NuGet's while the other ecosystems' registries answer.
-	type nugetCandidate struct {
-		project *msbuild.ParsedProject
-		ref     msbuild.PackageReference
-	}
-	var candidates []nugetCandidate
-	var requests []metadataRequest
-	index := map[string]int{}
-	for _, project := range targets {
-		for ref := range project.Packages {
-			candidates = append(candidates, nugetCandidate{project, ref})
-			key := strings.ToLower(ref.Name)
-			i, seen := index[key]
-			if !seen {
-				i = len(requests)
-				index[key] = i
-				requests = append(requests, metadataRequest{ID: ref.Name})
-			}
-			if !slices.Contains(requests[i].Projects, project.FilePath) {
-				requests[i].Projects = append(requests[i].Projects, project.FilePath)
-			}
-		}
-	}
-	slices.SortFunc(candidates, func(a, b nugetCandidate) int {
-		return cmp.Or(strings.Compare(strings.ToLower(a.ref.Name), strings.ToLower(b.ref.Name)), strings.Compare(a.project.FilePath, b.project.FilePath))
-	})
-	// The central versions that pin packages no project references move
-	// with the references.
-	var pins []*ecoProject
-	if all && scope.wants(ecosystem.NuGet) {
-		pins = r.loadCLINuGetPins(snapshot, policy)
-	}
-	for _, p := range pins {
-		for _, dep := range p.project.Dependencies {
-			key := strings.ToLower(dep.Name)
-			i, seen := index[key]
-			if !seen {
-				i = len(requests)
-				index[key] = i
-				requests = append(requests, metadataRequest{ID: dep.Name})
-			}
-			for _, file := range dep.PinsFor {
-				if !slices.Contains(requests[i].Projects, file) {
-					requests[i].Projects = append(requests[i].Projects, file)
-				}
-			}
-		}
-	}
+	// Ask every source about every declared package of the scope at once.
 	metaCtx, cancel := metadataContext(ctx, inv)
-	var ecoDone sync.WaitGroup
-	ecoDone.Add(1)
-	go func() {
-		defer ecoDone.Done()
-		assessCLIEcoProjects(metaCtx, slices.Concat(ecoTargets, pins), nil)
-		if !all {
-			// What shares an entry or a definition with a target decides
-			// its version too.
-			users, keep := entryUsers(projects, ecoTargets)
-			assessCLIEcoProjects(metaCtx, users, keep)
-		}
-	}()
-	asked := requests
+	assessCLIEcoProjects(metaCtx, ecoTargets, nil)
 	if !all {
-		// What shares a property with a target decides its version too.
-		asked = withPropertyUsers(snapshot.ParsedProjects, targets, requests)
+		// What restores with a target, or shares an entry or a definition
+		// with it, decides its version too.
+		read := withLinked(ecoTargets, projects)
+		assessCLIEcoProjects(metaCtx, read[len(ecoTargets):], nil)
+		users, keep := entryUsers(projects, read)
+		assessCLIEcoProjects(metaCtx, users, keep)
 	}
-	metadata := r.fetchCLIMetadata(metaCtx, snapshot, asked)
-	ids := make([]string, len(requests))
-	for i, request := range requests {
-		ids[i] = request.ID
-	}
-	// The installed packages that may cap an update, for this run and
-	// the updates it runs.
-	metadata = r.withLimits(metaCtx, snapshot, targets, ids, metadata)
-	metadata = r.withCompanions(metaCtx, snapshot, metadata, policy, func(metadata cliMetadata) []companionMove {
-		return plannedCompanionMoves(snapshot, metadata, targets, ids, policy, args.bools["include-pinned"])
-	})
-	ecoDone.Wait()
+	settled, unread := settleOutdated(metaCtx, projects, ecoTargets, all, args.bools["include-pinned"], policy)
 	timedOut := metadataTimedOut(ctx, metaCtx)
 	cancel()
 	if ctx.Err() != nil {
@@ -250,233 +147,40 @@ func (r *cliRuntime) runUpdateOutdated(ctx context.Context, inv *cliInvocation, 
 	if timedOut {
 		return metadataTimeout(inv, metaCtx)
 	}
-	warnings = append(warnings, metadata.warnings...)
 	// The packages an SDK adds are missing until the SDK is fetched. They
 	// are read-only, so the update is not partial for them; still say so.
 	warnings = append(warnings, nuget.SDKGapWarnings(snapshot.ParsedProjects)...)
-	partial := metadata.failed > 0 || metadata.incomplete || unreadable
-
-	var packages []*outdatedPackage
-	byKey := map[string]*outdatedPackage{}
-	pinned, held, readOnly := 0, 0, 0
-	add := func(id, name, file string) {
-		key := id + "\x00" + strings.ToLower(name)
-		p := byKey[key]
-		if p == nil {
-			p = &outdatedPackage{ecosystem: id, name: name}
-			byKey[key] = p
-			packages = append(packages, p)
-		}
-		if !slices.Contains(p.files, file) {
-			p.files = append(p.files, file)
+	listed := slices.DeleteFunc(ecoListRows(ecoTargets, "", true), func(l ecoListed) bool {
+		// An imported file's declarations are its projects' rows, but for
+		// its pins.
+		return l.declared.project.project.Imported && len(l.ref.Dependency().PinsFor) == 0
+	})
+	problems, partial := ecoAssessmentProblems(ecoTargets, listedRows(listed))
+	warnings = append(warnings, problems...)
+	for _, failure := range unread {
+		warnings = append(warnings, unreadNeedWarning(failure.Name, failure.Err))
+	}
+	outdated := settleEcoUpdate(settled, projects, ecoTargets, listed, all, !policy.ChecksCompatibility())
+	packages := outdated.packages
+	warnings = append(warnings, outdated.warnings...)
+	partial = partial || outdated.partial || unreadable || len(unread) > 0
+	var notes []string
+	for _, warning := range warnings {
+		if !slices.Contains(notes, warning) {
+			notes = append(notes, warning)
 		}
 	}
-	var nugetMoves []nugetBulkMove
-	// stays are the references nothing moves, for the notes of those a
-	// limit keeps where they are.
-	var stays []nugetBulkMove
-	// Each package's targets as its update picks them, linked projects
-	// sharing one version.
-	selectors := map[string]versionSelector{}
-	// pastHold is each package's update past its holds, which a hold with
-	// nothing newer inside is counted by when --include-pinned is not
-	// given.
-	pastHold := map[string]versionSelector{}
-	assessors := map[string]func(*msbuild.ParsedProject, msbuild.PackageReference) PackageAssessment{}
-	bounded := 0
-	// What the run says about each package's linked projects.
-	linkNotes := map[string][]string{}
-	// unanswered are the packages left alone because a source failed for
-	// them, so a newer version may be missing: as Ctrl+U skips them.
-	var unanswered []string
-	skipUnanswered := func(name string) {
-		if !slices.ContainsFunc(unanswered, func(n string) bool { return strings.EqualFold(n, name) }) {
-			unanswered = append(unanswered, name)
-		}
+	if n := outdated.pinned; n > 0 {
+		notes = append(notes, fmt.Sprintf("%d outdated exact pin(s) left unchanged; pass --include-pinned to update them", n))
 	}
-	for _, c := range candidates {
-		if len(metadata.forProject(c.ref.Name, c.project.FilePath).Failures) > 0 {
-			skipUnanswered(c.ref.Name)
-			continue
-		}
-		key := strings.ToLower(c.ref.Name)
-		target, ok := selectors[key]
-		if !ok {
-			infoFor := func(project *msbuild.ParsedProject) *feed.PackageInfo {
-				return metadata.forProject(c.ref.Name, project.FilePath).Info
-			}
-			own := latestVersionSelector(snapshot, metadata, infoFor, policy, args.bools["include-pinned"])
-			pastHold[key] = latestVersionSelector(snapshot, metadata, infoFor, policy, true)
-			assessors[key] = packageAssessor(snapshot, metadata, infoFor, policy)
-			var linked, capped []string
-			target, linked, capped = linkedVersions(snapshot, metadata, targets, c.ref.Name, policy, !args.bools["include-pinned"], own)
-			selectors[key] = target
-			linkNotes[key] = linkedNotes(c.ref.Name, linked, capped)
-		}
-		// A file that defines the package once per group of frameworks
-		// moves each definition to its own frameworks' target, as the
-		// update writes it, and never down.
-		views := nuget.DeclarationViews(c.project, c.ref)
-		var moves []nugetBulkMove
-		locked, stuck, kept := false, false, false
-		for _, view := range views {
-			to, newer := target(view.Project, view.Ref)
-			if !newer && !args.bools["include-pinned"] && !view.Ref.Locked && nugetversion.Held(view.Ref.Requested) {
-				// Nothing newer inside the hold, and a version past it.
-				_, past := pastHold[key](view.Project, view.Ref)
-				stuck = stuck || past
-			}
-			if args.bools["include-pinned"] && !view.Ref.Locked && nugetversion.Held(view.Ref.Requested) {
-				// A version past a range the editor cannot move.
-				if past := assessors[key](view.Project, view.Ref).Unheld; past != nil {
-					_, rewritable := (nugetversion.Versioning{}).Rewrite(view.Ref.Requested, past.SemVer.String())
-					kept = kept || !rewritable
-				}
-			}
-			if !newer || len(views) > 1 && !nugetversion.ParseSemVer(to).IsNewerThan(view.Ref.Version) {
-				continue
-			}
-			if view.Ref.Locked && !args.bools["include-pinned"] {
-				locked = true
-				continue
-			}
-			move := nugetBulkMove{project: c.project, view: view.Project, name: c.ref.Name, to: to}
-			if len(views) > 1 {
-				move.frameworks = slices.Clone(view.Frameworks)
-			}
-			moves = append(moves, move)
-		}
-		if len(moves) > 0 && !nuget.UpdateSupport(c.project, c.ref.Name).Supported {
-			// An SDK adds it, or sets its version: read-only, as the
-			// other ecosystems' rows guget cannot edit.
-			readOnly++
-			continue
-		}
-		if kept {
-			bounded++
-		}
-		if locked {
-			pinned++
-		} else if stuck && len(moves) == 0 {
-			held++
-		} else if len(moves) == 0 && len(views) == 1 {
-			stays = append(stays, nugetBulkMove{project: c.project, view: views[0].Project, name: c.ref.Name, to: views[0].Ref.Version.String()})
-		}
-		nugetMoves = append(nugetMoves, moves...)
+	if n := outdated.held; n > 0 {
+		notes = append(notes, fmt.Sprintf("%d outdated pinned range(s) left unchanged: nothing newer is inside them; pass --include-pinned to update them", n))
 	}
-	// rowMoves reports whether the run moves an adapter's row, and counts
-	// why it does not.
-	rowMoves := func(l ecoListed) bool {
-		row := l.row
-		// A hold with nothing newer inside it is no outdated row, but u
-		// has a version past it, so it is counted, or moved with
-		// --include-pinned.
-		pastHold := l.model != nil && l.model.PastHold != ""
-		if !row.Direct || !l.matches(model.Filter{Outdated: true}) && !pastHold {
-			return false
-		}
-		if !row.EditSupported {
-			readOnly++
-			return false
-		}
-		if l.model != nil && len(l.model.Unanswered) > 0 {
-			skipUnanswered(row.Package)
-			return false
-		}
-		if !args.bools["include-pinned"] && l.stays() {
-			if l.pinned {
-				pinned++
-			} else {
-				held++
-			}
-			return false
-		}
-		return true
+	if n := outdated.readOnly; n > 0 {
+		notes = append(notes, fmt.Sprintf("%d outdated read-only declaration(s) left unchanged: Guget cannot edit their version", n))
 	}
-	usePackages(pins, metadata)
-	listedPins := ecoListRows(pins, "", true)
-	var pinMoves []ecoListed
-	for _, l := range listedPins {
-		if move, ok := pinMove(snapshot, l, args.bools["include-pinned"]); ok && rowMoves(l) {
-			nugetMoves, pinMoves = append(nugetMoves, move), append(pinMoves, l)
-		}
-	}
-	// Packages one property sets the version of go to one version.
-	warnings = append(warnings, settleSharedProperties(snapshot, metadata, policy.ChecksCompatibility(), nugetMoves, stays)...)
-	// What the versions about to be written need in turn.
-	known := len(metadata.warnings)
-	if metadata, code = r.readIndirect(ctx, inv, snapshot, metadata, nugetMoves, all); code != ExitSuccess {
-		return code
-	}
-	warnings = append(warnings, metadata.warnings[known:]...)
-	partial = partial || metadata.incomplete
-	// As Ctrl+U: a move that needs another package of its project first
-	// goes ahead only when the run moves that one far enough.
-	warnings = append(warnings, settleNuGetBulk(snapshot.ParsedProjects, metadata, nugetMoves, all)...)
-	if !policy.ChecksCompatibility() {
-		warnings = append(warnings, nugetUnusableWarnings(snapshot.ParsedProjects, metadata, nugetMoves)...)
-	}
-	// A move that stops below a limit says what it passed over, as the
-	// TUI's detail panel does.
-	warnings = append(warnings, cappedMoveNotes(snapshot, metadata, policy, nugetMoves, stays)...)
-	if !all {
-		warnings = append(warnings, behindLinkedBulkWarnings(snapshot, metadata, targets, nugetMoves)...)
-	}
-	if len(listedPins) > 0 {
-		pinHeld := make([]*model.Blocker, 0, len(pinMoves))
-		for _, move := range nugetMoves[len(nugetMoves)-len(pinMoves):] {
-			pinHeld = append(pinHeld, move.held)
-		}
-		warnings = append(warnings, ecoLimitNotes(listedPins, pinMoves, pinHeld)...)
-	}
-	narrowed := map[string]bool{}
-	for _, move := range nugetMoves {
-		if (move.held != nil || move.lowered) && len(move.pins) == 0 {
-			narrowed[strings.ToLower(move.name)] = true
-		}
-	}
-	for _, move := range nugetMoves {
-		if move.held == nil && len(move.pins) > 0 {
-			// Its own update, of the central file alone, and always to the
-			// settled version: planEcoUpdateCommand relies on it.
-			packages = append(packages, &outdatedPackage{ecosystem: string(ecosystem.NuGet), name: move.name, files: []string{move.project.FilePath},
-				narrowed: true, definitions: []plannedDefinition{{file: move.project.FilePath, version: move.to}}})
-			continue
-		}
-		if move.held == nil {
-			add(string(ecosystem.NuGet), move.name, move.project.FilePath)
-			p := byKey[string(ecosystem.NuGet)+"\x00"+strings.ToLower(move.name)]
-			p.narrowed = narrowed[strings.ToLower(move.name)]
-			p.definitions = append(p.definitions, plannedDefinition{file: move.project.FilePath, frameworks: move.frameworks, version: move.to})
-		}
-	}
-	listed := ecoListRows(ecoTargets, "", true)
-	ecoWarnings, ecoPartial := ecoAssessmentProblems(ecoTargets, listedRows(listed))
-	warnings = append(warnings, ecoWarnings...)
-	partial = partial || ecoPartial
-	settled := settleEcoUpdate(projects, ecoTargets, listed, all, args.bools["include-pinned"], !policy.ChecksCompatibility())
-	packages = append(packages, settled.packages...)
-	warnings = append(warnings, settled.warnings...)
-	partial = partial || settled.partial
-	pinned, held, readOnly = pinned+settled.pinned, held+settled.held, readOnly+settled.readOnly
-	for _, name := range settled.unanswered {
-		skipUnanswered(name)
-	}
-	notes := warnings
-	if pinned > 0 {
-		notes = append(notes, fmt.Sprintf("%d outdated exact pin(s) left unchanged; pass --include-pinned to update them", pinned))
-	}
-	if held > 0 {
-		notes = append(notes, fmt.Sprintf("%d outdated pinned range(s) left unchanged: nothing newer is inside them; pass --include-pinned to update them", held))
-	}
-	if bounded > 0 {
-		notes = append(notes, fmt.Sprintf("%d pinned range(s) kept: Guget cannot rewrite a range with an upper bound; edit them by hand to go past it", bounded))
-	}
-	if readOnly > 0 {
-		notes = append(notes, fmt.Sprintf("%d outdated read-only declaration(s) left unchanged: Guget cannot edit their version", readOnly))
-	}
-	if len(unanswered) > 0 {
-		notes = append(notes, fmt.Sprintf("%s left unchanged: a source failed for %s, so a newer version may be missing", strings.Join(unanswered, ", "), map[bool]string{true: "it", false: "them"}[len(unanswered) == 1]))
+	if names := outdated.unanswered; len(names) > 0 {
+		notes = append(notes, fmt.Sprintf("%s left unchanged: a source failed for %s, so a newer version may be missing", strings.Join(names, ", "), map[bool]string{true: "it", false: "them"}[len(names) == 1]))
 		partial = true
 	}
 	doc.Warnings = append(doc.Warnings, notes...)
@@ -490,63 +194,13 @@ func (r *cliRuntime) runUpdateOutdated(ctx context.Context, inv *cliInvocation, 
 		}
 	}
 
-	common := passFlags(args, "project", includeIgnoredFlag, "interactive", "timeout")
-	selector := passFlags(args, "latest", "latest-compatible", "update-target", "include-pinned", "dry-run")
-	updated, failed := 0, 0
+	for _, note := range outdated.notes {
+		doc.Notes = append(doc.Notes, note)
+		fmt.Fprintln(r.stderr, "guget: "+note)
+	}
+
+	failed := 0
 	firstFailure, firstCode := "", ExitSuccess
-	edited := map[string]bool{}
-	// run is one nested update, of files or with none of every project; it
-	// adds what the update did to doc.
-	run := func(p *outdatedPackage, files ...string) (ExitCode, string) {
-		argv := []string{p.name, "--ecosystem", p.ecosystem}
-		if len(files) == 0 {
-			argv = append(argv, "--all")
-		}
-		for _, file := range files {
-			argv = append(argv, "--file", file)
-		}
-		argv = append(append(argv, selector...), common...)
-		r.settledVersions = p.definitions
-		defer func() { r.settledVersions = nil }()
-		sub := &planDocument{}
-		code, failure := r.nestedRun(ctx, "update", argv, sub)
-		if deferred != nil {
-			deferred.commit(p.name, code == ExitSuccess || code == ExitPartial)
-		}
-		doc.Changes = append(doc.Changes, sub.Changes...)
-		doc.Skipped += sub.Skipped
-		doc.Changed = append(doc.Changed, sub.Changed...)
-		doc.RolledBack = append(doc.RolledBack, sub.RolledBack...)
-		doc.Conflicting = append(doc.Conflicting, sub.Conflicting...)
-		doc.Unrecovered = append(doc.Unrecovered, sub.Unrecovered...)
-		for _, warning := range sub.Warnings {
-			if !slices.Contains(doc.Warnings, warning) {
-				doc.Warnings = append(doc.Warnings, warning)
-			}
-		}
-		doc.Notes = append(doc.Notes, sub.Notes...)
-		if len(sub.Changed) > 0 || slices.ContainsFunc(sub.LockfilesBehind, func(row lockfileBehindRow) bool { return len(row.PendingMoves) > 0 }) {
-			edited[p.ecosystem] = true
-		}
-		doc.LockfilesBehind = mergeLockfilesBehind(doc.LockfilesBehind, sub.LockfilesBehind)
-		return code, failure
-	}
-	// writeLocks writes the lockfiles the finished updates deferred, once.
-	writeLocks := func() error {
-		d := deferred
-		deferred, r.deferLocks = nil, nil
-		lockWarnings, err := r.writeDeferredLocks(ctx, doc, d, snapshot, dryRun)
-		if err != nil {
-			return err
-		}
-		for _, warning := range lockWarnings {
-			if !slices.Contains(doc.Warnings, warning) {
-				doc.Warnings = append(doc.Warnings, logging.RedactCredentials(warning))
-			}
-		}
-		r.emitWarnings(lockWarnings)
-		return nil
-	}
 	// noteBehind is one summary of what the run leaves behind.
 	noteBehind := func() {
 		notes := outdatedLockfileWarnings(doc.LockfilesBehind)
@@ -556,16 +210,6 @@ func (r *cliRuntime) runUpdateOutdated(ctx context.Context, inv *cliInvocation, 
 		r.emitWarnings(notes)
 	}
 	stop := func(code ExitCode, failure string) ExitCode {
-		// The updates that finished keep their lockfiles, unless ctx ended
-		// the run: a write would outlast the interrupt or --timeout, so
-		// those lockfiles are only reported behind. No restore follows.
-		if deferred != nil && ctx.Err() == nil {
-			if err := writeLocks(); err != nil {
-				warning := logging.RedactCredentials(err.Error())
-				doc.Warnings = append(doc.Warnings, warning)
-				r.emitWarnings([]string{warning})
-			}
-		}
 		noteBehind()
 		doc.Status = "failed"
 		inv.failure = failure
@@ -582,71 +226,20 @@ func (r *cliRuntime) runUpdateOutdated(ctx context.Context, inv *cliInvocation, 
 			firstFailure, firstCode = warning, code
 		}
 	}
-	// Every NuGet package is a nested update of its own, which reads the
-	// files as the one before left them: central versions no project
-	// references too, since they share their file with the references'. The
-	// NuGet adapter guards the files as it loaded them, so an entry planned
-	// from this run's load would be refused once a reference's update has
-	// written the file. All others are planned and written together.
-	var nested, together []*outdatedPackage
-	for _, p := range packages {
-		if p.ecosystem == string(ecosystem.NuGet) {
-			nested = append(nested, p)
-		} else {
-			together = append(together, p)
-		}
-	}
-	for _, p := range nested {
-		var files []string
-		if !all || p.narrowed {
-			files = p.files
-		}
-		for _, note := range linkNotes[strings.ToLower(p.name)] {
-			doc.Notes = append(doc.Notes, note)
-			fmt.Fprintln(r.stderr, "guget: "+note)
-		}
-		code, failure := run(p, files...)
-		switch code {
-		case ExitSuccess:
-			updated++
-			continue
-		case ExitPartial:
-			updated++
-			partial = true
-			continue
-		case ExitWrite, ExitTimeout, ExitInterrupted:
-			return stop(code, failure)
-		}
-		fail(p, code, failure)
-	}
-	if len(together) > 0 {
-		done, code, failure := r.updateTogether(ctx, inv, doc, together, projects, fail)
-		if code != ExitSuccess {
-			return stop(code, failure)
-		}
-		updated += done.updated
-		for _, id := range done.edited {
-			edited[id] = true
-		}
+	done, code, failure := r.updateTogether(ctx, inv, doc, packages, projects, newPathDisplay(snapshot).show, fail)
+	if code != ExitSuccess {
+		return stop(code, failure)
 	}
 
 	result := ExitSuccess
 	switch {
-	case failed > 0 && updated == 0:
+	case failed > 0 && done.updated == 0:
 		result = firstCode
 		inv.failure = firstFailure
 		message := logging.RedactCredentials(firstFailure)
 		doc.Error = &message
 	case failed > 0 || partial:
 		result = ExitPartial
-	}
-	if deferred != nil {
-		if err := writeLocks(); err != nil {
-			if ctx.Err() != nil {
-				return stop(ExitInterrupted, err.Error())
-			}
-			return stop(ExitWrite, err.Error())
-		}
 	}
 	if !args.bools["restore"] {
 		noteBehind() // dry run or not
@@ -677,15 +270,15 @@ func (r *cliRuntime) runUpdateOutdated(ctx context.Context, inv *cliInvocation, 
 	}
 	if args.bools["restore"] {
 		doc.Restore = "skipped"
-		if len(edited) > 0 {
+		if len(done.edited) > 0 {
 			restoreArgs := passFlags(args, "project", includeIgnoredFlag, "interactive")
-			for _, id := range slices.Sorted(maps.Keys(edited)) {
+			for _, id := range slices.Sorted(slices.Values(done.edited)) {
 				restoreArgs = append(restoreArgs, "--ecosystem", id)
 			}
 			if all {
 				restoreArgs = append(restoreArgs, "--all")
 			} else {
-				for _, file := range outdatedRestoreFiles(ecoTargets, rest, edited, doc.LockfilesBehind) {
+				for _, file := range outdatedRestoreFiles(ecoTargets, done.edited, doc.LockfilesBehind) {
 					restoreArgs = append(restoreArgs, "--file", file)
 				}
 			}
@@ -693,9 +286,8 @@ func (r *cliRuntime) runUpdateOutdated(ctx context.Context, inv *cliInvocation, 
 			// regenerates the locked-mode lock files they invalidated.
 			restore := &restoreDocument{}
 			restorer := *r
-			restorer.bulk = nil
 			restorer.restoreChanged = doc.Changed
-			restorer.restoreMoves = moves
+			restorer.restoreMoves = done.moves
 			var restored []string
 			restorer.restored = &restored
 			code, failure := restorer.nestedRun(ctx, "restore", restoreArgs, restore)
@@ -709,10 +301,10 @@ func (r *cliRuntime) runUpdateOutdated(ctx context.Context, inv *cliInvocation, 
 			}
 			// Each restore that succeeded brought its lockfiles along
 			// and made the moves the project's requirements allow.
-			done := moves.covering(restored)
-			missed := missedMoves(ctx, doc.Workspace, projects, done)
+			made := done.moves.covering(restored)
+			missed := missedMoves(ctx, doc.Workspace, projects, made)
 			r.emitWarnings(noteMissed(doc, missed, projects))
-			for _, move := range done {
+			for _, move := range made {
 				stayed := slices.ContainsFunc(missed, func(m missedMove) bool {
 					return m.lockfile == move.lockfile && m.name == move.name && m.version == move.version
 				})
@@ -738,19 +330,14 @@ func (r *cliRuntime) runUpdateOutdated(ctx context.Context, inv *cliInvocation, 
 // outdatedRestoreFiles are the --file values of the restore that ends an
 // update without PACKAGE of some files: the targets guget can restore,
 // among the ecosystems the run edited, and the projects whose manifests or
-// lockfile an edit of them reached (behind). nugetFiles are the --file
-// values NuGet took; its own plan adds the projects an edit affects. With
-// nothing guget can restore, it is every target, and the restore says why
-// not.
-func outdatedRestoreFiles(targets []*ecoProject, nugetFiles []string, edited map[string]bool, behind []lockfileBehindRow) []string {
+// lockfile an edit of them reached (behind). With nothing guget can restore,
+// it is every target, and the restore says why not.
+func outdatedRestoreFiles(targets []*ecoProject, edited []string, behind []lockfileBehindRow) []string {
 	var files, refused []string
-	if edited[string(ecosystem.NuGet)] {
-		files = append(files, nugetFiles...)
-	}
 	for _, p := range targets {
 		switch {
-		case !edited[string(p.project.Ecosystem)]:
-		case ecoRefreshRefusal(p) != "":
+		case !slices.Contains(edited, string(p.project.Ecosystem)):
+		case !workspaceRestore(p) && ecoRefreshRefusal(p) != "":
 			refused = append(refused, p.project.Manifest)
 		default:
 			files = append(files, p.project.Manifest)

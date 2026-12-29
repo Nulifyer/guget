@@ -1,18 +1,22 @@
 package main
 
 import (
+	"context"
 	"fmt"
 	"slices"
 
+	"github.com/nulifyer/guget/internal/ecosystem"
 	"github.com/nulifyer/guget/internal/logging"
 	"github.com/nulifyer/guget/internal/model"
 )
 
-// ecoSettled is what update without PACKAGE does outside NuGet.
+// ecoSettled is what update without PACKAGE does.
 type ecoSettled struct {
 	// packages are those it moves, each with its settled update.
 	packages []*outdatedPackage
 	warnings []string
+	// notes are the linkedNotes of the packages.
+	notes []string
 	// pinned, held, and readOnly count the outdated declarations left alone
 	// for that, and unanswered are the packages a source failed for.
 	pinned, held, readOnly int
@@ -22,21 +26,32 @@ type ecoSettled struct {
 	partial bool
 }
 
-// settleEcoUpdate settles update without PACKAGE for targets, some of the
+// settleOutdated settles update without PACKAGE for targets, some of the
 // workspace's projects. It covers the rows the TUI's package list has
 // (packageListRows): of All Projects, of the one target as if it were selected,
 // or of several as All Projects has them. model.Settle settles them, as it does
-// for Ctrl+U. listed are the CLI's rows of targets. stable is set for a policy
-// that takes versions a project cannot use, which are then warned of.
-func settleEcoUpdate(projects, targets []*ecoProject, listed []ecoListed, all, includePinned, stable bool) ecoSettled {
-	var out ecoSettled
+// for Ctrl+U. What the versions need in turn, through packages nothing
+// declares, is read on the way (readNeeded): unread are those no source
+// supplied.
+func settleOutdated(ctx context.Context, projects, targets []*ecoProject, all, includePinned bool, policy UpdateTarget) (s bulkSettlement, unread []ecosystem.ReadFailure) {
 	var rows []packageRow
 	rowsBy := packageListRows(projects, targets, all || len(targets) > 1, "")
 	for _, id := range ecosystemOrder {
 		rows = append(rows, rowsBy[id]...)
 	}
 	_, packages := updatePackages(rows)
-	s := settleEcoPackages(projects, packages, includePinned, all)
+	unread = readNeeded(ctx, policy.AlwaysPrerelease(), func() ecoUpdate {
+		s = settleEcoPackages(projects, packages, includePinned, all)
+		return s.toRead(all)
+	})
+	return s, unread
+}
+
+// settleEcoUpdate is what s, the settlement of targets (settleOutdated), moves
+// and says. listed are the CLI's rows of targets. stable is set for a policy
+// that takes versions a project cannot use, which are then warned of.
+func settleEcoUpdate(s bulkSettlement, projects, targets []*ecoProject, listed []ecoListed, all, stable bool) ecoSettled {
+	var out ecoSettled
 	// A selected project has a row for each declaration; a package is written
 	// and reported once.
 	at := map[string]int{}
@@ -93,9 +108,7 @@ func settleEcoUpdate(projects, targets []*ecoProject, listed []ecoListed, all, i
 			out.partial = true
 		}
 		if len(files) == 0 {
-			for _, note := range s.update(moves).capped {
-				out.warnings = append(out.warnings, what+": "+note)
-			}
+			out.notes = append(out.notes, linkedNotes(name, nil, s.update(moves).capped)...)
 			continue
 		}
 		if !all || slices.ContainsFunc(moves, func(m model.SettledMove) bool { return m.By != nil && m.To == "" }) {
@@ -103,13 +116,15 @@ func settleEcoUpdate(projects, targets []*ecoProject, listed []ecoListed, all, i
 			moves = slices.DeleteFunc(slices.Clone(moves), func(m model.SettledMove) bool { return !files[m.Ref.Project.Manifest] })
 		}
 		up := s.update(moves)
-		for _, note := range up.capped {
-			out.warnings = append(out.warnings, what+": "+note)
-		}
+		out.notes = append(out.notes, linkedNotes(name, s.shared(moves), up.capped)...)
 		out.packages = append(out.packages, &outdatedPackage{ecosystem: id, name: name, up: up})
 	}
 	for _, move := range s.Outside {
 		out.warnings = append(out.warnings, fmt.Sprintf("%s (%s) %s", move.Ref.Dependency().Name, move.Ref.Project.Ecosystem, s.stopText(move, "left unchanged")))
+	}
+
+	if !all {
+		out.warnings = append(out.warnings, behindBulkWarnings(projects, out.packages)...)
 	}
 
 	// A move that stops below a limit says what it passed over.
@@ -138,4 +153,49 @@ func settleEcoUpdate(projects, targets []*ecoProject, listed []ecoListed, all, i
 		out.warnings = append(out.warnings, unusableWarnings(movedRefs, movedTo, ecoManifests(projects))...)
 	}
 	return out
+}
+
+// shared are the versions of moves, those of one package, that projects linked
+// by project references share where their own would differ.
+func (s bulkSettlement) shared(moves []model.SettledMove) []string {
+	var versions []string
+	for _, move := range moves {
+		if move.Why == model.WhyNothing && move.To != "" && move.To != move.Own && slices.Contains(s.Linked, move.To) && !slices.Contains(versions, move.To) {
+			versions = append(versions, move.To)
+		}
+	}
+	return versions
+}
+
+// behindBulkWarnings warn of the projects an update of some projects leaves
+// lower than one they are linked to (behindNote): a warning for the package, or
+// one for all of packages when several do: "S6.csproj is linked and stays lower
+// for Db and Log; update --all updates it too".
+func behindBulkWarnings(projects []*ecoProject, packages []*outdatedPackage) []string {
+	var names, left, warnings []string
+	for _, p := range packages {
+		same := func(id ecosystem.ID, dep ecosystem.Dependency) bool {
+			return string(id) == p.ecosystem && samePackage(id, dep.Name, p.name)
+		}
+		who, ats := leftBehind(p.name, declarationsOf(projects, same), p.up.edited, p.up.edited, p.up.versions)
+		if len(who) == 0 {
+			continue
+		}
+		left = append(left, p.name)
+		warnings = append(warnings, p.name+": "+behindText(who, ats, "update "+p.name+" --all updates"))
+		for _, name := range who {
+			if !slices.Contains(names, name) {
+				names = append(names, name)
+			}
+		}
+	}
+	if len(left) < 2 {
+		return warnings
+	}
+	what := left[0] + " and " + left[1]
+	if len(left) > 2 {
+		what = plural(len(left), "package")
+	}
+	who, them := linkedStay(names)
+	return []string{who + " lower for " + what + "; update --all updates " + them + " too"}
 }

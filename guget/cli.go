@@ -2273,7 +2273,10 @@ func (r *cliRuntime) runRestore(ctx context.Context, inv *cliInvocation) ExitCod
 		return inv.fail(ExitRefused, "nothing to restore: this workspace has no project guget can restore")
 	}
 	doc.Warnings = redactAll(warnings)
-	r.emitWarnings(warnings)
+	if r.restored == nil {
+		// An update without PACKAGE, whose restore this is, said them.
+		r.emitWarnings(warnings)
+	}
 	rows, code := r.runRestorePlan(ctx, steps, inv.args.bools["interactive"])
 	doc.Projects = rows
 	if code == ExitInterrupted || ctx.Err() != nil {

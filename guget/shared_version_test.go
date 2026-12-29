@@ -235,7 +235,7 @@ func TestPackagesSharingAVersionStayTogether(t *testing.T) {
 		root, project := write(t)
 		before := readFile(t, project)
 		_, _, stderr := runHermetic(t, "update", "--project", root)
-		if !strings.Contains(stderr, "A left unchanged in App.csproj") || !strings.Contains(stderr, "B left unchanged in App.csproj") {
+		if !strings.Contains(stderr, "A (nuget) left unchanged in App.csproj") || !strings.Contains(stderr, "B (nuget) left unchanged in App.csproj") {
 			t.Errorf("warnings:\n%s", stderr)
 		}
 		if got := readFile(t, project); got != before {

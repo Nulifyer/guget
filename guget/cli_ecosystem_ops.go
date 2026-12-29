@@ -551,9 +551,6 @@ func ecoAssessmentProblems(projects []*ecoProject, rows []cliPackageRow) (warnin
 	unanswered := unansweredByDeclaration(projects)
 	unchecked := 0
 	for _, row := range rows {
-		if row.Ecosystem == string(ecosystem.NuGet) && (row.Kind == nil || *row.Kind != centralVersionKind) {
-			continue
-		}
 		for _, u := range unanswered[declarationKey(row.ProjectPath, row.Package)] {
 			p := find(row.Ecosystem, "metadata may be incomplete: "+logging.RedactCredentials(u.Err))
 			if !slices.Contains(p.packages, row.Package) {

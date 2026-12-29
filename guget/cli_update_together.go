@@ -13,21 +13,22 @@ import (
 	"github.com/nulifyer/guget/internal/logging"
 )
 
-// togetherResult is what updateTogether did: how many packages it updated
-// and the ecosystems it edited.
+// togetherResult is what updateTogether did: how many packages it updated,
+// the ecosystems it edited, and the moves inside declared specs that wait for
+// a restore.
 type togetherResult struct {
 	updated int
 	edited  []string
+	moves   pendingMoves
 }
 
-// updateTogether is the part of update without PACKAGE for the ecosystems
-// other than NuGet: it plans every package once, each on top of the ones
+// updateTogether writes update without PACKAGE: it plans every package once, each on top of the ones
 // before, and writes them as Ctrl+U does (writeUpdateBatch), or in a dry run
 // plans the same. doc gets each package's rows, warnings, and lockfiles left
-// behind, in the order of packages, of what was written. fail takes each
-// package that was refused. After a failed write or an ended ctx the code is
+// behind, in the order of packages, of what was written. show names a path
+// as the document does, and fail takes each package that was refused. After a failed write or an ended ctx the code is
 // not ExitSuccess, and doc still holds what was written.
-func (r *cliRuntime) updateTogether(ctx context.Context, inv *cliInvocation, doc *planDocument, packages []*outdatedPackage, projects []*ecoProject, fail func(*outdatedPackage, ExitCode, string)) (togetherResult, ExitCode, string) {
+func (r *cliRuntime) updateTogether(ctx context.Context, inv *cliInvocation, doc *planDocument, packages []*outdatedPackage, projects []*ecoProject, show func(string) string, fail func(*outdatedPackage, ExitCode, string)) (togetherResult, ExitCode, string) {
 	args := inv.args
 	dryRun := args.bools["dry-run"]
 	var done togetherResult
@@ -43,7 +44,7 @@ func (r *cliRuntime) updateTogether(ctx context.Context, inv *cliInvocation, doc
 	reasons := make([]string, len(packages))
 	refuse := func(i int, code ExitCode) { refused[i], reasons[i] = code, own.failure }
 	for i, p := range packages {
-		if refusal := p.up.holdRefusal(func(path string) string { return path }); refusal != "" {
+		if refusal := p.up.holdRefusal(show); refusal != "" {
 			refuse(i, own.fail(ExitRefused, "edit refused: %s", refusal))
 			continue
 		}
@@ -54,7 +55,7 @@ func (r *cliRuntime) updateTogether(ctx context.Context, inv *cliInvocation, doc
 		result, err := plan.ApplyContext(ctx)
 		if err == nil {
 			for _, path := range result.Changed {
-				fmt.Fprintf(r.stderr, "update: changed %s\n", path)
+				fmt.Fprintf(r.stderr, "update: changed %s\n", show(path))
 			}
 		}
 		return result, err
@@ -109,7 +110,7 @@ func (r *cliRuntime) updateTogether(ctx context.Context, inv *cliInvocation, doc
 		r.emitWarnings(warnings[i])
 	}
 	if !dryRun {
-		*r.collectMoves = append(*r.collectMoves, batch.moves...)
+		done.moves = batch.moves
 	}
 	r.noteLockfiles(doc, slices.DeleteFunc(batch.lockNotes, func(note lockNote) bool {
 		// Of a lockfile whose edits were not saved there is nothing to say.
@@ -122,21 +123,33 @@ func (r *cliRuntime) updateTogether(ctx context.Context, inv *cliInvocation, doc
 	for _, t := range batch.transactions {
 		for _, path := range t.result.Changed {
 			if !slices.Contains(t.result.RolledBack, path) {
-				doc.Changed = append(doc.Changed, path)
+				doc.Changed = append(doc.Changed, show(path))
 			}
 		}
 		if t.err != nil {
-			r.noteFailedWrite(doc, t.result.RolledBack, t.result.Conflicting, t.result.Unrecovered)
+			r.noteFailedWrite(doc, shown(t.result.RolledBack, show), shown(t.result.Conflicting, show), shown(t.result.Unrecovered, show))
 			if code == ExitSuccess {
 				code = inv.fail(ExitWrite, "apply failed: %v", t.err)
 				failure = inv.failure
 			}
 		}
 	}
+	for i := range doc.Changes {
+		doc.Changes[i].Path = show(doc.Changes[i].Path)
+	}
 	if ctx.Err() != nil {
 		return done, ExitInterrupted, failure
 	}
 	return done, code, failure
+}
+
+// shown are paths as show names them.
+func shown(paths []string, show func(string) string) []string {
+	out := make([]string, len(paths))
+	for i, path := range paths {
+		out[i] = show(path)
+	}
+	return out
 }
 
 // noteUpdated adds to doc the rows and the lockfiles left behind of up, the

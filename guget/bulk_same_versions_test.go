@@ -3,7 +3,9 @@ package main
 import (
 	"cmp"
 	"context"
+	"fmt"
 	"io/fs"
+	"maps"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -104,6 +106,11 @@ type bulkCase struct {
 	file   string
 	only   ecosystem.ID
 	policy string
+	// feeds are the .NET packages by feed, whose URL "FEED:" and its name
+	// stand for in files.
+	feeds map[string][]goldenFeedPackage
+	// said are texts both say.
+	said []string
 	// moves are the declarations Ctrl+U leaves at another version, sorted,
 	// as "folder package spec". update leaves the same ones there.
 	moves []string
@@ -118,9 +125,21 @@ func (tc bulkCase) write(t *testing.T) string {
 	return root
 }
 
-func (tc bulkCase) serve(t *testing.T) {
+func (tc *bulkCase) serve(t *testing.T) {
 	t.Helper()
 	isolateNuGetUser(t)
+	if tc.feeds != nil {
+		files := map[string]string{"NuGet.Config": nugetConfig}
+		maps.Copy(files, tc.files)
+		urls := map[string]string{}
+		for name, packages := range tc.feeds {
+			urls["FEED:"+name] = newGoldenFeed(t, packages, false).indexURL()
+		}
+		for name, content := range files {
+			files[name] = nugetSource.ReplaceAllStringFunc(content, func(at string) string { return urls[at] })
+		}
+		tc.files = files
+	}
 	isolateEcosystemHome(t)
 	t.Setenv("GRADLE_USER_HOME", t.TempDir())
 	t.Setenv("MAVEN_HOME", "")
@@ -609,6 +628,144 @@ var (
 	devFails     = map[string]ecosystem.Assessment{"one a dev": {Err: "a: not found"}, "a": listing("2.0.0", "1.0.0")}
 )
 
+// nugetPackage is a .NET package's versions, oldest first: "2.0.0 net10.0" is
+// for that framework alone, and "2.0.0 B=[2.0.0,)" needs B.
+func nugetPackage(id string, versions ...string) goldenFeedPackage {
+	p := goldenFeedPackage{id: id}
+	for _, text := range versions {
+		parts := strings.Fields(text)
+		v := goldenFeedVersion{version: parts[0], frameworks: []string{"net8.0"}}
+		for _, part := range parts[1:] {
+			if name, needs, ok := strings.Cut(part, "="); ok {
+				if v.deps == nil {
+					v.deps = map[string]string{}
+				}
+				v.deps[name] = needs
+			} else {
+				v.frameworks = []string{part}
+			}
+		}
+		p.versions = append(p.versions, v)
+	}
+	return p
+}
+
+func oneFeed(packages ...goldenFeedPackage) map[string][]goldenFeedPackage {
+	return map[string][]goldenFeedPackage{"feed": packages}
+}
+
+const (
+	pinnedCentral = `<Project><PropertyGroup><ManagePackageVersionsCentrally>true</ManagePackageVersionsCentrally>` +
+		`<CentralPackageTransitivePinningEnabled>true</CentralPackageTransitivePinningEnabled>%s</PropertyGroup><ItemGroup>%s</ItemGroup></Project>`
+	centralByFramework = `<Project>` + testCPMOn + `<ItemGroup Condition="'$(TargetFramework)' == 'net8.0'"><PackageVersion Include="A" Version="1.0.0"/></ItemGroup>` +
+		`<ItemGroup Condition="'$(TargetFramework)' == 'net10.0'"><PackageVersion Include="A" Version="1.1.0"/></ItemGroup></Project>`
+	twoFrameworks = `<Project Sdk="Microsoft.NET.Sdk"><PropertyGroup><TargetFrameworks>net8.0;net10.0</TargetFrameworks></PropertyGroup>%s</Project>`
+	propertyOfTwo = `<ItemGroup><PackageReference Include="A" Version="$(V)"/><PackageReference Include="B" Version="$(V)"/></ItemGroup>`
+	propertyProps = `<Project><PropertyGroup><V>1.0.0</V></PropertyGroup></Project>`
+)
+
+var (
+	packageA     = nugetPackage("A", "1.0.0", "1.5.0", "2.0.0")
+	packageB     = nugetPackage("B", "1.0.0", "1.5.0", "2.0.0")
+	olderB       = nugetPackage("B", "1.0.0", "1.5.0")
+	autoNeedsSub = oneFeed(nugetPackage("Auto", "1.0.0", "1.5.0", "2.0.0 Sub=[2.0.0,)"), nugetPackage("Sub", "1.0.0", "2.0.0"))
+	mappedTwo    = map[string][]goldenFeedPackage{"feed": {packageA, packageB}, "old": {nugetPackage("A", "1.0.0", "1.5.0"), olderB}}
+	oneCentral   = map[string]string{"Directory.Packages.props": nugetCentral, "one/one.csproj": shapeProject(shapeCentralReference), "two/two.csproj": shapeProject(shapeCentralReference)}
+)
+
+// nugetBulkCases are for .NET.
+var nugetBulkCases = []bulkCase{
+	{name: "NuGet references in two projects", feeds: oneFeed(packageA, packageB),
+		files: map[string]string{"one/one.csproj": netProject("A", "1.0.0", "B", "1.0.0"), "two/two.csproj": netProject("A", "1.5.0")},
+		moves: []string{"one.csproj A 2.0.0", "one.csproj B 2.0.0", "two.csproj A 2.0.0"}},
+	{name: "NuGet references in two projects, one project", file: "one/one.csproj", feeds: oneFeed(packageA, packageB),
+		files: map[string]string{"one/one.csproj": netProject("A", "1.0.0", "B", "1.0.0"), "two/two.csproj": netProject("A", "1.5.0")},
+		moves: []string{"one.csproj A 2.0.0", "one.csproj B 2.0.0"}},
+	{name: "NuGet beside another ecosystem", feeds: oneFeed(packageA),
+		files:   map[string]string{"one/one.csproj": netProject("A", "1.0.0"), "two/Cargo.toml": crate("two", `a = "1.0.0"`)},
+		answers: map[string]ecosystem.Assessment{"a": listing("3.0.0", "1.0.0")},
+		moves:   []string{"one.csproj A 2.0.0", "two a 3.0.0"}},
+	{name: "NuGet central version two projects share", feeds: oneFeed(packageA), files: oneCentral, moves: []string{"Directory.Packages.props A 2.0.0"}},
+	{name: "NuGet central version two projects share, one project", file: "one/one.csproj", feeds: oneFeed(packageA), files: oneCentral,
+		moves: []string{"Directory.Packages.props A 2.0.0"}},
+	{name: "NuGet property two packages share, one lacks the newest", feeds: oneFeed(packageA, olderB),
+		files: map[string]string{"Directory.Build.props": propertyProps, "one/one.csproj": shapeProject(propertyOfTwo)},
+		moves: []string{"Directory.Build.props V 1.5.0"}, said: []string{"stops at 1.5.0 in one.csproj, not 2.0.0: it shares its version with B"}},
+	{name: "NuGet property two packages share, nothing newer in common", feeds: oneFeed(packageA, nugetPackage("B", "1.0.0", "1.7.0")),
+		files: map[string]string{"Directory.Build.props": propertyProps, "one/one.csproj": shapeProject(propertyOfTwo)}},
+	{name: "NuGet property a package of another project shares, one project", file: "one/one.csproj", feeds: oneFeed(packageA, olderB),
+		files: map[string]string{"Directory.Build.props": propertyProps,
+			"one/one.csproj": shapeProject(`<ItemGroup><PackageReference Include="A" Version="$(V)"/></ItemGroup>`),
+			"two/two.csproj": shapeProject(`<ItemGroup><PackageReference Include="B" Version="$(V)"/></ItemGroup>`)},
+		moves: []string{"Directory.Build.props V 1.5.0"}},
+	{name: "NuGet property only central versions no project references use", feeds: oneFeed(packageA, olderB, nugetPackage("Root", "1.0.0")),
+		files: map[string]string{"Directory.Packages.props": fmt.Sprintf(pinnedCentral, "<V>1.0.0</V>", `<PackageVersion Include="Root" Version="1.0.0"/><PackageVersion Include="A" Version="$(V)"/><PackageVersion Include="B" Version="$(V)"/>`),
+			"one/one.csproj": shapeProject(`<ItemGroup><PackageReference Include="Root"/></ItemGroup>`)},
+		moves: []string{"Directory.Packages.props V 1.5.0"}},
+	{name: "NuGet property a reference and a central version share", feeds: oneFeed(packageA, olderB),
+		files: map[string]string{"Directory.Packages.props": fmt.Sprintf(pinnedCentral, "<V>1.0.0</V>", `<PackageVersion Include="A" Version="$(V)"/><PackageVersion Include="B" Version="$(V)"/>`),
+			"one/one.csproj": shapeProject(shapeCentralReference)},
+		moves: []string{"Directory.Packages.props V 1.5.0"}},
+	{name: "NuGet reference in an imported file", feeds: oneFeed(packageA),
+		files: map[string]string{"Shared.props": `<Project>` + shapeReference + `</Project>`,
+			"one/one.csproj": shapeProject(`<Import Project="../Shared.props"/>`), "two/two.csproj": shapeProject(`<Import Project="../Shared.props"/>`)},
+		moves: []string{"Shared.props A 2.0.0"}},
+	{name: "NuGet VersionOverride", feeds: oneFeed(packageA),
+		files: map[string]string{"Directory.Packages.props": nugetCentral, "two/two.csproj": shapeProject(shapeCentralReference),
+			"one/one.csproj": shapeProject(`<ItemGroup><PackageReference Include="A" VersionOverride="1.5.0"/></ItemGroup>`)},
+		moves: []string{"Directory.Packages.props A 2.0.0", "one.csproj A 2.0.0"}},
+	{name: "NuGet exact pin and float beside plain versions", feeds: oneFeed(packageA, packageB, nugetPackage("C", "1.0.0", "2.0.0")),
+		files: map[string]string{"one/one.csproj": netProject("A", "[1.0.0]", "B", "1.*", "C", "1.0.0"), "two/two.csproj": netProject("A", "1.0.0")},
+		moves: []string{"one.csproj C 2.0.0", "two.csproj A 2.0.0"}},
+	{name: "NuGet linked projects, one caps the other",
+		feeds: oneFeed(nugetPackage("A", "1.0.0", "1.5.0", "2.0.0 net10.0")),
+		files: map[string]string{"lib/lib.csproj": strings.Replace(netProject("A", "1.0.0"), "net8.0", "net10.0", 1),
+			"app/app.csproj": linkedPair["app/app.csproj"]},
+		moves: []string{"app.csproj A 1.5.0", "lib.csproj A 1.5.0"}},
+	{name: "NuGet linked projects, one pinned", feeds: oneFeed(packageA),
+		files: map[string]string{"lib/lib.csproj": linkedPair["lib/lib.csproj"], "app/app.csproj": strings.Replace(linkedPair["app/app.csproj"], `"1.0.0"`, `"[1.5.0]"`, 1)},
+		moves: []string{"lib.csproj A 1.5.0"}, said: []string{"lib.csproj stops at 1.5.0: app.csproj pins A to [1.5.0]"}},
+	{name: "NuGet linked projects, one of them only", file: "lib/lib.csproj", feeds: oneFeed(packageA), files: linkedPair,
+		moves: []string{"lib.csproj A 2.0.0"}, said: []string{"app.csproj"}},
+	{name: "NuGet central version no project references", feeds: oneFeed(packageA, nugetPackage("Root", "1.0.0")),
+		files: map[string]string{"Directory.Packages.props": fmt.Sprintf(pinnedCentral, "", `<PackageVersion Include="Root" Version="1.0.0"/><PackageVersion Include="A" Version="1.0.0"/>`),
+			"one/one.csproj": shapeProject(`<ItemGroup><PackageReference Include="Root"/></ItemGroup>`)},
+		moves: []string{"Directory.Packages.props A 2.0.0"}},
+	{name: "NuGet central file with a definition for each framework", feeds: oneFeed(nugetPackage("A", "1.0.0", "1.1.0", "2.0.0", "3.0.0 net10.0")),
+		files: map[string]string{"Directory.Packages.props": centralByFramework,
+			"one/one.csproj": fmt.Sprintf(twoFrameworks, shapeCentralReference), "two/two.csproj": fmt.Sprintf(twoFrameworks, shapeCentralReference)},
+		moves: []string{"Directory.Packages.props A 2.0.0", "Directory.Packages.props A 3.0.0"}},
+	{name: "NuGet sources mapped to other versions", feeds: mappedTwo,
+		files: map[string]string{"one/NuGet.Config": fmt.Sprintf(mappedConfig, "feed", "old"), "two/NuGet.Config": fmt.Sprintf(mappedConfig, "old", "feed"),
+			"one/one.csproj": netProject("A", "1.0.0"), "two/two.csproj": netProject("A", "1.0.0")},
+		moves: []string{"one.csproj A 2.0.0", "two.csproj A 1.5.0"}},
+	{name: "NuGet central version for sources mapped to other versions", feeds: mappedTwo,
+		files: map[string]string{"one/NuGet.Config": fmt.Sprintf(mappedConfig, "feed", "old"), "two/NuGet.Config": fmt.Sprintf(mappedConfig, "old", "feed"),
+			"Directory.Packages.props": nugetCentral, "one/one.csproj": shapeProject(shapeCentralReference), "two/two.csproj": shapeProject(shapeCentralReference)},
+		moves: []string{"Directory.Packages.props A 1.5.0"}},
+	{name: "NuGet package it needs that moves", feeds: autoNeedsSub,
+		files: map[string]string{"one/one.csproj": netProject("Auto", "1.0.0", "Sub", "1.0.0")},
+		moves: []string{"one.csproj Auto 2.0.0", "one.csproj Sub 2.0.0"}},
+	{name: "NuGet package it needs that is pinned, held back",
+		feeds: oneFeed(nugetPackage("Auto", "1.0.0", "2.0.0 Sub=[2.0.0,)"), nugetPackage("Sub", "1.0.0", "2.0.0"), packageA),
+		files: map[string]string{"one/one.csproj": netProject("A", "1.0.0", "Auto", "1.0.0", "Sub", "[1.0.0]")},
+		moves: []string{"one.csproj A 2.0.0"}, said: []string{"Sub"}},
+	{name: "NuGet package it needs that is pinned, a lower version fits", feeds: autoNeedsSub,
+		files: map[string]string{"one/one.csproj": netProject("Auto", "1.0.0", "Sub", "[1.0.0]")},
+		moves: []string{"one.csproj Auto 1.5.0"}, said: []string{"stops at 1.5.0 in one.csproj, not 2.0.0"}},
+	{name: "NuGet package that caps another", feeds: oneFeed(nugetPackage("Auto", "1.0.0 Sub=[1.0.0,2.0.0)"), nugetPackage("Sub", "1.0.0", "1.5.0", "2.0.0")),
+		files: map[string]string{"one/one.csproj": netProject("Auto", "1.0.0", "Sub", "1.0.0")},
+		moves: []string{"one.csproj Sub 1.5.0"}, said: []string{"Auto 1.0.0 allows Sub < 2.0.0 only"}},
+	{name: "NuGet package it needs through one no project declares",
+		feeds: oneFeed(nugetPackage("Auto", "1.0.0", "2.0.0 Mid=[2.0.0,)"), nugetPackage("Mid", "2.0.0 Sub=[2.0.0,)"), nugetPackage("Sub", "1.0.0", "2.0.0")),
+		files: map[string]string{"one/one.csproj": netProject("Auto", "1.0.0", "Sub", "[1.0.0]")}},
+	{name: "NuGet package a linked project keeps back, one project", file: "lib/lib.csproj",
+		feeds: oneFeed(nugetPackage("Auto", "1.0.0 Sub=[1.0.0,2.0.0)"), nugetPackage("Sub", "1.0.0", "1.5.0", "2.0.0")),
+		files: map[string]string{"lib/lib.csproj": netProject("Sub", "1.0.0"),
+			"app/app.csproj": shapeProject(`<ItemGroup><ProjectReference Include="../lib/lib.csproj"/><PackageReference Include="Auto" Version="1.0.0"/></ItemGroup>`)},
+		moves: []string{"lib.csproj Sub 1.5.0"}},
+}
+
 const mavenRoles = `<project>
 <parent><groupId>g</groupId><artifactId>up</artifactId><version>1.0.0</version><relativePath/></parent>
 <artifactId>one</artifactId>
@@ -629,7 +786,7 @@ const mavenRoles = `<project>
 // Both take what they cover from packageListRows and settle it with
 // model.Settle.
 func TestCtrlUAndUpdateWriteTheSameVersions(t *testing.T) {
-	for _, tc := range bulkCases {
+	for _, tc := range slices.Concat(bulkCases, nugetBulkCases) {
 		t.Run(tc.name, func(t *testing.T) {
 			tc.serve(t)
 			shown, status := tc.ctrlUMoves(t)
@@ -639,6 +796,14 @@ func TestCtrlUAndUpdateWriteTheSameVersions(t *testing.T) {
 			}
 			if !slices.Equal(updated, tc.moves) {
 				t.Errorf("update moved %q, want %q\n%s", updated, tc.moves, stderr)
+			}
+			for _, text := range tc.said {
+				if !strings.Contains(status, text) {
+					t.Errorf("ctrl+u does not say %q\n%s", text, status)
+				}
+				if !strings.Contains(stderr, text) {
+					t.Errorf("update does not say %q\n%s", text, stderr)
+				}
 			}
 		})
 	}

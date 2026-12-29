@@ -408,8 +408,9 @@ func TestCLINuGetHoldWithNothingNewerInside(t *testing.T) {
 	}
 }
 
-// A NuGet range with an upper bound has no form to move: --include-pinned
-// moves inside it and says what it passed over.
+// A NuGet range with an upper bound has no form to move past it:
+// --include-pinned moves one package inside it, and refuses it in an update of
+// every package.
 func TestCLINuGetBoundedRangeSaysWhatItPassesOver(t *testing.T) {
 	isolateNuGetUser(t)
 	feed := newGoldenFeed(t, []goldenFeedPackage{registrationPackage("A")}, false)
@@ -418,13 +419,16 @@ func TestCLINuGetBoundedRangeSaysWhatItPassesOver(t *testing.T) {
 	mustWriteFile(t, filepath.Join(root, "NuGet.Config"), `<configuration><packageSources><clear/><add key="local" value="`+feed.indexURL()+`"/></packageSources></configuration>`)
 	for _, args := range [][]string{{"update", "A", "--all"}, {"update", "--all"}} {
 		code, stdout, stderr := runHermetic(t, append(args, "--include-pinned", "--project", root, "--dry-run", "--format", "json")...)
+		if len(args) == 2 {
+			// One of many is refused, as in every ecosystem.
+			if code != ExitRefused || !strings.Contains(stderr, "a range Guget cannot rewrite") {
+				t.Errorf("%v: code %d: %s", args, code, stderr)
+			}
+			continue
+		}
+		// One package moves as far as its range goes, as u does.
 		if got := planSummary(decodePlan(t, stdout)); code != ExitSuccess || got != "App.csproj update version A 1.5.0" {
 			t.Errorf("%v: code %d, plan %s: %s", args, code, got, stderr)
-		}
-		// The run says what it passes over. One package moves as far as its
-		// range goes, as u does.
-		if len(args) == 2 && !strings.Contains(stderr, "cannot rewrite") {
-			t.Errorf("%v: %s", args, stderr)
 		}
 	}
 	code, _, stderr := runHermetic(t, "update", "A", "--all", "--include-pinned", "--project", root)

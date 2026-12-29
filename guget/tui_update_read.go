@@ -105,6 +105,16 @@ func (up *ecoUpdate) toRead() []ecoUpdate {
 	return []ecoUpdate{{edited: up.reads, versions: up.readVersions, readsLinked: up.readsLinked}}
 }
 
+// toRead is ecoUpdate.toRead of an update of many packages.
+func (s bulkSettlement) toRead(linked bool) ecoUpdate {
+	up := ecoUpdate{readsLinked: linked}
+	for _, read := range s.Reads {
+		up.edited = append(up.edited, ecoRef{s.owners[read.Ref.Project], read.Ref.Dep})
+		up.versions = append(up.versions, read.To)
+	}
+	return up
+}
+
 // updateRead takes the end of a read: the rows choose again, and the queue
 // runs the update.
 func (m *App) updateRead(msg updateReadMsg) {

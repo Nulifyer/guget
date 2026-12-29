@@ -144,6 +144,11 @@ func behindNote(name, moves string, all, scope, edited []ecoRef, versions []stri
 	if len(names) == 0 {
 		return ""
 	}
+	return behindText(names, ats, moves)
+}
+
+// behindText is behindNote's text for the projects leftBehind names.
+func behindText(names, ats []string, moves string) string {
 	who := strings.Join(names, " and ")
 	if len(names) > 2 {
 		who = fmt.Sprintf("%s and %d more linked projects", names[0], len(names)-1)

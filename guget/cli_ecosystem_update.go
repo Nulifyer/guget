@@ -116,13 +116,13 @@ func (r *cliRuntime) planEcoUpdateCommand(ctx context.Context, inv *cliInvocatio
 		return one.ecoUpdate
 	}
 	up := settle()
-	if reader, ok := refs[0].project.adapter.(ecosystem.UpdateReader); ok && len(needScope) > 0 {
+	if len(needScope) > 0 {
 		// What the versions about to be written need in turn, through
 		// packages nothing declares, may lower or widen the choice.
 		readCtx, cancel := metadataContext(ctx, inv)
-		failures := readNeeded(readCtx, reader, cliUpdateTarget(args).AlwaysPrerelease(), func() ecoUpdate {
+		failures := readNeeded(readCtx, cliUpdateTarget(args).AlwaysPrerelease(), func() ecoUpdate {
 			up = settle()
-			return up
+			return up.toRead()[0]
 		})
 		timedOut := metadataTimedOut(ctx, readCtx)
 		cancel()

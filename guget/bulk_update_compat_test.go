@@ -208,7 +208,7 @@ func TestBulkUpdateLeavesAWorkspaceThatRestores(t *testing.T) {
 			t.Fatalf("versions:\n%s\nwant:\n%s\nstdout=%s", got, want, stdout)
 		}
 		document := decodePlan(t, stdout)
-		if warnings := strings.Join(document.Warnings, "\n"); !strings.Contains(warnings, "Core left unchanged in Locked.csproj: Update Cache first") || !strings.Contains(warnings, "Rel left unchanged in Locked.csproj: Update Core first") {
+		if warnings := strings.Join(document.Warnings, "\n"); !strings.Contains(warnings, "Core (nuget) left unchanged in Locked.csproj: Update Cache first") || !strings.Contains(warnings, "Rel (nuget) left unchanged in Locked.csproj: Update Core first") {
 			t.Fatalf("warnings %q", document.Warnings)
 		}
 	})

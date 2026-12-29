@@ -17,9 +17,6 @@ func TestCLIUpdateGivesEachFrameworkDefinitionItsOwnNewest(t *testing.T) {
 	const project = `<Project Sdk="Microsoft.NET.Sdk"><PropertyGroup><TargetFrameworks>net8.0;net9.0</TargetFrameworks></PropertyGroup><ItemGroup><PackageReference Include="A"/></ItemGroup></Project>`
 	for _, args := range [][]string{{"update", "A", "--all"}, {"update"}} {
 		t.Run(strings.Join(args, " "), func(t *testing.T) {
-			if len(args) == 1 {
-				t.Skip("update without PACKAGE settles NuGet packages with packageAssessor (cli_assessment.go), which judges a definition against the frameworks of every project sharing its file, so net9.0's gets 2.0.0")
-			}
 			isolateNuGetUser(t)
 			feed := newGoldenFeed(t, actionTestPackages(), false)
 			root := t.TempDir()

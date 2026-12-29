@@ -139,7 +139,7 @@ func TestBulkUpdateMindsPackagesNeededIndirectly(t *testing.T) {
 		if got := versionsIn(t, filepath.Join(root, "App", "App.csproj")); code != ExitSuccess || got != want {
 			t.Errorf("code %d, versions %s\n%s", code, got, stderr)
 		}
-		if !strings.Contains(stderr, "Top left unchanged in App.csproj") {
+		if !strings.Contains(stderr, "Top (nuget) left unchanged in App.csproj") {
 			t.Errorf("stderr:\n%s", stderr)
 		}
 	})

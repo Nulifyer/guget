@@ -207,22 +207,22 @@ func TestOutdatedRestoreFiles(t *testing.T) {
 	for _, p := range loaded {
 		targets[filepath.Base(filepath.Dir(p.Manifest))] = &ecoProject{adapter: adapter, project: p}
 	}
-	edited := map[string]bool{"pypi": true}
+	net := &ecoProject{project: ecosystem.Project{Ecosystem: ecosystem.NuGet, Manifest: "A.csproj"}}
+	edited := []string{"pypi"}
 	for _, tt := range []struct {
 		name    string
 		targets []*ecoProject
-		nuget   []string
-		edited  map[string]bool
+		edited  []string
 		behind  []lockfileBehindRow
 		want    []string
 	}{
-		{"targets only", []*ecoProject{targets["py"]}, nil, edited, nil, []string{at("py", "pyproject.toml")}},
-		{"a file they share", []*ecoProject{targets["py"]}, nil, edited, []lockfileBehindRow{{ProjectPath: at("other", "pyproject.toml")}}, []string{at("py", "pyproject.toml"), at("other", "pyproject.toml")}},
-		{"one that cannot be restored", []*ecoProject{targets["py"], targets["req"]}, nil, edited, nil, []string{at("py", "pyproject.toml")}},
-		{"none that can", []*ecoProject{targets["req"]}, nil, edited, nil, []string{at("req", "requirements.txt")}},
-		{"an ecosystem with no edit", []*ecoProject{targets["py"]}, []string{"A.csproj"}, map[string]bool{"nuget": true}, nil, []string{"A.csproj"}},
+		{"targets only", []*ecoProject{targets["py"]}, edited, nil, []string{at("py", "pyproject.toml")}},
+		{"a file they share", []*ecoProject{targets["py"]}, edited, []lockfileBehindRow{{ProjectPath: at("other", "pyproject.toml")}}, []string{at("py", "pyproject.toml"), at("other", "pyproject.toml")}},
+		{"one that cannot be restored", []*ecoProject{targets["py"], targets["req"]}, edited, nil, []string{at("py", "pyproject.toml")}},
+		{"none that can", []*ecoProject{targets["req"]}, edited, nil, []string{at("req", "requirements.txt")}},
+		{"an ecosystem with no edit", []*ecoProject{targets["py"], net}, []string{"nuget"}, nil, []string{"A.csproj"}},
 	} {
-		got := outdatedRestoreFiles(tt.targets, tt.nuget, tt.edited, tt.behind)
+		got := outdatedRestoreFiles(tt.targets, tt.edited, tt.behind)
 		if !slices.Equal(got, tt.want) {
 			t.Errorf("%s: %q, want %q", tt.name, got, tt.want)
 		}
