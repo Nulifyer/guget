@@ -500,7 +500,7 @@ func (m *App) settleDetail(e *ecoRow, picked string) *ecoUpdate {
 // nothing, as its status line does; nil when it writes that, or when the row
 // has a problem of its own that the panel names.
 func (m *App) detailStops(e *ecoRow) []string {
-	if own := e.judged(); !own.settles() || own.State == model.Failed || own.State == model.NoCommonVersion {
+	if own := e.judged(); !own.settles() || own.State == model.Failed {
 		return nil
 	}
 	up := m.settleDetail(e, "")

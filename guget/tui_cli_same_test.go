@@ -30,3 +30,17 @@ func TestBothSayASourceFailedForAProjectSharingTheVersion(t *testing.T) {
 		}
 	})(t)
 }
+
+// Projects whose sources share no version each get their own newest one.
+func TestSingleUpdatesOfProjectsWhoseSourcesShareNoVersion(t *testing.T) {
+	apart := map[string]ecosystem.Assessment{"one a": listing("2.0.0", "1.0.0"), "two a": listing("1.6.0", "1.5.0")}
+	files := cratesOf("1.0.0", "1.5.0")
+	moves := []string{"one a 2.0.0", "two a 1.6.0"}
+	testSingleCases(t, []singleCase{
+		{pkg: "a", all: true, bulkCase: bulkCase{name: "U", files: files, answers: apart, moves: moves}},
+		{pkg: "a", bulkCase: bulkCase{name: "u on All Projects", files: files, answers: apart, moves: moves}},
+		{pkg: "a", all: true, bulkCase: bulkCase{name: "U from one project", files: files, answers: apart, file: "one/Cargo.toml", moves: moves}},
+		{pkg: "a", bulkCase: bulkCase{name: "nothing newer", files: cratesOf("2.0.0", "1.6.0"), answers: apart}},
+		{pkg: "a", pinned: true, bulkCase: bulkCase{name: "one pinned", files: cratesOf("=1.0.0", "1.5.0"), answers: apart, moves: []string{"one a =2.0.0", "two a 1.6.0"}}},
+	}, nil)
+}

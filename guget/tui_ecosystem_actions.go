@@ -94,9 +94,6 @@ func (m *App) updateEcoPackageAsked(row packageRow, scope actionScope, asked []p
 	switch {
 	case row.loading && scope != scopeAll:
 		return m.noticeStatus(row.name + " is still loading")
-	case e.State == model.NoCommonVersion:
-		// A retry cannot help: the projects' configurations disagree.
-		return m.errorStatus("Cannot update " + row.name + ": its projects' sources share no version")
 	case e.State == model.Unchecked && e.Update == "" && e.Stable == "" && scope != scopeAll:
 		// A setting keeps guget from it: say which, not "up to date".
 		if note, skipped := deliberateSkip(e.Unchecked); skipped {
@@ -317,7 +314,7 @@ func (m *App) updatePinsQuestion(row packageRow, scope actionScope) (string, []p
 	if e != nil {
 		e = m.updateStart(e, scope)
 	}
-	if e == nil || row.loading || row.err != nil || e.State == model.NoCommonVersion {
+	if e == nil || row.loading || row.err != nil {
 		return "", nil
 	}
 	version := e.Update

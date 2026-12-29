@@ -171,7 +171,7 @@ func (m *App) settleJobs(rows []*ecoRow, all bool) ([]*ecoProject, []settleJob) 
 	jobs := make([]settleJob, len(rows))
 	for i, r := range rows {
 		jobs[i] = settleJob{key: settledKey{r.refs[0], all}, refs: slices.Clone(r.refs), pastHold: r.Update == "",
-			failed: r.State == model.Failed || r.State == model.NoCommonVersion}
+			failed: r.State == model.Failed}
 		for k := range jobs[i].refs {
 			jobs[i].refs[k].project = copies[r.refs[k].project]
 		}

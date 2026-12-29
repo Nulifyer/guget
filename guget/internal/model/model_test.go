@@ -361,12 +361,19 @@ func TestMergedRowIntersectsVersions(t *testing.T) {
 	if rows := model.Build(&model.Workspace{Projects: []*model.Project{other, again}}, model.View{}, ""); len(rows) != 1 {
 		t.Errorf("Pkg_Name and pkg.name: %d rows, want 1", len(rows))
 	}
-	// Lists that share no version leave nothing to offer.
+	// Lists that share no version offer each project its own newest one.
 	apart := project(pypiAdapter, "apart", d)
 	apart.Assessments = []ecosystem.Assessment{{Versions: versions(v, "9.0")}}
 	r := model.Build(&model.Workspace{Projects: []*model.Project{modern, apart}}, model.View{}, "")[0]
-	if r.State != model.NoCommonVersion || r.Status() != model.StatusUnchecked {
-		t.Errorf("no common version: state %d status %s", r.State, r.Status())
+	if r.State != model.NoCommonVersion || r.Status() != model.StatusUpdate || !slices.Equal(r.RefUpdates, []string{"3.1", "9.0"}) {
+		t.Errorf("no common version: state %d status %s per project %q", r.State, r.Status(), r.RefUpdates)
+	}
+	// With nothing newer in any of them, there is nothing to offer.
+	apart.Assessments = []ecosystem.Assessment{{Versions: versions(v, "1.0")}}
+	modern.Assessments = []ecosystem.Assessment{{Versions: versions(v, "2.0")}}
+	r = model.Build(&model.Workspace{Projects: []*model.Project{modern, apart}}, model.View{}, "")[0]
+	if r.State != model.NoCommonVersion || r.Update != "" || r.Status() != model.StatusUnchecked {
+		t.Errorf("nothing newer: state %d update %q status %s", r.State, r.Update, r.Status())
 	}
 }
 

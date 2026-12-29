@@ -804,7 +804,7 @@ func newRow(refs []Ref, policy updates.Policy, split bool) Row {
 		if len(refs) == 1 && r.Update != "" && CoveredByHold(refs[0], r.Update) {
 			r.Update, r.UpdateChange = "", ecosystem.ChangeUnknown
 		}
-		if split && len(refs) > 1 && !r.Offer.NoCommonVersion {
+		if split && len(refs) > 1 {
 			shownTarget = r.splitUpdate(policy)
 		}
 		if r.Update == "" && r.Offer.Unheld != "" {
