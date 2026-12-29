@@ -33,6 +33,9 @@ type tooNew struct {
 // caller to say.
 func Settle(ws *Workspace, req SettleRequest) Settlement {
 	s := settleLower(ws, req)
+	if req.Needs == HoldBack {
+		s.reasonsAfter(ws, req)
+	}
 	if !req.EveryProject && req.Needs == HoldBack {
 		s.passLinked(ws, req)
 	}
@@ -58,6 +61,62 @@ func (s *Settlement) passLinked(ws *Workspace, req SettleRequest) {
 			s.Passed = append(s.Passed, need)
 		}
 	}
+}
+
+// reasonsAfter makes each reason say what keeps the declaration below its own
+// target once the update is made. It was found before all the moves were known:
+// one of them may meet it, or change what the package it names allows.
+func (s *Settlement) reasonsAfter(ws *Workspace, req SettleRequest) {
+	t := &coupling{ws: ws, sharers: newSharers(ws), definitions: true}
+	set := moveSet{}
+	for _, m := range s.Moves {
+		if m.To != "" && !m.Along {
+			t.set(set, m.Ref, m.To)
+		}
+	}
+	after := map[*Project]ecosystem.Project{}
+	for i := range s.Moves {
+		m := &s.Moves[i]
+		if m.Why != WhyNeeds || m.By == nil || m.By.Stays || m.Own == "" {
+			continue
+		}
+		id := m.Ref.Project.Ecosystem
+		goes := func(need Blocker) string { return set[place{id, need.Project, nameKey(id, need.Name)}] }
+		if goes(*m.By) == "" && m.By.isAsDeclared(ws, id) {
+			continue // the update does not change it
+		}
+		var now *Blocker
+		for _, user := range t.consumers(m.Ref) {
+			project := user.Project
+			if _, known := after[project]; !known {
+				after[project] = t.after(project, set)
+			}
+			for _, b := range needsOf(project, after[project], user.Dep, publishedAs(user, m.Own), req.EveryProject) {
+				need, ok := blockerOf(user, b)
+				to := goes(need)
+				if !ok || need.Minimum != "" && MeetsMinimum(project.Adapter.Versioning(), to, need.Minimum) {
+					continue
+				}
+				need.Requested = cmp.Or(to, need.Requested)
+				if now == nil || SamePackage(id, need.Name, m.By.Name) && !SamePackage(id, now.Name, m.By.Name) {
+					now = &need
+				}
+			}
+		}
+		if now != nil {
+			m.By = now
+		}
+	}
+}
+
+// isAsDeclared reports whether b's Requested is what its package is declared
+// or installed at, and not a version an update was going to move it to.
+func (b Blocker) isAsDeclared(ws *Workspace, id ecosystem.ID) bool {
+	return slices.ContainsFunc(ws.Projects, func(p *Project) bool {
+		return p.Ecosystem == id && p.Manifest == b.Project && slices.ContainsFunc(p.Dependencies, func(d ecosystem.Dependency) bool {
+			return SamePackage(id, d.Name, b.Name) && slices.Contains([]string{d.Spec, d.EffectiveSpec, d.Resolved}, b.Requested)
+		})
+	})
 }
 
 // settleLower is Settle without what linked projects need.

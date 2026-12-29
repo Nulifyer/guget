@@ -80,7 +80,8 @@ func randomPeers(r *rand.Rand) (peerAdapter, []string) {
 }
 
 // One update of everything leaves nothing for a second one, works together,
-// and says why each package that stays does. The projects are drawn at random,
+// and says why each package that stays does: a need that still stands once the
+// update is made, of a package at the version it then has. The projects are drawn at random,
 // far more entangled than real ones: a few in ten thousand still leave
 // something, none of them among these.
 func TestSettleLeavesNothingForASecondRun(t *testing.T) {
@@ -107,6 +108,14 @@ func TestSettleLeavesNothingForASecondRun(t *testing.T) {
 				}
 				if m.To != m.Own && m.Why == model.WhyNothing {
 					wrong = append(wrong, name+" does not say why")
+				}
+			}
+			for _, m := range s.Moves {
+				if by := m.By; by != nil && m.Why == model.WhyNeeds {
+					at := after[by.Name]
+					if by.Requested != at || by.Minimum != "" && model.MeetsMinimum(a.v, at, by.Minimum) {
+						wrong = append(wrong, fmt.Sprintf("%s waits for %s %s to be %s%s, and the run leaves it at %s", m.Ref.Dependency().Name, by.Name, by.Requested, by.Minimum, by.Limit, at))
+					}
 				}
 			}
 			return after, lines

@@ -155,7 +155,7 @@ func TestCLIUpdateOutdatedWritesPeersThatWorkTogether(t *testing.T) {
 			peerDocs{
 				"typescript": {{"5.3.0", ""}, {"7.1.0", ""}},
 				"config":     {{"16.0.0", ""}, {"16.5.0", `"typescript":"<6.1.0"},"peerDependenciesMeta":{"typescript":{"optional":true}`}},
-			}, "typescript (npm) left unchanged in web: config ^16.0.0 allows typescript <6.1.0 only", nil, ""},
+			}, "typescript (npm) left unchanged in web: config 16.5.0 allows typescript <6.1.0 only", nil, ""},
 		// The lockfile still has the version before the last update.
 		{"a lockfile left to restore",
 			`{"name":"web","devDependencies":{"typescript":"^5.3.0","typescript-eslint":"^8.7.0"}}`,
