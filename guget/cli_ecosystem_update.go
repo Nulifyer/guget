@@ -152,7 +152,7 @@ func (r *cliRuntime) planEcoUpdateCommand(ctx context.Context, inv *cliInvocatio
 		}
 		return mutationPlan{}, inv.fail(ExitSource, "no registry supplied metadata for %s: %s%s", packageID, logging.RedactCredentials(up.unanswered), others)
 	case up.stop != nil || up.waiting != "":
-		return mutationPlan{}, neededRefusal(inv, assessed, packageID, up.stop, up.waiting)
+		return mutationPlan{}, neededRefusal(inv, projects, packageID, up.stop, up.waiting)
 	case len(up.edited) == 0 && len(up.stays) > 0:
 		return mutationPlan{}, inv.fail(ExitRefused, "edit refused: %s %s", packageID, strings.Join(up.stays, "; "))
 	}

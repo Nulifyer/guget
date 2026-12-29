@@ -156,7 +156,7 @@ func (m *App) updateEcoPackageAsked(row packageRow, scope actionScope, asked []p
 	case up.waiting != "":
 		return m.noticeStatus(row.name + " needs " + up.waiting + ", which is still loading")
 	case up.stop != nil:
-		return m.errorStatus(blockerConflict(*up.stop))
+		return m.errorStatus(conflictIn(m.eco.projects, *up.stop))
 	}
 	if reason := m.manifestConflict(refManifests(slices.Concat(refs, up.with, up.along))); reason != "" {
 		// A restore, or a command that may rewrite the manifests, works
@@ -188,7 +188,7 @@ func (m *App) updateEcoPackageAsked(row packageRow, scope actionScope, asked []p
 		return effect
 	}
 	up.unread = m.takeUnreadNote()
-	for _, note := range limitStops(row.name, up) {
+	for _, note := range limitStops(m.eco.projects, row.name, up) {
 		logging.Info("%s", note)
 	}
 	for _, note := range up.stops {

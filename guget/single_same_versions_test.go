@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/nulifyer/guget/internal/ecosystem"
+	"github.com/nulifyer/guget/internal/model"
 	ui "github.com/nulifyer/guget/internal/ui"
 	"github.com/nulifyer/guget/internal/ui/text"
 )
@@ -238,7 +239,7 @@ var singleCases = []singleCase{
 	{pkg: "x", version: "3.0.0",
 		bulkCase: bulkCase{name: "v on a pnpm catalog from one project", files: nodeCatalog, npm: nodeVersions, file: "a/package.json",
 			moves: []string{"a x ^3.0.0", "b x ^3.0.0"}}},
-	{pkg: "host", says: "plugin",
+	{pkg: "host", says: "stops at 1.5.0 in a, not 2.0.0: plugin ^1.0.0 allows host ^1.0.0 only in b",
 		bulkCase: bulkCase{name: "pnpm catalog, a peer beside it caps it, all projects", files: hostCatalog, npm: hostCapped,
 			moves: []string{"a host ^1.5.0", "b host ^1.5.0"}}},
 	{pkg: "host", says: "plugin",
@@ -247,7 +248,7 @@ var singleCases = []singleCase{
 	{pkg: "host", says: "plugin", all: true,
 		bulkCase: bulkCase{name: "U on a pnpm catalog a peer caps", files: hostCatalog, npm: hostCapped, file: "b/package.json",
 			moves: []string{"a host ^1.5.0", "b host ^1.5.0"}}},
-	{pkg: "host", says: "plugin",
+	{pkg: "host", says: "plugin ^1.0.0 allows host ^1.0.0 only in b",
 		bulkCase: bulkCase{name: "pnpm catalog, a peer beside it that allows nothing newer", files: hostCatalog,
 			npm: peerDocs{"host": {{"1.0.0", ""}, {"2.0.0", ""}}, "plugin": hostCapped["plugin"]}}},
 	{pkg: "host", says: "plugin",
@@ -698,5 +699,24 @@ func TestAnEntryWithAnUnreadUserStays(t *testing.T) {
 				t.Errorf("update: exit %d, want %d and %q\n%s", code, ExitPartial, tc.bulk, stderr)
 			}
 		})
+	}
+}
+
+// A reason names the manifest alone when one project has it, else the project,
+// and the folder too when the projects have one name.
+func TestReasonNamesTheProjectWhenSeveralHaveItsManifest(t *testing.T) {
+	need := model.Blocker{Name: "plugin", Requested: "^1.0.0", Limit: "host ^1.0.0", Project: filepath.Join("w", "b", "package.json")}
+	for _, tc := range []struct{ name, other, want string }{
+		{"b", "", "(package.json)"},
+		{"b", "a", "in b"},
+		{"app", "app", "in " + filepath.Join("b", "package.json")},
+	} {
+		projects := []*ecoProject{{project: ecosystem.Project{Name: tc.name, Manifest: need.Project}}}
+		if tc.other != "" {
+			projects = append(projects, &ecoProject{project: ecosystem.Project{Name: tc.other, Manifest: filepath.Join("w", "a", "package.json")}})
+		}
+		if got, want := conflictIn(projects, need), "plugin ^1.0.0 allows host ^1.0.0 only "+tc.want; got != want {
+			t.Errorf("got %q, want %q", got, want)
+		}
 	}
 }

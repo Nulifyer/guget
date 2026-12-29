@@ -413,7 +413,7 @@ func (m *App) startShownUpdate(plan shownUpdatePlan) ui.Effect {
 		for _, note := range up.capped {
 			action.Note(logging.LevelWarn, row.name+": "+note)
 		}
-		for _, note := range limitStops(row.name, up) {
+		for _, note := range limitStops(m.eco.projects, row.name, up) {
 			action.Note(logging.LevelInfo, note)
 		}
 		if need := say(moves); need != nil {
@@ -461,7 +461,7 @@ func (m *App) startShownUpdate(plan shownUpdatePlan) ui.Effect {
 // limitStops say where up stops below an update limit, as update --all
 // does: "Sub stops at 1.5.0 in T.csproj, not 2.0.0: Auto 1.0.0 allows
 // Sub < 2.0.0 only (T.csproj)".
-func limitStops(name string, up ecoUpdate) []string {
+func limitStops(projects []*ecoProject, name string, up ecoUpdate) []string {
 	var notes []string
 	for i, ref := range up.edited {
 		row := newEcoPackageRow(ref.project, ref.index).eco
@@ -469,7 +469,7 @@ func limitStops(name string, up ecoUpdate) []string {
 		if passed == "" || len(limits) == 0 || i >= len(up.versions) || !ecosystem.Newer(row.Versioning(), passed, up.versions[i]) {
 			continue
 		}
-		note := fmt.Sprintf("%s stops at %s in %s, not %s: %s", name, up.versions[i], ecoProjectName(ref.project), passed, blockerConflict(limits[0]))
+		note := fmt.Sprintf("%s stops at %s in %s, not %s: %s", name, up.versions[i], ecoProjectName(ref.project), passed, conflictIn(projects, limits[0]))
 		if !slices.Contains(notes, note) {
 			notes = append(notes, note)
 		}

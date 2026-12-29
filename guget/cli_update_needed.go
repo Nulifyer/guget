@@ -204,7 +204,7 @@ func neededRefusal(inv *cliInvocation, projects []*ecoProject, name string, stop
 	if stop == nil {
 		return inv.fail(ExitSource, "%s needs a newer %s, and no registry supplied its metadata; or pass --version to write the version anyway", name, waiting)
 	}
-	return inv.fail(ExitRefused, "edit refused: %s; or pass --version to write the version anyway", blockerConflict(*stop))
+	return inv.fail(ExitRefused, "edit refused: %s; or pass --version to write the version anyway", conflictIn(projects, *stop))
 }
 
 // neededScope are the projects whose declarations an update of refs may

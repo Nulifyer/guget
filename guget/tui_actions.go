@@ -85,6 +85,48 @@ func blockerConflict(b model.Blocker) string {
 	return fmt.Sprintf("Update %s first: %s -> %s (%s)", b.Name, b.Requested, b.Minimum, filepath.Base(b.Project))
 }
 
+// conflictIn is blockerConflict for the workspace of projects: where several
+// of them have a manifest of the name it ends in, such as package.json, it
+// names the project instead, "plugin ^1.0.0 allows host ^1.0.0 only in b", or
+// the manifest's folder too when they share that name as well.
+func conflictIn(projects []*ecoProject, b model.Blocker) string {
+	text := blockerConflict(b)
+	file := filepath.Base(b.Project)
+	head, ok := strings.CutSuffix(text, " ("+file+")")
+	if !ok {
+		return text
+	}
+	if in := projectAmong(projects, b.Project); in != file {
+		return head + " in " + in
+	}
+	return text
+}
+
+// projectAmong is how a reason names the project of manifest: by the file
+// alone when no other project of projects has one of that name.
+func projectAmong(projects []*ecoProject, manifest string) string {
+	file, name := filepath.Base(manifest), ""
+	names := map[string]int{}
+	files := map[string]bool{}
+	for _, p := range projects {
+		if filepath.Base(p.project.Manifest) != file || files[p.project.Manifest] {
+			continue
+		}
+		files[p.project.Manifest] = true
+		names[ecoProjectName(p)]++
+		if p.project.Manifest == manifest {
+			name = ecoProjectName(p)
+		}
+	}
+	switch {
+	case len(files) < 2 || name == "":
+		return file
+	case names[name] > 1:
+		return filepath.Join(filepath.Base(filepath.Dir(manifest)), file)
+	}
+	return name
+}
+
 // nugetProjects are the workspace's NuGet projects, without the imported
 // files that only hold versions for them.
 func (m *App) nugetProjects() []*ecoProject {

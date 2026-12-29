@@ -2,7 +2,6 @@ package main
 
 import (
 	"cmp"
-	"path/filepath"
 	"slices"
 	"strings"
 
@@ -14,7 +13,8 @@ import (
 // Ctrl+U, and update without PACKAGE outside NuGet, do to each package.
 type bulkSettlement struct {
 	model.Settlement
-	owners map[*model.Project]*ecoProject
+	owners   map[*model.Project]*ecoProject
+	projects []*ecoProject
 	// packages are Moves by package, in the order settleEcoPackages got them.
 	packages [][]model.SettledMove
 }
@@ -27,7 +27,7 @@ func settleEcoPackages(projects []*ecoProject, packages [][]ecoRef, includePinne
 
 // settleEco is settleEcoPackages for any request; packages are its Packages.
 func settleEco(projects []*ecoProject, packages [][]ecoRef, req model.SettleRequest) bulkSettlement {
-	s := bulkSettlement{owners: map[*model.Project]*ecoProject{}, packages: make([][]model.SettledMove, len(packages))}
+	s := bulkSettlement{projects: projects, owners: map[*model.Project]*ecoProject{}, packages: make([][]model.SettledMove, len(packages))}
 	ws := &model.Workspace{}
 	models := map[*ecoProject]*model.Project{}
 	for _, p := range projects {
@@ -106,7 +106,7 @@ func settleEcoPackage(projects []*ecoProject, refs []ecoRef, req model.SettleReq
 		}
 	}
 	for _, need := range s.Passed {
-		up.passed = append(up.passed, passedNote(need))
+		up.passed = append(up.passed, passedNote(projects, need))
 	}
 	for _, read := range s.Reads {
 		up.reads = append(up.reads, s.ref(model.SettledMove{Ref: read.Ref}))
@@ -117,11 +117,11 @@ func settleEcoPackage(projects []*ecoProject, refs []ecoRef, req model.SettleReq
 
 // passedNote says what a project linked to the ones updated has against the
 // update, which leaves it alone: "Auto 1.0.0 in L.csproj needs >=2.0.0".
-func passedNote(need model.Blocker) string {
+func passedNote(projects []*ecoProject, need model.Blocker) string {
 	if need.Minimum == "" || need.Ceiling != "" {
-		return blockerConflict(need)
+		return conflictIn(projects, need)
 	}
-	return need.Name + " " + need.Requested + " in " + filepath.Base(need.Project) + " needs " + need.Minimum
+	return need.Name + " " + need.Requested + " in " + projectAmong(projects, need.Project) + " needs " + need.Minimum
 }
 
 // exactPick is what v and update --version write: version.
@@ -181,9 +181,9 @@ func (s bulkSettlement) stopText(move model.SettledMove, stays string) string {
 	in := s.project(move.Ref)
 	switch {
 	case move.By != nil && move.To != "":
-		return "stops at " + move.To + " in " + in + ", not " + move.Own + ": " + blockerConflict(*move.By)
+		return "stops at " + move.To + " in " + in + ", not " + move.Own + ": " + conflictIn(s.projects, *move.By)
 	case move.By != nil:
-		return stays + " in " + in + ": " + blockerConflict(*move.By)
+		return stays + " in " + in + ": " + conflictIn(s.projects, *move.By)
 	case move.Why == model.WhyShared:
 		return stopsAt(move.To, in, move.Own, move.Package)
 	case move.Why != model.WhyEntry:
