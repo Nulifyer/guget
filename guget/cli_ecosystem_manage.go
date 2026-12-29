@@ -154,19 +154,15 @@ func (r *cliRuntime) planEcoAddCommand(ctx context.Context, inv *cliInvocation, 
 		// every target.
 		policy := cliUpdateTarget(args)
 		doc.UpdateTarget = stringPtr(string(policy))
-		assessments := make([]*ecosystem.Assessment, len(infos))
-		for i, info := range infos {
-			assessments[i] = &ecosystem.Assessment{Versions: info.Versions, Recommended: info.Recommended}
-		}
 		limits := addLimits{ctx: metaCtx, name: name, targets: targets, prereleases: policy.AlwaysPrerelease()}
 		if policy.ChecksCompatibility() {
 			limits.read(projects)
 		}
-		offer := model.ChooseAdd(first.adapter, assessments, policy, limits.keepBelow)
+		offer := limits.choose(infos, policy)
 		passed, reason := "", ""
 		if version = offer.Update; limits.limited {
 			// What the limit keeps add from writing, and why.
-			passed = model.ChooseAdd(first.adapter, assessments, policy, nil).Update
+			passed = chooseAdd(first.adapter, infos, policy, nil).Update
 			reason = limits.reason(passed)
 		}
 		switch {
@@ -347,7 +343,20 @@ func (l *addLimits) read(projects []*ecoProject) {
 	assessCLIEcoProjects(l.ctx, reached, func(_ ecosystem.ID, dep ecosystem.Dependency) bool { return model.FromRegistry(dep) })
 }
 
-func (l *addLimits) keepBelow(version string) bool { return l.reason(version) != "" }
+// choose is the version a new declaration gets in every target under policy,
+// for add without --version and the start of the TUI's version picker. infos
+// is what each target's registries list, judged for it.
+func (l *addLimits) choose(infos []ecosystem.PackageInfo, policy updates.Policy) updates.Offer {
+	return chooseAdd(l.targets[0].adapter, infos, policy, func(version string) bool { return l.reason(version) != "" })
+}
+
+func chooseAdd(adapter ecosystem.Adapter, infos []ecosystem.PackageInfo, policy updates.Policy, limited func(string) bool) updates.Offer {
+	assessments := make([]*ecosystem.Assessment, len(infos))
+	for i, info := range infos {
+		assessments[i] = &ecosystem.Assessment{Versions: info.Versions, Recommended: info.Recommended}
+	}
+	return model.ChooseAdd(adapter, assessments, policy, limited)
+}
 
 // reason is why the package stays below version, or "".
 func (l *addLimits) reason(version string) string {

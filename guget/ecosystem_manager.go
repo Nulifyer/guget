@@ -369,16 +369,15 @@ func packageFrom(ctx context.Context, p *ecoProject, source, name string) (ecosy
 	return pm.Package(ctx, p.project, name)
 }
 
-// packageForAdd is packageJudged with the version a new declaration should
-// get beside those p has (ecosystem.AddChooser).
+// packageForAdd is packageJudged with the version add writes into p when none
+// is named (addLimits.choose).
 func packageForAdd(ctx context.Context, p *ecoProject, source, name, kind string) (ecosystem.PackageInfo, error) {
 	info, err := packageJudged(ctx, p, source, name, kind)
 	if err != nil {
 		return info, err
 	}
-	if chooser, ok := p.adapter.(ecosystem.AddChooser); ok {
-		info.AddVersion, info.AddUnread = chooser.AddVersion(ctx, p.project, name, info)
-	}
+	limits := addLimits{ctx: ctx, name: name, targets: []*ecoProject{p}, prereleases: p.updateTarget.AlwaysPrerelease()}
+	info.AddVersion = limits.choose([]ecosystem.PackageInfo{info}, p.updateTarget).Update
 	return info, nil
 }
 

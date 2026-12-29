@@ -208,11 +208,12 @@ func recommendedOf(v ecosystem.Versioning, assessments []*ecosystem.Assessment) 
 // have: each assessment is what one project's registries list for the
 // package, judged for that project. limited, when not nil, reports that a
 // project's other declarations keep it below a version
-// (ecosystem.AddLimiter), which the compatible policies then leave out.
+// (ecosystem.AddLimiter), which the compatible policies then leave out. A
+// deprecated version is the choice only where no other one is.
 func ChooseAdd(adapter ecosystem.Adapter, assessments []*ecosystem.Assessment, policy updates.Policy, limited func(version string) bool) updates.Offer {
 	v := adapter.Versioning()
 	versions, recommended := commonVersions(v, assessments), recommendedOf(v, assessments)
-	return updates.Choose(updates.Input{
+	in := updates.Input{
 		V:           v,
 		Versions:    versions,
 		PastSpec:    adapter.Info().UpdatePastSpec,
@@ -223,5 +224,13 @@ func ChooseAdd(adapter ecosystem.Adapter, assessments []*ecosystem.Assessment, p
 		Prereleases: recommended != "" && v.Prerelease(recommended) && !slices.ContainsFunc(versions, func(pv ecosystem.PublishedVersion) bool {
 			return !pv.Unlisted && !v.Prerelease(pv.Version)
 		}),
-	}, policy)
+	}
+	live := in
+	live.Versions = slices.DeleteFunc(slices.Clone(versions), func(pv ecosystem.PublishedVersion) bool { return pv.Deprecated != "" })
+	if len(live.Versions) < len(versions) {
+		if offer := updates.Choose(live, policy); offer.Update != "" {
+			return offer
+		}
+	}
+	return updates.Choose(in, policy)
 }

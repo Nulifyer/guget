@@ -110,7 +110,6 @@ var (
 	_ ecosystem.UpdateLimiter     = (*Adapter)(nil)
 	_ ecosystem.CompanionLimiter  = (*Adapter)(nil)
 	_ ecosystem.UpdateReader      = (*Adapter)(nil)
-	_ ecosystem.AddChooser        = (*Adapter)(nil)
 	_ ecosystem.UnusablePlatforms = (*Adapter)(nil)
 	_ ecosystem.RemoveRefusals    = (*Adapter)(nil)
 	_ ecosystem.Refresher         = (*Adapter)(nil)

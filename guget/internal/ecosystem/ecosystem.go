@@ -1015,7 +1015,7 @@ type UpdateReader interface {
 	ReadForUpdate(ctx context.Context, moves []PlannedMove, prereleases bool) []ReadFailure
 }
 
-// ReadFailure is a package an UpdateReader or AddChooser could not read,
+// ReadFailure is a package an UpdateReader or AddLimiter could not read,
 // and why.
 type ReadFailure struct {
 	Name string
@@ -1514,11 +1514,8 @@ type PackageInfo struct {
 	// install gets, as Assessment.Recommended. Usually empty.
 	Recommended string `json:"-"`
 	// AddVersion is the version a new declaration gets unless the user
-	// picks another, when the adapter works one out (AddChooser).
+	// picks another, when it was worked out.
 	AddVersion string `json:"-"`
-	// AddUnread are the packages AddChooser could not read to choose
-	// AddVersion.
-	AddUnread []ReadFailure `json:"-"`
 	// Unserved are newer versions Source does not serve yet, newest first.
 	Unserved []UnservedVersion `json:"-"`
 	// Unanswered are the sources that failed while another one answered.
@@ -1951,20 +1948,8 @@ type AddPlace struct {
 	Description string
 }
 
-// AddChooser is a PackageManager that works out which version a new
-// declaration should get where that depends on the project's other
-// declarations, not on the version alone.
-type AddChooser interface {
-	// AddVersion is the newest final release in info, as Package listed
-	// them for name, that project can use beside what it declares, or "".
-	// It may ask the registries about the package's dependencies; those it
-	// could not read are returned, and the version is chosen without them.
-	AddVersion(ctx context.Context, project Project, name string, info PackageInfo) (string, []ReadFailure)
-}
-
 // AddLimiter is a PackageManager that says what keeps a new declaration
-// below a version where the project's other declarations decide it, as
-// AddChooser does without a reason.
+// below a version where the project's other declarations decide it.
 type AddLimiter interface {
 	PackageManager
 	// AddLimits are the declarations, of project or of one whose restore

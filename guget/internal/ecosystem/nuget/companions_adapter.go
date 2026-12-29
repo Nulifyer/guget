@@ -236,24 +236,6 @@ func (a *Adapter) readDependencies(ctx context.Context, unread func() []dependen
 
 var errNoSourceAnswered = errors.New("no source supplied it")
 
-// AddVersion is the newest final release project can use that needs none
-// of its references above the version u keeps it at (Companions), reading
-// the dependencies of the versions it looks at.
-func (a *Adapter) AddVersion(ctx context.Context, project ecosystem.Project, name string, info ecosystem.PackageInfo) (string, []ecosystem.ReadFailure) {
-	var failures []ecosystem.ReadFailure
-	for _, v := range info.Versions {
-		if v.Unlisted || v.Prerelease || v.Deprecated != "" || v.Compat.Disqualifies() {
-			continue
-		}
-		needs, unread := a.addCompanions(ctx, project, name, nugetversion.ParseSemVer(v.Version), false)
-		failures = append(failures, unread...)
-		if len(needs) == 0 {
-			return v.Version, failures
-		}
-	}
-	return "", failures
-}
-
 // addCompanions are the references a new one of name at to needs above the
 // version u keeps them at, in any restore it reaches, reading what it takes
 // to know.

@@ -1079,6 +1079,7 @@ project's platform can use, judged by `engines.node`, `rust-version`,
 `requires-python`, the `go` line, or the Java release. Several `--file`
 targets get one version that suits them all. When nothing fits, `add` exits 4
 and names each target's limit and the version `--version` would add anyway.
+A deprecated version is chosen only when no other one fits.
 A Go module without a release gets its newest prerelease, or, with no tags, the
 pseudo-version of its newest commit.
 

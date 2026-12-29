@@ -251,7 +251,8 @@ can require newer frameworks. Restore and test each affected project.
 When a project uses a version its frameworks cannot use, the detail panel adds
 `! 3.0.0 not usable by net8.0`. The row is marked `!` when no update is
 available.
-The version picker opens on the update target.
+The version picker opens on the update target. For an add, that is the version
+`guget add` writes without `--version`.
 
 A shared file such as `Directory.Packages.props` can hold the version for
 projects with different NuGet sources. Guget then refuses a version that the

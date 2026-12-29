@@ -155,8 +155,9 @@ func (m *App) awaitEcoPackage(action string, row packageRow, p *ecoProject, sour
 	if from != "" {
 		key = ecoPackageKey(p, strings.TrimSpace("from "+from+" "+source), name)
 	}
-	if _, judges := p.adapter.(ecosystem.AddAssessor); judges && action == "add" {
-		// What this project can use, which the package's plain data lacks.
+	if action == "add" {
+		// What this project can use and add writes, which the package's plain
+		// data lacks.
 		key += " (add)"
 	}
 	if info := m.cachedEcoPackage(key); info != nil {

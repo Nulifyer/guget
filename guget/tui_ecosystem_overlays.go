@@ -37,16 +37,14 @@ func newEcoVersionPicker(m *App, info ecosystem.PackageInfo, source *ecoProject)
 }
 
 // defaultCursor is the version u would write for the row, or its latest
-// stable version when u has none, or for an
-// add the newest version that is neither a prerelease nor deprecated.
+// stable version when u has none, or for an add the version add writes. With
+// none of them it is the newest stable version.
 func (s *ecoVersionPicker) defaultCursor() int {
-	var want []string
+	want := []string{s.info.AddVersion}
 	if e := s.row.eco; e != nil {
 		// The offered candidate comes before the current version: an
 		// installed version the project cannot use is not the default.
 		want = []string{e.Update, e.Stable, e.Offer.Candidate, e.Current}
-	} else if s.addMode {
-		want = []string{s.info.AddVersion}
 	}
 	for _, version := range want {
 		if version == "" {
