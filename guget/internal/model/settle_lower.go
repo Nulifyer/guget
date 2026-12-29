@@ -8,8 +8,9 @@ import (
 	"github.com/nulifyer/guget/internal/updates"
 )
 
-// tooNew are versions the project of ref, a user of an entry several projects
-// use, cannot take: they need by, which the update does not meet.
+// tooNew are versions the project of ref cannot take: they need by, which the
+// update does not meet. ref is the declaration that moves, or the user of its
+// entry in the project by is about.
 type tooNew struct {
 	ref      Ref
 	versions []string
@@ -22,11 +23,12 @@ type tooNew struct {
 // from an entry it writes are weighed too, in scope or not. Packages that
 // share a definition then get one version (SettleShared), and a move that
 // needs another package goes ahead only when the update moves that one far
-// enough (SettleBulk), or takes that one along (AddNeeded). An entry several
-// projects use then moves to the newest version for which that holds. A
-// package a source did not answer for stays in every project, and so does an
-// entry with a user, in scope or not, whose source failed. With IgnoreNeeds
-// the versions picked are only checked against the declarations in scope.
+// enough (SettleBulk), or takes that one along (AddNeeded). One for which
+// neither holds moves to the newest version that does without, unless it goes
+// past a pin or a hold. A package a source did not answer for stays in every
+// project, and so does an entry with a user, in scope or not, whose source
+// failed. With IgnoreNeeds the versions picked are only checked against the
+// declarations in scope.
 func Settle(ws *Workspace, req SettleRequest) Settlement {
 	first := settleOnce(ws, req)
 	s, left := first, newLeftOut(ws)
@@ -137,22 +139,22 @@ func (l *leftOut) original(s Settlement) Settlement {
 	return s
 }
 
-// userIn is the declaration of project among the users of ref's entry or
-// definition, whose versions need holds back, and whether the entry can move
-// to an older version for it: several projects use it, and the project's
-// policy minds what a version works with.
-func (t *coupling) userIn(ref Ref, need Blocker) (Ref, bool) {
+// userIn is the user of ref's entry or definition in the project need is about,
+// and whether ref can move to an older version than to for it: the project's
+// policy minds what a version works with, and to is not past a pin or a hold.
+func (t *coupling) userIn(ref Ref, to string, need Blocker) (Ref, bool) {
 	users := t.consumers(ref)
 	user := ref
 	if at := slices.IndexFunc(users, func(u Ref) bool { return u.Project.Manifest == need.Project && !u.Project.Imported }); at >= 0 && !need.Stays {
 		user = users[at]
 	}
-	return user, !need.Shares && severalProjects(users) && updates.PolicyOrDefault(string(user.Project.Policy)).ChecksCompatibility()
+	return user, !need.Shares && !(SettledMove{Ref: ref, To: to}).NeedsYes() && updates.PolicyOrDefault(string(user.Project.Policy)).ChecksCompatibility()
 }
 
-// between are the versions of ref newer than the one it is at and older than
-// to that refuses says cannot be taken.
-func between(ref Ref, to string, refuses func(ecosystem.PublishedVersion) bool) []string {
+// atOrPast are to, the versions of ref newer than it, so that the choice only
+// goes down, and those between the one ref is at and to that refuses says
+// cannot be taken.
+func atOrPast(ref Ref, to string, refuses func(ecosystem.PublishedVersion) bool) []string {
 	a := ref.Assessment()
 	if a == nil {
 		return nil
@@ -160,16 +162,16 @@ func between(ref Ref, to string, refuses func(ecosystem.PublishedVersion) bool) 
 	var out []string
 	v, at := ref.Project.Adapter.Versioning(), CurrentVersion(ref)
 	for _, pv := range a.Versions {
-		if ecosystem.Newer(v, to, pv.Version) && (at == "" || ecosystem.Newer(v, pv.Version, at)) && !pv.Compat.Disqualifies() && refuses(pv) {
+		if !ecosystem.Newer(v, to, pv.Version) || (at == "" || ecosystem.Newer(v, pv.Version, at)) && !pv.Compat.Disqualifies() && refuses(pv) {
 			out = append(out, pv.Version)
 		}
 	}
 	return out
 }
 
-// tooNewInBulk are the versions that keep refs[k], an entry several projects
-// use, from moving to moves[k].To, for each k that held[k] holds back. One that
-// waits for another such entry is left until that one has its version.
+// tooNewInBulk are the versions that keep refs[k] from moving to moves[k].To,
+// for each k that held[k] holds back. One that waits for another such move is
+// left until that one has its version.
 func tooNewInBulk(ws *Workspace, refs []Ref, moves []BulkMove, held []*Blocker, everyProject bool) []tooNew {
 	t := &coupling{ws: ws, sharers: newSharers(ws), definitions: true}
 	// setters are the moves of the package need names, in its project.
@@ -185,7 +187,7 @@ func tooNewInBulk(ws *Workspace, refs []Ref, moves []BulkMove, held []*Blocker, 
 		if held[j] == nil {
 			return false
 		}
-		_, ok := t.userIn(refs[j], *held[j])
+		_, ok := t.userIn(refs[j], moves[j].To, *held[j])
 		return ok
 	}
 	var out []tooNew
@@ -193,7 +195,7 @@ func tooNewInBulk(ws *Workspace, refs []Ref, moves []BulkMove, held []*Blocker, 
 		if need == nil || !lowers(k) {
 			continue
 		}
-		user, _ := t.userIn(refs[k], *need)
+		user, _ := t.userIn(refs[k], moves[k].To, *need)
 		id, v, to := moves[k].Ecosystem, moves[k].Versioning, moves[k].To
 		if setters(id, *need, func(j int) bool {
 			return j != k && lowers(j) && (need.Stays || MeetsMinimum(v, moves[j].To, need.Minimum))
@@ -209,13 +211,13 @@ func tooNewInBulk(ws *Workspace, refs []Ref, moves []BulkMove, held []*Blocker, 
 				return ok && !setters(id, n, func(j int) bool { return lowers(j) || MeetsMinimum(v, moves[j].To, n.Minimum) })
 			})
 		}
-		out = append(out, tooNew{user, append(between(user, to, refuses), to), *need})
+		out = append(out, tooNew{user, atOrPast(user, to, refuses), *need})
 	}
 	return out
 }
 
-// tooNewAlone are the versions that keep each of asked, an entry several
-// projects use, from moving with what it needs: nothing meets that.
+// tooNewAlone are the versions that keep each of asked from moving with what
+// it needs: nothing meets that.
 func (t *coupling) tooNewAlone(asked []Move) []tooNew {
 	var out []tooNew
 	for _, move := range asked {
@@ -224,7 +226,7 @@ func (t *coupling) tooNewAlone(asked []Move) []tooNew {
 		if ok || need == nil {
 			continue
 		}
-		user, ok := t.userIn(move.Ref, *need)
+		user, ok := t.userIn(move.Ref, move.To, *need)
 		if !ok {
 			continue
 		}
@@ -235,7 +237,7 @@ func (t *coupling) tooNewAlone(asked []Move) []tooNew {
 			n, dep, unmet := t.unmet(start, set)
 			return unmet && !slices.ContainsFunc(t.declarations(user.Project.Ecosystem, n, dep), func(d Ref) bool { return len(t.candidates(d, n, start)) > 0 })
 		}
-		out = append(out, tooNew{user, append(between(user, move.To, refuses), move.To), *need})
+		out = append(out, tooNew{user, atOrPast(user, move.To, refuses), *need})
 	}
 	return out
 }

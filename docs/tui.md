@@ -319,8 +319,10 @@ them in one save. Each goes to its own update target when that fits, and
 otherwise to the newest version that does. A package whose requested range
 already allows a version that fits is not asked about: only its lockfile entry
 moves. When a package it needs has no version that fits, or Guget cannot edit
-it, `u` changes nothing and says which, and the detail panel lists what is
-needed under `! update first`.
+it, `u` takes the newest version that works without it. When there is none, the
+move is past a pin or a held range, or the policy is `stable`, `u` changes
+nothing and says which package is in the way, and the detail panel lists what
+is needed under `! update first`.
 
 Some packages take their version from the same place, such as an MSBuild or
 Maven property or a Gradle catalog version. `u` moves them all to the newest
@@ -405,12 +407,15 @@ package whose new version needs another package of the project newer (a
 `[deps]` row) goes along when the same run moves that package far enough in
 that project. When it does not, for example because that package is pinned, or
 is a central version that pins a package the project only gets transitively,
-the package stays where it is in that project only, and so do that project's
-packages that need its new version. It also stays in the projects that project
-references, which restore would otherwise refuse (NU1605). The other projects
-still get it. The log names each package that stayed and the project, and the
-summary counts them: `2 kept in some projects: Core (needs Cache first)`. The
-result is what `guget update --all` writes.
+the package goes to the newest version that works without it in that project.
+When there is none, or the policy is `stable`, it stays where it is in that
+project only, and so do that project's packages that need its new version. It
+also stays in the projects that project references, which restore would
+otherwise refuse (NU1605). The other projects still get it. The log names each
+package that stayed and the project, and the summary counts them: `2 kept in
+some projects: Core (needs Cache first)`. The result is what `guget update
+--all` writes, except that the command does not look for an older version of a
+NuGet package that waits for another one. It leaves that package unchanged.
 
 When another installed package allows only older versions of a package, such as
 AutoFixture.AutoNSubstitute 4.18.1 allowing NSubstitute below 6.0.0, `Ctrl+U`

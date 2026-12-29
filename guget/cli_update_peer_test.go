@@ -135,11 +135,11 @@ func TestCLIUpdateOutdatedWritesPeersThatWorkTogether(t *testing.T) {
 			}, "addon (npm) stops at 7.6.2", map[string]string{".npmrc": "min-release-age=7\n"}, ""},
 		{"one that moves caps another",
 			`{"name":"web","devDependencies":{"typescript":"^5.3.0","typescript-eslint":"^7.0.0"}}`,
-			`{"name":"web","devDependencies":{"typescript":"^5.3.0","typescript-eslint":"^8.7.0"}}`,
+			`{"name":"web","devDependencies":{"typescript":"^6.0.0","typescript-eslint":"^8.7.0"}}`,
 			peerDocs{
 				"typescript":        {{"5.3.0", ""}, {"6.0.0", ""}, {"7.1.0", ""}},
 				"typescript-eslint": {{"7.0.0", ""}, {"8.7.0", `"typescript":">=4.8.4 <6.1.0"`}},
-			}, "typescript (npm) left unchanged in web: typescript-eslint 8.7.0 allows typescript >=4.8.4 <6.1.0 only", nil, ""},
+			}, "typescript (npm) stops at 6.0.0 in web, not 7.1.0: typescript-eslint 8.7.0 allows typescript >=4.8.4 <6.1.0 only", nil, ""},
 		// The lockfile was left at storybook 7, so an install resolves again.
 		{"the range brings it in past a lockfile left behind",
 			`{"name":"web","devDependencies":{"storybook":"^11.0.0","addon":"^7.6.0"}}`,

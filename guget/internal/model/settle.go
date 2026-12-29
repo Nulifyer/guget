@@ -86,7 +86,7 @@ const (
 	// definition and lacks its own target.
 	WhyShared
 	// WhyNeeds: what By says is not met by the update. To is then the newest
-	// version that does without, for an entry several projects use.
+	// version that does without, if there is one.
 	WhyNeeds
 )
 
@@ -106,8 +106,8 @@ type SettledMove struct {
 	// takes its version from: it needs no edit of its own.
 	Along bool
 	Why   Why
-	// By is what a move that stays waits for, or what keeps one of an entry
-	// several projects use below its own target (WhyNeeds), or the package it
+	// By is what a move that stays waits for, or what keeps one below its
+	// own target (WhyNeeds), or the package it
 	// shares a definition with when no newer version fits both (WhyShared).
 	By *Blocker
 	// With is WhyEntry's other declaration, Package WhyShared's other

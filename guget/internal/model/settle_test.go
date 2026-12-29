@@ -1,6 +1,7 @@
 package model_test
 
 import (
+	"cmp"
 	"fmt"
 	"slices"
 	"strings"
@@ -431,12 +432,12 @@ func (a linkedNeeds) Blockers(p ecosystem.Project, at int, to ecosystem.Publishe
 	return []ecosystem.Blocker{{Name: "host", Project: "/w/two/manifest", Requested: "1.0.0", Minimum: ">=" + to.Version}}
 }
 
-// An entry several projects use moves to the newest version for which every
-// one of them has what it needs, whatever keeps it from the newest: the update
-// does not stop there.
-func TestSettleLowersAnEntryToWhatEveryUserCanTake(t *testing.T) {
+// A package moves to the newest version for which its project, or every user of
+// its entry, has what it needs, and never past a hold to get there.
+func TestSettleLowersToWhatEveryUserCanTake(t *testing.T) {
 	const catalog, property = "/w/catalog", "/w/props"
 	pinned := func(d *ecosystem.Dependency) { d.Pinned = true }
+	held := func(d *ecosystem.Dependency) { d.Held, d.Spec, d.EffectiveSpec = true, "~"+d.Resolved, "~"+d.Resolved }
 	entry := func(name string, versions ...string) offering {
 		return offer(name, "1.0.0", versions...).from(catalog, ecosystem.ViaCatalog, name)
 	}
@@ -476,6 +477,14 @@ func TestSettleLowersAnEntryToWhatEveryUserCanTake(t *testing.T) {
 			single: []string{"one a 1.9.0 (shared with b)"}},
 		{name: "one project uses it", needs: map[string]string{"a 2.0.0": "host >=3.0.0"},
 			one: []offering{entry("a", all...), host}, two: []offering{offer("c", "1.0.0", "1.0.0")},
+			want:   []string{"one a 1.9.0 (needs host)", "one host stays (pinned)", "two c stays"},
+			single: []string{"one a 1.9.0 (needs host)"}},
+		{name: "inside a hold", needs: map[string]string{"a 1.0.5": "host >=3.0.0", "a 2.0.0": "host >=3.0.0"},
+			one: []offering{offer("a", "1.0.0", "2.0.0", "1.5.0", "1.0.5", "1.0.3", "1.0.0").with(held), host}, two: []offering{offer("c", "1.0.0", "1.0.0")},
+			want:   []string{"one a 1.0.3 (needs host)", "one host stays (pinned)", "two c stays"},
+			single: []string{"one a 1.0.3 (needs host)"}},
+		{name: "inside a hold where nothing fits", needs: map[string]string{"a 1.0.5": "host >=3.0.0", "a 2.0.0": "host >=3.0.0"},
+			one: []offering{offer("a", "1.0.0", "2.0.0", "1.5.0", "1.0.5", "1.0.0").with(held), host}, two: []offering{offer("c", "1.0.0", "1.0.0")},
 			want:   []string{"one a stays (needs host)", "one host stays (pinned)", "two c stays"},
 			single: []string{"one a stays (needs host)"}},
 		{name: "under stable", needs: map[string]string{"a 2.0.0": "host >=3.0.0"}, policy: updates.Stable,
@@ -496,7 +505,7 @@ func TestSettleLowersAnEntryToWhatEveryUserCanTake(t *testing.T) {
 					if m.Ref.Project != one && m.Ref.Project != two {
 						t.Errorf("%s is not of the workspace", m.Ref.Dependency().Name)
 					}
-					if d := m.Ref.Dependency(); (d.Name == "a" || d.Name == "b") && m.Own != "2.0.0" {
+					if d := m.Ref.Dependency(); (d.Name == "a" || d.Name == "b") && !d.Held && m.Own != "2.0.0" {
 						t.Errorf("%s alone would move to %s", d.Name, m.Own)
 					}
 				}
@@ -506,7 +515,8 @@ func TestSettleLowersAnEntryToWhatEveryUserCanTake(t *testing.T) {
 					}
 				}
 			}
-			req := model.SettleRequest{Pick: func(r model.Row) (string, bool) { return r.UpdateTo(), false }, Needs: model.AddNeeded, EveryProject: true, Packages: [][]model.Ref{{{Project: one}}}}
+			// As update --file picks: past a hold when nothing newer is inside it.
+			req := model.SettleRequest{Pick: func(r model.Row) (string, bool) { return cmp.Or(r.UpdateTo(), r.PastHold), false }, Needs: model.AddNeeded, EveryProject: true, Packages: [][]model.Ref{{{Project: one}}}}
 			if two.Dependencies[0].Name == "a" {
 				req.Packages[0] = append(req.Packages[0], model.Ref{Project: two})
 			}

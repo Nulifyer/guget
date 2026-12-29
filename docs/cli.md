@@ -849,9 +849,13 @@ is left unchanged, a warning names that project, and the command exits 7. With
 `--update-target stable`, an entry stays when its newest version does not work
 with what one of these projects has installed.
 
-A package beside the entry can also keep it below the newest version. The entry
-then gets the newest one that works in all its projects: `host (npm) stops at
-1.5.0 in b, not 2.0.0: plugin ^1.0.0 allows host ^1.0.0 only (package.json)`.
+Another package of a project can also keep a package below its newest version.
+The package then gets the newest version that works with it, and a shared entry
+the newest one that works in all its projects: `host (npm) stops at 1.5.0 in b,
+not 2.0.0: plugin ^1.0.0 allows host ^1.0.0 only (package.json)`. It stays when
+no newer version works, and always with `--update-target stable`. `update
+PACKAGE` first offers to update the other package too. A NuGet package that
+waits for another one stays, as described above.
 
 npm packages with peer dependencies, and Python projects with a uv, Poetry, or
 PDM lockfile, are settled the same way. See

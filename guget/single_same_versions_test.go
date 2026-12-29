@@ -180,8 +180,10 @@ var (
 	nodeVersions = peerDocs{"x": {{"1.0.0", ""}, {"2.0.0", ""}, {"3.0.0", needsNode22}}}
 	hostCatalog  = map[string]string{"package.json": `{"name":"root"}`, "pnpm-workspace.yaml": catalogOfTwo + "  host: ^1.0.0\n",
 		"a/package.json": packageJSON("a", `"dependencies":{"host":"catalog:"}`), "b/package.json": packageJSON("b", `"dependencies":{"host":"catalog:","plugin":"^1.0.0"}`)}
-	hostCapped    = peerDocs{"host": {{"1.0.0", ""}, {"1.5.0", ""}, {"2.0.0", ""}}, "plugin": {{"1.0.0", `"host":"^1.0.0"`}}}
-	pluginCatalog = map[string]string{"package.json": `{"name":"root"}`, "pnpm-workspace.yaml": catalogOfTwo + "  plugin: ^1.0.0\n",
+	hostCapped     = peerDocs{"host": {{"1.0.0", ""}, {"1.5.0", ""}, {"2.0.0", ""}}, "plugin": {{"1.0.0", `"host":"^1.0.0"`}}}
+	hostInWeb      = map[string]string{"web/package.json": packageJSON("web", `"devDependencies":{"host":"^1.0.0","plugin":"^1.0.0"}`)}
+	hostHeldCapped = peerDocs{"host": {{"1.0.0", ""}, {"1.0.3", ""}, {"1.0.5", ""}, {"2.0.0", ""}}, "plugin": {{"1.0.0", `"host":"<1.0.5"`}}}
+	pluginCatalog  = map[string]string{"package.json": `{"name":"root"}`, "pnpm-workspace.yaml": catalogOfTwo + "  plugin: ^1.0.0\n",
 		"a/package.json": packageJSON("a", `"dependencies":{"plugin":"catalog:"}`), "b/package.json": packageJSON("b", `"dependencies":{"plugin":"catalog:","host":"^1.0.0"}`)}
 	pluginNeeds = peerDocs{"host": {{"1.0.0", ""}, {"2.0.0", ""}}, "plugin": {{"1.0.0", ""}, {"1.5.0", `"host":"^1.0.0"`}, {"2.0.0", `"host":"^2.0.0"`}}}
 	peers       = peerDocs{"host": {{"1.0.0", ""}, {"2.0.0", ""}}, "plugin": {{"1.0.0", `"host":"^1.0.0"`}, {"2.0.0", `"host":"^2.0.0"`}}}
@@ -351,6 +353,18 @@ var singleCases = []singleCase{
 	{pkg: "host", asks: []string{"plugin 2.0.0"},
 		bulkCase: bulkCase{name: "npm peer in one project of two", files: map[string]string{"one/package.json": packageJSON("one", `"devDependencies":{"host":"^1.0.0","plugin":"^1.0.0"}`), "two/package.json": packageJSON("two", `"devDependencies":{"host":"^1.0.0"}`)}, npm: peers,
 			moves: []string{"one host ^2.0.0", "one plugin ^2.0.0", "two host ^2.0.0"}}},
+	{pkg: "host", says: "stops at 1.5.0 in web, not 2.0.0: plugin ^1.0.0 allows host ^1.0.0 only (package.json)",
+		bulkCase: bulkCase{name: "npm peer that caps", files: hostInWeb, npm: hostCapped, moves: []string{"web host ^1.5.0"}}},
+	{pkg: "host", all: true, says: "stops at 1.5.0 in web",
+		bulkCase: bulkCase{name: "U with an npm peer that caps", files: hostInWeb, npm: hostCapped, file: "web/package.json", moves: []string{"web host ^1.5.0"}}},
+	{pkg: "host", says: "plugin",
+		bulkCase: bulkCase{name: "npm peer that caps, under stable", files: hostInWeb, npm: hostCapped, policy: "stable"}},
+	{pkg: "host", says: "stops at 1.0.3 in web, not 1.0.5",
+		bulkCase: bulkCase{name: "npm peer that caps inside a hold", npm: hostHeldCapped,
+			files: map[string]string{"web/package.json": packageJSON("web", `"devDependencies":{"host":"~1.0.0","plugin":"^1.0.0"}`)}, moves: []string{"web host ~1.0.3"}}},
+	{pkg: "host", says: "plugin", pinned: true,
+		bulkCase: bulkCase{name: "npm peer that caps past a hold", npm: hostCapped,
+			files: map[string]string{"web/package.json": packageJSON("web", `"devDependencies":{"host":"~1.0.0","plugin":"^1.0.0"}`)}}},
 	{pkg: "plugin", version: "2.0.0",
 		bulkCase: bulkCase{name: "v with a peer behind", files: map[string]string{"web/package.json": packageJSON("web", `"devDependencies":{"host":"^1.0.0","plugin":"^1.0.0"}`)}, npm: peers,
 			moves: []string{"web plugin ^2.0.0"}}},
