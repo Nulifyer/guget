@@ -142,8 +142,10 @@ func TestLimitLearnedAfterTheLoadReachesTheRow(t *testing.T) {
 		t.Fatalf("before: %+v", row.eco)
 	}
 	close(following.release)
-	pump("the limit", func() bool { row := selectedRow(m); return row.eco != nil && row.eco.Update != "2.0.0" })
-	if row := selectedRow(m); len(row.eco.Limits) != 1 || row.eco.Offer.Capped != "2.0.0" {
-		t.Errorf("after: limits %+v, capped %q", row.eco.Limits, row.eco.Offer.Capped)
+	// The row can lose 2.0.0 before the limit's message comes, when the rows are
+	// settled in between.
+	pump("the limit", func() bool { row := selectedRow(m); return row.eco != nil && len(row.eco.Limits) == 1 })
+	if row := selectedRow(m); row.eco.Update == "2.0.0" || row.eco.Offer.Capped != "2.0.0" {
+		t.Errorf("after: update %q, capped %q", row.eco.Update, row.eco.Offer.Capped)
 	}
 }
