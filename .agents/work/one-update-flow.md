@@ -26,18 +26,18 @@ In: guget/ update, add and remove planning and writing in TUI and CLI; `internal
 Out: how adapters read registries (Assess); lockfile writers' own resolution; restore; the VS Code extension beyond wording that names a removed key or flag.
 
 ## Current state
-Phase: steps 1 to 5 and 7 are on main for every path but the CLI's NuGet one; step 6 is not started
+Phase: steps 1 to 5 and 7 are on main for every path but the CLI's NuGet one; step 6 is in work, before 2.0 stable, by the owner's word of 2026-12-28
 Plan:
 1. Done: `Ctrl+A`, `a`, `A` and `--latest-stable` are removed (e308e0b5).
 2. Done: adapter contract. `UpdateVersion`, `AddDependency`, `RemoveDependency`, `Override` and `OverrideFrameworks` take the pending edits and `filePlan` (guget/file_plan.go) plans them; `JointUpdater` stays (`TestUpdateVersionsLowersNoPlace`).
 3. Done for bulk: `writeUpdateBatch` (guget/update_batch.go) plans every package once on one `filePlan` and writes each group of projects that share a written file or a lockfile as one transaction; a nil apply is the dry run. `Ctrl+U` and CLI `update` (`updateTogether`, guget/cli_update_together.go) both call it. Single updates keep one all-or-none transaction.
 4. Done outside the CLI's NuGet path: `model.Settle` (guget/internal/model/settle.go) returns one move per declaration with the reason it stays; `SettleRequest.Needs` says whether a move that needs another package is held back (`Ctrl+U`, `update`), takes it along (`u`, `U`, `update PACKAGE`), or is written as picked (`v`, `--version`). guget/ecosystem_settle.go adapts it for every caller; `withNeeded` and `model.Together` remain for the NuGet CLI only.
 5. Done outside NuGet. CLI `update` routes by ecosystem: NuGet, central versions no project references included, is nested one package at a time, because its bulk path writes `Directory.Packages.props` before the adapter's guards are read; all others go through `updateTogether`.
-6. CLI NuGet through the adapter, in the seven stages of the [NuGet report](one-update-flow/nuget-cli-gap.md) section 5; `list` and `show` move too, or `cli_linked.go` cannot go.
+6. In work: CLI NuGet through the adapter, in the stages of the [NuGet report](one-update-flow/nuget-cli-gap.md) section 5; `list` and `show` move too, and the old path is deleted. Where the two paths differ the shared path's behaviour wins (DECISIONS.md 2026-12-28-two-interfaces), and docs/upgrading.md names each change from v1.12.0.
 7. Done: B1 to B5 of that report are fixed, each with a test that failed first (ddff1a57, 5db8e664, ea104955, 97c75c34, 17ca34ff).
-Dependencies: the owner's answers to the open questions below; until then the recommended answers stand as assumptions.
+Dependencies: none.
 Integration: workers (Opus, medium effort) build each step in a worktree; the supervisor reviews, runs the full checks of TESTING.md, and fast-forwards local main. Nothing is pushed.
-Next action: get the owner's answers below; they decide step 6. The findings marked before stable need no answer.
+Next action: review the workers started 2026-12-28 from f6df320f: step 6 stages 1 to 3, CLI `update` covering what `Ctrl+U` covers, and the read-only list of remaining TUI and CLI differences.
 
 ## Decisions
 | Decision | Reason | Evidence |
@@ -82,12 +82,11 @@ Next action: get the owner's answers below; they decide step 6. The findings mar
 | .agents/work/one-update-flow/nuget-cli-gap.md, update-paths.md | What step 6 takes; every update path at 89149d40 | read-only workers; line references unchecked |
 
 ## Risks and unknowns
-- Open: the owner has not confirmed the DECISIONS.md lines of 2026-12-28 marked as the agent's choice (shared-definitions, entry-counts-every-user, go-indirect-scope, single-update-asks, lower-version-that-fits, rows-show-what-u-writes). With single-update-asks, CLI `update PACKAGE` of a package on a shared Maven property exits 4 until `--include-needed` is passed.
-- Open: which steps land before 2.0 stable. Recommended: 1 to 5 before, 6 after with the NuGet review. Until step 6, NuGet in CLI `update` stays on nested runs.
-- Open: does the `stable` update target stay? Under it `u` and `Ctrl+U` write versions a project's platform may not use, which the goal argues against; `dotnet package update` writes the same, and `--update-target stable` is in v1.12.0's docs, so removing it breaks scripts. Under it `update PACKAGE` and `add` also pass another NuGet package's limit without a warning. Asked, not answered.
-- Step 6 is sized at 1,300 to 1,900 lines added and 2,300 to 2,800 deleted, which its author says could be off by half. Owner answers it needs: what `skipped` counts, `add --version` with no source, `add` of a package already there, and whether one target without metadata fails the command.
+- The owner confirmed the 2026-12-28 decisions on 2026-12-28 and noted that `update PACKAGE` may ask y/n instead of needing `--include-needed`: it does on a terminal (`confirmNeeded`, `canAsk` in guget/cli_scope.go; read, not run), and exits 4 with the data only when nobody can answer.
+- Open: the definitions of the update-target names (DECISIONS.md 2026-12-28-update-target-names). Today: `compatible-stable`, `compatible` (prereleases count), `stable` (ignores what the project can use). A proposal is with the owner.
+- Step 6 is sized at 1,300 to 1,900 lines added and 2,300 to 2,800 deleted, which its author says could be off by half. Its four open points are settled by 2026-12-28-two-interfaces: `skipped`, `add --version`, `add` of a package already there and a target without metadata behave as on the shared path.
 - Decided by the supervisor from the group rule, 2026-12-28, not yet confirmed by the owner: in CLI `update` a group's manifests and its lockfile are one transaction, so a failed manifest write rolls the group back whole. Read-only guards do not join groups. When one group fails the others go on and the exit code stays `ExitWrite`. The TUI writes buffered and the CLI flushed, as before.
 - In a batch a package that failed in one group is left out of later groups and keeps what earlier groups saved, so the result depends on group order (`TestBatchLeavesAFailedPackageOutOfLaterFiles`). A failed NuGet write still stops CLI `update` before the other ecosystems, until step 6.
 - Decided by the supervisor for step 4, 2026-12-28, not yet confirmed by the owner: a package a source did not answer for stays in every project in scope (2026-12-17-unchecked); unlinked projects with different registries each move to their own newest.
-- Open, with the answer the work assumes: add or remove with some refusals stays as it is (the CLI refuses all, the TUI writes the rest).
+- Add or remove with some refusals differs today (the CLI refuses all, the TUI writes the rest); by 2026-12-28-two-interfaces the CLI follows the TUI, in step 6's add and remove stages.
 - `Ctrl+U`, `u` and `U` settle on the TUI's event loop, once per press and once more after each read: about 0.1 to 0.35 s at 200 projects in `BenchmarkSettle`. Not measured on a real large solution.
