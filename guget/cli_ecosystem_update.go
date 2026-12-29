@@ -603,7 +603,9 @@ func (r *cliRuntime) ecoMutationPlan(doc *planDocument, args cliArgs, changes []
 	doc.LockfilesBehind = lockfilesBehind(doc.Workspace, behind, projects, moves, len(changes) > 0)
 	for i := range doc.LockfilesBehind {
 		row := &doc.LockfilesBehind[i]
-		row.unimported = unimportedAdd(row.ProjectPath, doc.Changes, changes, touched)
+		if row.unimported = unimportedAdd(row.ProjectPath, doc.Changes, changes, touched); row.unimported != "" {
+			row.Restore = ""
+		}
 	}
 	warnings := lockfileWarnings(doc.Workspace, doc.LockfilesBehind, moves, len(changes) > 0)
 	if hint := workspaceRestoreHint(doc.Workspace, changes, touched, projects, pending, doc.LockfilesBehind); hint != "" {
@@ -700,7 +702,8 @@ type lockfileBehindRow struct {
 	// PendingMoves are the moves inside declared specs that wait for a
 	// restore, which only --restore on the same command makes.
 	PendingMoves []pendingMoveRow `json:"pendingMoves"`
-	// Restore is the command that brings the lockfile up to date.
+	// Restore is the command that brings the lockfile up to date, or ""
+	// when it would drop the module the edit adds (unimported).
 	Restore string `json:"restore"`
 	// what names what the restore brings up to date, for warnings: the
 	// lockfile, or LibMan's libraries for a project with no lockfile.
@@ -782,7 +785,7 @@ func lockfileWarnings(workspace string, rows []lockfileBehindRow, moves []pendin
 			continue
 		}
 		if row.unimported != "" {
-			warnings = append(warnings, fmt.Sprintf("%s is behind: import %s, then run %s, which drops a module no package needs; add --restore keeps it", row.what, row.unimported, row.Restore))
+			warnings = append(warnings, fmt.Sprintf("%s is behind: import %s, then run guget restore --file %s, which drops a module no package needs; add --restore keeps it", row.what, row.unimported, relOrAbs(workspace, row.ProjectPath)))
 			continue
 		}
 		lockfiles = append(lockfiles, row.what)

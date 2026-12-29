@@ -179,11 +179,11 @@ func TestGoAddWithRestoreKeepsTheModule(t *testing.T) {
 // module the code imports stays, and gets the usual warning.
 func TestGoAddWarnsThatALaterRestoreDropsAnUnimportedModule(t *testing.T) {
 	const later = "or run guget restore --file go.mod later"
-	for _, c := range []struct{ name, code, want string }{
+	for _, c := range []struct{ name, code, want, restore string }{
 		{"unimported", "package main\n\nfunc main() {}\n",
-			"go.sum is behind: import example.com/new, then run guget restore --file go.mod, which drops a module no package needs; add --restore keeps it"},
+			"go.sum is behind: import example.com/new, then run guget restore --file go.mod, which drops a module no package needs; add --restore keeps it", ""},
 		{"imported", "package main\n\nimport _ \"example.com/new/sub\"\n\nfunc main() {}\n",
-			"Guget runs no package manager; to bring go.sum up to date, pass --restore, " + later},
+			"Guget runs no package manager; to bring go.sum up to date, pass --restore, " + later, "guget restore --file go.mod"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			root := goAddProject(t, c.code)
@@ -194,6 +194,9 @@ func TestGoAddWarnsThatALaterRestoreDropsAnUnimportedModule(t *testing.T) {
 			doc := decodePlan(t, stdout)
 			if !slices.Contains(doc.Warnings, c.want) {
 				t.Errorf("warnings %q, want %q", doc.Warnings, c.want)
+			}
+			if rows := doc.LockfilesBehind; len(rows) != 1 || rows[0].Restore != c.restore {
+				t.Errorf("lockfilesBehind %+v, want one with restore %q", rows, c.restore)
 			}
 			if c.name == "unimported" && strings.Contains(stderr, later) {
 				t.Errorf("stderr recommends the restore:\n%s", stderr)

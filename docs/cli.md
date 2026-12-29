@@ -1870,7 +1870,7 @@ without a package merges every project's entries.
 | `lockfile` | Absolute lockfile path, or an empty string for a project without one: LibMan libraries, or an npm project before its first install. |
 | `edited` | `true` when the command edited the project's manifests. |
 | `pendingMoves` | The moves inside the declared range that did not run, each with `package`, `version`, and `command`, the `guget update … --restore` that makes the move. `[]` when none wait. |
-| `restore` | The `guget restore` command that brings the lockfile up to date. |
+| `restore` | The `guget restore` command that brings the lockfile up to date, or an empty string after an `add` of a Go module no code imports, which a separate restore would drop. |
 
 Some tools load code the project provides while they resolve, also in a
 restore: pnpm loads the project's `.pnpmfile.cjs`, and `yarn` hands the
