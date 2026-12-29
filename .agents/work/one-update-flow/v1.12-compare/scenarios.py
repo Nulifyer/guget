@@ -404,6 +404,7 @@ S("E", "E-partial-source", "update when one of two sources fails", off({APP: pro
 # Which row of docs/upgrading.md names the difference a scenario outside group A shows.
 NAMED = [
     (r"^C-.*-bulk-dry$", W + "`update` with no package"),
+    (r"^E-version-unknown$", U + "`--version` with a version the sources of a project do not have"),
     (r"^C-cpm-update-file$", U + "`--file` for one of several projects that share a central version"),
     (r"^C-property-(list|outdated)", Q + "`versionOwner` and `ownerPath` of a version set by a property"),
     (r"^C-property-(update|bulk)", W + "`update` of a version that a property sets"),
