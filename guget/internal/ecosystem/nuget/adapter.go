@@ -391,12 +391,14 @@ func (a *Adapter) importedProject(file *msbuild.ParsedProject, projects []*msbui
 	consumers := consumersOf(projects, file.FilePath)
 	out.Platforms = consumerPlatforms(consumers)
 	refs := file.Packages.ToSlice()
-	sort.Slice(refs, func(i, j int) bool { return strings.ToLower(refs[i].Name) < strings.ToLower(refs[j].Name) })
+	slices.SortFunc(refs, func(a, b msbuild.PackageReference) int {
+		return cmp.Or(strings.Compare(strings.ToLower(a.Name), strings.ToLower(b.Name)), strings.Compare(a.Requested, b.Requested), strings.Compare(a.PrivateAssets, b.PrivateAssets), strings.Compare(a.Name, b.Name))
+	})
 	entries := map[string]int{}
 	for _, ref := range refs {
 		entries[strings.ToLower(ref.Name)]++
 	}
-	for _, ref := range refs {
+	describe := func(ref msbuild.PackageReference) ecosystem.Dependency {
 		dep := ecosystem.Dependency{
 			Name:          ref.Name,
 			Kind:          "PackageVersion",
@@ -428,15 +430,29 @@ func (a *Adapter) importedProject(file *msbuild.ParsedProject, projects []*msbui
 			dep.Source, dep.SourceName = onlySourceFor(sources.Mapping, sources.Sources, paths, ref.Name)
 		}
 		dep.Remote = dep.Source == ""
+		return dep
+	}
+	for i, ref := range refs {
 		groups := versionGroups(file, ref.Name)
 		if len(groups) == 0 || len(groups) == 1 && groups[0].Sites[0].Frameworks == nil {
-			out.Dependencies = append(out.Dependencies, dep)
+			out.Dependencies = append(out.Dependencies, describe(ref))
 			continue
+		}
+		if i > 0 && strings.EqualFold(refs[i-1].Name, ref.Name) {
+			continue // the package's first reference listed every group
 		}
 		for _, group := range groups {
 			// Each entry the projects' frameworks read, as a project reading
-			// the file lists them (references).
-			own, text := dep, group.Sites[0].Text
+			// the file lists them (references). Its kind is that of the
+			// reference with its version.
+			text, declared := group.Sites[0].Text, ref
+			for _, other := range refs[i : i+entries[strings.ToLower(ref.Name)]] {
+				if other.Requested == text {
+					declared = other
+					break
+				}
+			}
+			own := describe(declared)
 			own.Spec, own.EffectiveSpec, own.Pinned = text, text, msbuild.IsExactLock(text)
 			own.Held = !own.Pinned && nugetversion.Held(text)
 			own.Condition = frameworkCondition(group.Frameworks)

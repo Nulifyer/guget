@@ -58,10 +58,7 @@ func TestSharersReadTheDeclarationWhereItIsWritten(t *testing.T) {
 			var got []string
 			for _, project := range projects {
 				for _, dep := range project.Dependencies {
-					// The file lists its entries once for each version text.
-					if text := sharerText(a, project, dep); !slices.Contains(got, text) {
-						got = append(got, text)
-					}
+					got = append(got, sharerText(a, project, dep))
 				}
 			}
 			if !slices.Equal(got, tc.want) {
