@@ -1265,7 +1265,7 @@ Plan rows, in `changes`, have these fields:
 
 | Field | Meaning |
 | --- | --- |
-| `operation` | `add reference`, `add central version` (the version goes to a file for several projects: `Directory.Packages.props`, or a pnpm or Gradle catalog), `update version`, `update property` (the version is in an MSBuild or Maven property or a Gradle variable), `remove reference`, `skip (pinned)` (an exact pin that `update` without a package leaves), or `unchanged` (nothing newer). Other ecosystems have one row per file, `update lockfile` for each package that moves in a lockfile, written by Guget or, for an update inside the declared range, by the package manager (see [lockfiles follow a restore](#lockfiles-follow-a-restore)), and `delete file` for each installed file a LibMan remove deletes. |
+| `operation` | `add reference`, `add central version` (the version goes to a file for several projects: `Directory.Packages.props`, or a pnpm or Gradle catalog), `update version`, `update property` (the version is in an MSBuild or Maven property or a Gradle variable), `remove reference`, `skip (pinned)` (an exact pin that `update` without a package leaves), or `unchanged` (nothing newer). Other ecosystems have one row per file, `update lockfile` for each declared package, or vulnerable transitive package you asked to fix, that moves in a lockfile (the transitive packages that move with it are not listed), written by Guget or, for an update inside the declared range, by the package manager (see [lockfiles follow a restore](#lockfiles-follow-a-restore)), and `delete file` for each installed file a LibMan remove deletes. |
 | `package` | Package ID. |
 | `version` | Version written, the current version for a skip or `unchanged`, or an empty string for a removal and for an added reference whose version is in the central file. |
 | `path` | File the operation edits: for `update lockfile`, the lockfile. |
@@ -1755,9 +1755,11 @@ project's lockfile, as its package manager would after the edit; the
 [TUI](tui.md#lockfiles-follow-a-restore) lists the lockfiles Guget writes.
 Guget never creates a lockfile. Without `--restore` they run no package
 manager, as the TUI's edits run none. A written lockfile's plan rows are
-`update lockfile`, one for each lockfile and package version, also for `update`
-without a package, and it is not in `lockfilesBehind`. A dry run writes and
-runs nothing.
+`update lockfile`, one for each lockfile and version of a declared package,
+also for `update` without a package. The transitive packages that move with
+them have no row, so `git diff` on the lockfile can show many more changes
+than the plan. A written lockfile is not in `lockfilesBehind`. A dry run
+writes and runs nothing.
 
 After `--version`, `package-lock.json`, `bun.lock`, `Cargo.lock`, `uv.lock`,
 `poetry.lock`, `pdm.lock`, or pip-compile's output can end at another version
