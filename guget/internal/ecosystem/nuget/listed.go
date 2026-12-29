@@ -102,6 +102,19 @@ func (a *Adapter) AuditSourcesWithoutData() []string {
 	return names
 }
 
+// DefinedFor are the target frameworks of project that dep, one of several
+// definitions of its package, gives a version to, or nil when there is one
+// definition for all.
+func (a *Adapter) DefinedFor(project ecosystem.Project, dep ecosystem.Dependency) []string {
+	a.mu.Lock()
+	p := a.parsed[project.Manifest]
+	a.mu.Unlock()
+	if p == nil {
+		return nil
+	}
+	return declarationFrameworks(p, dep)
+}
+
 // Frameworks are the target frameworks of project that read dep, or nil when
 // all of them do, and the ones its version has to suit: those of every
 // project that takes it from the same place.

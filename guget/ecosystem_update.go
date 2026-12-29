@@ -376,8 +376,7 @@ func (up *ecoUpdate) makeChanges(ctx context.Context, files *filePlan) (err erro
 		if _, ok := ref.project.adapter.(ecosystem.JointUpdater); !ok {
 			continue
 		}
-		dep := ref.project.project.Dependencies[ref.index]
-		key := ref.project.project.Manifest + "\x00" + dep.VersionOwner + "\x00" + strings.ToLower(dep.Name)
+		key := jointKey(ref)
 		if first, seen := jointAt[key]; seen {
 			joint[first] = append(joint[first], i)
 			joint[i] = nil
@@ -480,6 +479,27 @@ func (up *ecoUpdate) makeChanges(ctx context.Context, files *filePlan) (err erro
 		return nil
 	}
 	return up.writeLocks(ctx, locks)
+}
+
+// jointKey is the same for the declarations one change writes together
+// (ecosystem.JointUpdater).
+func jointKey(ref ecoRef) string {
+	dep := ref.project.project.Dependencies[ref.index]
+	return ref.project.project.Manifest + "\x00" + dep.VersionOwner + "\x00" + strings.ToLower(dep.Name)
+}
+
+// writtenWith are the declarations the edit of ref to version writes, and the
+// version of each: ref, or all those one change writes together.
+func (up *ecoUpdate) writtenWith(ref ecoRef, version string) (refs []ecoRef, versions []string) {
+	if _, ok := ref.project.adapter.(ecosystem.JointUpdater); ok && slices.Contains(up.edited, ref) {
+		for i, other := range up.edited {
+			if other.project == ref.project && jointKey(other) == jointKey(ref) {
+				refs, versions = append(refs, other), append(versions, up.versions[i])
+			}
+		}
+		return refs, versions
+	}
+	return []ecoRef{ref}, []string{version}
 }
 
 // planDependentLocks adds to locks the lockfile of each project that

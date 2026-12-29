@@ -391,12 +391,22 @@ func readOnlyNote(up ecoUpdate, packageID string) string {
 	return fmt.Sprintf("%d read-only declaration(s) of %s left unchanged: %s", up.readOnly, packageID, strings.TrimSuffix(up.readOnlyReason, "."))
 }
 
+// frameworkOf names the target frameworks ref gives a version to, when its
+// package has a version for each: "net8.0", or "".
+func frameworkOf(ref ecoRef) string {
+	adapter, ok := ref.project.adapter.(*nuget.Adapter)
+	if !ok {
+		return ""
+	}
+	return strings.Join(adapter.DefinedFor(ref.project.project, ref.project.project.Dependencies[ref.index]), ", ")
+}
+
 // updateVersionRow is the plan row of ref moving to version in path. A version a
 // property holds is written there: the row names the property and the other
 // packages that take theirs from it.
 func updateVersionRow(up ecoUpdate, ref ecoRef, version, path string) nuget.PlanRow {
 	id, dep := ref.project.project.Ecosystem, ref.project.project.Dependencies[ref.index]
-	row := nuget.PlanRow{Operation: "update version", Package: dep.Name, Version: version, Path: path}
+	row := nuget.PlanRow{Operation: "update version", Package: dep.Name, Version: version, Path: path, TargetFramework: frameworkOf(ref)}
 	if dep.Via != ecosystem.ViaProperty || dep.VersionRef == "" || !samePath(path, dep.VersionOwner) {
 		return row
 	}
@@ -425,13 +435,16 @@ func updateRows(up ecoUpdate, packageID string) []nuget.PlanRow {
 			continue // only checked, not written
 		}
 		dep := up.changeRefs[i].project.project.Dependencies[up.changeRefs[i].index]
-		row := updateVersionRow(up, up.changeRefs[i], up.changeVersions[i], change.Path)
-		if slices.Contains(up.with, up.changeRefs[i]) {
-			row.RaisedBy = packageID
-		}
-		// Two lines of one file moving to one version are one row.
-		if !slices.Contains(rows, row) {
-			rows = append(rows, row)
+		refs, versions := up.writtenWith(up.changeRefs[i], up.changeVersions[i])
+		for k, ref := range refs {
+			row := updateVersionRow(up, ref, versions[k], change.Path)
+			if slices.Contains(up.with, ref) {
+				row.RaisedBy = packageID
+			}
+			// Two lines of one file moving to one version are one row.
+			if !slices.Contains(rows, row) {
+				rows = append(rows, row)
+			}
 		}
 		for _, raised := range raisedRows(up.changeRefs[i].project.adapter, change, dep.Name) {
 			if !slices.Contains(rows, raised) {
@@ -460,10 +473,13 @@ func updateRows(up ecoUpdate, packageID string) []nuget.PlanRow {
 	moveRows := make(map[nuget.PlanRow]bool)
 	for i, ref := range up.lockRefs {
 		dep := ref.project.project.Dependencies[ref.index]
-		row := nuget.PlanRow{Operation: lockfileMoveOperation, Package: dep.Name, Version: up.lockVersions[i], Path: ref.project.project.Lockfile}
-		if !moveRows[row] {
-			moveRows[row] = true
-			rows = append(rows, row)
+		_, versions := up.writtenWith(ref, up.lockVersions[i])
+		for _, version := range versions {
+			row := nuget.PlanRow{Operation: lockfileMoveOperation, Package: dep.Name, Version: version, Path: ref.project.project.Lockfile}
+			if !moveRows[row] {
+				moveRows[row] = true
+				rows = append(rows, row)
+			}
 		}
 	}
 	for i, ref := range up.moved {
@@ -476,24 +492,27 @@ func updateRows(up ecoUpdate, packageID string) []nuget.PlanRow {
 	}
 	// Name each file left alone because nothing newer
 	// qualifies, and each file whose exact pin --all passed over, once per
-	// file.
-	seen := make(map[string]bool)
+	// file, or once for each framework's version in it.
+	type place struct{ owner, framework string }
+	seen := make(map[place]bool)
 	for i, ref := range up.unchanged {
 		dep := ref.project.project.Dependencies[ref.index]
-		if seen[dep.VersionOwner] {
+		at := place{dep.VersionOwner, frameworkOf(ref)}
+		if seen[at] {
 			continue
 		}
-		seen[dep.VersionOwner] = true
-		rows = append(rows, nuget.PlanRow{Operation: nuget.UnchangedOperation, Package: dep.Name, Version: up.unchangedVersions[i], Path: dep.VersionOwner})
+		seen[at] = true
+		rows = append(rows, nuget.PlanRow{Operation: nuget.UnchangedOperation, Package: dep.Name, Version: up.unchangedVersions[i], Path: dep.VersionOwner, TargetFramework: at.framework})
 	}
-	seenPins := make(map[string]bool)
+	seenPins := make(map[place]bool)
 	for _, ref := range up.pins {
 		dep := ref.project.project.Dependencies[ref.index]
-		if seenPins[dep.VersionOwner] {
+		at := place{dep.VersionOwner, frameworkOf(ref)}
+		if seenPins[at] {
 			continue
 		}
-		seenPins[dep.VersionOwner] = true
-		rows = append(rows, nuget.PlanRow{Operation: nuget.PinnedSkipOperation, Package: dep.Name, Version: dep.Spec, Path: dep.VersionOwner})
+		seenPins[at] = true
+		rows = append(rows, nuget.PlanRow{Operation: nuget.PinnedSkipOperation, Package: dep.Name, Version: dep.Spec, Path: dep.VersionOwner, TargetFramework: at.framework})
 	}
 	return rows
 }

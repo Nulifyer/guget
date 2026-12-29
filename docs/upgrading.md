@@ -62,7 +62,7 @@ press `v` and pick a version.
 | `update` with no package | Exit 1 | Updates [every outdated package](cli.md#update-every-outdated-package) |
 | `add PACKAGE` with no version flag, or with `--latest` | Exit 1 | Adds the update target |
 | `update` of a version that a property sets, such as one in `Directory.Build.props` | Exit 4 | Edits the property |
-| `update` of a package with one version per target framework | Exit 4 | Edits each to its own target |
+| `update` of a package with one version per target framework | Exit 4 | Edits each to its own target. `changes` has a row for each, with the framework in the new `targetFramework` key |
 | `update` of a package that no project references directly | Exit 4 | [Fixes a vulnerable one](cli.md#fix-a-vulnerable-transitive-package), or updates the [central version that pins it](cli.md#nuget-transitive-pins) |
 
 ## Updates that hold back

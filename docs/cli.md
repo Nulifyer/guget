@@ -1253,6 +1253,7 @@ Plan rows, in `changes`, have these fields:
 | `sharedWith` | For `update property`, the other packages whose version that property also sets, separated by commas. Left out otherwise. |
 | `raisedBy` | For an `update version` or `add reference` row that the edit of another package makes too, that package: Go raises and adds the requirements a new version needs, as `go get` does, and other ecosystems move the [packages that must move too](#packages-that-must-move-too) and those that [share a version](#packages-that-share-a-version). Left out otherwise. |
 | `projectPath` | The manifest of the project whose declaration moves, when [you did not ask to update that project](#packages-that-share-a-version). Left out otherwise. |
+| `targetFramework` | The target framework the version is for, when the project has a version of the package for each. Such an update has one row for each version. Several frameworks that share one are separated by commas. Left out otherwise. |
 
 The document also has `lockfilesBehind`, the projects whose lockfiles the
 command leaves behind; see

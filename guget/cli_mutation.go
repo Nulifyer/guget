@@ -78,7 +78,7 @@ var planColumns = []cliColumn{{"OPERATION", "operation"}, {"PACKAGE", "package"}
 
 // planColumnsFor are the table columns of rows: planColumns, then the
 // property an update writes and the other packages it also sets, when an
-// update writes a property.
+// update writes a property, and other fields some row has.
 func planColumnsFor(rows []nuget.PlanRow) []cliColumn {
 	columns := planColumns
 	if slices.ContainsFunc(rows, func(row nuget.PlanRow) bool { return row.Property != "" }) {
@@ -89,6 +89,9 @@ func planColumnsFor(rows []nuget.PlanRow) []cliColumn {
 	}
 	if slices.ContainsFunc(rows, func(row nuget.PlanRow) bool { return row.ProjectPath != "" }) {
 		columns = append(slices.Clone(columns), cliColumn{"PROJECT", "projectPath"})
+	}
+	if slices.ContainsFunc(rows, func(row nuget.PlanRow) bool { return row.TargetFramework != "" }) {
+		columns = append(slices.Clone(columns), cliColumn{"FRAMEWORK", "targetFramework"})
 	}
 	return columns
 }

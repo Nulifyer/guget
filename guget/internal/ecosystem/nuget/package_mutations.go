@@ -63,6 +63,9 @@ type PlanRow struct {
 	// ProjectPath is the manifest of a project the update was not asked
 	// for, whose declaration moves because it takes its version from Path.
 	ProjectPath string `json:"projectPath,omitempty"`
+	// TargetFramework names the target frameworks the row's version is for,
+	// comma-separated, when the package has a version for each.
+	TargetFramework string `json:"targetFramework,omitempty"`
 }
 
 // PinnedSkipOperation marks a plan row for an exact pin that a bulk update left
