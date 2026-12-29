@@ -608,7 +608,9 @@ func outsideUsers(sharers *sharers, refs []Ref) []Ref {
 func unreadUser(ref Ref, users []Ref, unknown func(Ref) bool, beside map[*Project]string) string {
 	users = slices.DeleteFunc(users, func(u Ref) bool { return u.Dependency().Role == ecosystem.RoleIndirect })
 	for _, u := range users {
-		if u != ref && !u.Project.Imported && unknown(u) {
+		// An imported file's own entry counts here only as a pin: the projects
+		// that reference the package are users of their own.
+		if u != ref && (!u.Project.Imported || len(u.Dependency().PinsFor) > 0) && unknown(u) {
 			return fmt.Sprintf("%s (%s in %s)", sourceSaid(u), u.Dependency().Name, u.Project.Name)
 		}
 	}
