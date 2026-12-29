@@ -362,7 +362,14 @@ func (a *Adapter) Load(root string, files []string) ([]ecosystem.Project, []stri
 		a.rust[path] = a.workspaceRust(ws, path, lockDir, memberOf, load)
 		a.mu.Unlock()
 		if project.Lockfile == "" && len(project.Dependencies) > 0 {
-			note(fmt.Sprintf("%s has no Cargo.lock, so installed versions are unknown; Cargo writes it on the next build, or run cargo generate-lockfile there", lockDir))
+			manifest := path
+			if ws != nil {
+				manifest = ws.root.path
+			}
+			if rel, err := filepath.Rel(root, manifest); err == nil && within(root, manifest) {
+				manifest = filepath.ToSlash(rel)
+			}
+			note(fmt.Sprintf("%s has no Cargo.lock, so installed versions are unknown; Cargo writes it on the next build, or run cargo generate-lockfile there", manifest))
 		}
 		cfg := a.cargoConfig(dir)
 		for _, w := range cfg.warnings {

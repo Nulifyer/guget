@@ -23,7 +23,7 @@ func (a *Adapter) Fixes() []ecosystem.FixKind {
 // once: the one version can replace, inside the same compatible series.
 func (a *Adapter) LockMove(project ecosystem.Project, name, version string) ([]ecosystem.Command, error) {
 	if project.Lockfile == "" {
-		return nil, fmt.Errorf("%s has no Cargo.lock to move %s in", project.Manifest, name)
+		return nil, fmt.Errorf("%s has no Cargo.lock to move %s in", filepath.Base(project.Manifest), name)
 	}
 	if _, err := parseVersion(version); err != nil {
 		return nil, fmt.Errorf("%q is not a version: %w", version, err)

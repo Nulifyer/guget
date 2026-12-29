@@ -148,7 +148,7 @@ func TestOverrideRefusals(t *testing.T) {
 	writeFiles(t, root, map[string]string{"package.json": "{\"packageManager\": \"pnpm@11.0.0\"}\n"})
 	p.Tool = "pnpm"
 	p.Lockfile = filepath.Join(root, "pnpm-lock.yaml")
-	if _, err := a.Override(context.Background(), nil, p, "qs", "6.7.3"); !errors.Is(err, ecosystem.ErrUnsupportedFix) {
+	if _, err := a.Override(context.Background(), nil, p, "qs", "6.7.3"); !errors.Is(err, ecosystem.ErrUnsupportedFix) || !strings.Contains(err.Error(), "no pnpm-workspace.yaml beside pnpm-lock.yaml") {
 		t.Errorf("pnpm 11 without pnpm-workspace.yaml: %v", err)
 	}
 }

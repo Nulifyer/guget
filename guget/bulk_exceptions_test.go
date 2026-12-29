@@ -47,7 +47,7 @@ func TestIncludePinnedKeepsARangeItCannotRewrite(t *testing.T) {
 				t.Errorf("with the flag: exit %d, moves %q, want %q and one %q\n%s", code, got, tc.moves, kept, stderr)
 			}
 			file := "one/" + map[string]string{"NuGet": "one.csproj", "npm": "package.json", "Cargo": "Cargo.toml"}[tc.name]
-			if code, got, stderr := run("update", tc.alone, "--file", filepath.FromSlash(file), "--include-pinned"); code != ExitRefused || len(got) > 0 || !strings.Contains(stderr, "a range Guget cannot rewrite") {
+			if code, got, stderr := run("update", tc.alone, "--file", filepath.FromSlash(file), "--include-pinned"); code != ExitRefused || len(got) > 0 || !strings.Contains(stderr, "a range Guget cannot rewrite; edit "+file+" by hand") {
 				t.Errorf("the package alone: exit %d, moves %q\n%s", code, got, stderr)
 			}
 		})

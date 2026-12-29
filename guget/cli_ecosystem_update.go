@@ -110,7 +110,7 @@ func (r *cliRuntime) planEcoUpdateCommand(ctx context.Context, inv *cliInvocatio
 	}
 	var one singleUpdate
 	settle := func() ecoUpdate {
-		one = updateOne(projects, request, func(path string) string { return path })
+		one = updateOne(projects, request, func(path string) string { return relOrAbs(doc.Workspace, path) })
 		return one.ecoUpdate
 	}
 	up := settle()

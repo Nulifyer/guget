@@ -1,6 +1,7 @@
 package npm
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -120,7 +121,8 @@ func (a *Adapter) Override(_ context.Context, pending []edit.Change, project eco
 	if chosen < 0 {
 		// pnpm 11 reads overrides from pnpm-workspace.yaml alone; guget
 		// edits files and does not create them.
-		return nil, ecosystem.UnsupportedFix("no %s in %s to write the override in", sources[0].file, rootDir)
+		beside := cmp.Or(project.Lockfile, project.WorkspaceRoot, project.Manifest)
+		return nil, ecosystem.UnsupportedFix("no %s beside %s to write the override in", sources[0].file, filepath.Base(beside))
 	}
 	source := sources[chosen]
 	file := filepath.Join(rootDir, source.file)

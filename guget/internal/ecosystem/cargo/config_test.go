@@ -261,12 +261,12 @@ func TestMissingLockfileWarning(t *testing.T) {
 	if len(projects) != 6 {
 		t.Fatalf("%d projects", len(projects))
 	}
-	want := []string{root, filepath.Join(root, "lonely")}
+	want := []string{"Cargo.toml", "lonely/Cargo.toml"}
 	if len(warnings) != len(want) {
 		t.Fatalf("warnings = %q", warnings)
 	}
-	for i, dir := range want {
-		if !strings.HasPrefix(warnings[i], dir+" has no Cargo.lock") {
+	for i, manifest := range want {
+		if !strings.HasPrefix(warnings[i], manifest+" has no Cargo.lock") {
 			t.Errorf("warning %d = %q", i, warnings[i])
 		}
 	}

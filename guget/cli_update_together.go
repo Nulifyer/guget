@@ -47,7 +47,7 @@ func (r *cliRuntime) updateTogether(ctx context.Context, inv *cliInvocation, doc
 	reasons := make([]string, len(packages))
 	refuse := func(i int, code ExitCode) { refused[i], reasons[i] = code, own.failure }
 	for i, p := range packages {
-		if refusal := p.up.holdRefusal(show); refusal != "" {
+		if refusal := p.up.holdRefusal(func(path string) string { return relOrAbs(doc.Workspace, show(path)) }); refusal != "" {
 			refuse(i, own.fail(ExitRefused, "edit refused: %s", refusal))
 			continue
 		}
