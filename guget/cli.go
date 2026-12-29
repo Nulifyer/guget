@@ -243,12 +243,13 @@ func mutationVerbSpec(verb string, order int) cliVerbSpec {
 				"Other ecosystems keep the declaration's style: ^1.2.3 updated to 2.0.0 becomes ^2.0.0."},
 			helpTopic{"Packages that must move too", "When the new version needs another declared package newer, as @vitest packages need vitest, update asks once, listing every one, and writes them all in one edit or none.\n" +
 				"It asks only on a terminal and never with --format json or jsonl: there it exits 4 and lists them in alsoUpdates. --include-needed says yes in advance, with --include-pinned when one is pinned. --dry-run lists them without asking.\n" +
+				"Outside NuGet it asks the same way before it moves a pin of PACKAGE, and on a terminal when one of the package's sources failed.\n" +
 				"--version writes PACKAGE alone."},
 			helpTopic{"Scope", "Without --file, update covers every project that references PACKAGE, as U does in the TUI. The workspace is the current directory or --project, so running it in one project's directory covers that project. --all says the same. When more than one ecosystem declares PACKAGE, choose one with --ecosystem."},
 			helpTopic{"Without PACKAGE", "update moves every outdated package the projects of the workspace, or the --file targets, declare to its update target: the packages guget list --outdated reports, Go // indirect requirements included.\n" +
 				"Exact pins are skipped, and a pinned range moves only inside itself and is skipped when nothing newer is inside it, unless --include-pinned is given.\n" +
 				"Each package is planned and written on its own; with --restore, one restore runs at the end: of every project of the edited ecosystems, or of the --file targets and the projects their edits affect."},
-			helpTopic{"Exact pins", "Exact pins are skipped, and one in a manifest named with --file is refused (exit 4), unless --include-pinned is given, which moves it keeping its form.\n" +
+			helpTopic{"Exact pins", "Without PACKAGE, exact pins are skipped. update PACKAGE asks before it moves one, and exits 4 and lists it in alsoUpdates where nobody can answer or with --dry-run. For NuGet it skips it, or exits 4 with --file. --include-pinned moves it, keeping its form.\n" +
 				"  NuGet, Maven\t[1.2.3]\n" +
 				"  Gradle\tstrictly or 1.2.3!!\n" +
 				"  Cargo\t=1.2.3\n" +
@@ -260,7 +261,7 @@ func mutationVerbSpec(verb string, order int) cliVerbSpec {
 				"  Python\t~=1.4, ==1.4.*, or an upper bound\n" +
 				"  NuGet\t1.2.* or a range with an upper bound\n" +
 				"  Gradle\t1.2.+\n" +
-				"Each moves only inside its range, keeping its form. A version past it, from --version or nothing newer inside, is skipped, or exits 4 with --file, unless --include-pinned is given, which rewrites the range in its own form (~5.4.2 to ~7.0.2).\n" +
+				"Each moves only inside its range, keeping its form. A version past it, from --version or nothing newer inside, takes the same answer as an exact pin, and the range is rewritten in its own form (~5.4.2 to ~7.0.2).\n" +
 				"A range with an explicit upper bound cannot be rewritten past it: edit it by hand."},
 			helpTopic{"Packages no project declares", "A PACKAGE that no project in scope declares but one resolves gets a fix plan instead, in every ecosystem but LibMan: every way to move it past its known vulnerabilities, or to --version, best first.\n" +
 				"  1.\ta lockfile move\n" +

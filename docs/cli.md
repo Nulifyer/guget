@@ -597,10 +597,8 @@ bound that the group's version is past, such as `[1.0,2.0)` with the group at
 out keeps the projects it references from moving past it, and a note says
 so: `Db: M.csproj stays at 1.0.0: S6.csproj pins Db to 1.*`. A project it
 caps still moves up to its version when it can use that version:
-`Db: M.csproj stops at 1.5.0: S6.csproj pins Db to [1.5.0]`. The TUI's `U` works
-differently: it assesses every reference in scope together, chooses one
-target, and refuses the update when a project already uses a newer version
-than that target.
+`Db: M.csproj stops at 1.5.0: S6.csproj pins Db to [1.5.0]`. The TUI's `U`
+chooses for each project in the same way.
 
 With `--file`, the update moves the projects you name only, and a warning
 names the projects linked to them by `ProjectReference` that it leaves
@@ -664,7 +662,17 @@ When every project sharing the file uses the same sources, `--version` and
 Fetching metadata stops after 30 seconds and the command exits 124, unless you
 pass `--timeout`. When no source supplies the package, the command exits 3.
 When a source fails but another answers, Guget chooses from the versions it
-has, warns, and exits 7 after the edit.
+has, warns, and exits 7 after the edit. Outside .NET, `update PACKAGE` on a
+terminal asks before that edit:
+
+```text
+$ guget update com.example:a
+https://maven.example.com/ did not answer
+Newer versions of com.example:a may be missing, and a restore may fail. Update anyway? [y/N]
+```
+
+Any answer but `y` writes nothing and exits 4. Without a terminal, and with
+`--format json` or `jsonl`, `update` does not ask and writes.
 
 When the update target passes over a version because it needs a package that
 is kept back, `update` and `add` read the dependencies of the versions they
@@ -725,7 +733,9 @@ Each `alsoUpdates` entry has `package`, `from`, `to`, `pinned`, and `path`,
 the file that sets its version. The dry run plans them in `changes` too, with
 `raisedBy` set to the package you named, and `notes` gives the flags the
 edit takes. A pinned package (`pinned: true`) also takes `--include-pinned`;
-on a terminal, the question marks it and `y` covers it.
+on a terminal, the question marks it and `y` covers it. Outside .NET, the
+question and `alsoUpdates` also list [pins of the package
+itself](#exact-pins).
 
 `--version` writes the version you name and does not ask.
 `update` without a package moves packages together where every one of them is
@@ -897,10 +907,30 @@ restore](#lockfiles-follow-a-restore). Each warning prints once for the run.
 ### Exact pins
 
 A reference pinned to one version, such as `Version="[13.0.1]"`, Cargo's
-`=1.2.3`, or Python's `===1.2.3`, is left alone by `update --all`. The plan
-lists it with the operation `skip (pinned)`, and `skipped` counts such rows.
-Updating a pin named with `--file` is refused with exit 4, in every
-ecosystem. Add `--include-pinned` to update pins in either scope; the edit
+`=1.2.3`, or Python's `===1.2.3`, moves only when you agree to it. `update`
+without a package leaves it alone and counts it in a warning.
+
+Outside .NET, `update PACKAGE` asks on a terminal, with `--version` too, as the
+TUI does:
+
+```text
+$ guget update serde
+serde is pinned:
+  =1.0.0 -> 2.0.0  pinned/Cargo.toml
+Move this pin? [y/N]
+```
+
+`y` updates the package in every project, the pinned ones included. Any other
+answer writes nothing and exits 4. Where nobody can answer, the command exits 4
+at once, writes nothing, and lists each pin in `alsoUpdates` with `package` set
+to the package you named and `pinned: true`. `--dry-run` does the same. To leave
+the pin and update the other projects, name them with `--file`.
+
+For a .NET package, `update PACKAGE` leaves a pin where it is, and the plan
+lists it with the operation `skip (pinned)`, which `skipped` counts. A pin in a
+project named with `--file` is refused with exit 4.
+
+Pass `--include-pinned` to say yes in advance, in every ecosystem. The edit
 keeps the pin's form, such as the exact-version brackets or Cargo's `=`.
 
 ### Pinned ranges
@@ -928,14 +958,24 @@ to do when the project has no lockfile. A NuGet range takes its lowest version a
 bound moves instead: `[1.0.0,2.0.0)` becomes `[1.5.0,2.0.0)`.
 
 A version past the range, from `--version` or because nothing newer is
-inside it, is a choice made on purpose. `--all` and `update` without
-a package skip it with the operation `skip (pinned)` and count it, and a
-manifest named with `--file` is refused with exit 4. `--version` inside the
-range is allowed. With `--include-pinned` the range is rewritten in its own
+inside it, is a choice made on purpose. `update` without a package skips the
+range and counts it. `update PACKAGE` treats it as [an exact pin](#exact-pins):
+outside .NET it asks or exits 4, and for a .NET package it skips the range, or
+exits 4 for a project named with `--file`. `--version` inside the range is
+allowed.
+
+Outside .NET, `update PACKAGE` goes past a range only when no project in scope
+has anything newer to move to, also with `--include-pinned`. While one has, the
+others stay: with `~1.0.4` in one project and `~1.0.0` in another, only the
+second moves, to `~1.0.4`.
+
+Past the range, it is rewritten in its own
 form: `~5.4.2` becomes `~7.0.2`, `18.x` becomes `19.x`, `~=1.4` becomes
 `~=2.1`, and `1.2.*` becomes `2.1.*`. A range with an explicit upper bound,
 such as `>=3.0.0 <3.3.0`, `>=1.2,<2`, or `[1.0,2.0)`, has no form to move:
 going past it is refused, and the message says to edit the range by hand.
+Outside .NET that refuses the whole update: `--version 2.0.0` writes no project
+when one of them has `>=1.0.0 <1.1.0`.
 
 ## Choose project scope
 
@@ -1513,13 +1553,11 @@ it](#packages-that-share-a-version). Each other declaration
 moves to its own target, and a declaration already at or past its target is
 left alone, so `update` never lowers a version. Exact pins, such as Cargo's
 `=1.2.3`, Python's `===1.2.3`, Maven's `[1.2.3]`, or Gradle's `1.2.3!!`,
-follow the TUI: `--all` and `update` without a package leave them where they
-are, the plan lists each file with the operation `skip (pinned)`, and
-`skipped` counts them, unless you pass `--include-pinned`. A pin in a
-manifest named with `--file` is refused with exit 4, as in NuGet, unless you
-pass `--include-pinned`, which moves it and keeps its form. A [pinned range](#pinned-ranges), such as npm's
-`~1.2.3` or Python's `~=1.4`, moves only inside itself; going past it with
-`--file` exits 4 in every ecosystem unless you pass `--include-pinned`.
+follow the TUI: `update` without a package leaves them where they are, and
+`update PACKAGE` [asks, or exits 4](#exact-pins) when nobody can answer, unless
+you pass `--include-pinned`. A [pinned range](#pinned-ranges), such as npm's
+`~1.2.3` or Python's `~=1.4`, moves inside itself without a question; going past
+it takes the same answer as an exact pin.
 
 When more than one ecosystem declares the package, such as a NuGet package
 and an npm package with the same name, `update` exits 4 and asks for
@@ -1929,7 +1967,7 @@ The rows sit under a key named for the command:
 | `graph` | `nodes` | `workspace`, `package`, `hops`, `warnings` |
 | `sources` | `sources` | `workspace`, `warnings` |
 | `search` | `results` | `workspace`, `query`, `warnings` |
-| `add`, `update`, `remove` | `changes` | `workspace`, `dryRun`, `updateTarget`, `skipped`, `changed`, `restore`, `rolledBack`, `conflicting`, `unrecovered`, `warnings`, `lockfilesBehind`, `notes` (when there is one), `alsoUpdates` (for [packages that must move too](#packages-that-must-move-too)), `removesFrom` (when a [removal](#remove-a-package) asks), `fixes` (for a [transitive fix](#fix-a-vulnerable-transitive-package)) |
+| `add`, `update`, `remove` | `changes` | `workspace`, `dryRun`, `updateTarget`, `skipped`, `changed`, `restore`, `rolledBack`, `conflicting`, `unrecovered`, `warnings`, `lockfilesBehind`, `notes` (when there is one), `alsoUpdates` (for [packages that must move too](#packages-that-must-move-too) and [pins](#exact-pins)), `removesFrom` (when a [removal](#remove-a-package) asks), `fixes` (for a [transitive fix](#fix-a-vulnerable-transitive-package)) |
 | `restore` | `projects` | `workspace`, `warnings` |
 | `detect` | `projects` | `workspace`, `ecosystems`, `manifestNames`, `manifestPatterns`, `elapsedMs`, `warnings` |
 | `config show` | `settings` | `path`, `warnings` |
@@ -2100,6 +2138,8 @@ lockfile is current, run the package manager's own frozen install, such as
 Guget never waits for an answer here: an update that moves other packages
 too exits 4 and lists them in `alsoUpdates`, and `--include-needed` moves
 them too. See [packages that must move too](#packages-that-must-move-too).
+Outside .NET, one that moves a [pin](#exact-pins) exits 4 the same way, and
+`--include-pinned` moves it.
 
 List references whose restored version is unknown:
 

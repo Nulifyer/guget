@@ -197,8 +197,8 @@ func workspaceRelative(root, path string) string {
 
 // fixCommand is the guget update that applies a transitive fix to the
 // project whose manifest is file: "guget update System.Text.Json --file
-// src/Shop.Api/Shop.Api.csproj". update needs its scope named, so a
-// command without --file would be refused.
+// src/Shop.Api/Shop.Api.csproj". Without --file, update covers every project
+// that resolves the package.
 func fixCommand(name, file string) string {
 	command := "guget update " + shellWord(name)
 	if file != "" {

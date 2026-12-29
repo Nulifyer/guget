@@ -196,7 +196,7 @@ A range narrowed on purpose, such as NuGet's `1.2.*` or `[1.0,2.0)`, npm's
 `~5.4.2` or `18.x`, or Python's `~=1.4`, is pinned by its range. The CLI's
 [pinned ranges](cli.md#pinned-ranges) list every form. `u` stays inside it,
 with no question: `~5.4.2` becomes `~5.4.5`. Going past it asks the same
-question: `U`, or `v` to a version past it, and `u` when nothing newer is
+question: `v` to a version past it, and `u` or `U` on a row with nothing newer
 inside it. The Requested column tags the row `pin`, and the detail panel shows
 the version past it with the key that goes there and `past pin`. The rewrite
 keeps the range's form: `~5.4.2` becomes `~7.0.2` and `1.2.*` becomes `2.1.*`.
@@ -400,7 +400,7 @@ line says how many; Guget looks nothing up to say so:
 ```text
 Update 25 packages?
 NuGet 6 · npm 11 · Go 4 · Cargo 3 · Python 1
-to the latest stable version, in All Projects
+to the update target, in All Projects
 12 of 25 are major updates · 2 do not support net8.0
 Skipped: 3 pinned, 2 read-only
 ```
@@ -1557,7 +1557,7 @@ The footer shows the keys of the focused panel, the same in every ecosystem:
 | --- | --- |
 | Projects | `tab/↑↓` nav, `enter` packages, `^r` reload, `r/R`, `T` deps, `/` add, `?` help, `q` quit |
 | Packages | `tab/↑↓` nav, `u/U` update/all, `^u` all packages, `v` version, `d` remove, `o/O` sort/dir, `t/T` deps, `n` notes, `r/R`, `^r` reload, `/` add, `?` help, `q` quit |
-| Detail | `tab` focus, `esc` back, `↑↓` scroll, `u/U` update/all, `a/A` stable/all, `v` version, `n` notes, `^r` reload, `r/R`, `?` help, `q` quit |
+| Detail | `tab` focus, `esc` back, `↑↓` scroll, `u/U` update/all, `v` version, `n` notes, `^r` reload, `r/R`, `?` help, `q` quit |
 
 The `r/R` label is `restore/all` whatever is selected: in every ecosystem,
 `r` restores the selection and `R` every project.

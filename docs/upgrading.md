@@ -73,6 +73,21 @@ press `v` and pick a version.
 - A floating version such as `2.8.*` stays as it is. Pass `--include-pinned`
   to move it. `update PACKAGE --latest --file` exits 4 without it, where
   v1.12.0 exited 0.
+- Outside .NET, `update PACKAGE` does not skip an exact pin as it does for a
+  .NET package. It asks on a terminal. Without one it writes nothing, exits 4,
+  and lists the pins in `alsoUpdates`, with `--version` and `--dry-run` too. Pass
+  `--include-pinned` to move them, or `--file` to leave them out. See
+  [exact pins](cli.md#exact-pins).
+- Outside .NET, `update PACKAGE --include-pinned` stays inside a pinned range
+  while any project in scope has a newer version to move to: `~1.0.0` becomes
+  `~1.0.4`, not `~2.0.0`.
+- Outside .NET, two pinned ranges named with `--file` no longer exit 4 when one
+  of them is already at its newest version. The other one moves.
+- Outside .NET, `update PACKAGE --version` past a range Guget cannot rewrite,
+  such as `>=1.0.0 <1.1.0`, exits 4 and writes no project.
+- On a terminal, `update PACKAGE` outside .NET asks before it writes when one of
+  the package's sources failed. A script still gets the edit, a warning, and
+  exit 7.
 - A range with an upper bound moves inside the bound: `[7.0.0,8.0.0)` becomes
   `[7.7.3,8.0.0)`, where v1.12.0 wrote `8.25.0`. See
   [pinned ranges](cli.md#pinned-ranges).
