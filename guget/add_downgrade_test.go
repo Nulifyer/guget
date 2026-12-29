@@ -53,6 +53,23 @@ func TestAddLeavesAVersionThatNeedsADeclaredPackageNewer(t *testing.T) {
 			files: one(fmt.Sprintf(twoFrameworks, `<ItemGroup><PackageReference Include="Y" Version="2.1.0"/></ItemGroup>`))},
 		{name: "a version for each framework", pkg: "X", want: "1.5.0", says: "X" + passed + "(one.csproj)",
 			files: one(fmt.Sprintf(twoFrameworks, `<ItemGroup Condition="'$(TargetFramework)' == 'net8.0'"><PackageReference Include="Y" Version="2.1.0"/></ItemGroup><ItemGroup Condition="'$(TargetFramework)' == 'net10.0'"><PackageReference Include="Y" Version="3.0.0"/></ItemGroup>`))},
+		{name: "a float below it", pkg: "X", files: one(netProject("Y", "2.*")), want: "1.5.0",
+			says: "X stops at 1.5.0, not 2.0.0: it needs Y >=3.0.0, declared as 2.* (one.csproj)"},
+		{name: "a float in one minor", pkg: "X", files: one(netProject("Y", "2.1.*")), want: "1.5.0",
+			says: "X stops at 1.5.0, not 2.0.0: it needs Y >=3.0.0, declared as 2.1.* (one.csproj)"},
+		{name: "a range below it", pkg: "X", files: one(netProject("Y", "[2.0.0,3.0.0)")), want: "1.5.0",
+			says: "X stops at 1.5.0, not 2.0.0: it needs Y >=3.0.0, declared as [2.0.0,3.0.0) (one.csproj)"},
+		{name: "an open range, which restore takes the lowest of", pkg: "X", files: one(netProject("Y", "[2.0.0,)")), want: "1.5.0",
+			says: "X stops at 1.5.0, not 2.0.0: it needs Y >=3.0.0, declared as [2.0.0,) (one.csproj)"},
+		{name: "an exact version", pkg: "X", files: one(netProject("Y", "[2.1.0]")), want: "1.5.0",
+			says: "X stops at 1.5.0, not 2.0.0: it needs Y >=3.0.0, declared as [2.1.0] (one.csproj)"},
+		{name: "a float that reaches it", pkg: "X", files: one(netProject("Y", "3.*")), want: "2.0.0"},
+		{name: "a float over every version", pkg: "X", files: one(netProject("Y", "*")), want: "2.0.0"},
+		{name: "a range that starts high enough", pkg: "X", files: one(netProject("Y", "(2.1.0,4.0.0)")), want: "2.0.0"},
+		{name: "a float, through a package nothing declares", pkg: "Deep", files: one(netProject("Y", "2.*")), want: "1.0.0",
+			says: "Deep stops at 1.0.0, not 2.0.0: it needs Y >=3.0.0, declared as 2.* (one.csproj)"},
+		{name: "a version named beside a float", pkg: "X", files: one(netProject("Y", "2.*")), args: []string{"--version", "2.0.0"}, want: "2.0.0",
+			says: "X 2.0.0: it needs Y >=3.0.0, declared as 2.* (one.csproj); restore may fail"},
 		{name: "a project that builds against it", pkg: "X", want: "1.5.0", says: "X" + passed + "(app.csproj)",
 			files: map[string]string{"one/one.csproj": netProject(), "app/app.csproj": droppedProject("net8.0", []string{"Y 2.1.0"}, "one")}},
 		{name: "another project that reads the file", pkg: "X", args: []string{"--kind", "Directory.Build.props"}, want: "1.5.0", in: "Directory.Build.props", says: "X" + passed + "(two.csproj)",
@@ -154,5 +171,38 @@ func TestPickingAVersionThatNeedsADeclaredPackageNewer(t *testing.T) {
 	}
 	if said := g.m.ctx.StatusLine + g.m.lastWriteNotice; !strings.Contains(said, "X "+reason) {
 		t.Errorf("/ says %q", said)
+	}
+}
+
+// What a float or a range comes to is not known without the package's versions:
+// add says so.
+func TestAddSaysWhenAFloatCannotBeResolved(t *testing.T) {
+	files := map[string]string{"one/one.csproj": netProject("Y", "2.*")}
+	for _, tc := range []struct {
+		args []string
+		code ExitCode
+	}{{nil, ExitPartial}, {[]string{"--version", "2.0.0"}, ExitSuccess}} {
+		root := linkedCLIRoot(t, files, []goldenFeedPackage{downgradeFeed[1], {id: "Y", fail: "broken"}})
+		code, _, stderr := runHermetic(t, append([]string{"add", "X", "--project", root}, tc.args...)...)
+		if got := writtenVersions(t, root, files); code != tc.code || got != "one: X 2.0.0, Y 2.*" || strings.Count(stderr, "could not read Y to check") != 1 {
+			t.Errorf("%v: exit %d, want %d, %s:\n%s", tc.args, code, tc.code, got, stderr)
+		}
+	}
+}
+
+// update judges a float and a range as add does: without a package it leaves
+// the version that needs one newer, and update PACKAGE names the other.
+func TestUpdateCountsWhatAFloatComesTo(t *testing.T) {
+	for _, tc := range []struct{ y, bulk string }{
+		{"2.*", "one: X 1.5.0, Y 2.*"},
+		{"[2.0.0,3.0.0)", "one: X 1.5.0, Y [2.1.0,3.0.0)"},
+		{"3.*", "one: X 2.0.0, Y 3.*"},
+	} {
+		files := map[string]string{"one/one.csproj": netProject("X", "1.0.0", "Y", tc.y)}
+		root := linkedCLIRoot(t, files, downgradeFeed)
+		code, _, stderr := runHermetic(t, "update", "--project", root)
+		if got := writtenVersions(t, root, files); code != ExitSuccess || got != tc.bulk {
+			t.Errorf("update beside Y %s: exit %d, %s, want %s:\n%s", tc.y, code, got, tc.bulk, stderr)
+		}
 	}
 }

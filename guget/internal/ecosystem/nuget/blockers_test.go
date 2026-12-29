@@ -1,6 +1,7 @@
 package nuget
 
 import (
+	"slices"
 	"testing"
 
 	"github.com/nulifyer/guget/internal/ecosystem"
@@ -65,7 +66,7 @@ func TestBlockersDependencyGroups(t *testing.T) {
 				},
 			}
 			project := ecosystem.Project{Manifest: p.FilePath, Dependencies: []ecosystem.Dependency{{Name: "A"}, {Name: "B"}}}
-			got := blockersFor(nil, project, Needs(p, "A", tt.groups))
+			got := blockersFor(nil, project, Needs(p, "A", tt.groups, unreadInfo))
 			if (len(got) > 0) != tt.conflict {
 				t.Fatalf("blockers=%+v, want conflict=%v", got, tt.conflict)
 			}
@@ -90,7 +91,46 @@ func TestBlockersIgnoreAmbiguousDirectDeclarations(t *testing.T) {
 	}
 	project := ecosystem.Project{Manifest: p.FilePath, Dependencies: []ecosystem.Dependency{{Name: "A"}, {Name: "B"}, {Name: "b"}}}
 	groups := []feed.DependencyGroup{{TargetFramework: "net8.0", Dependencies: []feed.PackageDependency{{ID: "B", Range: "[2.0.0,)"}}}}
-	if got := blockersFor(nil, project, Needs(p, "A", groups)); len(got) != 0 {
+	if got := blockersFor(nil, project, Needs(p, "A", groups, unreadInfo)); len(got) != 0 {
 		t.Fatalf("ambiguous declarations treated as known: %+v", got)
+	}
+}
+
+// unreadInfo is metadata of which nothing has been read.
+func unreadInfo(*msbuild.ParsedProject, string) *feed.PackageInfo { return nil }
+
+// What restore refuses beside a range or a float, as the .NET 10 SDK's does
+// with Y 8.0.1, 8.0.5, 8.5.0 and 10.0.0 in its feed.
+func TestNeedsJudgeWhatRestoreTakesForARange(t *testing.T) {
+	info := &feed.PackageInfo{}
+	for _, v := range []string{"10.0.0", "8.5.0", "8.0.5", "8.0.1"} {
+		info.Versions = append(info.Versions, feed.PackageVersion{SemVer: nugetversion.ParseSemVer(v)})
+	}
+	needs := []string{"8.0.1", "8.0.5", "8.0.9", "8.5.0", "8.7.0", "10.0.0"}
+	for requested, refused := range map[string][]string{
+		"8.0.*":         {"8.5.0", "8.7.0", "10.0.0"},
+		"[8.0.*,9.0.0)": {"8.5.0", "8.7.0", "10.0.0"},
+		"8.*":           {"10.0.0"},
+		"*":             nil,
+		"[8.0.0,9.0.0)": {"8.0.5", "8.0.9", "8.5.0", "8.7.0", "10.0.0"},
+		"[8.0.0,)":      {"8.0.5", "8.0.9", "8.5.0", "8.7.0", "10.0.0"},
+		"[8.0.1]":       {"8.0.5", "8.0.9", "8.5.0", "8.7.0", "10.0.0"},
+		"(8.0.1,9.0.0)": {"8.0.9", "8.5.0", "8.7.0", "10.0.0"},
+	} {
+		p := &msbuild.ParsedProject{
+			FilePath:         "/workspace/App.csproj",
+			TargetFrameworks: set.Set[framework.TargetFramework]{framework.ParseTargetFramework("net8.0"): {}},
+			Packages:         set.Set[msbuild.PackageReference]{{Name: "Y", Version: nugetversion.RequestedVersion(requested), Requested: requested}: {}},
+		}
+		var got []string
+		for _, need := range needs {
+			groups := []feed.DependencyGroup{{TargetFramework: "net8.0", Dependencies: []feed.PackageDependency{{ID: "Y", Range: "[" + need + ",)"}}}}
+			if len(Needs(p, "X", groups, func(*msbuild.ParsedProject, string) *feed.PackageInfo { return info })) > 0 {
+				got = append(got, need)
+			}
+		}
+		if !slices.Equal(got, refused) {
+			t.Errorf("Y %s refuses %v, want %v", requested, got, refused)
+		}
 	}
 }

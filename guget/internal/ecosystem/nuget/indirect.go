@@ -209,7 +209,7 @@ func (w *indirectWalk) tooOld() []Need {
 	out := slices.Clone(w.lacks)
 	for _, m := range w.found.needs {
 		have := w.declared[m.id]
-		if have.known && m.at.IsNewerThan(have.at) {
+		if have.known && m.at.IsNewerThan(have.at) && !have.floatsTo(m.at) {
 			out = append(out, Need{Name: have.name, Requested: have.requested, Minimum: ">=" + m.at.String(), Project: have.pinnedIn})
 		}
 	}
@@ -300,12 +300,12 @@ func (x *Indirect) declaredBy(p *msbuild.ParsedProject) map[string]declared {
 	}
 	out := make(map[string]declared, len(references))
 	for id, refs := range references {
-		out[id], _ = declaredFor(p, id, refs)
+		out[id], _ = declaredFor(p, id, refs, x.info)
 	}
 	if p.CentralTransitivePinning {
 		for id := range p.CentralVersions {
 			if len(references[id]) == 0 {
-				if pin, ok := declaredFor(p, id, nil); ok {
+				if pin, ok := declaredFor(p, id, nil, x.info); ok {
 					out[id] = pin
 				}
 			}
@@ -337,6 +337,9 @@ func (w *indirectWalk) step(s indirectStep, info *feed.PackageInfo) {
 		have, isDeclared := w.declared[dependency.id]
 		if isDeclared {
 			w.found.need(dependency)
+			if have.unread && dependency.at.IsNewerThan(have.at) && !have.floatsTo(dependency.at) {
+				w.found.skip(dependency.id)
+			}
 			if have.pinnedIn == "" {
 				continue // its own update answers for what it needs
 			}

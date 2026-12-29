@@ -67,7 +67,7 @@ func (a *Adapter) Blockers(project ecosystem.Project, dep int, to ecosystem.Publ
 	}
 	var out []ecosystem.Blocker
 	if candidate != nil && len(candidate.DependencyGroups) > 0 {
-		needs := Needs(p, d.Name, candidate.DependencyGroups)
+		needs := Needs(p, d.Name, candidate.DependencyGroups, a.cachedInfo(sources))
 		if graph != nil {
 			needs = MergeNeeds(needs, a.indirectNeeds(graph, gen, sources, p, d.Name, want))
 		}
@@ -722,8 +722,8 @@ func PinnedIn(projects []*msbuild.ParsedProject, need Need) string {
 // CentralPackageTransitivePinningEnabled, a central PackageVersion sets
 // the version of a package p only gets transitively too, and restore
 // refuses one below what the update needs (NU1109), so it counts as well
-// (Need.Project).
-func Needs(p *msbuild.ParsedProject, packageID string, groups []feed.DependencyGroup) []Need {
+// (Need.Project). infoFor is as for declaredFor.
+func Needs(p *msbuild.ParsedProject, packageID string, groups []feed.DependencyGroup, infoFor func(*msbuild.ParsedProject, string) *feed.PackageInfo) []Need {
 	ids := make(map[string]bool)
 	for _, group := range groups {
 		for _, dependency := range group.Dependencies {
@@ -749,7 +749,7 @@ func Needs(p *msbuild.ParsedProject, packageID string, groups []feed.DependencyG
 	slices.Sort(sorted)
 	var out []Need
 	for _, id := range sorted {
-		have, ok := declaredFor(p, id, references[id])
+		have, ok := declaredFor(p, id, references[id], infoFor)
 		if !ok || !have.known {
 			continue
 		}
@@ -767,7 +767,7 @@ func Needs(p *msbuild.ParsedProject, packageID string, groups []feed.DependencyG
 			requiredInclusive, conflict := false, false
 			for _, group := range targetGroups {
 				minimum, inclusive, found := dependencyGroupMinimum(group, name)
-				if !found || current.IsNewerThan(minimum) || (!minimum.IsNewerThan(current) && inclusive) {
+				if !found || current.IsNewerThan(minimum) || (!minimum.IsNewerThan(current) && inclusive) || have.floatsTo(minimum) {
 					conflict = false
 					break
 				}
@@ -796,9 +796,14 @@ func Needs(p *msbuild.ParsedProject, packageID string, groups []feed.DependencyG
 // a file says so.
 type declared struct {
 	name, requested string
-	// at is requested when it names one version, and known whether it does.
-	at    nugetversion.SemVer
-	known bool
+	// at is the version restore takes for requested: the one it names, or of
+	// those the sources list the lowest in a range and the newest a float
+	// matches. known is whether that is known; unread is set when it takes the
+	// package's metadata to know, and at is then the lowest requested allows.
+	at            nugetversion.SemVer
+	known, unread bool
+	// float is what a floating requested matches, or nil.
+	float *nugetversion.FloatRange
 	// pinnedIn is the central file of a PackageVersion that pins a package
 	// the project only gets transitively; empty for a reference.
 	pinnedIn string
@@ -808,7 +813,9 @@ type declared struct {
 // lower-cased id are refs, declares of it: one reference, or a central pin
 // with CentralPackageTransitivePinningEnabled. ok is false without either;
 // several references, such as one per framework, name no one version.
-func declaredFor(p *msbuild.ParsedProject, id string, refs []msbuild.PackageReference) (d declared, ok bool) {
+// infoFor gives a package's metadata from a project's sources, or nil when it
+// is not known, to tell what restore takes for a range or a float.
+func declaredFor(p *msbuild.ParsedProject, id string, refs []msbuild.PackageReference, infoFor func(*msbuild.ParsedProject, string) *feed.PackageInfo) (d declared, ok bool) {
 	switch pin, pinned := p.CentralVersions[id]; {
 	case len(refs) == 1:
 		d.name, d.requested = refs[0].Name, refs[0].Requested
@@ -822,8 +829,28 @@ func declaredFor(p *msbuild.ParsedProject, id string, refs []msbuild.PackageRefe
 	default:
 		return declared{}, false
 	}
-	d.at, d.known = literalDependencyRequest(d.requested)
+	if d.at, d.known = literalDependencyRequest(d.requested); d.known {
+		return d, true
+	}
+	r, readable := nugetversion.ParseVersionRange(d.requested)
+	if !readable || !r.HasMin {
+		return d, true // restore holds nothing against "(,9.0.0)"
+	}
+	if r.IsFloating() {
+		d.float = &r.Float
+	}
+	if info := infoFor(p, id); info != nil {
+		d.at, d.known = feed.ResolveRequestedVersion(d.requested, info.Versions)
+	} else {
+		d.at, d.unread = r.Min, true
+	}
 	return d, true
+}
+
+// floatsTo reports whether d floats over at: restore refuses no need of a
+// version a float matches, even one it does not find.
+func (d declared) floatsTo(at nugetversion.SemVer) bool {
+	return d.float != nil && d.float.Satisfies(at)
 }
 
 // preflightDependencyGroups are the groups of a version that apply to

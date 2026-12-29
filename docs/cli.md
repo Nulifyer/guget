@@ -1158,8 +1158,9 @@ needs typescript >=5.6.0, declared as ~5.1.3 (package.json)`. So is a NuGet
 version that needs a package [no source has](#let-guget-choose-the-version),
 or one your project declares at a lower version, which restore refuses
 (NU1605): `X stops at 1.5.0, not 2.0.0: it needs Y >=3.0.0, declared as 2.1.0
-(App.csproj)`. A project that references yours through `ProjectReference`
-counts too, and so does a central version when
+(App.csproj)`. A range, or a floating version such as `8.0.*`, counts as the
+version restore takes for it. A project that references yours through
+`ProjectReference` counts too, and so does a central version when
 `CentralPackageTransitivePinningEnabled` is on. For Cargo, uv, Poetry, and PDM,
 `add` passes over a version whose requirements cannot resolve together with the
 ones your project declares. When no version fits, `add` writes nothing and

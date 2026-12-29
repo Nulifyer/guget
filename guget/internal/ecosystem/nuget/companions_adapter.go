@@ -314,7 +314,7 @@ func (a *Adapter) addNeeds(ctx context.Context, p *msbuild.ParsedProject, packag
 	if info := a.cachedInfo(sources)(p, packageID); info != nil {
 		if at := info.IndexOf(to); at >= 0 {
 			for _, view := range views {
-				add(Needs(view, packageID, info.Versions[at].DependencyGroups))
+				add(Needs(view, packageID, info.Versions[at].DependencyGroups, a.cachedInfo(sources)))
 			}
 		}
 	}
