@@ -893,8 +893,9 @@ for what each ecosystem supports. `guget graph` draws the same graph on the
 command line; see [draw the package graph](cli.md#draw-the-package-graph).
 
 Press `u` to make the fix. It writes what `guget update PACKAGE` writes: in
-one project's graph for that project, and on All Projects for every project
-the graph shows. Guget plans the fix, then asks once and lists every change
+one project's graph for that project, and on All Projects for every project of
+the package's ecosystem. A package of the same name in another ecosystem is
+left alone, as with `--ecosystem`. Guget plans the fix, then asks once and lists every change
 with its file. A long list scrolls with `↑` and `↓`. `Cancel` has the focus,
 and `Esc` goes back to the graph. A change marked `on r` waits for your next
 `r`, because Guget cannot write that lockfile itself. After the write, the

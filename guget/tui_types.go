@@ -367,7 +367,7 @@ type depTreeOverlay struct {
 	// graph is read again.
 	draws   bool
 	fixing  graphFixing
-	refresh string
+	refresh graphPackageID
 }
 
 type releaseNotesTab int

@@ -249,10 +249,16 @@ func (src *graphModel) markVulnerable(g ecosystem.Graph, id ecosystem.ID, at []i
 	}
 }
 
-// find is the first node named name, or -1.
-func (src *graphModel) find(name string) int {
+// graphPackageID is a package of a graph, whatever its version.
+type graphPackageID struct {
+	ecosystem ecosystem.ID
+	name      string
+}
+
+// find is the first node of the package id, or -1.
+func (src *graphModel) find(id graphPackageID) int {
 	for i, n := range src.nodes {
-		if n.kind != graphKindProject && samePackage(n.ecosystem, n.name, name) {
+		if n.kind != graphKindProject && n.ecosystem == id.ecosystem && samePackage(n.ecosystem, n.name, id.name) {
 			return i
 		}
 	}

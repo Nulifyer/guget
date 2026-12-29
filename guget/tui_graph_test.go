@@ -35,7 +35,7 @@ func projectGraphView(g ecosystem.Graph, selected string) *graphView {
 	src := projectGraphModel(g, ecosystem.NuGet)
 	start := -1
 	if selected != "" {
-		start = src.find(selected)
+		start = src.find(graphPackageID{src.nodes[0].ecosystem, selected})
 	}
 	return newGraphView(src, start)
 }

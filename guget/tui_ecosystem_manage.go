@@ -1211,18 +1211,18 @@ func (m *App) openEcoGraph(p *ecoProject) ui.Effect {
 	if p.project.Imported {
 		return m.refusalStatus("No graph", ecoProjectName(p)+" is imported by projects; select one of them")
 	}
-	return m.showEcoGraph(p, "")
+	return m.showEcoGraph(p, graphPackageID{})
 }
 
 // showEcoGraph opens p's graph with the cursor on the package fixed, or for
 // "", when T is pressed, on graphPackage and with a history entry.
-func (m *App) showEcoGraph(p *ecoProject, fixed string) ui.Effect {
+func (m *App) showEcoGraph(p *ecoProject, fixed graphPackageID) ui.Effect {
 	m.ctx.StatusLine = ""
 	m.depTree = newDepTreeOverlay(m, ecoProjectName(p), true)
 	m.depTree.target = m.workspacePath(p.project.Manifest)
 	m.depTree.draws, m.depTree.project = true, ecoProjectKey(p)
-	requestID, ctx, selected := m.depTree.requestID, m.depTree.ctx, fixed
-	if fixed == "" {
+	requestID, ctx, selected := m.depTree.requestID, m.depTree.ctx, fixed.name
+	if fixed.name == "" {
 		ctx = m.startGraphAction("dependency graph " + ecoProjectName(p))
 		if row, ok := m.graphPackage(); ok && row.eco.project() == p {
 			selected = row.eco.Dep.Name
@@ -1246,7 +1246,7 @@ func (m *App) showEcoGraph(p *ecoProject, fixed string) ui.Effect {
 		src.markVulnerable(g, p.project.Ecosystem, nil, declared)
 		start := -1
 		if selected != "" {
-			start = src.find(selected)
+			start = src.find(graphPackageID{p.project.Ecosystem, selected})
 		}
 		gv := newGraphView(src, start)
 		gv.base, gv.root, gv.problem, gv.moves = ecoProjectName(p)+graphQuality(g), root, graphProblem(g), moves
@@ -1258,7 +1258,7 @@ func (m *App) showEcoGraph(p *ecoProject, fixed string) ui.Effect {
 			}
 			fixes := map[int][]graphFix{}
 			for _, f := range report.findings {
-				fixes[f.node] = append(fixes[f.node], graphFix{command: command(f.name), finding: f})
+				fixes[f.node] = append(fixes[f.node], graphFix{command: command(src.nodes, p.project.Ecosystem, f.name), finding: f})
 			}
 			return ecoTreeReadyMsg{requestID: requestID, summary: transitiveSummary(report), vulnerable: report.vulnerable, fixes: fixes}
 		}
@@ -1277,17 +1277,17 @@ func (m *App) openWorkspaceGraph() ui.Effect {
 	if len(projects) == 0 {
 		return m.refusalStatus("No graph", "this workspace has no projects")
 	}
-	return m.showWorkspaceGraph(projects, "")
+	return m.showWorkspaceGraph(projects, graphPackageID{})
 }
 
 // showWorkspaceGraph is showEcoGraph for the graph of all of projects.
-func (m *App) showWorkspaceGraph(projects []*ecoProject, fixed string) ui.Effect {
+func (m *App) showWorkspaceGraph(projects []*ecoProject, fixed graphPackageID) ui.Effect {
 	m.ctx.StatusLine = ""
 	m.depTree = newDepTreeOverlay(m, "All Projects", true)
 	m.depTree.draws = true
 	requestID, ctx := m.depTree.requestID, m.depTree.ctx
 	selProject, selected := -1, ""
-	if fixed == "" {
+	if fixed.name == "" {
 		ctx = m.startGraphAction("dependency graph All Projects")
 		if row, ok := m.graphPackage(); ok {
 			selProject, selected = slices.Index(projects, row.eco.project()), row.eco.Dep.Name
@@ -1318,7 +1318,7 @@ func (m *App) showWorkspaceGraph(projects []*ecoProject, fixed string) ui.Effect
 			}
 		}
 		start := -1
-		if fixed != "" {
+		if fixed.name != "" {
 			start = src.find(fixed)
 		}
 		if selProject >= 0 && at[selProject] != nil {
@@ -1359,7 +1359,7 @@ func (m *App) showWorkspaceGraph(projects []*ecoProject, fixed string) ui.Effect
 				}
 				for _, f := range report.findings {
 					node := at[i][f.node]
-					fixes[node] = append(fixes[node], graphFix{project: gps[i].name, command: command(f.name), finding: f})
+					fixes[node] = append(fixes[node], graphFix{project: gps[i].name, command: command(src.nodes, p.project.Ecosystem, f.name), finding: f})
 				}
 			}
 			return ecoTreeReadyMsg{requestID: requestID, summary: transitiveSummary(total), vulnerable: vulnerable, fixes: fixes}

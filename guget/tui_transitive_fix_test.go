@@ -2,6 +2,7 @@ package main
 
 import (
 	"io/fs"
+	"maps"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -198,11 +199,93 @@ func TestGraphFixWritesWhatUpdateWrites(t *testing.T) {
 				t.Errorf("status %q, want %q", status, c.status)
 			}
 			// The graph is read again with the cursor on the package.
-			if gv := g.m.depTree.gv; !g.m.depTree.active || gv == nil || g.m.depTree.refresh != "" || gv.cursor >= 0 && gv.nodes[gv.cursor].name != c.pkg {
+			if gv := g.m.depTree.gv; !g.m.depTree.active || gv == nil || g.m.depTree.refresh.name != "" || gv.cursor >= 0 && gv.nodes[gv.cursor].name != c.pkg {
 				t.Errorf("the graph was not read again:\n%s", text.Strip(g.frame()))
 			} else if gv.vulnerable != 0 && slices.Contains(c.files, "web/package-lock.json") {
 				// Other fixes show in the graph after a restore.
 				t.Errorf("%d still vulnerable after the fix:\n%s", gv.vulnerable, text.Strip(g.frame()))
+			}
+		})
+	}
+}
+
+// On All Projects, u fixes the package under the cursor in its own
+// ecosystem, as update --ecosystem does; a package of the same name in
+// another one is left alone, even one a project declares. The hint names
+// the ecosystem only where the name is in several.
+func TestGraphFixStaysInItsEcosystem(t *testing.T) {
+	for _, c := range []struct{ name, nuget, references, command string }{
+		{"transitive in both", "qs", `<PackageReference Include="Top" Version="1.0.0" />`, "guget update qs --ecosystem npm"},
+		{"declared in the other", "qs", `<PackageReference Include="Top" Version="1.0.0" /><PackageReference Include="qs" Version="1.0.0" />`, "guget update qs --ecosystem npm"},
+		{"in one only", "Leaf", `<PackageReference Include="Top" Version="1.0.0" />`, "guget update qs"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			resetEcosystemsAfter(t)
+			t.Setenv("HOME", t.TempDir())
+			srv, _ := transitiveRegistry(t, map[string]string{
+				"express": `{"dist-tags":{"latest":"4.17.1"},"versions":{` + npmDist("express", "4.17.1", `,"dependencies":{"qs":"6.7.0"}`) + `}}`,
+				"qs":      `{"dist-tags":{"latest":"6.7.3"},"versions":{` + npmDist("qs", "6.7.0", "") + `,` + npmDist("qs", "6.7.3", "") + `}}`,
+			}, qsAdvisory)
+			net8 := []string{"net8.0"}
+			feed := newGoldenFeed(t, []goldenFeedPackage{
+				{id: "Top", versions: []goldenFeedVersion{{version: "1.0.0", frameworks: net8, deps: map[string]string{c.nuget: "[1.0.0, 2.0.0)"}}}},
+				{id: c.nuget, versions: []goldenFeedVersion{{version: "1.0.0", frameworks: net8, vulnerable: 3}, {version: "1.2.0", frameworks: net8}}},
+			}, false)
+			root, app := nugetFixWorkspace(t, feed.indexURL(), false, false)
+			mustWriteFile(t, app, `<Project><PropertyGroup><TargetFramework>net8.0</TargetFramework></PropertyGroup><ItemGroup>`+c.references+`</ItemGroup></Project>`)
+			refs := map[string]string{"Top": "1.0.0"}
+			if strings.Contains(c.references, `"qs"`) {
+				refs["qs"] = "1.0.0"
+			}
+			writeAssetsFile(t, app, assetsTarget{framework: "net8.0", refs: refs,
+				libraries: map[string]map[string]string{"Top/1.0.0": {c.nuget: "[1.0.0, 2.0.0)"}, c.nuget + "/1.0.0": nil}})
+			web := transitiveWorkspace(t, srv.URL, "^4.17.0", "6.7.0")
+			for path, data := range treeFiles(t, web) {
+				mustWriteFile(t, filepath.Join(root, strings.TrimPrefix(path, web)), data)
+			}
+
+			before := treeFiles(t, root)
+			if code, _, stderr := runHermetic(t, "update", "qs", "--project", root, "--ecosystem", "npm"); code != ExitSuccess {
+				t.Fatalf("update: code %d: %s", code, stderr)
+			}
+			want := changedFiles(before, treeFiles(t, root))
+			files := []string{filepath.Join(root, "web", "package-lock.json"), filepath.Join(root, "web", "package.json")}
+			if got := slices.Sorted(maps.Keys(want)); !slices.Equal(got, files) {
+				t.Fatalf("update wrote %q", got)
+			}
+			putBack(t, root, before)
+
+			g := openFixGraph(t, root, "All Projects")
+			gv := g.m.depTree.gv
+			for range gv.vulnerable {
+				if gv.nodes[gv.cursor].ecosystem != "npm" {
+					g.press("n")
+				}
+			}
+			var hint string
+			for line := range strings.Lines(text.Strip(g.frame())) {
+				if _, after, ok := strings.Cut(line, "← u fixes · "); ok {
+					hint = strings.TrimSpace(strings.Trim(strings.TrimSpace(after), "│"))
+				}
+			}
+			if hint != c.command {
+				t.Errorf("hint %q, want %q:\n%s", hint, c.command, text.Strip(g.frame()))
+			}
+			g.press("u")
+			var asked []string
+			for _, change := range g.m.confirmUpdate.changes {
+				asked = append(asked, change.path)
+			}
+			slices.Sort(asked)
+			if !slices.Equal(asked, []string{"web/package-lock.json", "web/package.json"}) {
+				t.Errorf("the question lists %q; status %q", asked, g.statusRow())
+			}
+			g.press("y")
+			if got := changedFiles(before, treeFiles(t, root)); !maps.Equal(got, want) {
+				t.Errorf("T wrote\n%q\nupdate wrote\n%q", got, want)
+			}
+			if gv := g.m.depTree.gv; gv == nil || gv.cursor < 0 || gv.nodes[gv.cursor].name != "qs" || gv.nodes[gv.cursor].ecosystem != "npm" {
+				t.Errorf("the cursor left the package fixed:\n%s", text.Strip(g.frame()))
 			}
 		})
 	}

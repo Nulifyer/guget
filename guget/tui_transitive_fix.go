@@ -16,8 +16,9 @@ import (
 
 // u in T fixes the vulnerable transitive package under the cursor as
 // update PACKAGE does (transitiveFix): with --file in one project's graph,
-// and in every project drawn on All Projects. The plan asks registries, so
-// it runs off the event loop; then one question lists what it writes.
+// and on All Projects with --ecosystem, the package's own. The plan asks
+// registries, so it runs off the event loop; then one question lists what
+// it writes.
 
 // graphFixing is a fix being planned for the package at node; id is zero
 // when none is.
@@ -47,11 +48,11 @@ func (m *App) graphProjects(project string) []*ecoProject {
 	return out
 }
 
-// graphDeclares reports whether update PACKAGE moves a declaration of name
-// rather than fix it, in the projects T draws for project: one of them
-// declares it, or on All Projects a central version pins it for one that
+// graphDeclares reports whether update PACKAGE --ecosystem id moves a
+// declaration of name rather than fix it, in the projects T draws for
+// project: one of them declares it, or on All Projects a central version pins it for one that
 // does not.
-func (m *App) graphDeclares(project string) func(name string) bool {
+func (m *App) graphDeclares(project string) func(id ecosystem.ID, name string) bool {
 	projects := m.graphProjects(project)
 	if project == "" {
 		for _, p := range m.eco.projects {
@@ -60,9 +61,9 @@ func (m *App) graphDeclares(project string) func(name string) bool {
 			}
 		}
 	}
-	return func(name string) bool {
+	return func(id ecosystem.ID, name string) bool {
 		return slices.ContainsFunc(ecoDeclarations(projects, name), func(ref ecoRef) bool {
-			return !ref.project.project.Imported || len(ref.project.project.Dependencies[ref.index].PinsFor) > 0
+			return ref.project.project.Ecosystem == id && (!ref.project.project.Imported || len(ref.project.project.Dependencies[ref.index].PinsFor) > 0)
 		})
 	}
 }
@@ -102,7 +103,9 @@ func (s *depTreeOverlay) fixSelected() ui.Effect {
 	ctx, cancel := context.WithCancel(s.ctx)
 	s.fixing = graphFixing{id: m.nextRequestID(), node: gv.cursor, cancel: cancel}
 	msg := transitiveFixMsg{requestID: s.requestID, id: s.fixing.id, generation: m.workspaceGeneration}
-	projects, name, root := m.graphProjects(s.project), n.name, m.projectDir
+	// A package of the same name in another ecosystem is another package.
+	projects := slices.DeleteFunc(m.graphProjects(s.project), func(p *ecoProject) bool { return p.project.Ecosystem != n.ecosystem })
+	name, root := n.name, m.projectDir
 	return func() ui.Event {
 		msg.fix = readTransitiveFix(ctx, projects, name, root)
 		if len(msg.fix.found) > 0 {
@@ -239,7 +242,7 @@ func (m *App) applyTransitiveFix(f *transitiveFix) ui.Effect {
 	if reason := m.manifestConflict(f.manifests()); reason != "" {
 		return m.errorStatus("Not fixed: " + reason + "; press u again when it ends")
 	}
-	m.depTree.refresh = f.name
+	m.depTree.refresh = graphPackageID{f.found[0].owner.project.Ecosystem, f.name}
 	m.editKey, m.editTitle = "u", "fix "+f.name
 	var fixes, names []string
 	for _, fix := range f.chosen {
@@ -284,10 +287,10 @@ func (m *App) applyTransitiveFix(f *transitiveFix) ui.Effect {
 // history gets no entry for it.
 func (m *App) refreshGraph() ui.Effect {
 	s := &m.depTree
-	if !s.active || s.refresh == "" {
+	if !s.active || s.refresh.name == "" {
 		return nil
 	}
-	name, project := s.refresh, s.project
+	fixed, project := s.refresh, s.project
 	projects := m.graphProjects(project)
 	if len(projects) == 0 {
 		s.closeOverlay()
@@ -296,22 +299,36 @@ func (m *App) refreshGraph() ui.Effect {
 	status, isErr := m.ctx.StatusLine, m.ctx.StatusIsErr
 	defer func() { m.ctx.StatusLine, m.ctx.StatusIsErr = status, isErr }()
 	if project == "" {
-		return m.showWorkspaceGraph(projects, name)
+		return m.showWorkspaceGraph(projects, fixed)
 	}
-	return m.showEcoGraph(projects[0], name)
+	return m.showEcoGraph(projects[0], fixed)
 }
 
 // graphFixCommand is the guget update that u in T stands for: with --file
-// in one project's graph, and with --ecosystem when a filter narrows All
-// Projects.
-func (m *App) graphFixCommand(p *ecoProject) func(name string) string {
-	file, only := "", ""
+// in one project's graph, and on All Projects with --ecosystem when a filter
+// is on or another ecosystem of the graph's nodes has a package of the name.
+func (m *App) graphFixCommand(p *ecoProject) func(nodes []graphModelNode, id ecosystem.ID, name string) string {
 	if p != nil {
-		file = filepath.ToSlash(m.relativePath(p.project.Manifest))
-	} else if m.eco.filter != "" {
-		only = " --ecosystem " + string(m.eco.filter)
+		file := filepath.ToSlash(m.relativePath(p.project.Manifest))
+		return func(_ []graphModelNode, _ ecosystem.ID, name string) string { return fixCommand(name, file) }
 	}
-	return func(name string) string { return fixCommand(name, file) + only }
+	filtered, declares := m.eco.filter != "", m.graphDeclares("")
+	return func(nodes []graphModelNode, id ecosystem.ID, name string) string {
+		command := fixCommand(name, "")
+		if filtered || slices.ContainsFunc(nodes, func(n graphModelNode) bool {
+			if n.ecosystem == id {
+				return false
+			}
+			if n.kind == graphKindProject {
+				// Its graph may be unread, or lack what it declares.
+				return declares(n.ecosystem, name)
+			}
+			return n.kind != graphKindLocal && samePackage(n.ecosystem, n.name, name)
+		}) {
+			command += " --ecosystem " + string(id)
+		}
+		return command
+	}
 }
 
 // renderChanges asks about a transitive fix: each change with its file, then

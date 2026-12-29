@@ -6,6 +6,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	"github.com/nulifyer/guget/internal/ecosystem"
 	"github.com/nulifyer/guget/internal/graphdraw"
 	"github.com/nulifyer/guget/internal/model"
 	"github.com/nulifyer/guget/internal/remediation"
@@ -97,7 +98,7 @@ type graphView struct {
 	moves    []declaredMove
 	// declares reports whether a project drawn declares a package, so that
 	// u in the package list moves it and u here does not (graphDeclares).
-	declares func(name string) bool
+	declares func(id ecosystem.ID, name string) bool
 	// root is the workspace folder, for the files a fix names.
 	root string
 }
@@ -270,7 +271,7 @@ func (gv *graphView) fixLines(node, width int) []string {
 // this version or another.
 func (gv *graphView) declaresIt(node int) bool {
 	n := gv.nodes[node]
-	return n.kind == graphKindDirect || gv.declares != nil && gv.declares(n.name)
+	return n.kind == graphKindDirect || gv.declares != nil && gv.declares(n.ecosystem, n.name)
 }
 
 // fixable reports whether u fixes the cursor's package in some project.
