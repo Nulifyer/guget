@@ -579,7 +579,8 @@ type yarnV1Pending struct {
 // allows it, else the newest version it allows, and shares the entry of a
 // pattern that resolved to the same package; patterns nothing reaches are
 // dropped. Pins force a new pattern of the root's or a workspace's own to
-// their version. resolutions (parseYarnV1Resolutions) lock their own
+// their version, and one the user picked the version of a locked pattern
+// too: yarn add name@version, with the range package.json has. resolutions (parseYarnV1Resolutions) lock their own
 // patterns, and a package's or workspace's dependency one matches takes
 // that entry; the root's own dependencies are not matched. It asks the
 // registries .npmrc and .yarnrc name, and runs no yarn. Where yarn's order
@@ -595,13 +596,14 @@ func writeYarnV1(ctx context.Context, a *Adapter, lockfile string, data []byte, 
 }
 
 func buildYarnV1(ctx context.Context, a *Adapter, lockfile string, data []byte, read func(string) ([]byte, error), moves []ecosystem.LockMove) ([]byte, []string, error) {
-	pins := map[string]string{}
 	for _, m := range moves {
 		if m.Refresh {
 			return nil, nil, refuse("yarn 1 moves only what package.json asks for")
 		}
-		pins[m.Name] = m.Version
 	}
+	all := lockPinsOf(filepath.Dir(lockfile), moves)
+	pins := all.any
+	picked := map[string]string{} // pattern -> the version picked for it
 	entries, err := parseYarnV1(data)
 	if err != nil {
 		return nil, nil, err
@@ -721,6 +723,9 @@ func buildYarnV1(ctx context.Context, a *Adapter, lockfile string, data []byte, 
 		for _, section := range []string{"dependencies", "devDependencies", "optionalDependencies"} {
 			for _, name := range m.m.order[section] {
 				rng := m.m.sections[section][name]
+				if v := all.picked[m.dir][name]; v != "" {
+					picked[name+"@"+rng] = v
+				}
 				// The root's own dependencies: yarn's first request, and,
 				// in a workspace root, again below the workspaces' package,
 				// which has the root's sections. A workspace's are below it.
@@ -765,7 +770,9 @@ func buildYarnV1(ctx context.Context, a *Adapter, lockfile string, data []byte, 
 			if _, done := resolvedOf[w.pattern]; done {
 				continue
 			}
-			if e := locked[w.pattern]; e != nil && !yarnV1Outdated(e, w.spec) {
+			pick := picked[w.pattern]
+			moves := pick != "" && satisfiesRange(w.spec.rng, pick)
+			if e := locked[w.pattern]; e != nil && !yarnV1Outdated(e, w.spec) && (!moves || e.fields["version"] == pick) {
 				resolvedOf[w.pattern] = e
 				if v, ok := pins[nameOfPattern(w.pattern)]; ok && w.own && v != e.fields["version"] && satisfiesRange(w.spec.rng, v) {
 					held = append(held, fmt.Sprintf("%s stays at %s: yarn.lock locks %s", nameOfPattern(w.pattern), e.fields["version"], w.pattern))
@@ -779,6 +786,9 @@ func buildYarnV1(ctx context.Context, a *Adapter, lockfile string, data []byte, 
 			wants = append(wants, w)
 			if w.own {
 				p.forced = pins[nameOfPattern(w.pattern)]
+			}
+			if pick != "" {
+				p.forced = pick
 			}
 			resolvedOf[w.pattern] = nil
 			pending = append(pending, p)

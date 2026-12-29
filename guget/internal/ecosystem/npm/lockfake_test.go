@@ -352,6 +352,10 @@ type lockScenario struct {
 	files    map[string]string // stage 0
 	after    map[string]string // stage 1 changes; "" deletes
 	moves    []ecosystem.LockMove
+	// exact is a version the user picked, "name@version": the tool runs
+	// with that version in package.json, as its add saves it, and the
+	// writer with ^version, the range guget keeps (rangedPick).
+	exact string
 	// up names packages the tool updates at stage 1 (yarn up -R for
 	// berry) instead of a plain install.
 	up []string
@@ -423,6 +427,27 @@ func writeScenarioFiles(t *testing.T, dir string, files map[string]string) {
 // 0 lockfile and has the writer write it, against the fake registry at
 // stage 1, through the front end's path (WriteLock with the stage 1 files
 // as changes). It returns the lockfile written, held and why.
+// rangedPick is text, a package.json or a lockfile of yarn or deno, with
+// the range ^version where it asks for exact, "name@version".
+func rangedPick(exact, text string) string {
+	name, v, ok := strings.Cut(exact, "@")
+	if !ok {
+		return text
+	}
+	var swaps []string
+	for _, form := range []string{`"NAME":"V"`, "NAME@V:\n", `"NAME@npm:V":`, `NAME: "npm:V"`, `"npm:NAME@V"`} {
+		at := func(rng string) string {
+			return strings.NewReplacer("NAME", name, "V", rng).Replace(form)
+		}
+		rng := "^" + v
+		if major, ok := strings.CutSuffix(v, ".0.0"); ok && strings.HasPrefix(form, `"npm:`) {
+			rng = major // as deno writes ^1.0.0
+		}
+		swaps = append(swaps, at(v), at(rng))
+	}
+	return strings.NewReplacer(swaps...).Replace(text)
+}
+
 func replayLockScenario(t *testing.T, golden string, sc lockScenario, env map[string]string) (string, []string, bool, string, error) {
 	t.Helper()
 	lock0, err := os.ReadFile(filepath.Join(golden, "lock0"))
@@ -448,7 +473,7 @@ func replayLockScenario(t *testing.T, golden string, sc lockScenario, env map[st
 			// only once written; the writer reads through changes first.
 			writeScenarioFiles(t, dir, map[string]string{name: sc.after[name]})
 		}
-		changes = append(changes, edit.Change{Path: p, Before: before, After: []byte(sc.after[name])})
+		changes = append(changes, edit.Change{Path: p, Before: before, After: []byte(rangedPick(sc.exact, sc.after[name]))})
 	}
 	reg := newFakeNpm(fakeRegistryURL, sc.registry...)
 	if env["stage"] != "0" {
@@ -457,7 +482,13 @@ func replayLockScenario(t *testing.T, golden string, sc lockScenario, env map[st
 	e := map[string]string{"npm_config_registry": fakeRegistryURL, "YARN_NPM_REGISTRY_SERVER": strings.TrimSuffix(fakeRegistryURL, "/")}
 	maps.Copy(e, env)
 	a := New(Options{HTTP: handlerDoer{reg}, Home: t.TempDir(), Env: envMap(e)})
-	change, held, ok, why, err := a.WriteLock(context.Background(), lockfile, changes, sc.moves)
+	moves := slices.Clone(sc.moves)
+	for i, m := range moves {
+		if m.Picked != "" {
+			moves[i].Picked = filepath.Join(dir, filepath.FromSlash(m.Picked))
+		}
+	}
+	change, held, ok, why, err := a.WriteLock(context.Background(), lockfile, changes, moves)
 	if err != nil || !ok {
 		return "", held, ok, why, err
 	}

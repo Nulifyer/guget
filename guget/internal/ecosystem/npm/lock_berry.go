@@ -398,7 +398,9 @@ func buildBerryLock(ctx context.Context, a *Adapter, lockfile string, data []byt
 		}
 	}
 
-	pins := map[string]string{}
+	all := lockPinsOf(dir, moves)
+	pins := all.any
+	picked := map[string]string{} // descriptor -> the version picked for it
 	refreshed := map[string]string{}
 	for _, m := range moves {
 		if m.Refresh && overrides.names[m.Name] {
@@ -406,8 +408,6 @@ func buildBerryLock(ctx context.Context, a *Adapter, lockfile string, data []byt
 		}
 		if m.Refresh {
 			refreshed[m.Name] = m.Version
-		} else {
-			pins[m.Name] = m.Version
 		}
 	}
 
@@ -442,6 +442,10 @@ func buildBerryLock(ctx context.Context, a *Adapter, lockfile string, data []byt
 		workspaceByName[ws.m.Name] = locator
 		workspaceVersion[ws.m.Name] = ws.m.Version
 		for _, d := range deps {
+			name, _ := splitDescriptor(d.descriptor)
+			if v := all.picked[ws.dir][name]; v != "" {
+				picked[d.descriptor] = v
+			}
 			queue = append(queue, edge{descriptor: d.descriptor, top: true, optional: d.optional, parent: ws.m.Name})
 		}
 	}
@@ -534,7 +538,9 @@ func buildBerryLock(ctx context.Context, a *Adapter, lockfile string, data []byt
 			}
 		}
 		_, refresh := refreshed[real]
-		if node := locked[d]; node != nil && !(refresh && strings.HasPrefix(rng, "npm:")) {
+		pick := picked[d]
+		moves := refresh || pick != "" && satisfiesRange(realRange, pick)
+		if node := locked[d]; node != nil && (!moves || pick == node.str("version") || !strings.HasPrefix(rng, "npm:")) {
 			if v, ok := pins[name]; ok && e.top && v != node.str("version") && satisfiesRange(realRange, v) {
 				held = append(held, fmt.Sprintf("%s stays at %s: yarn.lock locks %s", name, node.str("version"), d))
 			}
@@ -594,7 +600,11 @@ func buildBerryLock(ctx context.Context, a *Adapter, lockfile string, data []byt
 				}
 				return nil, nil, fmt.Errorf("no version of %s matches %q", p.name, p.rng)
 			}
-			if forced := pins[nameOfPattern(p.descriptor)]; p.top && forced != "" && forced != v {
+			forced := picked[p.descriptor]
+			if forced == "" && p.top {
+				forced = pins[nameOfPattern(p.descriptor)]
+			}
+			if forced != "" && forced != v {
 				if satisfiesRange(p.rng, forced) && hasVersion(doc, forced) {
 					v = forced
 				} else {

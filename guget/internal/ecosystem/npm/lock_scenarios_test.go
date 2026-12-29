@@ -758,10 +758,10 @@ func denoScenarios() []lockScenario {
 
 // lockScenarioSets are the scenarios by tool.
 var lockScenarioSets = map[string][]lockScenario{
-	"yarn1":      slices.Concat(yarnScenarios, yarn1Scenarios, yarn1ResolutionScenarios),
-	"berry":      withPackageManager(slices.Concat(yarnScenarios, berryScenarios, berryProbes, berryCompressed, berryOverrideScenarios, berryWorkspaceBins), berryVersions["berry"]),
-	"berry-4.14": withPackageManager(slices.Concat(yarnScenarios, berryScenarios, berryCompressed, berryOverrideScenarios, berryWorkspaceBins), berryVersions["berry-4.14"]),
-	"berry-4.9":  withPackageManager(slices.Concat(yarnScenarios, berryScenarios, berryCompressed, berryOverrideScenarios, berryWorkspaceBins), berryVersions["berry-4.9"]),
+	"yarn1":      slices.Concat(yarnScenarios, pickedScenarios, pickedWorkspaces, yarn1Scenarios, yarn1ResolutionScenarios),
+	"berry":      withPackageManager(slices.Concat(yarnScenarios, pickedScenarios, pickedWorkspaces, berryScenarios, berryProbes, berryCompressed, berryOverrideScenarios, berryWorkspaceBins), berryVersions["berry"]),
+	"berry-4.14": withPackageManager(slices.Concat(yarnScenarios, pickedScenarios, pickedWorkspaces, berryScenarios, berryCompressed, berryOverrideScenarios, berryWorkspaceBins), berryVersions["berry-4.14"]),
+	"berry-4.9":  withPackageManager(slices.Concat(yarnScenarios, pickedScenarios, pickedWorkspaces, berryScenarios, berryCompressed, berryOverrideScenarios, berryWorkspaceBins), berryVersions["berry-4.9"]),
 	"deno":       withLockfile(denoScenarios(), "deno.lock"),
 	"deno-2.2":   withLockfile(deno22Scenarios(), "deno.lock"),
 	"deno-v4":    withLockfile(denoV4Probes, "deno.lock"),
@@ -789,9 +789,15 @@ func TestLockScenariosMatchTheTools(t *testing.T) {
 				if err != nil || !ok {
 					t.Fatalf("ok %v, why %q, err %v", ok, why, err)
 				}
-				want, _ := os.ReadFile(filepath.Join(golden, "lock1"))
-				if got != string(want) {
-					t.Errorf("differs from %s:\n%s", tool, lockDiff(string(want), got))
+				lock1, _ := os.ReadFile(filepath.Join(golden, "lock1"))
+				want := string(lock1)
+				if sc.exact != "" {
+					// yarn sorts its entries by their ranges too: the exact
+					// version's may stand elsewhere than ^version's.
+					want, got = sortedEntries(rangedPick(sc.exact, want)), sortedEntries(got)
+				}
+				if got != want {
+					t.Errorf("differs from %s:\n%s", tool, lockDiff(want, got))
 				}
 				if !slices.Equal(held, sc.held) {
 					t.Errorf("held %v, want %v", held, sc.held)
@@ -799,6 +805,13 @@ func TestLockScenariosMatchTheTools(t *testing.T) {
 			})
 		}
 	}
+}
+
+// sortedEntries is a lockfile's blocks between blank lines, sorted.
+func sortedEntries(lock string) string {
+	blocks := strings.Split(regexp.MustCompile("\n{2,}").ReplaceAllString(strings.TrimSpace(lock), "\n\n"), "\n\n")
+	slices.Sort(blocks)
+	return strings.Join(blocks, "\n\n") + "\n"
 }
 
 // lockDiff is a short line diff of want and got.

@@ -220,6 +220,32 @@ func pickedDir(dir string, m ecosystem.LockMove) (at string, ok bool) {
 	return at, true
 }
 
+// lockPins are the versions a lockfile's moves ask for of the projects' own
+// dependencies.
+type lockPins struct {
+	any    map[string]string            // by name, in every project
+	picked map[string]map[string]string // by project directory and name: one the user picked
+}
+
+// lockPinsOf are the pins of moves, for the lockfile in dir. Refresh moves
+// are none.
+func lockPinsOf(dir string, moves []ecosystem.LockMove) lockPins {
+	pins := lockPins{any: map[string]string{}, picked: map[string]map[string]string{}}
+	for _, m := range moves {
+		at, picked := pickedDir(dir, m)
+		switch {
+		case m.Refresh:
+		case !picked:
+			pins.any[m.Name] = m.Version
+		case pins.picked[at] == nil:
+			pins.picked[at] = map[string]string{m.Name: m.Version}
+		default:
+			pins.picked[at][m.Name] = m.Version
+		}
+	}
+	return pins
+}
+
 func unsupportedWhy(err error) string {
 	return strings.TrimPrefix(err.Error(), arbor.ErrUnsupported.Error()+": ")
 }
