@@ -168,7 +168,10 @@ func (r *cliRuntime) planEcoUpdateCommand(ctx context.Context, inv *cliInvocatio
 	if r.collectMoves != nil {
 		up.along, up.alongVersions, up.lacks = nil, nil, nil // the run settled what shares a version
 	}
-	warnings = append(warnings, slices.Concat(up.lacks, up.passed)...)
+	warnings = append(warnings, up.lacks...)
+	for _, note := range up.passed {
+		warnings = append(warnings, packageID+": "+note)
+	}
 	if route.explicitFiles && r.collectMoves == nil {
 		same := func(id ecosystem.ID, dep ecosystem.Dependency) bool { return samePackage(id, dep.Name, packageID) }
 		if behind := behindNote(packageID, "update "+packageID+" --all updates", declarationsOf(projects, same), refs, up.edited, up.versions); behind != "" {

@@ -65,7 +65,7 @@ func (m *App) readForUpdate(ups []ecoUpdate, again queuedAction) (ui.Effect, boo
 				r = &read{reader: reader, prereleases: policy.AlwaysPrerelease()}
 				reads = append(reads, r)
 			}
-			r.moves = append(r.moves, ecosystem.PlannedMove{Project: ref.project.project, Dep: ref.index, To: up.versions[i], EveryProject: up.everyProject})
+			r.moves = append(r.moves, ecosystem.PlannedMove{Project: ref.project.project, Dep: ref.index, To: up.versions[i], Linked: up.readsLinked})
 		}
 	}
 	var unread []*read
@@ -102,7 +102,7 @@ func (m *App) readForUpdate(ups []ecoUpdate, again queuedAction) (ui.Effect, boo
 // toRead is the update as readForUpdate takes it: its moves before they were
 // lowered to settle, as reading may show those fit after all.
 func (up *ecoUpdate) toRead() []ecoUpdate {
-	return []ecoUpdate{{edited: up.reads, versions: up.readVersions, everyProject: up.everyProject}}
+	return []ecoUpdate{{edited: up.reads, versions: up.readVersions, readsLinked: up.readsLinked}}
 }
 
 // updateRead takes the end of a read: the rows choose again, and the queue

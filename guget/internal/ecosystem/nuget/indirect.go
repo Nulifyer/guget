@@ -522,7 +522,7 @@ func (a *Adapter) unreadIndirect(out []dependencyRequest, moves []ecosystem.Plan
 		d, to := move.Project.Dependencies[move.Dep], nugetversion.ParseSemVer(move.To)
 		for _, sharer := range a.sharers(graph, workspace, p, move.Project, d) {
 			planned.Add(sharer, d.Name, to)
-			steps = append(steps, step{sharer, d.Name, to, move.EveryProject})
+			steps = append(steps, step{sharer, d.Name, to, move.Linked})
 		}
 	}
 	for _, s := range steps {

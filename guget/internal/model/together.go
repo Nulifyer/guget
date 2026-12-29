@@ -218,15 +218,19 @@ func (t *coupling) unmet(moves []Move, set moveSet) (first Blocker, dep int, ok 
 	return first, dep, ok
 }
 
-// passedBy are the needs of moves in projects they leave alone (reach).
+// passedBy are the needs moves, a solution, leave unmet: those of projects
+// they leave alone (reach), and, where everyProject is not set, those of the
+// projects that restore with theirs (ecosystem.LinkedBlockers).
 func (t *coupling) passedBy(moves []Move) []Blocker {
+	linked := *t
+	linked.everyProject = true
 	set := moveSet{}
 	for _, move := range moves {
 		t.set(set, move.Ref, move.To)
 	}
 	var out []Blocker
-	t.eachUnmet(moves, set, func(need Blocker, _ int, passed bool) bool {
-		if passed && !slices.Contains(out, need) {
+	linked.eachUnmet(moves, set, func(need Blocker, _ int, _ bool) bool {
+		if !slices.Contains(out, need) {
 			out = append(out, need)
 		}
 		return true

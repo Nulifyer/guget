@@ -241,7 +241,7 @@ func (m *App) pressUpdateShown() ui.Effect {
 		return m.noticeStatus(shownUpdateKey + ": wait for the running change to finish, then press it again")
 	}
 	plan := m.planShownUpdate()
-	reads := ecoUpdate{everyProject: m.updatesEveryProject(scopeSelected)}
+	reads := ecoUpdate{readsLinked: m.updatesEveryProject(scopeSelected)}
 	for _, read := range plan.settled.Reads {
 		reads.edited = append(reads.edited, ecoRef{plan.settled.owners[read.Ref.Project], read.Ref.Dep})
 		reads.versions = append(reads.versions, read.To)

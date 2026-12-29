@@ -64,7 +64,7 @@ func settleEcoPackage(projects []*ecoProject, refs []ecoRef, req model.SettleReq
 // single is the settlement of req, of one package, as its update.
 func (s bulkSettlement) single(projects []*ecoProject, refs []ecoRef, req model.SettleRequest) ecoUpdate {
 	up := s.update(s.Moves)
-	up.everyProject, up.scope = req.EveryProject, ecoProjectsIn(refs)
+	up.readsLinked, up.scope = req.EveryProject || req.Needs == model.AddNeeded, ecoProjectsIn(refs)
 	up.stop, up.waiting = s.Stop, s.Waiting
 	up.linked = slices.DeleteFunc(slices.Clone(s.Linked), func(v string) bool { return !slices.Contains(up.targets, v) })
 	for _, move := range s.Moves {

@@ -2,6 +2,7 @@ package main
 
 import (
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -69,6 +70,8 @@ func TestUpdateAsksForPackagesLinkedProjectsDeclare(t *testing.T) {
 		before = "Lib: Top 1.0.0; App: Base 1.0.0; Web: Extra 1.0.0; Far: Base 1.0.0"
 		alone  = "Lib: Top 2.0.0; App: Base 1.0.0; Web: Extra 1.0.0; Far: Base 1.0.0"
 		all    = "Lib: Top 2.0.0; App: Base 2.0.0; Web: Extra 2.0.0; Far: Base 1.0.0"
+
+		appNeeds, webNeeds = "Base 1.0.0 in App.csproj needs >=2.0.0", "Extra 1.0.0 in Web.csproj needs >=2.0.0"
 	)
 	for _, tc := range []struct {
 		name, project, asked, want string
@@ -97,6 +100,12 @@ func TestUpdateAsksForPackagesLinkedProjectsDeclare(t *testing.T) {
 			if got := versions(root); got != tc.want {
 				t.Fatalf("versions %s, want %s, status %q", got, tc.want, m.ctx.StatusLine)
 			}
+			// An update of one project says what the ones built against it need.
+			for _, note := range []string{appNeeds, webNeeds} {
+				if said := strings.Contains(m.ctx.StatusLine, note); said != (tc.project != "") {
+					t.Errorf("said %q: %v, status %q", note, said, m.ctx.StatusLine)
+				}
+			}
 		})
 	}
 	for _, tc := range []struct {
@@ -117,7 +126,46 @@ func TestUpdateAsksForPackagesLinkedProjectsDeclare(t *testing.T) {
 			if got := versions(root); code != tc.code || got != tc.want {
 				t.Fatalf("exit %d, versions %s\nwant %d, %s\n%s", code, got, tc.code, tc.want, stderr)
 			}
+			// --file names what a linked project now needs too.
+			warned := strings.Contains(stderr, "Top: "+appNeeds) && strings.Contains(stderr, "Top: "+webNeeds)
+			if want := tc.name == "cli --file"; warned != want {
+				t.Errorf("warned %v, want %v:\n%s", warned, want, stderr)
+			}
 		})
+	}
+}
+
+// The package that needs a linked project's one newer may name it itself, and
+// the JSON has the warning too.
+func TestUpdateFileWarnsInJSONOfALinkedProjectsNeed(t *testing.T) {
+	packages := []goldenFeedPackage{
+		{id: "Top", versions: []goldenFeedVersion{{version: "1.0.0", frameworks: []string{"net8.0"}}, {version: "2.0.0", frameworks: []string{"net8.0"}, deps: map[string]string{"Base": "[2.0.0, )"}}}},
+		{id: "Base", versions: []goldenFeedVersion{{version: "1.0.0", frameworks: []string{"net8.0"}}, {version: "2.0.0", frameworks: []string{"net8.0"}}}},
+	}
+	for _, tc := range []struct {
+		base string
+		want []string
+	}{
+		{"Base 1.0.0", []string{"Top: Base 1.0.0 in App.csproj needs >=2.0.0"}},
+		{"Base 2.0.0", nil},
+	} {
+		root := linkedCLIRoot(t, map[string]string{
+			"Lib/Lib.csproj": linkedNeedsProject(nil, "Top 1.0.0"),
+			"App/App.csproj": linkedNeedsProject([]string{"Lib"}, tc.base),
+		}, packages)
+		code, stdout, stderr := runHermetic(t, "update", "Top", "--file", "Lib/Lib.csproj", "--project", root, "--format", "json")
+		if got := versionsIn(t, filepath.Join(root, "Lib", "Lib.csproj")); code != ExitSuccess || got != "Top 2.0.0" {
+			t.Fatalf("exit %d, Lib has %s: %s", code, got, stderr)
+		}
+		var got []string
+		for _, w := range decodePlan(t, stdout).Warnings {
+			if strings.HasPrefix(w, "Top: ") {
+				got = append(got, w)
+			}
+		}
+		if !slices.Equal(got, tc.want) {
+			t.Errorf("%s: warnings %q, want %q", tc.base, got, tc.want)
+		}
 	}
 }
 

@@ -374,6 +374,10 @@ func TestSettleOnePackage(t *testing.T) {
 			moves: []string{"root a 2.0.0"}, also: []string{"sharer one a 2.0.0"}},
 		{name: "a linked project", projects: []*model.Project{settleProject(linkedNeeds{npmAdapter}, "one", offer("a", "1.0.0", "2.0.0", "1.0.0")), settleProject(linkedNeeds{npmAdapter}, "two", offer("host", "1.0.0", "2.0.0", "1.0.0"))},
 			moves: []string{"one a 2.0.0"}, passed: "host"},
+		{name: "a project that restores with it", projects: []*model.Project{settleProject(restoresWith{linkedNeeds{npmAdapter}}, "one", offer("a", "1.0.0", "2.0.0", "1.0.0")), settleProject(restoresWith{linkedNeeds{npmAdapter}}, "two", offer("host", "1.0.0", "2.0.0", "1.0.0"))},
+			moves: []string{"one a 2.0.0"}, passed: "host"},
+		{name: "a project that restores with it, all projects", all: true, projects: []*model.Project{settleProject(restoresWith{linkedNeeds{npmAdapter}}, "one", offer("a", "1.0.0", "2.0.0", "1.0.0")), settleProject(restoresWith{linkedNeeds{npmAdapter}}, "two", offer("host", "1.0.0", "2.0.0", "1.0.0"))},
+			moves: []string{"one a 2.0.0"}, also: []string{"needed two host 2.0.0"}},
 		{name: "a linked project, all projects", all: true, projects: []*model.Project{settleProject(linkedNeeds{npmAdapter}, "one", offer("a", "1.0.0", "2.0.0", "1.0.0")), settleProject(linkedNeeds{npmAdapter}, "two", offer("host", "1.0.0", "2.0.0", "1.0.0"))},
 			moves: []string{"one a 2.0.0"}, also: []string{"needed two host 2.0.0"}},
 	} {
@@ -430,6 +434,17 @@ func (a linkedNeeds) Blockers(p ecosystem.Project, at int, to ecosystem.Publishe
 		return nil
 	}
 	return []ecosystem.Blocker{{Name: "host", Project: "/w/two/manifest", Requested: "1.0.0", Minimum: ">=" + to.Version}}
+}
+
+// restoresWith is linkedNeeds told by ecosystem.LinkedBlockers.
+type restoresWith struct{ linkedNeeds }
+
+func (a restoresWith) Blockers(ecosystem.Project, int, ecosystem.PublishedVersion) []ecosystem.Blocker {
+	return nil
+}
+
+func (a restoresWith) LinkedBlockers(p ecosystem.Project, at int, to ecosystem.PublishedVersion) []ecosystem.Blocker {
+	return a.linkedNeeds.Blockers(p, at, to)
 }
 
 // A package moves to the newest version for which its project, or every user of

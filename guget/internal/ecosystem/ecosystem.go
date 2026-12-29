@@ -957,8 +957,8 @@ type PeerBlockers interface {
 
 // LinkedBlockers is an UpdateBlockers adapter whose projects restore with
 // the projects they build against (NuGet's ProjectReference), so an update
-// in one can need a declaration of another moved. Only an update of every
-// project asks: one of a single project leaves the others to the user.
+// in one can need a declaration of another moved. An update of every project
+// moves it; one of a single project only says what the others need.
 type LinkedBlockers interface {
 	// LinkedBlockers are the declarations of other projects, by
 	// Blocker.Project and Name, that must move before
@@ -997,9 +997,8 @@ type PlannedMove struct {
 	Project Project
 	Dep     int
 	To      string
-	// EveryProject is set for an update of every project, which also needs
-	// what LinkedBlockers reads.
-	EveryProject bool
+	// Linked is set when what LinkedBlockers says of the move counts too.
+	Linked bool
 }
 
 // UpdateReader is an UpdateBlockers and CompanionLimiter that can read what

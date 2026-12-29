@@ -372,7 +372,7 @@ func readNeeded(ctx context.Context, reader ecosystem.UpdateReader, prereleases 
 func plannedMoves(up ecoUpdate) []ecosystem.PlannedMove {
 	moves := make([]ecosystem.PlannedMove, len(up.edited))
 	for i, ref := range up.edited {
-		moves[i] = ecosystem.PlannedMove{Project: ref.project.project, Dep: ref.index, To: up.versions[i], EveryProject: up.everyProject}
+		moves[i] = ecosystem.PlannedMove{Project: ref.project.project, Dep: ref.index, To: up.versions[i], Linked: up.readsLinked}
 	}
 	return moves
 }
