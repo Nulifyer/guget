@@ -253,9 +253,15 @@ func toWritten(written string) string {
 	return " to " + written
 }
 
-// settleKey is what u or U, by scope, does to refs from the row e.
+// settleKey is what u or U, by scope, does to refs from the row e. U starts
+// from all of refs, as update --all does, so the row it is pressed on decides
+// nothing.
 func (m *App) settleKey(e *ecoRow, refs []ecoRef, scope actionScope) singleUpdate {
-	return updateOne(m.eco.projects, singleRequest{refs: refs, row: e.Row, everyProject: m.updatesEveryProject(scope)}, m.relativePath)
+	row := e.Row
+	if scope == scopeAll {
+		row = rowOf(refs)
+	}
+	return updateOne(m.eco.projects, singleRequest{refs: refs, row: row, everyProject: m.updatesEveryProject(scope)}, m.relativePath)
 }
 
 // settlePick is what v does to refs from the row e: version, whatever it

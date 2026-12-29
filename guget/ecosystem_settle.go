@@ -174,7 +174,7 @@ func settleRow(projects []*ecoProject, refs []ecoRef, req model.SettleRequest, p
 // update PACKAGE with and without --version, are given.
 type singleRequest struct {
 	// refs are the declarations in scope, and row the row the update starts
-	// from: the one the key was pressed on, or refs as one row.
+	// from: the one u was pressed on, or refs as one row.
 	refs []ecoRef
 	row  model.Row
 	// version is the version picked, or "" for the update target.

@@ -395,6 +395,18 @@ var singleCases = []singleCase{
 	{pkg: "a", all: true,
 		bulkCase: bulkCase{name: "U with a bounded range in the other project", files: boundedInOne, answers: newMajor, file: "two/Cargo.toml",
 			moves: []string{"two a ^2.0.0"}}},
+	{pkg: "a", all: true,
+		bulkCase: bulkCase{name: "U from the project with the bounded range", files: boundedInOne, answers: newMajor, file: "one/Cargo.toml",
+			moves: []string{"two a ^2.0.0"}}},
+	{pkg: "a", all: true,
+		bulkCase: bulkCase{name: "U with a hold in the other project", files: cratesOf("~1.0.0", "^1.0.0"), answers: newMajor, file: "two/Cargo.toml",
+			moves: []string{"two a ^2.0.0"}}},
+	{pkg: "a", all: true,
+		bulkCase: bulkCase{name: "U from the project with the hold", files: cratesOf("~1.0.0", "^1.0.0"), answers: newMajor, file: "one/Cargo.toml",
+			moves: []string{"two a ^2.0.0"}}},
+	{pkg: "a", all: true, pinned: true,
+		bulkCase: bulkCase{name: "U with nothing newer inside any hold", files: cratesOf("~1.0.0", "~1.0.0"), answers: newMajor, file: "one/Cargo.toml",
+			moves: []string{"one a ~2.0.0", "two a ~2.0.0"}}},
 	{pkg: "a",
 		bulkCase: bulkCase{name: "a bounded range in one of two projects", files: boundedInOne, answers: newMajor,
 			moves: []string{"two a ^2.0.0"}}},
@@ -566,6 +578,13 @@ func TestSingleNuGetUpdatesWriteTheSameVersions(t *testing.T) {
 
 func TestSingleUpdatesWriteTheSameVersions(t *testing.T) {
 	testSingleCases(t, singleCases, nil)
+}
+
+// U goes past the only hold there is also from a project that is up to date.
+func TestUFromAnUpToDateProjectGoesPastTheOthersHold(t *testing.T) {
+	testSingleCases(t, []singleCase{{pkg: "a", all: true, pinned: true,
+		bulkCase: bulkCase{name: "Cargo", files: cratesOf("~1.0.0", "2.0.0"), answers: newMajor, file: "two/Cargo.toml",
+			moves: []string{"one a ~2.0.0"}}}}, nil)
 }
 
 // testSingleCases runs cases through the key and the command. feeds, when set,

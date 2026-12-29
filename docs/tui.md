@@ -196,8 +196,11 @@ A range narrowed on purpose, such as NuGet's `1.2.*` or `[1.0,2.0)`, npm's
 `~5.4.2` or `18.x`, or Python's `~=1.4`, is pinned by its range. The CLI's
 [pinned ranges](cli.md#pinned-ranges) list every form. `u` stays inside it,
 with no question: `~5.4.2` becomes `~5.4.5`. Going past it asks the same
-question: `v` to a version past it, and `u` or `U` on a row with nothing newer
-inside it. The Requested column tags the row `pin`, and the detail panel shows
+question: `v` to a version past it, `u` on a row with nothing newer inside it,
+and `U` when no project's declaration has an update without going past one.
+Otherwise `U` updates what it can and leaves the ranges with nothing newer
+inside, whichever project is selected, as `guget update PACKAGE --all` does.
+The Requested column tags the row `pin`, and the detail panel shows
 the version past it with the key that goes there and `past pin`. The rewrite
 keeps the range's form: `~5.4.2` becomes `~7.0.2` and `1.2.*` becomes `2.1.*`.
 A range with an explicit upper bound, such as `>=3.0.0 <3.3.0` or `[1.0,2.0)`,
