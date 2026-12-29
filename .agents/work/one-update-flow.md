@@ -37,7 +37,7 @@ Plan:
 7. Done: B1 to B5 of the [NuGet report](one-update-flow/nuget-cli-gap.md) are fixed (ddff1a57, 5db8e664, ea104955, 97c75c34, 17ca34ff).
 Dependencies: none.
 Integration: workers (Opus, medium effort) build each step in a worktree; the supervisor reviews, runs the full checks of TESTING.md, and fast-forwards local main. Nothing is pushed.
-Next action: get the owner's word on the open decisions (Risks), then give workers the findings marked before stable, and run final acceptance: built binary per ecosystem, the NuGet review against v1.12.0, integration-tagged tests in a container. No worker is running.
+Next action: get the owner's word on the open decisions (Risks), then give workers the findings marked before stable, and run final acceptance: built binary per ecosystem, the NuGet review against v1.12.0, integration-tagged tests in a container. Two workers started 2026-12-29 from c23e50d9: small update exceptions (`U` past a bounded range, held reasons when nothing moves, the picker legend, `readNeeded` after a failed read); NuGet's unreferenced central entry and planning time on large solutions.
 
 ## Decisions
 | Decision | Reason | Evidence |
