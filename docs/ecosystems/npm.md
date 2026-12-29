@@ -566,6 +566,13 @@ and still runs it, so that warning is no notice. `guget restore`, and
 `--restore` after an edit, warn with the text the log has, on stderr and in
 the JSON `warnings`.
 
+pnpm 11 and 12 fail the install instead, because their `strictDepBuilds`
+setting is on by default. `guget restore` then exits 6 with pnpm's error,
+such as `ERR_PNPM_IGNORED_BUILDS` naming esbuild, though `pnpm-lock.yaml` is
+written. Approve the build with `pnpm approve-builds` (`pnpm approve` in
+pnpm 12) and restore again, or set `strictDepBuilds: false` in
+`pnpm-workspace.yaml` to get the warning above.
+
 Guget edits manifests, catalogs, and overrides itself, and runs nothing
 after an edit. An add, a removal, or an update, in the TUI or with
 `guget add`, `update`, or `remove`, also writes the project's lockfile, as
