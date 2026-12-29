@@ -25,9 +25,9 @@ import (
 // includeNeededFlag answers yes to update PACKAGE's question in advance.
 const includeNeededFlag = "include-needed"
 
-// alsoUpdateRow is one declaration that update PACKAGE must move too: one of
-// another package, which the version needs or which takes its version from
-// the definition the update writes.
+// alsoUpdateRow is one declaration update PACKAGE asks about: one of another
+// package, which the version needs or which takes its version from the
+// definition the update writes, or a pin of PACKAGE itself.
 type alsoUpdateRow struct {
 	Package string `json:"package"`
 	From    string `json:"from"`
@@ -40,8 +40,10 @@ type alsoUpdateRow struct {
 	// and in is its name.
 	ProjectPath string `json:"projectPath,omitempty"`
 	in          string
-	// spec is a pinned declaration as written, for the question.
+	// spec is a pinned declaration as written, for the question, and own is
+	// set for one of PACKAGE itself.
 	spec string
+	own  bool
 }
 
 // text is the row as the question and a refusal name it.
@@ -56,9 +58,8 @@ func (row alsoUpdateRow) text() string {
 	return text
 }
 
-// alsoUpdateRows are the declarations of other packages the update moves
-// along (ecoUpdate.with, and those of along it asks about), one row for each package,
-// version, and file. show names a path as the document does; nil keeps it.
+// alsoUpdateRows are the declarations the update asks about (ecoUpdate.asks,
+// and with, which it always does), one row for each package, version, and file. show names a path as the document does; nil keeps it.
 func alsoUpdateRows(up ecoUpdate, show func(string) string) []alsoUpdateRow {
 	if show == nil {
 		show = func(path string) string { return path }
@@ -67,14 +68,15 @@ func alsoUpdateRows(up ecoUpdate, show func(string) string) []alsoUpdateRow {
 	var rows []alsoUpdateRow
 	for i, ref := range slices.Concat(up.edited, up.along) {
 		sharer := i >= len(up.edited)
-		if sharer && !slices.Contains(up.asks, ref) || !sharer && !slices.Contains(up.with, ref) {
+		needed := slices.Contains(up.with, ref)
+		if !needed && !slices.Contains(up.asks, ref) {
 			continue
 		}
 		dep := ref.project.project.Dependencies[ref.index]
 		crosses, _ := model.HoldCrossing(dep, ref.project.adapter.Versioning(), versions[i])
 		row := alsoUpdateRow{
 			Package: dep.Name, From: newEcoPackageRow(ref.project, ref.index).eco.At(), To: versions[i],
-			Pinned: dep.Pinned || crosses, Path: show(cmp.Or(dep.VersionOwner, ref.project.project.Manifest)), spec: dep.EffectiveSpec,
+			Pinned: dep.Pinned || crosses, Path: show(cmp.Or(dep.VersionOwner, ref.project.project.Manifest)), spec: dep.EffectiveSpec, own: !sharer && !needed,
 		}
 		if sharer && !slices.Contains(up.scope, ref.project) {
 			row.ProjectPath, row.in = show(ref.project.project.Manifest), ecoProjectName(ref.project)
@@ -93,42 +95,90 @@ var isTerminalReader = func(r io.Reader) bool {
 }
 
 // confirmNeeded decides whether update PACKAGE, called what with its
-// version ("vitest 5.1.2"), may move doc.AlsoUpdates too, as u's question
-// does in the TUI. --include-needed says yes, for pins only with
-// --include-pinned; a dry run lists them. Otherwise it asks once, when
-// someone can answer: on a terminal, and not for JSON output, which a
-// program reads. When nobody can, it refuses, naming every package and the
-// flags, and never waits.
+// version ("vitest 5.1.2"), may move doc.AlsoUpdates, as u's question does in
+// the TUI: PACKAGE's own pins, and other packages. --include-needed says yes
+// to the packages, and --include-pinned to pins. A dry run lists the packages,
+// and is refused for a pin of PACKAGE, as the run is where nobody can answer.
+// Otherwise it asks once, when someone can answer: on a terminal, and not for
+// JSON output, which a program reads. When nobody can, it refuses, naming
+// every one and the flags, and never waits.
 func (r *cliRuntime) confirmNeeded(ctx context.Context, inv *cliInvocation, doc *planDocument, what string) ExitCode {
-	rows, args := doc.AlsoUpdates, inv.args
-	if len(rows) == 0 {
-		return ExitSuccess
+	args := inv.args
+	var pins, others []alsoUpdateRow
+	for _, row := range doc.AlsoUpdates {
+		if row.own {
+			pins = append(pins, row)
+		} else {
+			others = append(others, row)
+		}
 	}
 	var ask []string // the flags that would say yes
-	if !args.bools[includeNeededFlag] {
+	if len(others) > 0 && !args.bools[includeNeededFlag] {
 		ask = append(ask, "--"+includeNeededFlag)
 	}
-	if !args.bools["include-pinned"] && slices.ContainsFunc(rows, func(row alsoUpdateRow) bool { return row.Pinned }) {
+	if !args.bools["include-pinned"] && slices.ContainsFunc(doc.AlsoUpdates, func(row alsoUpdateRow) bool { return row.Pinned }) {
 		ask = append(ask, "--include-pinned")
 	}
 	if len(ask) == 0 {
 		return ExitSuccess
 	}
-	texts := make([]string, len(rows))
-	for i, row := range rows {
-		texts[i] = row.text()
+	them := func(n int) string { return map[bool]string{true: "it", false: "them"}[n == 1] }
+	// short says why there is a question, and long names every row too.
+	var short, long []string
+	answer := "pass " + strings.Join(ask, " ") + " to "
+	if len(pins) > 0 {
+		specs := make([]string, len(pins))
+		for i, row := range pins {
+			specs[i] = fmt.Sprintf("%q in %s", row.spec, row.Path)
+		}
+		short = append(short, pins[0].Package+" is pinned")
+		long = append(long, pins[0].Package+" is pinned at "+strings.Join(specs, ", "))
 	}
-	more := plural(len(rows), "more update")
-	flags, them := strings.Join(ask, " "), map[bool]string{true: "it", false: "them"}[len(rows) == 1]
-	if args.bools["dry-run"] {
-		note := fmt.Sprintf("%s needs %s; pass %s to make %s", what, more, flags, them)
+	if len(others) > 0 {
+		texts := make([]string, len(others))
+		for i, row := range others {
+			texts[i] = row.text()
+		}
+		needs := what + " needs " + plural(len(others), "more update")
+		short, long = append(short, needs), append(long, needs+": "+strings.Join(texts, ", "))
+	}
+	why := strings.Join(short, "; ")
+	dryRun := args.bools["dry-run"]
+	if dryRun && len(pins) == 0 {
+		note := why + "; " + answer + "make " + them(len(others))
 		doc.Notes = append(doc.Notes, note)
 		fmt.Fprintln(r.stderr, "guget: "+note)
 		return ExitSuccess
 	}
-	if !r.canAsk(inv) {
-		return inv.fail(ExitRefused, "edit refused: %s needs %s: %s; pass %s to make %s too", what, more, strings.Join(texts, ", "), flags, them)
+	if dryRun || !r.canAsk(inv) {
+		do := "make " + them(len(doc.AlsoUpdates)) + " too"
+		if len(others) == 0 {
+			do = "update " + them(len(pins))
+		}
+		return inv.fail(ExitRefused, "edit refused: %s; %s%s", strings.Join(long, "; "), answer, do)
 	}
+	question := fmt.Sprintf("Update all %d?", len(others)+1)
+	if len(pins) > 0 {
+		fmt.Fprintf(r.stderr, "%s is pinned:\n", pins[0].Package)
+		spec := 0
+		for _, row := range pins {
+			spec = max(spec, len(row.spec))
+		}
+		for _, row := range pins {
+			fmt.Fprintf(r.stderr, "  %-*s -> %s  %s\n", spec, row.spec, row.To, relOrAbs(doc.Workspace, row.Path))
+		}
+	}
+	if len(others) > 0 {
+		r.listNeeded(doc.Workspace, what, others)
+	} else if question = "Move this pin?"; len(pins) > 1 {
+		question = fmt.Sprintf("Move these %d pins?", len(pins))
+	}
+	fmt.Fprint(r.stderr, question+" [y/N] ")
+	return r.answered(ctx, inv, "nothing changed: "+why)
+}
+
+// listNeeded prints the other packages the question asks about.
+func (r *cliRuntime) listNeeded(workspace, what string, rows []alsoUpdateRow) {
 	fmt.Fprintf(r.stderr, "%s also updates:\n", what)
 	files := map[string]bool{}
 	name, version := 0, 0
@@ -144,12 +194,10 @@ func (r *cliRuntime) confirmNeeded(ctx context.Context, inv *cliInvocation, doc 
 		if row.in != "" {
 			line += "  " + row.in
 		} else if len(files) > 1 {
-			line += "  " + relOrAbs(doc.Workspace, row.Path)
+			line += "  " + relOrAbs(workspace, row.Path)
 		}
 		fmt.Fprintln(r.stderr, line)
 	}
-	fmt.Fprintf(r.stderr, "Update all %d? [y/N] ", len(rows)+1)
-	return r.answered(ctx, inv, fmt.Sprintf("nothing changed: %s needs %s", what, more))
 }
 
 // readYes reads one line from in and reports whether it says yes. ok is

@@ -340,9 +340,9 @@ func TestCLIRespectsHolds(t *testing.T) {
 	}
 }
 
-// With nothing newer inside the hold, u's version is past it: update
-// --all skips it as pinned and counts it, --file refuses it with exit 4,
-// and --include-pinned moves it.
+// With nothing newer inside the hold, u's version is past it: update PACKAGE
+// exits 4 and lists it, with --all as with --file, update without a package
+// skips it as pinned and counts it, and --include-pinned moves it.
 func TestCLIHoldWithNothingNewerInside(t *testing.T) {
 	root := npmCLIWorkspace(t)
 	mustWriteFile(t, filepath.Join(root, "web", "package.json"), `{"name":"web","dependencies":{"chalk":"~4.1.2"}}`)
@@ -351,8 +351,8 @@ func TestCLIHoldWithNothingNewerInside(t *testing.T) {
 	}
 	for _, args := range [][]string{{"update", "chalk", "--all"}, {"update", "chalk", "--all", "--latest"}} {
 		code, stdout, stderr := run(args...)
-		if got := planSummary(decodePlan(t, stdout)); code != ExitSuccess || got != "package.json skip (pinned) chalk ~4.1.2" {
-			t.Errorf("%v: code %d, plan %s: %s", args, code, got, stderr)
+		if got := neededText(decodePlan(t, stdout).AlsoUpdates); code != ExitRefused || got != "chalk 4.1.2 > 6.0.1 pinned" || !strings.Contains(stderr, "pass --include-pinned") {
+			t.Errorf("%v: code %d, lists %s: %s", args, code, got, stderr)
 		}
 	}
 	if code, _, stderr := run("update", "chalk", "--file", "web/package.json"); code != ExitRefused || !strings.Contains(stderr, `chalk is pinned at "~4.1.2"`) {

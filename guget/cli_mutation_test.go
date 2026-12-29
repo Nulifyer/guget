@@ -109,10 +109,9 @@ func (p *pinnedAdapter) Assess(_ context.Context, projects []ecosystem.Project, 
 	}
 }
 
-// The pin rule holds in every ecosystem: --all and update without a
-// package leave exact pins (Cargo's =1.0.0) where they are and list or
-// count them, a pin named with --file is refused with exit 4, as NuGet's
-// is, and --include-pinned moves them keeping their form.
+// The pin rule holds in every ecosystem: update without a package leaves
+// exact pins (Cargo's =1.0.0) where they are and counts them, update PACKAGE
+// exits 4 and lists them, and --include-pinned moves them keeping their form.
 func TestUpdateLeavesExactPinsOfEveryEcosystemToInclusion(t *testing.T) {
 	t.Setenv("HOME", t.TempDir())
 	t.Setenv("CARGO_HOME", t.TempDir())
@@ -144,16 +143,16 @@ func TestUpdateLeavesExactPinsOfEveryEcosystemToInclusion(t *testing.T) {
 		return decodePlan(t, stdout)
 	}
 
-	doc := run("update", "serde", "--all", "--version", "1.0.5")
-	if got := summary(doc); doc.Skipped != 1 || !strings.Contains(got, "free/Cargo.toml update version serde 1.0.5") || !strings.Contains(got, "pinned/Cargo.toml skip (pinned) serde =1.0.0") {
-		t.Errorf("--all: skipped %d, plan %q", doc.Skipped, got)
+	code, stdout, stderr := runHermetic(t, "update", "serde", "--all", "--version", "1.0.5", "--project", root, "--dry-run", "--format", "json")
+	if got := neededText(decodePlan(t, stdout).AlsoUpdates); code != ExitRefused || got != "serde 1.0.0 > 1.0.5 pinned" || !strings.Contains(stderr, "pass --include-pinned") {
+		t.Errorf("--all: code %d, lists %q: %s", code, got, stderr)
 	}
-	doc = run("update", "serde", "--all", "--version", "1.0.5", "--include-pinned")
+	doc := run("update", "serde", "--all", "--version", "1.0.5", "--include-pinned")
 	if got := summary(doc); doc.Skipped != 0 || !strings.Contains(got, "pinned/Cargo.toml update version serde 1.0.5") {
 		t.Errorf("--include-pinned: skipped %d, plan %q", doc.Skipped, got)
 	}
 	// Named with --file, the pin is refused, as NuGet's [1.0.0] is.
-	code, stdout, stderr := runHermetic(t, "update", "serde", "--file", "pinned/Cargo.toml", "--version", "1.0.5", "--project", root, "--format", "json")
+	code, stdout, stderr = runHermetic(t, "update", "serde", "--file", "pinned/Cargo.toml", "--version", "1.0.5", "--project", root, "--format", "json")
 	if code != ExitRefused || !strings.Contains(stderr, `serde is pinned at "=1.0.0"`) || !strings.Contains(stderr, "pass --include-pinned") {
 		t.Errorf("--file: code %d, stderr %q", code, stderr)
 	}

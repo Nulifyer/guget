@@ -10,9 +10,9 @@ import (
 )
 
 // Maven's [1.0.0] and Gradle's strictly are pins under the shared rules:
-// update --all leaves them and counts them, --file refuses them,
-// --include-pinned moves them,
-// and the edit keeps the brackets or the strictly call.
+// update without a package leaves them and counts them, update PACKAGE is
+// refused for them, --include-pinned moves them, and the edit keeps the
+// brackets or the strictly call.
 func TestUpdateTreatsMavenAndGradleFixedVersionsAsPins(t *testing.T) {
 	t.Setenv("HOME", t.TempDir())
 	t.Setenv("GRADLE_USER_HOME", t.TempDir())
@@ -50,12 +50,12 @@ func TestUpdateTreatsMavenAndGradleFixedVersionsAsPins(t *testing.T) {
 		return decodePlan(t, stdout)
 	}
 
-	doc := run("update", "com.example:lib", "--all", "--version", "1.0.5", "--dry-run")
-	if got := summary(doc); doc.Skipped != 2 || !strings.Contains(got, "free/pom.xml update version com.example:lib 1.0.5") ||
-		!strings.Contains(got, "pinned/pom.xml skip (pinned)") || !strings.Contains(got, "strict/build.gradle.kts skip (pinned)") {
-		t.Errorf("--all: skipped %d, plan %q", doc.Skipped, got)
+	code, stdout, stderr := runHermetic(t, "update", "com.example:lib", "--all", "--version", "1.0.5", "--dry-run", "--project", root, "--format", "json")
+	const lib = "com.example:lib 1.0.0 > 1.0.5 pinned"
+	if got := neededText(decodePlan(t, stdout).AlsoUpdates); code != ExitRefused || got != lib+", "+lib || !strings.Contains(stderr, "pass --include-pinned to update them") {
+		t.Errorf("--all: code %d, lists %q: %s", code, got, stderr)
 	}
-	doc = run("update", "--all", "--latest", "--dry-run")
+	doc := run("update", "--all", "--latest", "--dry-run")
 	if got := summary(doc); strings.Contains(got, "pinned/pom.xml update") || !strings.Contains(strings.Join(doc.Warnings, "\n"), "2 outdated exact pin(s) left unchanged") {
 		t.Errorf("--latest: plan %q, warnings %v", got, doc.Warnings)
 	}

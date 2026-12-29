@@ -1,6 +1,7 @@
 package main
 
 import (
+	"fmt"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -24,9 +25,15 @@ type singleCase struct {
 	all bool
 	// version is picked with v, and written with --version.
 	version string
+	// named are the manifests the command names with --file, for a row of
+	// several projects; without them it names file, or none.
+	named []string
 	// pinned: the question names a pin or a hold, which update moves only
 	// with --include-pinned.
 	pinned bool
+	// failed: a source did not answer, which the key asks about. The command
+	// does too on a terminal; here it writes, warns and exits 7.
+	failed bool
 	// asks are the other declarations the question lists, sorted, as "name
 	// version".
 	asks []string
@@ -36,8 +43,9 @@ type singleCase struct {
 
 // singleOutcome is what one of the two did.
 type singleOutcome struct {
-	moves, asks []string
-	said        string
+	moves, asks    []string
+	pinned, failed bool
+	said           string
 }
 
 // pressed is what u, U or v does in tc's workspace.
@@ -65,8 +73,14 @@ func (tc singleCase) pressed(t *testing.T) singleOutcome {
 	}
 	g.settle()
 	var out singleOutcome
+	if g.m.confirmUpdate.active && g.m.confirmUpdate.question != "" {
+		out.failed = true
+		g.handle(ui.KeyPress(ui.Key{Code: 'y', Text: "y"}))
+		g.settle()
+	}
 	if g.m.confirmUpdate.active {
 		for _, pin := range g.m.confirmUpdate.pins {
+			out.pinned = out.pinned || !pin.loose
 			if pin.needed != "" {
 				out.asks = append(out.asks, pin.needed+" "+strings.TrimLeft(pin.to, "~=^"))
 			}
@@ -88,17 +102,23 @@ func (tc singleCase) pressed(t *testing.T) singleOutcome {
 	return out
 }
 
-// commanded is what update PACKAGE does in tc's workspace. Without the flag
-// that answers its question it lists the same packages and writes nothing,
-// and its dry run plans what the run writes.
+// commanded is what update PACKAGE does in tc's workspace. Without the flags
+// that answer its question it lists the same packages and pins and writes
+// nothing, its dry run plans what the run writes, and --include-pinned, where
+// nothing is asked about a pin, changes nothing.
 func (tc singleCase) commanded(t *testing.T) singleOutcome {
 	t.Helper()
 	root := tc.write(t)
 	before := declaredIn(t, root)
 	args := []string{"update", tc.pkg, "--project", root, "--format", "json"}
-	if tc.file != "" && !tc.all {
-		args = append(args, "--file", filepath.Join(root, filepath.FromSlash(tc.file)))
-	} else {
+	named := tc.named
+	if len(named) == 0 && tc.file != "" && !tc.all {
+		named = []string{tc.file}
+	}
+	for _, file := range named {
+		args = append(args, "--file", file)
+	}
+	if len(named) == 0 {
 		args = append(args, "--all")
 	}
 	if tc.policy != "" {
@@ -107,33 +127,39 @@ func (tc singleCase) commanded(t *testing.T) singleOutcome {
 	if tc.version != "" {
 		args = append(args, "--version", tc.version)
 	}
-	if tc.pinned {
-		args = append(args, "--include-pinned")
-	}
 	var out singleOutcome
 	code, refused, _ := runHermetic(t, args...)
 	if doc := decodePlan(t, refused); len(doc.AlsoUpdates) > 0 {
 		for _, row := range doc.AlsoUpdates {
-			out.asks = append(out.asks, row.Package+" "+row.To)
+			out.pinned = out.pinned || row.Pinned
+			if row.Package != tc.pkg {
+				out.asks = append(out.asks, row.Package+" "+row.To)
+			}
 		}
-		if code != ExitRefused {
-			t.Errorf("exit %d with the question open", code)
+		if code != ExitRefused || doc.Error == nil {
+			t.Fatalf("exit %d with the question open", code)
 		}
 		if moved := movedIn(t, root, before, nil); len(moved) > 0 {
 			t.Errorf("the question's refusal wrote %q", moved)
 		}
-		if tc.version == "" {
-			args = append(args, "--include-needed")
+		for _, flag := range []string{"--include-needed", "--include-pinned"} {
+			if strings.Contains(*doc.Error, flag) {
+				args = append(args, flag)
+			}
 		}
 	} else {
 		root = tc.write(t)
 		args[slices.Index(args, "--project")+1] = root
-		if at := slices.Index(args, "--file"); at > 0 {
-			args[at+1] = filepath.Join(root, filepath.FromSlash(tc.file))
-		}
 	}
 	_, planned, _ := runHermetic(t, append(slices.Clone(args), "--dry-run")...)
-	_, written, stderr := runHermetic(t, args...)
+	if !slices.Contains(args, "--include-pinned") {
+		_, answered, _ := runHermetic(t, append(slices.Clone(args), "--dry-run", "--include-pinned")...)
+		if plan, flagged := decodePlan(t, planned), decodePlan(t, answered); planSummary(plan) != planSummary(flagged) {
+			t.Errorf("--include-pinned plans %s, without it %s", planSummary(flagged), planSummary(plan))
+		}
+	}
+	code, written, stderr := runHermetic(t, args...)
+	out.failed = code == ExitPartial
 	doc := decodePlan(t, written)
 	if plan := decodePlan(t, planned); planSummary(plan) != planSummary(doc) {
 		t.Errorf("the dry run planned %s, the run wrote %s", planSummary(plan), planSummary(doc))
@@ -189,6 +215,9 @@ var (
 	pluginNeeds = peerDocs{"host": {{"1.0.0", ""}, {"2.0.0", ""}}, "plugin": {{"1.0.0", ""}, {"1.5.0", `"host":"^1.0.0"`}, {"2.0.0", `"host":"^2.0.0"`}}}
 	peers       = peerDocs{"host": {{"1.0.0", ""}, {"2.0.0", ""}}, "plugin": {{"1.0.0", `"host":"^1.0.0"`}, {"2.0.0", `"host":"^2.0.0"`}}}
 	peersHeld   = peerDocs{"host": {{"1.0.0", ""}, {"1.0.5", ""}, {"2.0.0", ""}}, "plugin": {{"1.0.0", `"host":"^1.0.0"`}, {"2.0.0", `"host":"^2.0.0"`}}}
+
+	pinInOne       = cratesOf("=1.0.0", "1.0.0")
+	oneSourceFails = map[string]ecosystem.Assessment{"a": unanswered(listing("2.0.0", "1.0.0"))}
 
 	includedFile = map[string]string{"one/requirements.txt": "-r ../base/requirements.txt\nb==1.0\n", "two/requirements.txt": "-r ../base/requirements.txt\n", "base/requirements.txt": "a==1.0\n"}
 )
@@ -336,6 +365,35 @@ var singleCases = []singleCase{
 		bulkCase: bulkCase{name: "v past a hold", files: map[string]string{"one/Cargo.toml": crate("one", `a = "~1.0.0"`)},
 			answers: map[string]ecosystem.Assessment{"a": listing("2.0.0", "1.0.4", "1.0.0")},
 			moves:   []string{"one a ~2.0.0"}}},
+	{pkg: "a", pinned: true,
+		bulkCase: bulkCase{name: "a pin in one of two projects", files: pinInOne, answers: twoMajors,
+			moves: []string{"one a =2.0.0", "two a 2.0.0"}}},
+	{pkg: "a", all: true, pinned: true,
+		bulkCase: bulkCase{name: "U with a pin in the other project", files: pinInOne, answers: twoMajors, file: "two/Cargo.toml",
+			moves: []string{"one a =2.0.0", "two a 2.0.0"}}},
+	{pkg: "a", version: "2.0.0", pinned: true,
+		bulkCase: bulkCase{name: "v with a pin in one of two projects", files: pinInOne, answers: twoMajors,
+			moves: []string{"one a =2.0.0", "two a 2.0.0"}}},
+	{pkg: "a",
+		bulkCase: bulkCase{name: "holds in two projects with a newer version inside", files: cratesOf("~1.0.0", "~1.0.0"), answers: insideTilde,
+			moves: []string{"one a ~1.0.4", "two a ~1.0.4"}}},
+	{pkg: "a", all: true,
+		bulkCase: bulkCase{name: "U with a bounded range in the other project", files: boundedInOne, answers: twoMajors, file: "two/Cargo.toml",
+			moves: []string{"two a ^2.0.0"}}},
+	{pkg: "a",
+		bulkCase: bulkCase{name: "a bounded range in one of two projects", files: boundedInOne, answers: twoMajors,
+			moves: []string{"two a ^2.0.0"}}},
+	{pkg: "a", named: []string{"one/Cargo.toml", "two/Cargo.toml"},
+		bulkCase: bulkCase{name: "holds, one at the newest inside", files: cratesOf("~1.0.4", "~1.0.0"), answers: insideTilde,
+			moves: []string{"two a ~1.0.4"}}},
+	{pkg: "a", version: "2.0.0", says: "by hand",
+		bulkCase: bulkCase{name: "v past a bounded range in one of two projects", files: boundedInOne, answers: twoMajors}},
+	{pkg: "a", failed: true,
+		bulkCase: bulkCase{name: "one source of the package failed", files: cratesOf("1.0.0"), answers: oneSourceFails,
+			moves: []string{"one a 2.0.0"}}},
+	{pkg: "a", failed: true, pinned: true,
+		bulkCase: bulkCase{name: "one source of a pinned package failed", files: cratesOf("=1.0.0"), answers: oneSourceFails,
+			moves: []string{"one a =2.0.0"}}},
 	{pkg: "a", version: "1.0.0",
 		bulkCase: bulkCase{name: "v to an older version", files: map[string]string{"one/Cargo.toml": crate("one", `a = "2.0.0"`)},
 			answers: map[string]ecosystem.Assessment{"a": listing("2.0.0", "1.0.0")},
@@ -363,7 +421,7 @@ var singleCases = []singleCase{
 	{pkg: "host", says: "stops at 1.0.3 in web, not 1.0.5",
 		bulkCase: bulkCase{name: "npm peer that caps inside a hold", npm: hostHeldCapped,
 			files: map[string]string{"web/package.json": packageJSON("web", `"devDependencies":{"host":"~1.0.0","plugin":"^1.0.0"}`)}, moves: []string{"web host ~1.0.3"}}},
-	{pkg: "host", says: "plugin", pinned: true,
+	{pkg: "host", says: "plugin",
 		bulkCase: bulkCase{name: "npm peer that caps past a hold", npm: hostCapped,
 			files: map[string]string{"web/package.json": packageJSON("web", `"devDependencies":{"host":"~1.0.0","plugin":"^1.0.0"}`)}}},
 	{pkg: "plugin", version: "2.0.0",
@@ -385,6 +443,12 @@ func (tc singleCase) check(who string, got singleOutcome) []string {
 	}
 	if !slices.Equal(got.asks, tc.asks) {
 		wrong = append(wrong, who+" asked about "+strings.Join(got.asks, ", ")+"; want "+strings.Join(tc.asks, ", "))
+	}
+	if got.pinned != tc.pinned {
+		wrong = append(wrong, fmt.Sprintf("%s asked about a pin: %t; want %t", who, got.pinned, tc.pinned))
+	}
+	if got.failed != tc.failed {
+		wrong = append(wrong, fmt.Sprintf("%s told of a failed source: %t; want %t", who, got.failed, tc.failed))
 	}
 	if !strings.Contains(got.said, tc.says) {
 		wrong = append(wrong, who+" does not say "+tc.says)

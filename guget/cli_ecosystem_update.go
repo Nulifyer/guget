@@ -17,12 +17,10 @@ import (
 )
 
 // planEcoUpdateCommand plans update for one ecosystem other than NuGet:
-// the TUI's u (no selector or --latest), or an explicit --version, for each
-// declaration in route.refs, with the TUI's planner (settleEcoPackage
-// and the adapter's UpdateVersion). Without --include-pinned, exact pins
-// are left where they are and listed with --all, and refused when named
-// with --file, as NuGet's are; --include-pinned moves them, keeping their
-// form.
+// the TUI's u (no selector or --latest), or v with an explicit --version, for
+// route.refs. updateOne decides for both, and the adapter's UpdateVersion
+// plans the edits. What the TUI asks about, pins and other packages,
+// confirmNeeded asks too.
 //
 // An update without PACKAGE nests it only for a central version no project
 // references (centralEntries), with --version: the version is settled, so no
@@ -95,7 +93,6 @@ func (r *cliRuntime) planEcoUpdateCommand(ctx context.Context, inv *cliInvocatio
 			}
 		}
 	}
-	skipPins := (!route.explicitFiles || r.keepHolds) && !args.bools["include-pinned"]
 	if !latest && r.collectMoves == nil {
 		unchecked, ok := assessSharers(ctx, inv, packageID, version, projects, shares)
 		if !ok {
@@ -103,7 +100,7 @@ func (r *cliRuntime) planEcoUpdateCommand(ctx context.Context, inv *cliInvocatio
 		}
 		warnings = append(warnings, unchecked...)
 	}
-	request := singleRequest{refs: refs, version: version, everyProject: !route.explicitFiles, settled: r.keepHolds, leavesPins: skipPins}
+	request := singleRequest{refs: refs, version: version, everyProject: !route.explicitFiles, settled: r.keepHolds, leavesPins: r.keepHolds && !args.bools["include-pinned"]}
 	if latest {
 		request.row = rowOf(refs)
 	}
@@ -143,24 +140,21 @@ func (r *cliRuntime) planEcoUpdateCommand(ctx context.Context, inv *cliInvocatio
 		return mutationPlan{}, inv.fail(ExitSource, "no registry supplied metadata for %s: %s%s", packageID, logging.RedactCredentials(up.unanswered), others)
 	case up.stop != nil || up.waiting != "":
 		return mutationPlan{}, neededRefusal(inv, projects, packageID, up.stop, up.waiting)
+	case one.refusal != "":
+		return mutationPlan{}, inv.fail(ExitRefused, "edit refused: %s", one.refusal)
 	case len(up.edited) == 0 && len(up.stays) > 0:
 		return mutationPlan{}, inv.fail(ExitRefused, "edit refused: %s %s", packageID, strings.Join(up.stays, "; "))
 	}
 	for _, note := range slices.Concat(up.stays, up.stops) {
 		warnings = append(warnings, packageID+" "+note)
 	}
-	if refusal := pinRefusal(up, args.bools["include-pinned"]); refusal != "" {
-		return mutationPlan{}, inv.fail(ExitRefused, "%s", refusal)
-	}
-	if one.refusal != "" {
-		return mutationPlan{}, inv.fail(ExitRefused, "edit refused: %s", one.refusal)
+	// As u and v: what the user has to agree to is asked about once. A pin
+	// that --include-pinned moves is a change like any other.
+	doc.AlsoUpdates = slices.DeleteFunc(alsoUpdateRows(up, nil), func(row alsoUpdateRow) bool { return row.own && args.bools["include-pinned"] })
+	if code := r.confirmNeeded(ctx, inv, doc, updateNamed(packageID, up.targets)); code != ExitSuccess {
+		return mutationPlan{}, code
 	}
 	if latest && len(up.edited) > 0 {
-		// As u: every other declaration that must move is asked about once.
-		doc.AlsoUpdates = alsoUpdateRows(up, nil)
-		if code := r.confirmNeeded(ctx, inv, doc, updateNamed(packageID, up.targets)); code != ExitSuccess {
-			return mutationPlan{}, code
-		}
 		if unchecked := uncheckedWarning(needScope, packageID); unchecked != "" {
 			warnings = append(warnings, unchecked)
 		}
@@ -320,35 +314,6 @@ func unreadDeclarations(inv *cliInvocation, packageID string, refs []ecoRef) (wa
 		return "", inv.fail(ExitSource, "no registry supplied metadata for %s: %s", packageID, logging.RedactCredentials(reason))
 	}
 	return fmt.Sprintf("%d declaration(s) of %s left unchanged: %s", failed, packageID, reason), ExitSuccess
-}
-
-// pinRefusal is why up cannot go ahead for a pin or a hold, or "". Without
-// includePinned, moving an exact pin or going past a hold is a choice the
-// user makes on purpose, as for a NuGet pin.
-func pinRefusal(up ecoUpdate, includePinned bool) string {
-	if !includePinned {
-		// Those moved along are in the question (confirmNeeded). An exact
-		// pin is named before a hold.
-		var refused *ecoRef
-		for i, ref := range up.asks {
-			if slices.Contains(up.with, ref) || slices.Contains(up.along, ref) {
-				continue
-			}
-			if pinned := ref.project.project.Dependencies[ref.index].Pinned; refused == nil || pinned {
-				if refused = &up.asks[i]; pinned {
-					break
-				}
-			}
-		}
-		if refused != nil {
-			dep := refused.project.project.Dependencies[refused.index]
-			return fmt.Sprintf("edit refused: %s is pinned at %q in %s; pass --include-pinned to update it", dep.Name, dep.EffectiveSpec, cmp.Or(dep.VersionOwner, refused.project.project.Manifest))
-		}
-	}
-	if refusal := up.holdRefusal(func(path string) string { return path }); refusal != "" {
-		return "edit refused: " + refusal
-	}
-	return ""
 }
 
 // readOnlyNote says how many declarations up left because Guget cannot edit

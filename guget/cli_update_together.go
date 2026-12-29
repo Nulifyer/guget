@@ -43,8 +43,8 @@ func (r *cliRuntime) updateTogether(ctx context.Context, inv *cliInvocation, doc
 	reasons := make([]string, len(packages))
 	refuse := func(i int, code ExitCode) { refused[i], reasons[i] = code, own.failure }
 	for i, p := range packages {
-		if refusal := pinRefusal(p.up, args.bools["include-pinned"]); refusal != "" {
-			refuse(i, own.fail(ExitRefused, "%s", refusal))
+		if refusal := p.up.holdRefusal(func(path string) string { return path }); refusal != "" {
+			refuse(i, own.fail(ExitRefused, "edit refused: %s", refusal))
 			continue
 		}
 		ups[i] = p.up
