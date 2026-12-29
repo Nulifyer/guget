@@ -48,6 +48,8 @@ type lockScenario struct {
 	// update are the modules --update-locks is given at stage 1.
 	update []string
 	moves  []ecosystem.LockMove
+	// held, when set, is what the writer reports it could not move.
+	held []string
 	// refuse, when set, is the start of the reason the writer gives for
 	// leaving the lockfile to Gradle; with refuseIn, only for those
 	// Gradle versions.

@@ -6,6 +6,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -189,6 +190,28 @@ var lockScenarios = []lockScenario{
 		after:  map[string]string{"build.gradle": groovyBuild("java", "implementation 'com.ex:alpha:1.0'")},
 		update: []string{"com.ex:alpha"},
 		moves:  []ecosystem.LockMove{{Name: "com.ex:alpha", Version: "1.0"}},
+	},
+	{
+		// Gradle takes the highest version asked for: alpha 1.1 needs beta 1.1.
+		name:   "downgrade-below-another",
+		repo:   lockBase,
+		files:  groovyFiles("implementation 'com.ex:alpha:1.1'", "implementation 'com.ex:beta:1.1'"),
+		after:  map[string]string{"build.gradle": groovyBuild("java", "implementation 'com.ex:alpha:1.1'", "implementation 'com.ex:beta:1.0'")},
+		update: []string{"com.ex:beta"},
+		moves:  []ecosystem.LockMove{{Name: "com.ex:beta", Version: "1.0"}},
+		held:   []string{"com.ex:beta stays at 1.1: another dependency asks for 1.1"},
+	},
+	{
+		name: "downgrade-in-a-subproject",
+		path: ":app",
+		repo: lockBase,
+		files: map[string]string{
+			"settings.gradle":  "rootProject.name = 'demo'\ninclude 'app'\n",
+			"app/build.gradle": groovyBuild("java", "implementation 'com.ex:alpha:1.1'", "implementation 'com.ex:rt:1.5'"),
+		},
+		after:  map[string]string{"app/build.gradle": groovyBuild("java", "implementation 'com.ex:alpha:1.1'", "implementation 'com.ex:rt:1.0'")},
+		update: []string{"com.ex:rt"},
+		moves:  []ecosystem.LockMove{{Name: "com.ex:rt", Version: "1.0"}},
 	},
 	{
 		name: "kotlin-catalog",
@@ -663,5 +686,8 @@ func replayLockScenario(t *testing.T, sc lockScenario, version, golden string, l
 	}
 	for _, h := range held {
 		t.Logf("held: %s", h)
+	}
+	if sc.held != nil && !slices.Equal(held, sc.held) {
+		t.Errorf("held %q, want %q", held, sc.held)
 	}
 }
