@@ -1,0 +1,34 @@
+{
+  "lockfileVersion": 1,
+  "configVersion": 1,
+  "workspaces": {
+    "": {
+      "name": "app",
+      "dependencies": {
+        "lib": "^1.0.0",
+        "other": "^1.0.0",
+        "util": "^2.0.0",
+      },
+      "devDependencies": {
+        "host": "^1.0.0",
+      },
+    },
+  },
+  "packages": {
+    "core": ["core@1.0.0", "http://registry.test/core/-/core-1.0.0.tgz", { "dependencies": { "util": "~1.0.0" } }, "sha512-eX1MnNrHyKJHP9u3siCCiZf2Pu0DwVoP1acLfZ5Z0UxlHPruH6RH3DeRo/ZY1OWtBplSQh/Tr+lo7KPIwuzq8A=="],
+
+    "host": ["host@1.2.0", "http://registry.test/host/-/host-1.2.0.tgz", {}, "sha512-NHtE8g00b+EBhUF+KShWTE07jUOQVw2hEbhXl0oFA2Geojgi3lQfVxD/39G8X/7FTzGmtRzutqRN4bJXM//D/w=="],
+
+    "lib": ["lib@1.0.0", "http://registry.test/lib/-/lib-1.0.0.tgz", { "dependencies": { "core": "1.0.0", "util": "^1.0.0" } }, "sha512-q/B3W0vfhFe64id5ZMtHbi95/RAAzR3Z/w7/la01NC+NaA6sMDhm716+IliJ61r/vWnSbq1Hib7FaSZyJavpyQ=="],
+
+    "other": ["other@1.0.0", "http://registry.test/other/-/other-1.0.0.tgz", { "dependencies": { "lib": "^1.0.0", "util": "^1.0.0" } }, "sha512-BnYw1Xos1Acg8heIGNJdqa4TOW+hIR3WfyUj2mkF23oLrxHAfdH96Jc2xdjL4y1r/jcjsHgADAaHTYPTj5ZvBw=="],
+
+    "util": ["util@2.0.0", "http://registry.test/util/-/util-2.0.0.tgz", {}, "sha512-8YEcVFE8ZLT8vFm1nq7ar+g9GsAxI4UD+EX8aZjt4fC5L+o3TXuAriI1Z5znGYVGyRXATh68yYtqYl3yMaC05g=="],
+
+    "core/util": ["util@1.0.5", "http://registry.test/util/-/util-1.0.5.tgz", {}, "sha512-Kwb8B5xIGbrSsqhz1FiGqi1IGeAOTg6HuNt+pFvCOM0rnnpSA7XXJY5jBi4upEZ3xvTw7rh80kQ2SWm5zwPjOQ=="],
+
+    "lib/util": ["util@1.3.0", "http://registry.test/util/-/util-1.3.0.tgz", {}, "sha512-aIZbi6bkP22Q/XopWc7GqSH5YJeWB0FH+R6AmTYrvQcY94tXCq3v5/Tq1ziYG4ykXCQBo0UzvWQ6l9fZJwwr4A=="],
+
+    "other/util": ["util@1.3.0", "http://registry.test/util/-/util-1.3.0.tgz", {}, "sha512-aIZbi6bkP22Q/XopWc7GqSH5YJeWB0FH+R6AmTYrvQcY94tXCq3v5/Tq1ziYG4ykXCQBo0UzvWQ6l9fZJwwr4A=="],
+  }
+}

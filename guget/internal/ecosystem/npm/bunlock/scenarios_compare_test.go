@@ -72,6 +72,21 @@ func members(sc scenario, after bool) map[string][]byte {
 	return out
 }
 
+func (s scenario) picks() map[string]map[string]string {
+	if s.add == nil {
+		return nil
+	}
+	out := map[string]map[string]string{}
+	for path, specs := range s.add {
+		out[path] = map[string]string{}
+		for _, spec := range specs {
+			name, version, _ := strings.Cut(spec, "@")
+			out[path][name] = version
+		}
+	}
+	return out
+}
+
 func TestScenariosRoundTrip(t *testing.T) {
 	for _, sc := range scenarios {
 		t.Run(sc.name, func(t *testing.T) {
@@ -107,7 +122,7 @@ func TestScenariosMatchBun(t *testing.T) {
 				for _, m := range sc.moves {
 					pins[m[0]] = m[1]
 				}
-				res, err := Build(context.Background(), reg, Input{Lock: []byte(rec.lock0), Root: []byte(after), Members: members(sc, true), Pins: pins, Release: rec.release})
+				res, err := Build(context.Background(), reg, Input{Lock: []byte(rec.lock0), Root: []byte(after), Members: members(sc, true), Pins: pins, Picks: sc.picks(), Release: rec.release})
 				if rec.error != "" {
 					if err == nil {
 						t.Fatalf("%s: bun failed, the builder did not:\n%s", rec.tag, rec.error)
@@ -165,7 +180,7 @@ func TestScenariosWithoutRelease(t *testing.T) {
 				}
 				reg := newFakeRegistry("http://registry.test/", sc.registry...)
 				reg.stage = 1
-				res, err := Build(context.Background(), reg, Input{Lock: []byte(rec.lock0), Root: []byte(after), Members: members(sc, true)})
+				res, err := Build(context.Background(), reg, Input{Lock: []byte(rec.lock0), Root: []byte(after), Members: members(sc, true), Picks: sc.picks()})
 				v2 := strings.Contains(rec.lock0, `"lockfileVersion": 2,`)
 				same := !slices.ContainsFunc(outs, func(s string) bool { return s != outs[0] })
 				switch {

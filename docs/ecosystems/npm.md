@@ -619,8 +619,7 @@ takes, lower or higher than the one it holds. With `^7.6.0` locked at 7.8.6,
 `guget update semver --version 7.3.0` writes `^7.3.0` and locks 7.3.0, with
 the transitive packages that move with it, as `npm install semver@7.3.0`
 does. A package that needs the higher version gets its own copy of it.
-`bun.lock` keeps a higher version that the new range still allows, and a
-warning says so.
+`bun.lock` is what `bun add semver@7.3.0` writes, with the range Guget wrote.
 
 Guget leaves `package-lock.json` to the restore when:
 

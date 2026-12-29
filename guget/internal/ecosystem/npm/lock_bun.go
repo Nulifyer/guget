@@ -37,7 +37,7 @@ func writeBunLockb(_ context.Context, _ *Adapter, _ string, _ func(string) ([]by
 }
 
 // writeBunLock writes bun.lock as bun install --lockfile-only would after
-// the edit (bunlock). It asks the registries bunfig.toml and .npmrc
+// the edit, or after bun add NAME@VERSION for a version picked (bunlock). It asks the registries bunfig.toml and .npmrc
 // configure for package documents and runs no bun. A version bun would
 // resolve differently from what guget can model (overrides of peers,
 // git or file dependencies, and the rest bunlock lists) is left to bun.
@@ -69,7 +69,7 @@ func writeBunLock(ctx context.Context, a *Adapter, lockfile string, read func(st
 	if err != nil {
 		return nil, nil, false, "", fmt.Errorf("%s: %w", lockfile, err)
 	}
-	in := bunlock.Input{Lock: lockData, Root: rootData, Members: map[string][]byte{}, Pins: map[string]string{}}
+	in := bunlock.Input{Lock: lockData, Root: rootData, Members: map[string][]byte{}, Pins: map[string]string{}, Picks: map[string]map[string]string{}}
 	for _, p := range paths {
 		if filepath.IsAbs(filepath.FromSlash(p)) || strings.HasPrefix(filepath.Clean(filepath.FromSlash(p)), "..") {
 			return nil, nil, false, fmt.Sprintf("workspace %s is outside the project", p), nil
@@ -85,6 +85,12 @@ func writeBunLock(ctx context.Context, a *Adapter, lockfile string, read func(st
 	}
 	for _, m := range moves {
 		in.Pins[m.Name] = m.Version
+		if at, ok := pickedDir(dir, m); ok {
+			if in.Picks[at] == nil {
+				in.Picks[at] = map[string]string{}
+			}
+			in.Picks[at][m.Name] = m.Version
+		}
 	}
 	reg := &bunRegistry{c: a.client, cfg: a.client.config(dir, flavorBun)}
 	res, err := bunlock.Build(ctx, reg, in)

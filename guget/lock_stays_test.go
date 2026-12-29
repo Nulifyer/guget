@@ -226,8 +226,8 @@ func TestUpdateToALowerVersionSaysWhatTheLockHolds(t *testing.T) {
 		{"npm-shrinkwrap", "semver", "7.3.0", semver("npm-shrinkwrap.json"), "7.3.0 npm-shrinkwrap.json", "", "semver-7.3.0.tgz"},
 		{"npm, needed by another", "semver", "7.3.0", needsSemver, "7.3.0 package-lock.json", "", "node_modules/lib/node_modules/semver\""},
 		{"pnpm", "semver", "7.3.0", semver("pnpm-lock.yaml"), "7.3.0 pnpm-lock.yaml", "", "semver@7.3.0"},
-		{"bun", "semver", "7.3.0", semver("bun.lock"), "", "semver stays at 7.8.6 in bun.lock: bun resolves ^7.3.0 to it", "semver@7.8.6"},
-		{"bun past the pick", "semver", "7.3.0", lowerBun, "7.8.6 bun.lock", "semver goes to 7.8.6 in bun.lock: bun resolves ^7.3.0 to it", "semver@7.8.6"},
+		{"bun", "semver", "7.3.0", semver("bun.lock"), "7.3.0 bun.lock", "", "semver@7.3.0"},
+		{"bun past the pick", "semver", "7.3.0", lowerBun, "7.3.0 bun.lock", "", "semver@7.3.0"},
 		{"yarn", "semver", "7.3.0", semver("yarn.lock"), "7.3.0 yarn.lock", "", "version \"7.3.0\""},
 	} {
 		t.Run(c.name, func(t *testing.T) {

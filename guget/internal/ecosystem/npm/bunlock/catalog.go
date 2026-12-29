@@ -63,6 +63,22 @@ func manifestCatalogs(o *arbor.Object) (Catalogs, error) {
 	return c, nil
 }
 
+// setCatalog sets name's range in the root package.json's catalog called
+// catalog ("" for the default one) where manifestCatalogs reads it.
+func setCatalog(root *arbor.Object, catalog, name, rng string) {
+	src := root.Obj("workspaces")
+	if !src.Has("catalog") && !src.Has("catalogs") {
+		src = root
+	}
+	entries := src.Obj("catalog")
+	if catalog != "" {
+		entries = src.Obj("catalogs").Obj(catalog)
+	}
+	if entries.Has(name) {
+		entries.Set(name, rng)
+	}
+}
+
 func (c Catalogs) all() []Dep {
 	out := slices.Clone(c.Default)
 	for _, g := range c.Groups {

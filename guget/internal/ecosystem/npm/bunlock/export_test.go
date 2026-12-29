@@ -13,6 +13,9 @@ import (
 func RecordedLocks(t *testing.T, handler func(func(name string) []byte) http.Handler) []locktest.Recorded {
 	var out []locktest.Recorded
 	for _, sc := range scenarios {
+		if sc.add != nil {
+			continue // an estimate does not know the version picked
+		}
 		files := func(pkg string, after bool) map[string]string {
 			out := map[string]string{"package.json": pkg}
 			maps.Copy(out, sc.files)

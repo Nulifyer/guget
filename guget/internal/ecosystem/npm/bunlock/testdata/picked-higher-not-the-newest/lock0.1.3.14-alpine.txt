@@ -1,0 +1,15 @@
+{
+  "lockfileVersion": 1,
+  "configVersion": 1,
+  "workspaces": {
+    "": {
+      "name": "app",
+      "dependencies": {
+        "a": "^0.2.1",
+      },
+    },
+  },
+  "packages": {
+    "a": ["a@0.2.1", "http://registry.test/a/-/a-0.2.1.tgz", {}, "sha512-eXCSoAyHAWF4/+iV+965+A6YN/C5FdnVPnRy/69NYY/HJaicSIRO3QrFmB6oId5Ujg0nuX0RdgH38Ib1FjFw2w=="],
+  }
+}

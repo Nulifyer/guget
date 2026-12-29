@@ -3,12 +3,14 @@
 package bunlock
 
 import (
+	"maps"
 	"net"
 	"net/http"
 	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -87,11 +89,15 @@ func writeProject(t *testing.T, dir, pkg string, workspaces map[string]string) {
 	}
 }
 
-func runBun(t *testing.T, image, dir, registry string) (string, bool) {
+func runBun(t *testing.T, image, dir, registry string, args ...string) (string, bool) {
 	t.Helper()
+	if len(args) == 0 {
+		args = []string{"install"}
+	}
 	argv := []string{"run", "--rm", "--network=host", "-v", dir + ":/w:Z", "-w", "/w",
 		"-e", "BUN_CONFIG_REGISTRY=" + registry, "-e", "BUN_INSTALL_CACHE_DIR=/tmp/bun-cache",
-		"-e", "NO_COLOR=1", image, "bun", "install", "--lockfile-only", "--no-progress"}
+		"-e", "NO_COLOR=1", image, "bun"}
+	argv = append(append(argv, args...), "--lockfile-only", "--no-progress")
 	out, err := exec.Command("podman", argv...).CombinedOutput()
 	return string(out), err == nil
 }
@@ -143,12 +149,44 @@ func record(t *testing.T, sc scenario, image0, image1 string) (lock0, lock1, fai
 	if after == "" {
 		after = sc.pkg
 	}
+	for _, path := range slices.Sorted(maps.Keys(sc.add)) {
+		args := append([]string{"add", "--cwd", "/w/" + path}, sc.add[path]...)
+		if sc.catalogAdd != "" {
+			writeProject(t, dir, sc.catalogAdd, nil)
+			args = nil
+		}
+		if out, ok := runBun(t, image1, dir, registry, args...); !ok {
+			return lock0, "", out
+		}
+	}
+	writeProject(t, dir, sc.pkg, sc.workspaces)
 	writeProject(t, dir, after, sc.afterWorkspace)
+	added := ""
+	if sc.add != nil {
+		// bun add writes the version for a range, and guget the range.
+		added = strings.ReplaceAll(read(), "http://registry.test/", registry)
+		for _, specs := range sc.add {
+			for _, spec := range specs {
+				name, version, _ := strings.Cut(spec, "@")
+				added = strings.ReplaceAll(added, "\""+name+"\": \""+version+"\"", "\""+name+"\": \"^"+version+"\"")
+			}
+		}
+		if err := os.WriteFile(filepath.Join(dir, "bun.lock"), []byte(added), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if out, ok := runBun(t, image1, dir, registry, "install", "--frozen-lockfile"); !ok {
+			t.Errorf("%s: bun install --frozen-lockfile:\n%s", image1, out)
+		}
+	}
 	out, ok = runBun(t, image1, dir, registry)
 	if !ok {
 		return lock0, "", out
 	}
-	return lock0, read(), ""
+	lock1 = read()
+	if want := strings.ReplaceAll(added, registry, "http://registry.test/"); sc.add != nil && lock1 != want {
+		t.Errorf("%s: bun install changes the lockfile bun add wrote:\n%s", image1, lineDiff(want, lock1))
+	}
+	return lock0, lock1, ""
 }
 
 func recordScenario(t *testing.T, sc scenario) {

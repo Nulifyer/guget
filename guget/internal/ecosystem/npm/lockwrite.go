@@ -175,15 +175,9 @@ func writePackageLock(ctx context.Context, a *Adapter, lockfile string, content 
 		} else {
 			req.Pin[m.Name] = m.Version
 		}
-		if m.Picked == "" || m.Refresh {
+		at, ok := pickedDir(dir, m)
+		if !ok {
 			continue
-		}
-		at, err := filepath.Rel(dir, filepath.Dir(m.Picked))
-		if err != nil {
-			continue
-		}
-		if at = filepath.ToSlash(at); at == "." {
-			at = ""
 		}
 		if req.Install[at] == nil {
 			req.Install[at] = map[string]string{}
@@ -207,6 +201,23 @@ func writePackageLock(ctx context.Context, a *Adapter, lockfile string, content 
 		return lockData, res.Held, true, "", nil
 	}
 	return res.Lockfile, res.Held, true, "", nil
+}
+
+// pickedDir is the project m's version was picked for, as a path relative to
+// the lockfile's directory dir ("" for dir itself). ok is false for a move
+// guget chose.
+func pickedDir(dir string, m ecosystem.LockMove) (at string, ok bool) {
+	if m.Picked == "" || m.Refresh {
+		return "", false
+	}
+	at, err := filepath.Rel(dir, filepath.Dir(m.Picked))
+	if err != nil {
+		return "", false
+	}
+	if at = filepath.ToSlash(at); at == "." {
+		at = ""
+	}
+	return at, true
 }
 
 func unsupportedWhy(err error) string {

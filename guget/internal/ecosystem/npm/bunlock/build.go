@@ -25,6 +25,10 @@ type Input struct {
 	Members map[string][]byte
 	// Pins are the versions the edit meant to reach, for Held.
 	Pins map[string]string
+	// Picks are the versions the user picked, by workspace path and name:
+	// the lockfile is what bun add NAME@VERSION there writes, but for the
+	// range, which is package.json's own.
+	Picks map[string]map[string]string
 	// Release is the bun release to write as, "1.3" or "1.4" (also 1.5);
 	// empty takes it from package.json's packageManager or the lockfile.
 	Release string
@@ -756,6 +760,102 @@ func (g *graph) prefetch(ctx context.Context, deps []Dep) {
 // version 2 or later is bun 1.4's, and a version 1 lockfile, which bun
 // 1.3 and 1.4 both write, is written only when both would write the same.
 func Build(ctx context.Context, reg Registry, in Input) (*Result, error) {
+	if len(in.Picks) == 0 {
+		return buildLock(ctx, reg, in, in.heldPins)
+	}
+	exact, err := in.exact()
+	if err != nil {
+		return nil, err
+	}
+	res, err := buildLock(ctx, reg, exact, in.heldPicks)
+	if err != nil {
+		return nil, err
+	}
+	if res.Lockfile, err = in.ranged(res.Lockfile); err != nil {
+		return nil, err
+	}
+	res.Changed = string(res.Lockfile) != string(in.Lock)
+	return res, nil
+}
+
+// ranged is lock, written for exact's manifests, with the ranges in's have:
+// bun install keeps every package of it.
+func (in Input) ranged(lock []byte) ([]byte, error) {
+	l, err := Parse(lock)
+	if err != nil {
+		return nil, err
+	}
+	root, err := arbor.ParseObject(in.Root)
+	if err != nil {
+		return nil, fmt.Errorf("package.json: %w", err)
+	}
+	if l.Catalogs, err = manifestCatalogs(root); err != nil {
+		return nil, err
+	}
+	for _, w := range l.Workspaces {
+		picks := in.Picks[w.Path]
+		if len(picks) == 0 {
+			continue
+		}
+		pkg := root
+		if w.Path != "" {
+			if pkg, err = arbor.ParseObject(in.Members[w.Path]); err != nil {
+				return nil, fmt.Errorf("%s/package.json: %w", w.Path, err)
+			}
+		}
+		deps, err := manifestDeps(pkg, w.Path+"/package.json", w.Path == "")
+		if err != nil {
+			return nil, err
+		}
+		for i, d := range w.Deps {
+			at := slices.IndexFunc(deps, func(m Dep) bool { return m.Name == d.Name && m.Behavior == d.Behavior })
+			if picks[d.Name] != "" && at >= 0 {
+				w.Deps[i].Range = deps[at].Range
+			}
+		}
+	}
+	return l.Write(), nil
+}
+
+// exact is in with each picked dependency at its version alone, as bun add
+// writes it: in the workspace's package.json, or for a catalog: range in the
+// root's catalog.
+func (in Input) exact() (Input, error) {
+	out := in
+	out.Members = maps.Clone(in.Members)
+	root, err := arbor.ParseObject(in.Root)
+	if err != nil {
+		return in, fmt.Errorf("package.json: %w", err)
+	}
+	for _, path := range slices.Sorted(maps.Keys(in.Picks)) {
+		pkg := root
+		if path != "" {
+			if pkg, err = arbor.ParseObject(in.Members[path]); err != nil {
+				return in, fmt.Errorf("%s/package.json: %w", path, err)
+			}
+		}
+		for name, version := range in.Picks[path] {
+			for _, g := range groupKeys {
+				rng := pkg.Obj(g.key).String(name)
+				if catalog, ok := strings.CutPrefix(rng, "catalog:"); ok {
+					setCatalog(root, catalog, name, version)
+				} else if _, ok := parseRange(rng); ok {
+					pkg.Obj(g.key).Set(name, version)
+				}
+			}
+		}
+		if path != "" {
+			out.Members[path] = arbor.Stringify(pkg, nil, arbor.Format{})
+		}
+	}
+	out.Root = arbor.Stringify(root, nil, arbor.Format{})
+	return out, nil
+}
+
+// buildLock is Build for the manifests as they are. held says what did not
+// reach its version, given what each project's dependencies resolved to
+// before.
+func buildLock(ctx context.Context, reg Registry, in Input, held heldFunc) (*Result, error) {
 	l, err := Parse(in.Lock)
 	if err != nil {
 		return nil, err
@@ -776,7 +876,7 @@ func Build(ctx context.Context, reg Registry, in Input) (*Result, error) {
 	cache := &cachedRegistry{reg: reg, docs: map[string]*Packument{}}
 	var first *Result
 	for _, rel := range rels {
-		res, err := build(ctx, cache, in, rel)
+		res, err := build(ctx, cache, in, held, rel)
 		if err != nil {
 			return nil, err
 		}
@@ -830,7 +930,7 @@ func releases(in Input, l *Lockfile) ([]release, error) {
 	return []release{bun14, bun13}, nil
 }
 
-func build(ctx context.Context, reg Registry, in Input, rel release) (*Result, error) {
+func build(ctx context.Context, reg Registry, in Input, held heldFunc, rel release) (*Result, error) {
 	l, err := Parse(in.Lock)
 	if err != nil {
 		return nil, err
@@ -1035,7 +1135,7 @@ func build(ctx context.Context, reg Registry, in Input, rel release) (*Result, e
 		p.ws.Deps = deps
 	}
 	if !changed && !in.rehoist {
-		return &Result{Lockfile: in.Lock, Held: held(g, in.Pins, was)}, nil
+		return &Result{Lockfile: in.Lock, Held: held.notes(g, was)}, nil
 	}
 
 	// The new packages' own dependencies, breadth first.
@@ -1133,7 +1233,7 @@ func build(ctx context.Context, reg Registry, in Input, rel release) (*Result, e
 	out.Trusted = trust.found(h, rel)
 	out.Patched = patch.found(h)
 	data := out.Write()
-	return &Result{Lockfile: data, Changed: string(data) != string(in.Lock), Held: held(g, in.Pins, was)}, nil
+	return &Result{Lockfile: data, Changed: string(data) != string(in.Lock), Held: held.notes(g, was)}, nil
 }
 
 // unreachable returns a package of the loaded graph that no edge but an
@@ -1371,14 +1471,24 @@ func (g *graph) declared() map[*node]map[string]string {
 // projects are the root and the workspaces.
 func (g *graph) projects() []*node { return append([]*node{g.root}, g.memberList()...) }
 
-// held lists pins whose name a project's dependency does not resolve to.
-// was is what each resolved to before the edit (declared).
-func held(g *graph, pins map[string]string, was map[*node]map[string]string) []string {
+// heldFunc is the version the project at path is to reach for name, or "".
+type heldFunc func(path, name string) string
+
+func (in Input) heldPins(_, name string) string     { return in.Pins[name] }
+func (in Input) heldPicks(path, name string) string { return in.Picks[path][name] }
+
+// notes lists the dependencies of the projects that do not resolve to the
+// version they are to reach. was is what each resolved to before the edit
+// (declared).
+func (want heldFunc) notes(g *graph, was map[*node]map[string]string) []string {
+	if want == nil {
+		return nil
+	}
 	var out []string
 	for _, n := range g.projects() {
 		for i, d := range n.deps {
-			want, ok := pins[d.Name]
-			if !ok || n.res[i] == nil || n.res[i].pkg.Workspace || n.res[i].pkg.Version == want {
+			want := want(n.ws.Path, d.Name)
+			if want == "" || n.res[i] == nil || n.res[i].pkg.Workspace || n.res[i].pkg.Version == want {
 				continue
 			}
 			why := "bun resolves " + d.Range + " to it"

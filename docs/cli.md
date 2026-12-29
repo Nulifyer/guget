@@ -1808,7 +1808,7 @@ them have no row, so `git diff` on the lockfile can show many more changes
 than the plan. A written lockfile is not in `lockfilesBehind`. A dry run
 writes and runs nothing.
 
-After `--version`, `bun.lock`, `uv.lock`,
+After `--version`, `uv.lock`,
 `poetry.lock`, `pdm.lock`, or pip-compile's output can end at another version
 than the one you name, because the tool takes any version the new range
 admits, or because another package needs a newer one. A lockfile that keeps

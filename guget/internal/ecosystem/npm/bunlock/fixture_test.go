@@ -233,6 +233,12 @@ type scenario struct {
 	noConfigVersion bool
 	// moves are what guget would pass: pins of the edited dependencies.
 	moves [][2]string
+	// add has the packages bun add NAME@VERSION names in each workspace
+	// ("" for the root) before stage 1's manifests, which have the range
+	// ^VERSION, are written: a version picked. catalogAdd is the root package.json with a catalog entry at
+	// the version picked, installed instead: bun add writes no catalog.
+	add        map[string][]string
+	catalogAdd string
 	// refused is part of the reason the builder must give for leaving
 	// stage 1 to bun.
 	refused string
