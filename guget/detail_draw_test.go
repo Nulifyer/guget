@@ -28,6 +28,17 @@ func manyProjectsAppWith(t *testing.T, count int, packages []goldenFeedPackage) 
 	return m, root
 }
 
+// timedProjects is how many projects a test that logs times loads: 300, or 30
+// under the race detector, whose times say nothing. There 300 projects are so
+// much work that a slow machine reaches limits meant for a hang or a silent
+// registry: settle's, and the 30 s list gives its metadata.
+func timedProjects() int {
+	if underRace {
+		return 30
+	}
+	return 300
+}
+
 // The detail panel settles the selected row's update once, and again when the
 // selection or the rows change.
 func TestDetailSettlesARowOnce(t *testing.T) {
@@ -66,12 +77,13 @@ func TestDetailSettlesARowOnce(t *testing.T) {
 
 // Logs what a draw of the detail panel costs in a workspace of 300 projects
 // (go test -v -run TestDetailDrawTimes): "first" after new rows or a move of
-// the selection, "again" otherwise.
+// the selection, "again" otherwise. Under the race detector it is
+// timedProjects.
 func TestDetailDrawTimes(t *testing.T) {
 	if testing.Short() {
 		t.Skip("loads 300 projects")
 	}
-	m, root := manyProjectsApp(t, 300)
+	m, root := manyProjectsApp(t, timedProjects())
 	const draws = 20
 	for _, view := range []string{"one project", "all projects"} {
 		if view == "one project" {

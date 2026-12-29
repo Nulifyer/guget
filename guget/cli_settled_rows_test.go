@@ -245,7 +245,8 @@ func TestListTargetsWhatUpdateWrites(t *testing.T) {
 }
 
 // Logs what the settled update targets cost list in a workspace of 300
-// projects of 41 packages, each with an update (go test -v).
+// projects of 41 packages, each with an update (go test -v). Under the race
+// detector it is timedProjects.
 func TestListSettledTimes(t *testing.T) {
 	if testing.Short() {
 		t.Skip("loads 300 projects")
@@ -258,7 +259,7 @@ func TestListSettledTimes(t *testing.T) {
 	}
 	docs["p0"] = [][2]string{{"1.0.0", `"p1":"^1.0.0"`}} // caps p1
 	files := map[string]string{}
-	for i := range 300 {
+	for i := range timedProjects() {
 		name := fmt.Sprintf("app%d", i)
 		files[name+"/package.json"] = packageJSON(name, `"dependencies":{`+strings.Join(declared, ",")+`}`)
 	}
@@ -268,7 +269,7 @@ func TestListSettledTimes(t *testing.T) {
 	start := time.Now()
 	rows := listedAs(t, root, "list", "--metadata")
 	total := time.Since(start)
-	if len(rows) != 300*41 {
+	if len(rows) != len(files)*41 {
 		t.Fatalf("%d rows", len(rows))
 	}
 	snapshot := &workspaceSnapshot{ProjectDir: root}

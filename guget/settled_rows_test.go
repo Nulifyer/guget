@@ -284,8 +284,8 @@ func TestSortingKeepsWhatWasSettled(t *testing.T) {
 // Logs what showing the versions u writes costs in a workspace of 300
 // projects of 41 packages, each with an update (go test -v). On the event loop
 // a rebuild gains "known", for rows settled before, or else "start" and later
-// "show"; "off it" is the run itself. Under the race detector it is 100
-// projects: loading 300 is 15 s of work there, near settle's limit.
+// "show"; "off it" is the run itself. Under the race detector it is
+// timedProjects.
 func TestSettledRowTimes(t *testing.T) {
 	if testing.Short() {
 		t.Skip("loads 300 projects")
@@ -296,10 +296,7 @@ func TestSettledRowTimes(t *testing.T) {
 		p.id = fmt.Sprintf("P%d", i)
 		packages = append(packages, p)
 	}
-	projects := 300
-	if underRace {
-		projects = 100
-	}
+	projects := timedProjects()
 	start := time.Now()
 	m, root := manyProjectsAppWith(t, projects, packages)
 	t.Logf("%d projects loaded in %v", projects, time.Since(start).Round(time.Millisecond))
