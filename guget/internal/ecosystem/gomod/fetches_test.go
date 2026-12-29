@@ -269,11 +269,13 @@ func TestReadAheadChangesNothing(t *testing.T) {
 		ctx := context.Background()
 		if ahead {
 			a.ReadAhead(ctx, projects[0], deps, versions)
+			mu.Lock()
 			for path := range res.asked {
 				if strings.HasSuffix(path, ".zip") {
 					res.ahead++
 				}
 			}
+			mu.Unlock()
 		}
 		var pending []edit.Change
 		for i, dep := range deps {
