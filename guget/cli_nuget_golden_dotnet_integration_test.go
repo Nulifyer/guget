@@ -294,7 +294,9 @@ func TestUpdateShapesMatchDotnet(t *testing.T) {
 				for _, name := range names {
 					projects = append(projects, filepath.Join(root, filepath.FromSlash(name)))
 				}
-				inspector := msbuildtest.MSBuildInspector{Runner: msbuildtest.ExecRunner{}, Properties: map[string]string{"Configuration": configuration}}
+				properties := map[string]string{"Configuration": configuration}
+				maps.Copy(properties, shape.set)
+				inspector := msbuildtest.MSBuildInspector{Runner: msbuildtest.ExecRunner{}, Properties: properties}
 				report, err := msbuildtest.RunOracle(context.Background(), inspector, root, projects, runtime.NumCPU())
 				if err != nil {
 					t.Fatal(err)

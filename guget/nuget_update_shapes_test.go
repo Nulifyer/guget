@@ -55,6 +55,9 @@ type updateShape struct {
 	edits []shapeEdit
 	rows  []string
 	flag  string
+	// set are the properties TestUpdateShapesMatchDotnet gives MSBuild, for
+	// a shape whose version MSBuild reads only with them.
+	set map[string]string
 }
 
 // updateShapes are the shapes that used to need MSBuild evaluation.
@@ -89,7 +92,8 @@ var updateShapes = []updateShape{
 		files: map[string]string{"App.csproj": shapeProject(`<ItemGroup><PackageReference Include="A" Version="$(V)"/></ItemGroup>`),
 			"Directory.Build.props": `<Project><PropertyGroup><V Condition="'$(GUGET_TEST_UNSET)' == 'true'">1.0.0</V><V Condition="false">1.5.0</V></PropertyGroup></Project>`},
 		edits: []shapeEdit{{"Directory.Build.props", `>1.0.0</V>`, `>2.0.0</V>`}},
-		rows:  []string{"update property Directory.Build.props V"}},
+		rows:  []string{"update property Directory.Build.props V"},
+		set:   map[string]string{"GUGET_TEST_UNSET": "true"}},
 	{name: "central version from a property defined under a condition",
 		files: map[string]string{"App.csproj": shapeProject(shapeCentralReference),
 			"Directory.Packages.props": `<Project><PropertyGroup><ManagePackageVersionsCentrally>true</ManagePackageVersionsCentrally><V Condition="'$(Configuration)' == 'Release'">1.0.0</V></PropertyGroup><ItemGroup><PackageVersion Include="A" Version="$(V)"/></ItemGroup></Project>`},
