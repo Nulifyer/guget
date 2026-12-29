@@ -154,9 +154,10 @@ type Settlement struct {
 	// Outside are declarations of packages outside the scope that writing a
 	// shared definition would move too, and that cannot: By says why.
 	Outside []SettledMove
-	// Reads are the versions, before they were lowered to settle, of the
-	// packages that move. What they need may not be read yet
-	// (ecosystem.UpdateReader): the caller reads it and settles again.
+	// Reads are the versions of the packages that move, before they were
+	// lowered to settle and as written, and those of packages outside the
+	// scope that a shared definition moves too. What they need may not be read
+	// yet (ecosystem.UpdateReader): the caller reads it and settles again.
 	Reads []Move
 
 	// Passed are the limits and needs of projects linked to the ones the
@@ -387,6 +388,14 @@ func (s *Settlement) settle(ws *Workspace, sharers *sharers, writes []int, req S
 	for k, at := range writes {
 		if moving[s.Moves[at].Of] {
 			s.Reads = append(s.Reads, Move{s.Moves[at].Ref, chosen[k]})
+			if m := s.Moves[at]; m.To != "" && m.To != chosen[k] {
+				s.Reads = append(s.Reads, Move{m.Ref, m.To})
+			}
+		}
+	}
+	for k := len(writes); k < len(refs); k++ {
+		if held[k] == nil {
+			s.Reads = append(s.Reads, Move{refs[k], to[k]})
 		}
 	}
 }

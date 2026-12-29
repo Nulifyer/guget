@@ -242,11 +242,12 @@ func TestAnUndeclaredDependencyIsReadOnce(t *testing.T) {
 		t.Errorf("update A wrote %s", got)
 	}
 
-	// A target that holds nothing back reads nothing.
+	// It is read, once, also when the target holds nothing back: B could need
+	// a version no source has.
 	mustWriteFile(t, filepath.Join(root, "app.csproj"), droppedProject("net10.0", []string{"A", "C"}))
 	before = feed.registrationReadsOf("B")
 	runHermetic(t, "update", "--all", "--project", root)
-	if n := feed.registrationReadsOf("B") - before; n != 0 {
+	if n := feed.registrationReadsOf("B") - before; n != 1 {
 		t.Errorf("an update with nothing held back read B %d times", n)
 	}
 }

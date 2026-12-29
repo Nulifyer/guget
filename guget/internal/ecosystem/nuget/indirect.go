@@ -117,9 +117,8 @@ func (x *Indirect) LinkedNeeds(g *ProjectGraph, p *msbuild.ParsedProject, packag
 }
 
 // LinkedUnread is Unread for LinkedNeeds: the packages to read, and the
-// projects whose restores need each. planned are the versions the same run
-// writes in a project.
-func (x *Indirect) LinkedUnread(g *ProjectGraph, p *msbuild.ParsedProject, packageID string, to nugetversion.SemVer, planned func(*msbuild.ParsedProject) map[string]nugetversion.SemVer) map[string][]*msbuild.ParsedProject {
+// projects whose restores need each.
+func (x *Indirect) LinkedUnread(g *ProjectGraph, p *msbuild.ParsedProject, packageID string, to nugetversion.SemVer) map[string][]*msbuild.ParsedProject {
 	x.mu.Lock()
 	defer x.mu.Unlock()
 	out := map[string][]*msbuild.ParsedProject{}
@@ -132,7 +131,7 @@ func (x *Indirect) LinkedUnread(g *ProjectGraph, p *msbuild.ParsedProject, packa
 			q := g.byKey[OwnerKey(filepath.Clean(path))]
 			return q != nil && !sameFile(q.FilePath, p.FilePath) && q != root && len(g.boundsOf(q)) > 0
 		})
-		if !bounded && (root == p || !x.canBeTooOld(w, packageID, to, planned(root))) {
+		if !bounded && (root == p || !w.declaresOther(packageID)) {
 			continue
 		}
 		for _, id := range w.found.unread {
@@ -205,54 +204,26 @@ func (w *indirectWalk) tooOld() []Need {
 }
 
 // Unread are the packages whose metadata is not known and that Needs would
-// read, by lower-cased ID. planned are the versions the same run writes in
-// p, by lower-cased ID. There are none when no reference of p can turn out
-// too old: each is at its newest version then, so reading would only
-// confirm it.
-func (x *Indirect) Unread(p *msbuild.ParsedProject, packageID string, to nugetversion.SemVer, planned map[string]nugetversion.SemVer) []string {
+// read, by lower-cased ID. There are none when p declares nothing else, which
+// Needs could name. That the others are at their newest versions, or move there
+// in the same run, is no reason to skip the read: a package can need a version
+// no source has.
+func (x *Indirect) Unread(p *msbuild.ParsedProject, packageID string, to nugetversion.SemVer) []string {
 	x.mu.Lock()
 	defer x.mu.Unlock()
 	w := x.follow(p, p, packageID, to)
-	if w == nil || len(w.found.unread) == 0 || !x.canBeTooOld(w, packageID, to, planned) {
+	if w == nil || !w.declaresOther(packageID) {
 		return nil
 	}
 	return w.found.unread
 }
 
-// canBeTooOld reports whether a package declared in the restore of w, but
-// for packageID, has a newer version than it is at, or than planned moves
-// it to.
-func (x *Indirect) canBeTooOld(w *indirectWalk, packageID string, to nugetversion.SemVer, planned map[string]nugetversion.SemVer) bool {
+// declaresOther reports whether the restore of w declares a package besides
+// packageID at a known version.
+func (w *indirectWalk) declaresOther(packageID string) bool {
 	self := strings.ToLower(packageID)
 	for id, have := range w.declared {
-		if id == self || !have.known {
-			continue
-		}
-		at := have.at
-		if moved, ok := planned[id]; ok {
-			at = moved
-		}
-		if x.hasNewer(w.project, id, at, to.IsPreRelease()) {
-			return true
-		}
-	}
-	return false
-}
-
-// hasNewer reports whether a version of id above at is published, or that
-// is not known. A final release is not published needing a prerelease, so
-// those count only when asked for.
-func (x *Indirect) hasNewer(p *msbuild.ParsedProject, id string, at nugetversion.SemVer, prereleases bool) bool {
-	info := x.info(p, id)
-	if info == nil {
-		return true
-	}
-	for i := range info.Versions {
-		v := info.Versions[i].SemVer
-		if !v.IsNewerThan(at) {
-			return false // newest first
-		}
-		if prereleases || !v.IsPreRelease() {
+		if id != self && have.known {
 			return true
 		}
 	}
@@ -473,27 +444,6 @@ func (a *Adapter) indirectLocked(memo *limitMemo, sources nugetconfig.Workspace)
 	return memo.indirect
 }
 
-// PlannedVersions are the versions moves write, by OwnerKey of each project
-// and lower-cased package ID (Indirect.Unread).
-type PlannedVersions map[string]map[string]nugetversion.SemVer
-
-// Add notes that project's packageID moves to to.
-func (v PlannedVersions) Add(project *msbuild.ParsedProject, packageID string, to nugetversion.SemVer) {
-	key := OwnerKey(project.FilePath)
-	if v[key] == nil {
-		v[key] = map[string]nugetversion.SemVer{}
-	}
-	id := strings.ToLower(packageID)
-	if known, ok := v[key][id]; !ok || known.IsNewerThan(to) {
-		v[key][id] = to
-	}
-}
-
-// Of are the versions project's packages move to.
-func (v PlannedVersions) Of(project *msbuild.ParsedProject) map[string]nugetversion.SemVer {
-	return v[OwnerKey(project.FilePath)]
-}
-
 // unreadIndirect adds to out the packages to read for what moves need
 // through packages no project declares, and has not been asked for.
 func (a *Adapter) unreadIndirect(out []dependencyRequest, moves []ecosystem.PlannedMove) []dependencyRequest {
@@ -513,7 +463,6 @@ func (a *Adapter) unreadIndirect(out []dependencyRequest, moves []ecosystem.Plan
 		linked  bool
 	}
 	var steps []step
-	planned := PlannedVersions{}
 	for _, move := range moves {
 		p := parsed[move.Project.Manifest]
 		if p == nil || move.Dep < 0 || move.Dep >= len(move.Project.Dependencies) {
@@ -521,18 +470,17 @@ func (a *Adapter) unreadIndirect(out []dependencyRequest, moves []ecosystem.Plan
 		}
 		d, to := move.Project.Dependencies[move.Dep], nugetversion.ParseSemVer(move.To)
 		for _, sharer := range a.sharers(graph, workspace, p, move.Project, d) {
-			planned.Add(sharer, d.Name, to)
 			steps = append(steps, step{sharer, d.Name, to, move.Linked})
 		}
 	}
 	for _, s := range steps {
-		for _, id := range x.Unread(s.project, s.name, s.to, planned.Of(s.project)) {
+		for _, id := range x.Unread(s.project, s.name, s.to) {
 			out = a.addRequest(out, sources, id, x.Name(id), s.project)
 		}
 		if !s.linked {
 			continue
 		}
-		for id, roots := range x.LinkedUnread(graph, s.project, s.name, s.to, planned.Of) {
+		for id, roots := range x.LinkedUnread(graph, s.project, s.name, s.to) {
 			for _, root := range roots {
 				out = a.addRequest(out, sources, id, x.Name(id), root)
 			}

@@ -158,7 +158,8 @@ func TestBulkUpdateMindsPackagesNeededIndirectly(t *testing.T) {
 }
 
 // Following dependencies asks sources for packages nobody declared, so it
-// happens only where the answer can matter.
+// happens only where the answer can matter: a need can be of a version newer
+// than any published, so also for packages at their newest.
 func TestUpdateReadsNoPackageThatCannotMatter(t *testing.T) {
 	for _, tc := range []struct {
 		name string
@@ -166,7 +167,7 @@ func TestUpdateReadsNoPackageThatCannotMatter(t *testing.T) {
 		want bool
 	}{
 		{"nothing else is declared", []string{"Top 1.0.0"}, false},
-		{"the others are at their newest", []string{"Top 1.0.0", "Base 2.0.0"}, false},
+		{"the others are at their newest", []string{"Top 1.0.0", "Base 2.0.0"}, true},
 		{"another is behind", []string{"Top 1.0.0", "Base 1.0.0"}, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
