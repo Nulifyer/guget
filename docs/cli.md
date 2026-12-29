@@ -647,9 +647,9 @@ NuGet sources, Guget writes only a version that the sources of every one of
 them list:
 
 - Without `--version`, Guget chooses the target from the versions they all
-  have. When they have no newer common version, the file keeps its version,
-  the plan lists it as `unchanged`, and a warning names the projects. When a
-  source failed for one of them, the warning says so and the command exits 7.
+  have. When they have no newer common version, the file keeps its version and
+  the plan lists it as `unchanged`. When no source answers for one of them,
+  the command writes nothing and exits 3.
 - `--version` checks the version against each project's sources and exits 4,
   naming the projects whose sources lack it. It exits 3 when a source failed
   and the version cannot be checked.
@@ -658,13 +658,14 @@ them list:
   the file.
 
 When every project sharing the file uses the same sources, `update --version`
-does not contact them.
+writes the version you name even when they do not have it or do not answer. It
+warns when they list the version as unlisted or deprecated.
 
 Fetching metadata stops after 30 seconds and the command exits 124, unless you
 pass `--timeout`. When no source supplies the package, the command exits 3.
 When a source fails but another answers, Guget chooses from the versions it
-has, warns, and exits 7 after the edit. Outside .NET, `update PACKAGE` on a
-terminal asks before that edit:
+has, warns, and exits 7 after the edit. On a terminal, `update PACKAGE` asks
+before that edit:
 
 ```text
 $ guget update com.example:a
@@ -714,10 +715,8 @@ not supply one, the update goes ahead, warns, and exits 7.
 It also includes what projects linked by `ProjectReference`
 declare: when a library's new version needs a newer `Newtonsoft.Json` than the
 app that references the library declares, the question lists the app's
-`Newtonsoft.Json` too. With `--file`, Guget moves the named projects only, and
-a warning names the app: `App.csproj has Newtonsoft.Json 12.0.1, and Lib 2.0.0
-needs >=13.0.1 there, or restore fails; without --file, the update includes
-it`.
+`Newtonsoft.Json` too. With `--file`, Guget moves the named projects only, so
+restoring the app can fail (NU1605). Leave out `--file` to update the app too.
 
 Guget asks only when stdin and stderr are a terminal, and never with
 `--format json` or `jsonl`. A script, a pipeline, or an agent gets exit 4 at
@@ -734,9 +733,8 @@ Each `alsoUpdates` entry has `package`, `from`, `to`, `pinned`, and `path`,
 the file that sets its version. The dry run plans them in `changes` too, with
 `raisedBy` set to the package you named, and `notes` gives the flags the
 edit takes. A pinned package (`pinned: true`) also takes `--include-pinned`;
-on a terminal, the question marks it and `y` covers it. Outside .NET, the
-question and `alsoUpdates` also list [pins of the package
-itself](#exact-pins).
+on a terminal, the question marks it and `y` covers it. The question and
+`alsoUpdates` also list [pins of the package itself](#exact-pins).
 
 `--version` writes the version you name and does not ask.
 `update` without a package moves packages together where every one of them is
@@ -744,8 +742,8 @@ outdated, and asks nothing.
 
 ### Packages that share a version
 
-Outside .NET, `update PACKAGE` also asks when other packages take their version
-from the definition it writes, such as a Maven or Gradle property or a Gradle
+`update PACKAGE` also asks when other packages take their version from the
+definition it writes, such as an MSBuild, Maven or Gradle property or a Gradle
 catalog version, in any project. All of them move to the newest version every
 one of them has and can use:
 
@@ -760,7 +758,8 @@ Update all 2? [y/N]
 packages.
 
 Other projects can take the same package from one entry, such as a pnpm catalog
-entry or a Cargo workspace dependency. They move with it, and `update` does not
+entry, a Cargo workspace dependency, or a version in
+`Directory.Packages.props`. They move with it, and `update` does not
 ask. When one of them cannot use the newest version, `update` writes the newest
 one they all can use and warns: `x stops at 2.0.0 in a, not 3.0.0: it shares
 its version with b`. The same goes when a package in one of them allows only
@@ -851,8 +850,7 @@ Maven property or a Gradle catalog version, get the newest version every one of
 them has released and can use: `b (maven) stops at
 1.1.0 in pom.xml, not 1.3.0: it shares its version with a`. With no newer
 version in common they are left unchanged, with a warning. `update PACKAGE`
-[asks first](#packages-that-share-a-version). For a .NET package it looks at
-the package you name only.
+[asks first](#packages-that-share-a-version).
 
 One entry that several projects use, such as a pnpm catalog entry, a Maven
 property, or a Cargo workspace dependency, gets the newest version all of them
@@ -911,8 +909,7 @@ A reference pinned to one version, such as `Version="[13.0.1]"`, Cargo's
 `=1.2.3`, or Python's `===1.2.3`, moves only when you agree to it. `update`
 without a package leaves it alone and counts it in a warning.
 
-Outside .NET, `update PACKAGE` asks on a terminal, with `--version` too, as the
-TUI does:
+`update PACKAGE` asks on a terminal, with `--version` too, as the TUI does:
 
 ```text
 $ guget update serde
@@ -929,10 +926,6 @@ other projects, name them with `--file`.
 
 `--dry-run` never asks. It plans what `y` would write and exits 0, lists the
 pins in `alsoUpdates`, and adds a note that names them and `--include-pinned`.
-
-For a .NET package, `update PACKAGE` leaves a pin where it is, and the plan
-lists it with the operation `skip (pinned)`, which `skipped` counts. A pin in a
-project named with `--file` is refused with exit 4.
 
 Pass `--include-pinned` to say yes in advance, in every ecosystem. The edit
 keeps the pin's form, such as the exact-version brackets or Cargo's `=`.
@@ -963,12 +956,10 @@ bound moves instead: `[1.0.0,2.0.0)` becomes `[1.5.0,2.0.0)`.
 
 A version past the range, from `--version` or because nothing newer is
 inside it, is a choice made on purpose. `update` without a package skips the
-range and counts it. `update PACKAGE` treats it as [an exact pin](#exact-pins):
-outside .NET it asks or exits 4, and for a .NET package it skips the range, or
-exits 4 for a project named with `--file`. `--version` inside the range is
-allowed.
+range and counts it. `update PACKAGE` treats it as [an exact pin](#exact-pins)
+and asks or exits 4. `--version` inside the range is allowed.
 
-Outside .NET, `update PACKAGE` goes past a range only when no project in scope
+`update PACKAGE` goes past a range only when no project in scope
 has anything newer to move to, also with `--include-pinned`. While one has, the
 others stay: with `~1.0.4` in one project and `~1.0.0` in another, only the
 second moves, to `~1.0.4`.
@@ -978,7 +969,7 @@ form: `~5.4.2` becomes `~7.0.2`, `18.x` becomes `19.x`, `~=1.4` becomes
 `~=2.1`, and `1.2.*` becomes `2.1.*`. A range with an explicit upper bound,
 such as `>=3.0.0 <3.3.0`, `>=1.2,<2`, or `[1.0,2.0)`, has no form to move:
 going past it is refused, and the message says to edit the range by hand.
-Outside .NET that refuses the whole update: `--version 2.0.0` writes no project
+That refuses the whole update: `--version 2.0.0` writes no project
 when one of them has `>=1.0.0 <1.1.0`.
 
 ## Choose project scope
@@ -1171,10 +1162,10 @@ guget remove Newtonsoft.Json --project ./src --file App/App.csproj --dry-run --f
 guget remove Newtonsoft.Json --project ./src --file App/App.csproj --restore
 ```
 
-Removal leaves a shared central version in place. `remove` leaves a reference
-that a project inherits from an imported props file, and a
-`GlobalPackageReference`. Remove those in the TUI from All Projects, or edit
-the shared file. It does not edit a `PackageDownload` either.
+Removal leaves a shared central version in place. A reference that projects
+get from an imported props file is removed from that file with `--all`, for
+every project that imports it, and refused with `--file`. `remove` does not
+edit a `GlobalPackageReference` or a `PackageDownload`.
 
 When `remove` cannot edit some of the projects, it removes the package from the
 others, names each project it left with the reason in `warnings`, and exits 7.
@@ -1218,7 +1209,7 @@ Plan rows, in `changes`, have these fields:
 
 | Field | Meaning |
 | --- | --- |
-| `operation` | `add reference`, `add central version` (the version goes to a file for several projects: `Directory.Packages.props`, or a pnpm or Gradle catalog), `update version`, `update property` (the version is in an MSBuild or Maven property or a Gradle variable), `remove reference`, `skip (pinned)`, or `unchanged` (nothing newer). Other ecosystems have one row per file, `update lockfile` for an update the package manager makes in the lockfile alone (see [lockfiles follow a restore](#lockfiles-follow-a-restore)), and `delete file` for each installed file a LibMan remove deletes. |
+| `operation` | `add reference`, `add central version` (the version goes to a file for several projects: `Directory.Packages.props`, or a pnpm or Gradle catalog), `update version`, `update property` (the version is in an MSBuild or Maven property or a Gradle variable), `remove reference`, `skip (pinned)` (an exact pin that `update` without a package leaves), or `unchanged` (nothing newer). Other ecosystems have one row per file, `update lockfile` for an update the package manager makes in the lockfile alone (see [lockfiles follow a restore](#lockfiles-follow-a-restore)), and `delete file` for each installed file a LibMan remove deletes. |
 | `package` | Package ID. |
 | `version` | Version written, the current version for a skip or `unchanged`, or an empty string for a removal and for an added reference whose version is in the central file. |
 | `path` | File the operation edits: for `update lockfile`, the lockfile. |
@@ -2078,7 +2069,7 @@ guget update Example --project ./src --file App/App.csproj --version 2.0.0 --for
 | `4` | Refused: an edit refused by ownership, pin, or version-selection policy; a package that more than one ecosystem declares, without `--ecosystem`; an update that moves other packages too, without a yes or `--include-needed`; a removal from several projects, without a yes or `--all`; nothing to restore; or a command or `--ecosystem` that the [`ecosystems` setting](settings.md#ecosystems) turns off. |
 | `5` | File write or rollback failure, or an unusable `--output`. Inspect changed files before retrying. |
 | `6` | Restore failure. An edit may already be present. |
-| `7` | Partial result: some requested data could not be produced, or `add` or `remove` left a project it could not edit. Inspect warnings before using it. Outside .NET, `update PACKAGE` exits 3 and writes nothing when no registry answers for one project. |
+| `7` | Partial result: some requested data could not be produced, or `add` or `remove` left a project it could not edit. Inspect warnings before using it. `update PACKAGE` exits 3 and writes nothing when no registry answers for one project. |
 | `124` | A time limit expired: `--timeout`, or the 30-second default for `search` and for fetching package metadata. Guget prints `guget: timed out after` and the duration, and for metadata the sources it was still waiting for. |
 | `130` | Interrupted. Check the current state before retrying a mutation. |
 
@@ -2169,7 +2160,7 @@ lockfile is current, run the package manager's own frozen install, such as
 Guget never waits for an answer here: an update that moves other packages
 too exits 4 and lists them in `alsoUpdates`, and `--include-needed` moves
 them too. See [packages that must move too](#packages-that-must-move-too).
-Outside .NET, one that moves a [pin](#exact-pins) exits 4 the same way, and
+One that moves a [pin](#exact-pins) exits 4 the same way, and
 `--include-pinned` moves it.
 
 List references whose restored version is unknown:

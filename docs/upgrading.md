@@ -6,8 +6,8 @@ besides NuGet. It keeps your settings file, and `guget self-update` moves
 scripts.
 
 `list`, `show`, `search`, `sources`, `remove`, and `restore` take the flags
-they took in v1.12.0, as do `add --version` and `update --version`. What `add`
-and `remove` do in some cases [has changed](#add-and-remove). The
+they took in v1.12.0, as do `add --version` and `update --version`. What they do in some cases has
+changed: see [update](#update) and [add and remove](#add-and-remove). The
 `--latest-stable` flag [is gone](#the---latest-stable-flag-is-gone). Exact pins
 still stay unless you pass `--include-pinned`, and
 [exit codes](cli.md#read-exit-codes) mean the same.
@@ -72,8 +72,7 @@ press `v` and pick a version.
   them too. A script that updates one package at a time meets this most. See
   [packages that must move too](cli.md#packages-that-must-move-too).
 - A floating version such as `2.8.*` stays as it is. Pass `--include-pinned`
-  to move it. `update PACKAGE --latest --file` exits 4 without it, where
-  v1.12.0 exited 0.
+  to move it. `update PACKAGE` exits 4 without it, where v1.12.0 exited 0.
 - A range with an upper bound moves inside the bound: `[7.0.0,8.0.0)` becomes
   `[7.7.3,8.0.0)`, where v1.12.0 wrote `8.25.0`. See
   [pinned ranges](cli.md#pinned-ranges).
@@ -92,6 +91,30 @@ project file, and lists it in `changed`. `add` and `remove` give it an
 in the new `lockfilesBehind` array. See
 [lockfiles follow a restore](cli.md#lockfiles-follow-a-restore).
 
+## Update
+
+`update PACKAGE` follows the same rules in a .NET project as in every other
+ecosystem, and as in the TUI. For a script written against v1.12.0, besides
+[updates that hold back](#updates-that-hold-back):
+
+| Case | In v1.12.0 | Now |
+| --- | --- | --- |
+| `--all` with an exact pin such as `[1.0.0]` in one project | Updates the others, adds a `skip (pinned)` row, and exits 0 | Exit 4, nothing written, and the pin in `alsoUpdates`. `--include-pinned` moves it too, and `--file` updates the other projects alone |
+| `--dry-run --file` for a project with an exact pin | Exit 4 | Exit 0. The plan has the pin, `alsoUpdates` lists it, and `notes` names `--include-pinned` |
+| A version from an MSBuild property | Exit 4, edit the property yourself | Updates the property. When other packages use it, exit 4 and those packages in `alsoUpdates`, until you pass `--include-needed` |
+| `--version` with a version from an MSBuild property | Exit 4 | Updates the property for every package that uses it, with a row for each |
+| Several `--file` projects, where one does not have the package | Updates the others, exit 0 | Exit 4, `A is not declared in two/two.csproj`, nothing written |
+| A package a project has only as a `PackageDownload` | Exit 4, `package "A" is not installed in the selected scope` | Exit 4, `A is read-only here` |
+| `--file` for one of several projects that share a central version | One row for `Directory.Packages.props` | Also a row for each other project, with `projectPath` |
+| Nothing newer that the sources of every project sharing a central version have | An `unchanged` row and a warning | An `unchanged` row, no warning |
+| `--version` with the version the project has | No row | An `unchanged` row |
+| `skipped` | Counts exact pins left where they are | Counts declarations with nothing newer |
+| `--version` with an unlisted or deprecated version | Written | Written, with a warning |
+| `--file` for a project that another one references | No warning | A warning names each linked project that stays on an older version |
+| `update` without `--restore` | No warning | `warnings` names the projects to restore and the `guget restore` command for them. The exit code is still 0 |
+| No source has the package or answers | Exit 3, `no source supplied metadata for A` | Exit 3, `no registry supplied metadata for A` and the reason |
+| `package` in a `changes` row | As you typed it | As the project spells it |
+
 ## Add and remove
 
 `add` and `remove` follow the same rules in a .NET project as in every other
@@ -99,7 +122,8 @@ ecosystem, and as in the TUI. For a script written against v1.12.0:
 
 | Case | In v1.12.0 | Now |
 | --- | --- | --- |
-| `remove` from several projects, where one gets the reference from an imported file or has it as a `GlobalPackageReference` | Exit 4, nothing written | Removes it from the others, names each project it left in `warnings`, and exits 7 |
+| `remove` from several projects, where one has it as a `GlobalPackageReference` | Exit 4, nothing written | Removes it from the others, names each project it left in `warnings`, and exits 7 |
+| `remove --all` of a reference that projects get from an imported file | Exit 4, nothing written | Removes it from that file |
 | `remove` of a package a project has only as a `PackageDownload` | Exit 4 for that project alone. Beside a project with a reference, exit 0 and no word about it | Exit 4 for that project alone, or exit 7 with a warning when a reference was removed too |
 | `remove` without `--restore` | No warning | `warnings` names the projects to restore and the `guget restore` command for them. The exit code is still 0 |
 | `remove` of a package the `--file` project does not have | Exit 4, `package "A" is not installed in the selected scope` | Exit 4, `A is not declared in App/App.csproj` |
