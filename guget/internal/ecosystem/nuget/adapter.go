@@ -83,6 +83,13 @@ type Adapter struct {
 	// metadataGen counts changes to metadata, so remembered limits
 	// (limitMemo) are dropped when the metadata they read changes.
 	metadataGen uint64
+	// readings are the projects as the steps of the current plan read them
+	// (planReading).
+	readings map[readingKey]*reading
+	// evaluated counts the evaluations of planReading, for tests.
+	evaluated int
+	// checked are the files the plans since the last Load found well formed.
+	checked *projectedit.Checked
 
 	// dependencies is like metadata for packages no project references,
 	// read only to follow an update's dependencies (ReadForUpdate), so
@@ -254,6 +261,7 @@ func (a *Adapter) Load(root string, files []string) ([]ecosystem.Project, []stri
 		warnings = append(warnings, "NuGet configuration: "+err.Error())
 	}
 	a.mu.Lock()
+	a.readings, a.checked = nil, &projectedit.Checked{}
 	a.parsed = make(map[string]*msbuild.ParsedProject, len(parsed)+len(imported))
 	for _, project := range parsed {
 		a.parsed[project.FilePath] = project
@@ -864,7 +872,7 @@ func (a *Adapter) UpdateVersion(ctx context.Context, pending []edit.Change, proj
 func (a *Adapter) sharedOwnerProblem(ctx context.Context, project ecosystem.Project, packageID, version string) error {
 	a.mu.Lock()
 	p := a.parsed[project.Manifest]
-	workspace, sources, err := a.workspace, a.sources, a.sourcesErr
+	graph, workspace, sources, err := a.graph, a.workspace, a.sources, a.sourcesErr
 	a.mu.Unlock()
 	if p == nil || err != nil {
 		return nil
@@ -891,7 +899,7 @@ func (a *Adapter) sharedOwnerProblem(ctx context.Context, project ecosystem.Proj
 			}
 		}
 	}
-	owners := SharedOwnersFor(sources.Mapping, workspace, targets, packageID)
+	owners := SharedOwnersFor(sources.Mapping, a.takers(graph, workspace, packageID), targets, packageID)
 	if len(owners) == 0 {
 		return nil
 	}
@@ -918,7 +926,7 @@ func (a *Adapter) sharedOwnerProblem(ctx context.Context, project ecosystem.Proj
 func (a *Adapter) guards(project ecosystem.Project, packageID string) []edit.Change {
 	a.mu.Lock()
 	p := a.parsed[project.Manifest]
-	workspace := a.workspace
+	graph, workspace := a.graph, a.workspace
 	a.mu.Unlock()
 	if p == nil {
 		return nil
@@ -927,7 +935,7 @@ func (a *Adapter) guards(project ecosystem.Project, packageID string) []edit.Cha
 	if project.Imported {
 		consumers = append(consumers, PinConsumers(workspace, project.Manifest, packageID)...)
 	}
-	return a.inputGuards(append(consumers, AffectedProjects(workspace, []*msbuild.ParsedProject{p}, packageID)...))
+	return a.inputGuards(append(consumers, a.takers(graph, workspace, packageID)[PackageOwner(p, packageID)]...))
 }
 
 // inputGuards are edit guards for every input the last Load read for
@@ -970,7 +978,7 @@ func (a *Adapter) editVersion(ctx context.Context, pending []edit.Change, projec
 	if d.Role == ecosystem.RoleDownload {
 		return nil, errors.New(d.Edit.Reason)
 	}
-	parsed, err := a.readAgain(project)
+	parsed, err := a.planReading(project, pending, false)
 	if err != nil {
 		return nil, err
 	}
@@ -978,7 +986,7 @@ func (a *Adapter) editVersion(ctx context.Context, pending []edit.Change, projec
 	if d.Condition != "" && target.Frameworks == nil {
 		return nil, fmt.Errorf("%s no longer declares %s for %s; reload", parsed.FileName, d.Name, d.Condition)
 	}
-	plan, _, err := PlanPackageMutation("update", d.Name, version, []MutationTarget{target}, MutationOptions{Context: ctx})
+	plan, _, err := PlanPackageMutation("update", d.Name, version, []MutationTarget{target}, MutationOptions{Context: ctx, checked: a.checkedFiles()})
 	if err != nil {
 		return nil, err
 	}
@@ -989,7 +997,7 @@ func (a *Adapter) editVersion(ctx context.Context, pending []edit.Change, projec
 	if len(pending) == 0 {
 		return changes, nil
 	}
-	return editPending(pending, project, d.Name, version, []MutationTarget{target}, MutationOptions{})
+	return a.editPending(pending, project, d.Name, version, []MutationTarget{target}, MutationOptions{})
 }
 
 // editPending is the edit PlanPackageMutation plans of targets,
@@ -997,8 +1005,8 @@ func (a *Adapter) editVersion(ctx context.Context, pending []edit.Change, projec
 // pending leaves them. The project is evaluated from those files; an update
 // moves only version texts, so the places the version is written come in
 // the order they have on disk.
-func editPending(pending []edit.Change, project ecosystem.Project, name, version string, targets []MutationTarget, options MutationOptions) ([]edit.Change, error) {
-	now, err := parseReading(project, func(path string) ([]byte, error) { return edit.ReadAfter(pending, path) })
+func (a *Adapter) editPending(pending []edit.Change, project ecosystem.Project, name, version string, targets []MutationTarget, options MutationOptions) ([]edit.Change, error) {
+	now, err := a.planReading(project, pending, true)
 	if err != nil {
 		return nil, fmt.Errorf("with the edits not written yet: %w", err)
 	}
@@ -1051,7 +1059,7 @@ func editPending(pending []edit.Change, project ecosystem.Project, name, version
 		if err != nil {
 			return nil, err
 		}
-		change, err := projectedit.SetValues(file, before, data, values[file])
+		change, err := projectedit.SetValues(file, before, data, values[file], a.checkedFiles())
 		if err != nil {
 			return nil, err
 		}
@@ -1084,7 +1092,7 @@ func (a *Adapter) UpdateVersions(ctx context.Context, pending []edit.Change, pro
 	if len(deps) == 0 || len(deps) != len(versions) {
 		return ecosystem.Update{}, fmt.Errorf("no versions for the declarations of %s", project.Manifest)
 	}
-	parsed, err := a.readAgain(project)
+	parsed, err := a.planReading(project, pending, false)
 	if err != nil {
 		return ecosystem.Update{}, err
 	}
@@ -1111,7 +1119,7 @@ func (a *Adapter) UpdateVersions(ctx context.Context, pending []edit.Change, pro
 		targets[i] = MutationTarget{Project: parsed, Frameworks: frameworks}
 		byFrameworks[frameworksKey(frameworks)] = versions[i]
 	}
-	options := MutationOptions{Context: ctx, NoDowngrade: true,
+	options := MutationOptions{Context: ctx, NoDowngrade: true, checked: a.checkedFiles(),
 		SelectVersion: func(view *msbuild.ParsedProject, _ msbuild.PackageReference) (string, bool) {
 			var frameworks []string
 			for tf := range view.TargetFrameworks {
@@ -1129,7 +1137,7 @@ func (a *Adapter) UpdateVersions(ctx context.Context, pending []edit.Change, pro
 		return ecosystem.Update{}, fmt.Errorf("%s is already at its versions in %s", name, filepath.Base(project.Manifest))
 	}
 	if len(pending) > 0 {
-		if changes, err = editPending(pending, project, name, "", targets, options); err != nil {
+		if changes, err = a.editPending(pending, project, name, "", targets, options); err != nil {
 			return ecosystem.Update{}, err
 		}
 	}

@@ -2,12 +2,14 @@ package projectedit
 
 import (
 	"bytes"
+	"crypto/sha256"
 	"fmt"
 	"os"
 	"path/filepath"
 	"regexp"
 	"sort"
 	"strings"
+	"sync"
 
 	editplan "github.com/nulifyer/guget/internal/edit"
 )
@@ -28,24 +30,40 @@ type ValueEdit struct {
 // path, keeping everything else in the file byte for byte. It refuses when
 // the text at an edit's place is not Old, as when the file changed after
 // it was read, or is not plain text (an entity, a comment, a child element).
-func PlanSetValues(path string, edits []ValueEdit) (editplan.Change, error) {
+func PlanSetValues(path string, edits []ValueEdit, checked *Checked) (editplan.Change, error) {
 	data, err := os.ReadFile(path)
 	if err != nil {
 		return editplan.Change{}, fmt.Errorf("read %s: %w", path, err)
 	}
-	return SetValues(path, data, data, edits)
+	return SetValues(path, data, data, edits, checked)
 }
 
 // SetValues is PlanSetValues for a file edits not written yet change: the
 // edits are of data, the file as those leave it, and the change's Before is
 // before, the file on disk.
-func SetValues(path string, before, data []byte, edits []ValueEdit) (editplan.Change, error) {
+func SetValues(path string, before, data []byte, edits []ValueEdit, checked *Checked) (editplan.Change, error) {
 	after, err := setValues(data, path, edits)
 	if err != nil {
 		return editplan.Change{}, err
 	}
-	return newProjectChange(path, before, after)
+	if checked == nil {
+		return newProjectChange(path, before, after)
+	}
+	if _, known := checked.files.Load(sha256.Sum256(data)); !known {
+		if _, _, err := insertionPoints(after, "", ""); err != nil {
+			return editplan.Change{}, fmt.Errorf("validate resulting %s: %w", path, err)
+		}
+		checked.files.Store(sha256.Sum256(data), nil)
+	}
+	checked.files.Store(sha256.Sum256(after), nil)
+	return editplan.NewChange(path, before, after)
 }
+
+// Checked remembers, by digest, contents known to be a well-formed project
+// file. A version written over another, both plain text, leaves a file as
+// well formed as it was, so SetValues checks a file once however many edits
+// of it follow. A nil Checked checks each result.
+type Checked struct{ files sync.Map }
 
 func setValues(data []byte, path string, edits []ValueEdit) ([]byte, error) {
 	type span struct {
@@ -54,7 +72,7 @@ func setValues(data []byte, path string, edits []ValueEdit) ([]byte, error) {
 	}
 	spans := make([]span, 0, len(edits))
 	for _, e := range edits {
-		start, end, err := valueSpan(data, e)
+		start, end, err := ValueSpan(data, e)
 		if err != nil {
 			return nil, fmt.Errorf("cannot edit %s: %w", filepath.Base(path), err)
 		}
@@ -77,8 +95,8 @@ func setValues(data []byte, path string, edits []ValueEdit) ([]byte, error) {
 	return out, nil
 }
 
-// valueSpan finds where e.Old is written, without surrounding whitespace.
-func valueSpan(data []byte, e ValueEdit) (int, int, error) {
+// ValueSpan finds where e.Old is written, without surrounding whitespace.
+func ValueSpan(data []byte, e ValueEdit) (int, int, error) {
 	if e.Start < 0 || e.Start > e.TagEnd || e.TagEnd > e.InnerEnd || e.InnerEnd > len(data) {
 		return 0, 0, fmt.Errorf("%q is no longer where it was read", e.Old)
 	}

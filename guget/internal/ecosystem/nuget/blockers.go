@@ -189,6 +189,8 @@ type sharerMemo struct {
 	of    map[sharerKey][]*msbuild.ParsedProject
 	// entries are the sharers of each shared entry (sharersKnowing).
 	entries map[string][]*msbuild.ParsedProject
+	// takers is each answer of Adapter.takers, by lowercase package ID.
+	takers map[string]map[string][]*msbuild.ParsedProject
 }
 
 type sharerKey struct {
@@ -205,13 +207,38 @@ func (a *Adapter) sharers(graph *ProjectGraph, workspace []*msbuild.ParsedProjec
 	key := sharerKey{project.Manifest, strings.ToLower(dep.Name), dep.VersionOwner, dep.Condition, dep.Role}
 	a.limitMu.Lock()
 	defer a.limitMu.Unlock()
-	if a.sharersMemo.graph != graph {
-		a.sharersMemo = sharerMemo{graph: graph, of: map[sharerKey][]*msbuild.ParsedProject{}, entries: map[string][]*msbuild.ParsedProject{}}
-	}
+	a.sharersMemo.startFor(graph)
 	out, ok := a.sharersMemo.of[key]
 	if !ok {
 		out = sharersKnowing(a.sharersMemo.entries, workspace, p, project, dep)
 		a.sharersMemo.of[key] = out
+	}
+	return out
+}
+
+// startFor empties the memo unless it is graph's.
+func (m *sharerMemo) startFor(graph *ProjectGraph) {
+	if m.graph != graph || m.of == nil {
+		*m = sharerMemo{graph: graph, of: map[sharerKey][]*msbuild.ParsedProject{}, entries: map[string][]*msbuild.ParsedProject{}, takers: map[string]map[string][]*msbuild.ParsedProject{}}
+	}
+}
+
+// takers are the projects of workspace by the owner they take packageID's
+// version from (PackageOwner), in order, remembered while graph, the index
+// of workspace, stays current. Callers only read it.
+func (a *Adapter) takers(graph *ProjectGraph, workspace []*msbuild.ParsedProject, packageID string) map[string][]*msbuild.ParsedProject {
+	a.limitMu.Lock()
+	defer a.limitMu.Unlock()
+	a.sharersMemo.startFor(graph)
+	key := strings.ToLower(packageID)
+	out, ok := a.sharersMemo.takers[key]
+	if !ok {
+		out = map[string][]*msbuild.ParsedProject{}
+		for _, project := range workspace {
+			owner := PackageOwner(project, packageID)
+			out[owner] = append(out[owner], project)
+		}
+		a.sharersMemo.takers[key] = out
 	}
 	return out
 }

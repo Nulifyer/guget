@@ -41,6 +41,8 @@ type MutationOptions struct {
 	// Pending are edits not written yet that an add or a remove is planned
 	// on top of. The targets' projects are read with them.
 	Pending []editplan.Change
+	// checked are the files an update need not check again.
+	checked *projectedit.Checked
 }
 
 // PlanRow is one file change in a mutation plan, as the CLI reports it.
@@ -231,7 +233,7 @@ func PlanPackageMutation(verb, packageID, version string, targets []MutationTarg
 	if len(valueFiles) > 0 {
 		changes := plan.Changes()
 		for _, file := range valueFiles {
-			change, err := projectedit.PlanSetValues(file, values[file])
+			change, err := projectedit.PlanSetValues(file, values[file], options.checked)
 			if err != nil {
 				return editplan.Plan{}, nil, err
 			}

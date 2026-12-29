@@ -42,8 +42,9 @@ func (o SharedOwner) ConsumerPaths() []string {
 // SharedOwnersFor returns the version owners an update of packageID in the
 // targets writes whose consumers, every project taking the package's version
 // from that owner whether targeted or not, span more than one source scope.
-// An owner all of whose consumers share one scope is not returned.
-func SharedOwnersFor(mapping *nugetconfig.PackageSourceMapping, projects, targets []*msbuild.ParsedProject, packageID string) []SharedOwner {
+// An owner all of whose consumers share one scope is not returned. takers are
+// the projects by the owner they take the version from (Adapter.takers).
+func SharedOwnersFor(mapping *nugetconfig.PackageSourceMapping, takers map[string][]*msbuild.ParsedProject, targets []*msbuild.ParsedProject, packageID string) []SharedOwner {
 	var owners []SharedOwner
 	seen := make(map[string]bool)
 	for _, target := range targets {
@@ -55,9 +56,9 @@ func SharedOwnersFor(mapping *nugetconfig.PackageSourceMapping, projects, target
 			continue
 		}
 		seen[key] = true
-		consumers := AffectedProjects(projects, []*msbuild.ParsedProject{target}, packageID)
+		consumers := takers[key]
 		if !slices.Contains(consumers, target) {
-			consumers = append(consumers, target)
+			consumers = append(slices.Clip(consumers), target)
 		}
 		owners = appendSharedOwner(owners, mapping, target.SourceFileForPackage(packageID), consumers)
 	}

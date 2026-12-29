@@ -261,7 +261,7 @@ func RunOracle(ctx context.Context, inspector MSBuildInspector, root string, pro
 	}
 	var changes []editplan.Change
 	for file, edits := range byFile {
-		change, err := projectedit.PlanSetValues(file, edits)
+		change, err := projectedit.PlanSetValues(file, edits, nil)
 		if err != nil {
 			return report, err
 		}
