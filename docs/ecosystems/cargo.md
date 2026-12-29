@@ -405,7 +405,8 @@ Guget follows Cargo's version rules:
   crates.io crate, the mark includes the reason given when the version was
   yanked, once Guget has fetched the crate's details.
 
-Advisories come from OSV, for crates.io crates that `Cargo.lock` pins.
+Advisories come from OSV, for crates.io crates that `Cargo.lock` pins. The
+version picker (`v`) asks OSV about any crates.io crate, by name.
 
 ## Restore and update Cargo.lock
 

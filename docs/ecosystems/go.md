@@ -474,7 +474,8 @@ version:
 - Guget reads at most 16 `go.mod` files for a module, which is enough for a
   module with 4,000 newer versions. If the module lowered its `go` line
   again in some release, Guget can miss a newer version that fits; `v` lets
-  you pick it.
+  you pick it. Opening `v` reads up to 32 more, to mark the versions that need
+  a newer Go.
 - When no version fits, `u` offers nothing, and `v` still lists the newer
   versions.
 - For a `go.work` replacement, the limit comes from the `go.work`.

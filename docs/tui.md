@@ -99,6 +99,16 @@ indicators are guidance; restore and your project tests validate the result.
 A version marked `no net8.0 build` restores, but the package [stopped building
 for that .NET](settings.md#versions-without-a-build-for-your-net).
 
+In the other ecosystems the picker opens at once, and the `▲` marks follow when
+the advisory service answers. `checking vulnerabilities…` shows until then. If
+the service does not answer, or the package is private, the picker shows
+`? vulnerabilities not checked` with the reason and marks no version. The next
+`v` asks again after a failure. A version the project's Go, Rust, Python, or
+Java version cannot use is colored `incompat`, and the selected one says what it
+needs, such as `✗ needs Go 1.25`. npm only warns about `engines.node`, so there
+it reads `! needs Node.js >=22`. See [which versions are
+checked](#versions-the-picker-checks).
+
 Compatibility follows NuGet's framework rules, judged from the frameworks the
 source lists for each version. A .NET Framework-only package counts as
 compatible with .NET, .NET Core 2.0+, and .NET Standard 2.0+ projects because
@@ -1633,6 +1643,14 @@ Guget sends OSV a package's name and installed version only when it knows
 the package came from the ecosystem's public registry. A package from a
 private registry is never sent.
 
+The version picker asks about one package, when you open it. Guget sends OSV the
+package's name with no version, and compares the affected ranges in the answer
+with the versions itself. That is one request, or up to five for a package with
+many advisories. For npm it sends the name and all listed versions to the
+registry's advisory endpoint in one request, and asks OSV only when that fails
+and the package is public. Guget keeps the answer until you reload. The rules
+in the table hold here too, except that the package needs no installed version.
+
 | Ecosystem | Sent to OSV | Never sent |
 | --- | --- | --- |
 | npm | Packages from `registry.npmjs.org` or `registry.yarnpkg.com`. A scoped package is not sent when you have credentials for that registry, because it may be private. | Packages from any other registry, mirrors included. |
@@ -1651,3 +1669,18 @@ When Guget does not check a package's advisories, the detail panel shows
 `registry.example.com is not PyPI`. The row's marker does not change, so a
 `✓` row can still be unchecked. An npm dependency without a lockfile has no
 installed version to check, and its detail panel says nothing about it.
+
+### Versions the picker checks
+
+The advisory check covers every version in the list. The compatibility check
+does not always. A version it did not judge has no `incompat` color, which does
+not mean the project can use it.
+
+| Ecosystem | Judged by | Versions judged |
+| --- | --- | --- |
+| npm | `engines.node`, a warning only | All |
+| Go | The `go` line of the version's `go.mod` | Those judged for the Available column, and up to 32 more, newest first |
+| Cargo | `rust-version` | All that state one |
+| Python | `Requires-Python` | All that state one |
+| Maven/Gradle | The Java release the version was built for | Newer than the installed one, reading up to 24 |
+| LibMan | Nothing. Its libraries are files with no platform requirement. | None |

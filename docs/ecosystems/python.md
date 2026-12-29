@@ -473,8 +473,9 @@ A version counts when one of its files was uploaded before the cutoff. A
 file with no upload time does not count, so an index that answers in HTML
 offers no versions while a cutoff applies.
 
-Advisories come from OSV, for PyPI packages the lockfile pins. See [Keep
-private packages private](#keep-private-packages-private).
+Advisories come from OSV, for PyPI packages the lockfile pins. The version
+picker (`v`) asks OSV about any package known to come from PyPI, by name. See
+[Keep private packages private](#keep-private-packages-private).
 
 ## Restore and update the lockfile
 
