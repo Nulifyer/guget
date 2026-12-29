@@ -114,17 +114,14 @@ func TestListTargetsWhatUpdateWrites(t *testing.T) {
 			if len(rows) == 0 {
 				t.Fatalf("no row of %s", tc.pkg)
 			}
-			// A hold with nothing newer inside has no update target;
-			// --include-pinned goes past it.
-			if slices.ContainsFunc(rows, func(row cliPackageRow) bool { return row.Held && row.UpdateTarget == nil }) {
-				tc.pinned = false
-			}
 			moves := tc.commanded(t).moves
 			var outdated []string
 			for _, row := range rows {
 				got, want := deref(row.UpdateTarget), writtenTo(moves, row)
-				// A read-only row keeps its own target, which update leaves.
-				if got != want && row.EditSupported {
+				// A read-only row keeps its own target, which update leaves. A
+				// hold with nothing newer inside has none: update PACKAGE goes
+				// past it only once its question is answered.
+				if got != want && row.EditSupported && !(row.Held && got == "") {
 					t.Errorf("%s: list says %q, update writes %q (%q)", row.Project, got, want, moves)
 				}
 				if got != "" {
