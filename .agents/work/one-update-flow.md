@@ -64,6 +64,8 @@ Next action: review the three workers still out (step 6 stages 1 to 3, from 0b41
 | CLI `update` gives a framework definition in a shared file less than the newest it supports: `packageAssessor` (guget/cli_assessment.go) and `cli_limits.go` count every sharer's frameworks | `TestCLIUpdateGivesEachFrameworkDefinitionItsOwnNewest`, skipped; `cli_limits.go` read only | open; step 6 |
 | An entry no project references, whose package the feed lacks, keeps the packages on its property from updating | a worker's one-off probe on 8fdb4c92; no committed test | open; before stable |
 | CLI `update` now looks up every `// indirect` module, within the 30 s metadata timeout, and one that no source answers for makes the run exit 7 | the worker's report on efa31489; 0.62 s against 0.57 s on a module with 5 indirect lines | open; measure on a large go.mod before stable |
+| `U` past a range with an upper bound depends on the row it is pressed on: refused from the project with the range, written for the other project from that one's row | the rows 1 to 5 worker's report, 2026-12-28; no test | open; before stable |
+| `update --include-pinned` without a package takes `~1.0.0` to `~2.0.0` while `update PACKAGE --include-pinned` and `u` write `~1.0.4` | the same report; `settleOnce` picks `UpdatePastHolds` | open; the owner decides |
 | Under the `stable` update target a package another one limits stays where it is, also when a lower version fits; `Offer.LatestCapped` has no reader | the step 1 worker's probe; left so on purpose in 3665bb4e | open; goes with the `stable` question |
 
 ## Changes
