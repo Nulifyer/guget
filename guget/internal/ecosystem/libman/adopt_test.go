@@ -323,7 +323,7 @@ func applyAll(t *testing.T, changes []edit.Change) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := plan.Apply(); err != nil {
+	if _, err := plan.ApplyContext(context.Background()); err != nil {
 		t.Fatal(err)
 	}
 }

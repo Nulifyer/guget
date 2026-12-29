@@ -7,6 +7,7 @@ import (
 
 	nugetconfig "github.com/nulifyer/guget/internal/ecosystem/nuget/config"
 	"github.com/nulifyer/guget/internal/ecosystem/nuget/feed"
+	nugetversion "github.com/nulifyer/guget/internal/ecosystem/nuget/version"
 )
 
 func nugetOrgService(t *testing.T) *feed.NugetService {
@@ -35,12 +36,8 @@ func TestSearchExact_Serilog(t *testing.T) {
 		t.Errorf("expected at least 10 versions, got %d", len(pkg.Versions))
 	}
 
-	stable := assessPackage(pkg, nil, nil, UpdateTargetStable).LatestStable
-	if stable == nil {
-		t.Fatal("assessment LatestStable returned nil")
-	}
-	if stable.SemVer.IsPreRelease() {
-		t.Errorf("assessment LatestStable returned pre-release: %s", stable.SemVer)
+	if newestFor(pkg, nil) == "" {
+		t.Error("no listed stable version")
 	}
 }
 
@@ -52,17 +49,7 @@ func TestLatestStable_NoPreRelease(t *testing.T) {
 		t.Fatalf("SearchExact: %v", err)
 	}
 
-	stable := assessPackage(pkg, nil, nil, UpdateTargetStable).LatestStable
-	if stable == nil {
-		t.Fatal("assessment LatestStable returned nil")
-	}
-	if stable.SemVer.IsPreRelease() {
-		t.Errorf("assessment LatestStable returned pre-release: %s", stable.SemVer)
-	}
-	if stable.SemVer.Major == 0 && stable.SemVer.Minor == 0 && stable.SemVer.Patch == 0 {
-		t.Error("assessment LatestStable returned a zero version")
-	}
-	if stable.SemVer.Major < 13 {
-		t.Errorf("expected major >= 13, got %d", stable.SemVer.Major)
+	if newest := nugetversion.ParseSemVer(newestFor(pkg, nil)); newest.Major < 13 {
+		t.Errorf("newest = %s, want 13 or newer", newest)
 	}
 }

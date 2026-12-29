@@ -163,17 +163,22 @@ func TestRunNamesTheSourcesItCutOff(t *testing.T) {
 	}
 }
 
-// A service that could not be set up fails at once, naming its source in
-// a search failure.
-func TestFailedServiceNamesItsSource(t *testing.T) {
-	cause := errors.New("fetching service index: dial tcp: lookup pkgs.corp.invalid: no such host")
-	service := NewFailedNugetService(nugetconfig.Source{Name: "company", URL: "https://pkgs.corp.invalid/index.json"}, cause)
-	if _, err := service.SearchExactContext(context.Background(), "Acme.Widgets"); !errors.Is(err, cause) {
+// A source that cannot be reached is named in a search failure, and a
+// lookup keeps the reason.
+func TestUnreachableSourceIsNamed(t *testing.T) {
+	server := httptest.NewServer(http.NotFoundHandler())
+	server.Close()
+	source := nugetconfig.Source{Name: "company", URL: server.URL + "/index.json"}
+	service, err := NewDeferredNugetService(source, []nugetconfig.Source{source})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := service.SearchExactContext(context.Background(), "Acme.Widgets"); err == nil || !strings.Contains(err.Error(), "refused") {
 		t.Fatalf("lookup: %v", err)
 	}
-	_, err := service.SearchProgressContext(context.Background(), "Acme", SearchOptions{Take: 5}, nil)
+	_, err = service.SearchProgressContext(context.Background(), "Acme", SearchOptions{Take: 5}, nil)
 	var named *SourceError
-	if !errors.As(err, &named) || named.Source != "company" || !errors.Is(err, cause) {
+	if !errors.As(err, &named) || named.Source != "company" {
 		t.Fatalf("search: %v", err)
 	}
 }

@@ -42,15 +42,6 @@ func TestUpdateVersionAfterAnAddedLine(t *testing.T) {
 	if len(up.Lock) != 1 || up.Lock[0] != (ecosystem.LockMove{Name: "example.com/p", Version: "v1.1.0"}) {
 		t.Errorf("Lock = %+v", up.Lock)
 	}
-	// As text the two edits meet where the requirements they add go.
-	alone, err := manifestChange(a.UpdateVersion(ctx, nil, project, depIndex(t, project, "example.com/p"), "v1.1.0"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, conflicts := edit.Merge([]edit.Change{first, alone}); len(conflicts) != 1 {
-		t.Errorf("edit.Merge conflicts %v, want one: this test is about edits it cannot join", conflicts)
-	}
-
 	if err := os.WriteFile(filepath.Join(dir, "go.mod"), first.After, 0o644); err != nil {
 		t.Fatal(err)
 	}

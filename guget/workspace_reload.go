@@ -14,11 +14,9 @@ import (
 	"github.com/nulifyer/guget/internal/ecosystem"
 	nugetconfig "github.com/nulifyer/guget/internal/ecosystem/nuget/config"
 	"github.com/nulifyer/guget/internal/ecosystem/nuget/feed"
-	"github.com/nulifyer/guget/internal/ecosystem/nuget/framework"
 	"github.com/nulifyer/guget/internal/ecosystem/nuget/msbuild"
 	"github.com/nulifyer/guget/internal/logging"
 	"github.com/nulifyer/guget/internal/parallel"
-	"github.com/nulifyer/guget/internal/set"
 	"github.com/nulifyer/guget/internal/timing"
 )
 
@@ -31,14 +29,8 @@ type workspaceSnapshot struct {
 	Sources        []nugetconfig.Source
 	SourceMapping  *nugetconfig.PackageSourceMapping
 	NugetServices  []*feed.NugetService
-	// caps is the capReader for the metadata capsFor, kept between uses.
-	caps    *capReader
-	capsFor uintptr
-	// packageFrameworks are packageFrameworksForView's answers for the
-	// parsed projects, kept once asked (frameworksFor).
-	packageFrameworks map[*msbuild.ParsedProject]map[string]set.Set[framework.TargetFramework]
-	Unsupported       []unsupportedPackageArtifact
-	SolutionFiles     []string
+	Unsupported    []unsupportedPackageArtifact
+	SolutionFiles  []string
 	// EcosystemFiles are the other ecosystems' manifests the walk found.
 	EcosystemFiles []string
 	// UnreadProjectFiles are .NET project files left unparsed because the

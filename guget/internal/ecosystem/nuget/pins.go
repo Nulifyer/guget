@@ -53,22 +53,6 @@ func PinOwner(p *msbuild.ParsedProject, packageID string) string {
 	return pin.Owner
 }
 
-// HasPins reports whether a project of projects has a central version that
-// may pin a package it does not reference.
-func HasPins(projects []*msbuild.ParsedProject) bool {
-	return slices.ContainsFunc(projects, func(p *msbuild.ParsedProject) bool {
-		if !p.CentralTransitivePinning {
-			return false
-		}
-		for id := range p.CentralVersions {
-			if PinOwner(p, id) != "" {
-				return true
-			}
-		}
-		return false
-	})
-}
-
 // PinNeeds are what moving packageID, which consumer gets pinned from a
 // central file, to to needs newer in consumer's restore. Each Need names
 // its project: consumer for a reference of its own.

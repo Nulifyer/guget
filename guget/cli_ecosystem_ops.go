@@ -198,35 +198,6 @@ func (r *cliRuntime) nugetTargets(snapshot *workspaceSnapshot, root string, file
 // centralVersionKind is the Kind of an entry of a central package file.
 const centralVersionKind = "PackageVersion"
 
-// loadCLINuGetPins are the central files whose PackageVersion entries pin
-// packages for projects that do not reference them
-// (ecosystem.Dependency.PinsFor), with those entries alone. No NuGet row of
-// a project shows them. It reads nothing when the workspace has none.
-func (r *cliRuntime) loadCLINuGetPins(snapshot *workspaceSnapshot, policy UpdateTarget) []*ecoProject {
-	if !ecosystemEnabled(ecosystem.NuGet) || !nuget.HasPins(snapshot.ParsedProjects) {
-		return nil
-	}
-	var pins []*ecoProject
-	for _, p := range r.loadCLINuGetFiles(snapshot, policy) {
-		p.project.Dependencies = slices.DeleteFunc(slices.Clone(p.project.Dependencies), func(dep ecosystem.Dependency) bool { return len(dep.PinsFor) == 0 })
-		if p.project.Imported && len(p.project.Dependencies) > 0 {
-			pins = append(pins, p)
-		}
-	}
-	return pins
-}
-
-// usePackages tells the adapter of pins, once they are assessed, about
-// the packages the command read, so what limits an update of a pin counts.
-func usePackages(pins []*ecoProject, metadata cliMetadata) {
-	if len(pins) == 0 || metadata.packages == nil {
-		return
-	}
-	if adapter, ok := pins[0].adapter.(*nuget.Adapter); ok {
-		adapter.UseDependencies(metadata.packages)
-	}
-}
-
 // assessCLIEcoProjects asks the registries about the dependencies keep
 // selects (nil: all of them), each adapter at the same time, and stores the
 // answers on the projects. Dependencies left out get an empty assessment.
@@ -410,6 +381,12 @@ func readListNeeds(ctx context.Context, projects []*ecoProject, listed []ecoList
 		}
 	}
 	return unread
+}
+
+// unreadNeedWarning says that what the versions about to be written need of
+// name was not checked.
+func unreadNeedWarning(name string, err error) string {
+	return fmt.Sprintf("could not read %s to check what the versions to write need: %v; restore may fail (NU1605)", name, err)
 }
 
 // settleListed gives the assessed rows of listed, the declarations of

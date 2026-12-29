@@ -44,12 +44,8 @@ func TestCompatibleCandidate_UnknownTargetDoesNotBlock(t *testing.T) {
 	targets.Add(framework.ParseTargetFramework("net8.0"))
 	targets.Add(framework.ParseTargetFramework("$(TargetFrameworksForLibraries)"))
 
-	v := assessPackage(pkg, nil, targets, UpdateTargetCompatibleStable).Candidate
-	if v == nil {
-		t.Fatal("compatible candidate is nil with a FamilyUnknown target; want a compatible version")
-	}
-	if v.SemVer.String() != "2.0.0" {
-		t.Errorf("expected version 2.0.0, got %s", v.SemVer.String())
+	if got := newestFor(pkg, targets); got != "2.0.0" {
+		t.Errorf("newest = %q with a framework guget cannot read, want 2.0.0", got)
 	}
 }
 

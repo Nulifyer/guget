@@ -271,7 +271,7 @@ func RunOracle(ctx context.Context, inspector MSBuildInspector, root string, pro
 	if err != nil {
 		return report, err
 	}
-	if _, err := plan.Apply(); err != nil {
+	if _, err := plan.ApplyContext(context.Background()); err != nil {
 		return report, err
 	}
 

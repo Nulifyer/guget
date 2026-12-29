@@ -11,7 +11,6 @@ import (
 	"github.com/nulifyer/guget/internal/ecosystem"
 	"github.com/nulifyer/guget/internal/ecosystem/fetch"
 	"github.com/nulifyer/guget/internal/ecosystem/nuget"
-	"github.com/nulifyer/guget/internal/ecosystem/nuget/framework"
 	"github.com/nulifyer/guget/internal/logging"
 	"github.com/nulifyer/guget/internal/model"
 	"github.com/nulifyer/guget/internal/timing"
@@ -438,16 +437,6 @@ func ecoLimitNotes(listed, moves []ecoListed, held []*model.Blocker) []string {
 		out[i] += ": " + blockerConflict(stop.by)
 	}
 	return out
-}
-
-// frameworkKey compares framework lists as sets of frameworks.
-func frameworkKey(frameworks []string) string {
-	lower := make([]string, len(frameworks))
-	for i, name := range frameworks {
-		lower[i] = strings.ToLower(framework.ParseTargetFramework(name).String())
-	}
-	slices.Sort(lower)
-	return strings.Join(lower, ";")
 }
 
 // plannedChange reports whether a dry run's row would change a file.

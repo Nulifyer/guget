@@ -182,7 +182,7 @@ type dotnetOutdated struct {
 // target to match `dotnet list package --outdated` and `dotnet package
 // update` for a stable and a prerelease reference. No stable version newer
 // than the prerelease is listed; once one is, guget moves the reference to it
-// while dotnet keeps counting prereleases (update_target.go).
+// while dotnet keeps counting prereleases (updates.Policy).
 func TestUpdateTargetStableMatchesDotnet(t *testing.T) {
 	requireIsolatedDotnet(t)
 	base := t.TempDir()

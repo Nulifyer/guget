@@ -148,8 +148,8 @@ dependencies {
 }
 
 // Every pair of declarations of a manifest, planned one with the other
-// pending, writes what merging their separate edits does, and what writing
-// the first and planning the second from disk does.
+// pending, writes what writing the first and planning the second from disk
+// does.
 func TestPendingUpdatesStack(t *testing.T) {
 	covered := map[ecosystem.ID]bool{}
 	for _, w := range pendingWorkspaces {
@@ -160,7 +160,6 @@ func TestPendingUpdatesStack(t *testing.T) {
 			ctx := context.Background()
 			root := writeTree(t, w.files)
 			deps := len(projectAt(t, loadAll(t, a, root), root, w.manifest).Dependencies)
-			merged := 0
 			for i := range deps {
 				for j := range deps {
 					if i == j {
@@ -170,8 +169,6 @@ func TestPendingUpdatesStack(t *testing.T) {
 					where := fmt.Sprintf("%s then %s", project.Dependencies[i].Name, project.Dependencies[j].Name)
 					u, err := a.UpdateVersion(ctx, nil, project, i, f.bump)
 					first := writeOf(t, u, err)
-					u, err = a.UpdateVersion(ctx, nil, project, j, f.bump)
-					second := writeOf(t, u, err)
 					// A guard in pending is passed over.
 					pending := []edit.Change{first, edit.Guard(first.Path, [32]byte{})}
 					u, err = a.UpdateVersion(ctx, pending, project, j, f.bump)
@@ -179,13 +176,6 @@ func TestPendingUpdatesStack(t *testing.T) {
 					if !both.SameBefore(first) || !bytes.Equal(both.Before, first.Before) {
 						t.Errorf("%s: planned from\n%s\nwant the file on disk", where, both.Before)
 					}
-					if joined, conflicts := edit.Merge([]edit.Change{first, second}); len(conflicts) == 0 {
-						merged++
-						if !bytes.Equal(both.After, joined[0].After) {
-							t.Errorf("%s:\n%s\nmerged:\n%s", where, both.After, joined[0].After)
-						}
-					}
-
 					copied := writeTree(t, w.files)
 					rel, err := filepath.Rel(root, first.Path)
 					if err != nil {
@@ -199,9 +189,6 @@ func TestPendingUpdatesStack(t *testing.T) {
 						t.Errorf("%s:\n%s\none written, then the other:\n%s", where, both.After, after)
 					}
 				}
-			}
-			if merged == 0 {
-				t.Error("fixture problem: every pair conflicts as text, so none was compared with edit.Merge")
 			}
 		})
 	}

@@ -202,8 +202,8 @@ func TestFetchPackageMetadataMergesEverySource(t *testing.T) {
 	if metadata.Info.Versions[1].Deprecation == nil || metadata.Info.Versions[1].Deprecation.Reasons[0] != "Legacy" {
 		t.Fatalf("per-version deprecation lost: %+v", metadata.Info.Versions[1])
 	}
-	if latest := assessPackage(metadata.Info, testRefs("1.0.0"), nil, UpdateTargetStable).Target; versionText(latest) != "1.2.0" {
-		t.Fatalf("merged target = %s", versionText(latest))
+	if latest := newestFor(metadata.Info, nil); latest != "1.2.0" {
+		t.Fatalf("newest = %q", latest)
 	}
 }
 

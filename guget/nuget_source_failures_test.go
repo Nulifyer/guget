@@ -160,12 +160,6 @@ func TestSourceProblemWording(t *testing.T) {
 			t.Errorf("describeProblem(%q, %q, %q) = %q, want %q", test.who, test.name, test.problem, got, test.want)
 		}
 	}
-	if hint := sourceHint("HTTP 401 Unauthorized for x (credentials refused)"); !strings.Contains(hint, "credentials") {
-		t.Errorf("refused credentials hint %q", hint)
-	}
-	if missing, refused := sourceHint("(the source wants credentials, and none are set up for it)"), sourceHint("(credentials refused)"); missing == refused {
-		t.Errorf("missing and refused credentials get one hint: %q", missing)
-	}
 }
 
 // The log has one line for each source in a load: what it left not

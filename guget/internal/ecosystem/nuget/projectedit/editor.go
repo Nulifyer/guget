@@ -3,6 +3,7 @@ package projectedit
 
 import (
 	"bytes"
+	"context"
 	"encoding/xml"
 	"errors"
 	"fmt"
@@ -172,7 +173,7 @@ func RemovePackageReference(filePath, pkgName string) error {
 	if err != nil {
 		return err
 	}
-	_, err = plan.Apply()
+	_, err = plan.ApplyContext(context.Background())
 	return err
 }
 
@@ -347,7 +348,7 @@ func addXMLElement(filePath, elementTag, pkgName, version string) error {
 	if err != nil {
 		return err
 	}
-	_, err = plan.Apply()
+	_, err = plan.ApplyContext(context.Background())
 	return err
 }
 

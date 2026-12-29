@@ -117,16 +117,3 @@ func (d *deferredNugetService) ready() *NugetService {
 	}
 	return nil
 }
-
-// NewFailedNugetService returns a service for a source whose service index
-// could not be read: every request answers err at once. It keeps the
-// source in view, so a package it may serve is reported as failed there
-// rather than as not found.
-func NewFailedNugetService(source nugetconfig.Source, err error) *NugetService {
-	attempt := &nugetServiceAttempt{done: make(chan struct{}), ctx: context.Background(), err: err}
-	close(attempt.done)
-	return &NugetService{
-		sourceURL: source.URL, sourceName: source.Name,
-		deferred: &deferredNugetService{source: source, attempt: attempt},
-	}
-}

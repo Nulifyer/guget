@@ -61,7 +61,7 @@ func TestOwnerLockProcessHelper(t *testing.T) {
 	if _, err := io.ReadFull(os.Stdin, make([]byte, 1)); err != nil {
 		t.Fatal(err)
 	}
-	result, err := plan.Apply()
+	result, err := plan.ApplyContext(context.Background())
 	switch {
 	case err == nil:
 		fmt.Println("OK")
@@ -289,7 +289,7 @@ func TestConcurrentPlansAreCheckedAfterAcquiringOwnerLock(t *testing.T) {
 	if err := <-done; err != nil {
 		t.Fatal(err)
 	}
-	if result, err := secondPlan.Apply(); !errors.Is(err, ErrStale) || len(result.Changed) != 0 {
+	if result, err := secondPlan.ApplyContext(context.Background()); !errors.Is(err, ErrStale) || len(result.Changed) != 0 {
 		t.Fatalf("second writer result = %+v, error = %v", result, err)
 	}
 }

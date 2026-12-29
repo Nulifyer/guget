@@ -161,7 +161,7 @@ func TestPlanUsesResolvedSymlinkOwner(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := plan.Apply(); err != nil {
+	if _, err := plan.ApplyContext(context.Background()); err != nil {
 		t.Fatal(err)
 	}
 	info, _ := os.Lstat(alias)
@@ -196,7 +196,7 @@ func TestPlanReportsRemovedOwnerAsConflict(t *testing.T) {
 	if err := os.Remove(first); err != nil {
 		t.Fatal(err)
 	}
-	result, err := plan.Apply()
+	result, err := plan.ApplyContext(context.Background())
 	if !errors.Is(err, ErrStale) || len(result.Conflicting) != 1 || result.Conflicting[0] != first || len(result.Changed) != 0 {
 		t.Fatalf("result = %+v, error = %v", result, err)
 	}
@@ -218,7 +218,7 @@ func TestPlanRefusesStaleFileBeforeWriting(t *testing.T) {
 	if err := os.WriteFile(path, []byte("external"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := plan.Apply(); !errors.Is(err, ErrStale) {
+	if _, err := plan.ApplyContext(context.Background()); !errors.Is(err, ErrStale) {
 		t.Fatalf("Apply error = %v, want ErrStale", err)
 	}
 	data, _ := os.ReadFile(path)
@@ -558,14 +558,14 @@ func TestPlanCreatesAFileAndDeletesItOnRollback(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := plan.Apply(); err != nil {
+	if _, err := plan.ApplyContext(context.Background()); err != nil {
 		t.Fatal(err)
 	}
 	if data, err := os.ReadFile(created); err != nil || string(data) != "{}" {
 		t.Fatalf("created = %q, %v", data, err)
 	}
 	// A second creation of the same file finds it there.
-	if _, err := plan.Apply(); !errors.Is(err, ErrStale) {
+	if _, err := plan.ApplyContext(context.Background()); !errors.Is(err, ErrStale) {
 		t.Fatalf("second creation: %v", err)
 	}
 	if _, err := NewCreation(created, []byte("{}")); !errors.Is(err, ErrStale) {

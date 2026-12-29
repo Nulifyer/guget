@@ -1,6 +1,7 @@
 package edit
 
 import (
+	"context"
 	"crypto/sha256"
 	"errors"
 	"os"
@@ -31,7 +32,7 @@ func TestGuardRefusesAPlanWhoseInputChanged(t *testing.T) {
 	if err := os.WriteFile(read, []byte("edited"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	result, err := plan.Apply()
+	result, err := plan.ApplyContext(context.Background())
 	if !errors.Is(err, ErrStale) || len(result.Changed) != 0 || len(result.Conflicting) != 1 {
 		t.Fatalf("result = %+v, error = %v", result, err)
 	}
@@ -59,7 +60,7 @@ func TestGuardPassesAndIsNeverWritten(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	result, err := plan.Apply()
+	result, err := plan.ApplyContext(context.Background())
 	if err != nil || len(result.Changed) != 1 {
 		t.Fatalf("result = %+v, error = %v", result, err)
 	}

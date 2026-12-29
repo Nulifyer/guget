@@ -274,12 +274,6 @@ func NewPlan(changes ...Change) (Plan, error) {
 	return plan, nil
 }
 
-// With is the plan with changes added, its guards kept.
-func (p Plan) With(changes ...Change) (Plan, error) {
-	all := append(p.Changes(), p.guards...)
-	return NewPlan(append(all, changes...)...)
-}
-
 // Guarded are the paths the plan checks but does not write.
 func (p Plan) Guarded() []string {
 	paths := make([]string, len(p.guards))
@@ -324,10 +318,6 @@ type Result struct {
 
 type writeFunc func(string, []byte, os.FileMode) error
 type checkedWriteFunc func(string, []byte, os.FileMode, func() error) error
-
-func (p Plan) Apply() (Result, error) {
-	return p.ApplyContext(context.Background())
-}
 
 // ApplyContext serializes overlapping Guget transactions, then checks the
 // planned revisions before each replacement and every rollback attempt.

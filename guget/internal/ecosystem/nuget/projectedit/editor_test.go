@@ -2,6 +2,7 @@ package projectedit
 
 import (
 	"bytes"
+	"context"
 	"encoding/xml"
 	"errors"
 	"os"
@@ -132,7 +133,7 @@ func TestBuildPlanDeduplicatesSharedCentralVersion(t *testing.T) {
 	if plan.Len() != 3 {
 		t.Fatalf("plan len=%d", plan.Len())
 	}
-	if _, err := plan.Apply(); err != nil {
+	if _, err := plan.ApplyContext(context.Background()); err != nil {
 		t.Fatal(err)
 	}
 	centralData, _ := os.ReadFile(central)
@@ -160,7 +161,7 @@ func TestBuildPlanRefusesConflictOrStaleInput(t *testing.T) {
 	if err := os.WriteFile(path, external, 0600); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := plan.Apply(); !errors.Is(err, edit.ErrStale) {
+	if _, err := plan.ApplyContext(context.Background()); !errors.Is(err, edit.ErrStale) {
 		t.Fatalf("err=%v", err)
 	}
 	after, _ := os.ReadFile(path)

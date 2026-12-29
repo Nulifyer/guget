@@ -1,12 +1,9 @@
 package main
 
 // These tests check the NuGet adapter (internal/ecosystem/nuget) against the
-// code the TUI and CLI use today, on the same workspace: Load against the
-// workspace scan's ParsedProjects, UpdateVersion against the TUI's
-// static-ownership edit plan, Assess plus updates.Choose against
-// assessPackage over the CLI's per-project metadata, for every policy, and
-// Restore against nuget.PlanRestore. The
-// adapter is not wired in yet; these tests keep the two in step until it is.
+// functions it stands on, on the same workspace: Load against the workspace
+// scan's ParsedProjects, UpdateVersion against the static-ownership edit
+// plan, and Restore against nuget.PlanRestore.
 
 import (
 	"context"
@@ -19,11 +16,7 @@ import (
 
 	"github.com/nulifyer/guget/internal/ecosystem"
 	"github.com/nulifyer/guget/internal/ecosystem/nuget"
-	"github.com/nulifyer/guget/internal/ecosystem/nuget/feed"
-	"github.com/nulifyer/guget/internal/ecosystem/nuget/framework"
 	"github.com/nulifyer/guget/internal/ecosystem/nuget/msbuild"
-	"github.com/nulifyer/guget/internal/set"
-	"github.com/nulifyer/guget/internal/updates"
 )
 
 // adapterWorkspace covers what the adapter must express: several target
@@ -297,178 +290,6 @@ func TestNuGetAdapterUpdateVersionMatchesStaticEditPlan(t *testing.T) {
 	if edited == 0 {
 		t.Fatal("fixture problem: no dependency is editable")
 	}
-}
-
-func TestNuGetAdapterAssessAndChooseMatchAssessPackage(t *testing.T) {
-	root, _ := adapterWorkspace(t)
-	snapshot, adapter, projects, parsed := loadBoth(t, root)
-	ctx := context.Background()
-	results := ecosystem.AssessAll(ctx, adapter, projects)
-
-	// The CLI's metadata: each package once, each project reading only
-	// its own sources' answer.
-	var requests []metadataRequest
-	byID := make(map[string]int)
-	for _, p := range parsed {
-		for ref := range p.Packages {
-			key := strings.ToLower(ref.Name)
-			at, ok := byID[key]
-			if !ok {
-				at = len(requests)
-				byID[key] = at
-				requests = append(requests, metadataRequest{ID: ref.Name})
-			}
-			requests[at].Projects = append(requests[at].Projects, p.FilePath)
-		}
-	}
-	metadata := (&cliRuntime{newService: feed.NewNugetServiceContext}).fetchCLIMetadata(ctx, snapshot, requests)
-
-	compared := 0
-	for i, project := range projects {
-		p := parsed[i]
-		for j, d := range project.Dependencies {
-			if d.Role == ecosystem.RoleDownload {
-				continue // the CLI does not assess a PackageDownload
-			}
-			ref, ok := findPackage(p, d.Name)
-			if !ok {
-				t.Fatalf("%s: no reference %s", p.FileName, d.Name)
-			}
-			a := results[i][j]
-			info := metadata.forProject(d.Name, p.FilePath).Info
-			where := p.FileName + " " + d.Name
-			if info == nil {
-				if a.Err == "" || len(a.Versions) > 0 {
-					t.Errorf("%s: the CLI has no metadata, but Assess gives %+v", where, a)
-				}
-				continue
-			}
-			if a.Err != "" {
-				t.Errorf("%s: Assess failed: %s", where, a.Err)
-				continue
-			}
-			compared++
-			// A version set in a shared file must suit every project
-			// taking it from there, as the TUI's rows always required.
-			frameworks := p.TargetFrameworks
-			if owner := p.SourceFileForPackage(d.Name); owner != p.FilePath {
-				frameworks = set.New[framework.TargetFramework]()
-				for _, other := range parsed {
-					if _, ok := findPackage(other, d.Name); ok && other.SourceFileForPackage(d.Name) == owner {
-						for framework := range other.TargetFrameworks {
-							frameworks.Add(framework)
-						}
-					}
-				}
-			}
-			for _, policy := range []UpdateTarget{UpdateTargetCompatibleStable, UpdateTargetCompatible, UpdateTargetStable} {
-				expected := assessPackage(info, []msbuild.PackageReference{ref}, frameworks, policy)
-				expected.Advisories = reportedAdvisories(expected.Advisories, []*msbuild.ParsedProject{p})
-				compareOffer(t, where+" "+string(policy), adapter, []ecosystem.Dependency{d}, []ecosystem.Assessment{a}, expected, policy)
-			}
-			var urls []string
-			for _, advisory := range a.Advisories {
-				urls = append(urls, advisory.URL)
-			}
-			var wantURLs []string
-			for _, advisory := range assessPackage(info, []msbuild.PackageReference{ref}, p.TargetFrameworks, UpdateTargetStable).Advisories {
-				if auditReports([]*msbuild.ParsedProject{p}, advisory.PackageVulnerability) {
-					wantURLs = append(wantURLs, advisory.AdvisoryURL)
-				}
-			}
-			if !slices.Equal(urls, wantURLs) {
-				t.Errorf("%s: advisories %q, want %q", where, urls, wantURLs)
-			}
-			wantDeprecated := len(assessPackage(info, []msbuild.PackageReference{ref}, p.TargetFrameworks, UpdateTargetStable).Deprecations) > 0
-			if (a.Deprecated != "") != wantDeprecated {
-				t.Errorf("%s: Deprecated = %q, want deprecated %v", where, a.Deprecated, wantDeprecated)
-			}
-		}
-	}
-	if compared == 0 {
-		t.Fatal("fixture problem: nothing compared")
-	}
-
-	// A central version shared by A (net8.0) and B (net6.0): the model
-	// joins their assessments, each version as compatible as the worst
-	// project finds it, which is assessPackage over both references and
-	// both projects' frameworks.
-	var deps []ecosystem.Dependency
-	var assessments []ecosystem.Assessment
-	var refs []msbuild.PackageReference
-	frameworks := set.New[framework.TargetFramework]()
-	var info *feed.PackageInfo
-	for i, project := range projects {
-		if project.Name != "A.csproj" && project.Name != "B.csproj" {
-			continue
-		}
-		at := slices.IndexFunc(project.Dependencies, func(d ecosystem.Dependency) bool { return d.Name == "Shared.Lib" })
-		deps = append(deps, project.Dependencies[at])
-		assessments = append(assessments, results[i][at])
-		ref, _ := findPackage(parsed[i], "Shared.Lib")
-		refs = append(refs, ref)
-		for framework := range parsed[i].TargetFrameworks {
-			frameworks.Add(framework)
-		}
-		info = metadata.forProject("Shared.Lib", parsed[i].FilePath).Info
-	}
-	if len(deps) != 2 || info == nil {
-		t.Fatalf("fixture problem: Shared.Lib in A and B: %d references, metadata %v", len(deps), info != nil)
-	}
-	for _, policy := range []UpdateTarget{UpdateTargetCompatibleStable, UpdateTargetCompatible, UpdateTargetStable} {
-		compareOffer(t, "shared Shared.Lib "+string(policy), adapter, deps, assessments, assessPackage(info, refs, frameworks, policy), policy)
-	}
-}
-
-// compareOffer checks updates.Choose over the adapter's assessments of the
-// references against assessPackage's answer. Several assessments are
-// joined as the model will join them: the versions every one lists, each
-// with the worst compatibility.
-func compareOffer(t *testing.T, where string, adapter *nuget.Adapter, deps []ecosystem.Dependency, assessments []ecosystem.Assessment, expected PackageAssessment, policy UpdateTarget) {
-	t.Helper()
-	in := updates.Input{V: adapter.Versioning(), PastSpec: adapter.Info().UpdatePastSpec, Versions: joinVersions(assessments)}
-	for k, d := range deps {
-		version := d.Resolved
-		if version == "" {
-			version = assessments[k].Resolved
-		}
-		in.Floors = append(in.Floors, updates.Floor{Version: version, Spec: d.EffectiveSpec, Pinned: d.Pinned, Held: d.Held})
-	}
-	o := updates.Choose(in, policy)
-	name := func(v *feed.PackageVersion) string {
-		if v == nil {
-			return ""
-		}
-		return v.SemVer.String()
-	}
-	got := fmt.Sprintf("candidate=%s update=%s latest=%s latestUpdate=%s prerelease=%v", o.Candidate, o.Update, o.Latest, o.LatestUpdate, o.Prerelease)
-	want := fmt.Sprintf("candidate=%s update=%s latest=%s latestUpdate=%s prerelease=%v", name(expected.Candidate), name(expected.Target), name(expected.Latest), name(expected.LatestTarget), expected.Prerelease)
-	if got != want {
-		t.Errorf("%s:\n Choose        %s\n assessPackage %s", where, got, want)
-	}
-	if expected.Candidate != nil && o.Compat != nuget.Compatibility(expected.CandidateCompatibility) {
-		t.Errorf("%s: candidate compatibility %s, assessPackage %s", where, o.Compat, compatibilityLabel(expected.CandidateCompatibility))
-	}
-}
-
-// joinVersions is the versions every assessment lists, newest first, each
-// unlisted when any list has it so and as compatible as the worst list.
-func joinVersions(assessments []ecosystem.Assessment) []ecosystem.PublishedVersion {
-	joined := slices.Clone(assessments[0].Versions)
-	for _, a := range assessments[1:] {
-		var kept []ecosystem.PublishedVersion
-		for _, v := range joined {
-			at := slices.IndexFunc(a.Versions, func(w ecosystem.PublishedVersion) bool { return w.Version == v.Version })
-			if at < 0 {
-				continue
-			}
-			v.Unlisted = v.Unlisted || a.Versions[at].Unlisted
-			v.Compat = max(v.Compat, a.Versions[at].Compat)
-			kept = append(kept, v)
-		}
-		joined = kept
-	}
-	return joined
 }
 
 // nuget.Adapter's Restore is nuget.PlanRestore over the adapter's projects: the

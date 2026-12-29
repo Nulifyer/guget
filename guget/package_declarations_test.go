@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 	"strings"
@@ -114,7 +115,7 @@ func TestUpdateEditsNestedCentralOverride(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := plan.Apply(); err != nil {
+	if _, err := plan.ApplyContext(context.Background()); err != nil {
 		t.Fatal(err)
 	}
 	if !strings.Contains(readFile(t, nested), `Update="Shared" Version="3.0.0"`) || strings.Contains(readFile(t, parent), "3.0.0") {
@@ -198,7 +199,7 @@ func TestGlobalPackageReferenceIsReadAndEditedInItsFile(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := plan.Apply(); err != nil {
+	if _, err := plan.ApplyContext(context.Background()); err != nil {
 		t.Fatal(err)
 	}
 	if !strings.Contains(readFile(t, central), `<GlobalPackageReference Include="Analyzer" Version="2.0.0" />`) {
@@ -219,7 +220,7 @@ func TestGlobalPackageReferenceRemovalIsSharedFileEdit(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := plan.Apply(); err != nil {
+	if _, err := plan.ApplyContext(context.Background()); err != nil {
 		t.Fatal(err)
 	}
 	if after := readFile(t, central); strings.Contains(after, "Analyzer") || !strings.Contains(after, `<PackageVersion Include="Other"`) {
@@ -245,7 +246,7 @@ func TestInheritedCentralReferenceIsRemovedFromItsReferenceOwner(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := plan.Apply(); err != nil {
+	if _, err := plan.ApplyContext(context.Background()); err != nil {
 		t.Fatal(err)
 	}
 	if strings.Contains(readFile(t, buildProps), "Shared") || !strings.Contains(readFile(t, central), "Shared") {

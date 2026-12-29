@@ -679,27 +679,6 @@ func leadingHost(problem string) string {
 	}
 }
 
-// sourceHint is the next step for a NuGet source failure, for the CLI's
-// warning, or "" when there is no step to suggest.
-func sourceHint(problem string) string {
-	if _, rest, ok := sourceNamed(problem); ok {
-		problem = rest
-	}
-	switch classifyProblem(problem) {
-	case problemNoCredentials, problemNoCredentialsSent, problemUnauthorized:
-		return "add credentials for it to NuGet.Config, or install a credential provider"
-	case problemCredentialsRefused, problemForbidden:
-		return "check its credentials in NuGet.Config, or sign in again"
-	case problemDNS:
-		return "check its URL in NuGet.Config"
-	case problemNotIndex:
-		return "check that its URL in NuGet.Config is a NuGet V3 service index"
-	case problemServer:
-		return "try again later"
-	}
-	return ""
-}
-
 // deliberateSkip is the note for a lookup the adapter left out on purpose,
 // such as a Go module GOPRIVATE names: "GOPRIVATE · GUGET_GO_LIST=1 looks
 // it up". ok is false for a failure.

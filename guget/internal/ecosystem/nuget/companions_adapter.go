@@ -234,28 +234,6 @@ func (a *Adapter) readDependencies(ctx context.Context, unread func() []dependen
 	return failures
 }
 
-// UseDependencies adds packages read elsewhere, by lower-cased ID and scope
-// of the workspace's source mapping, to those ReadForUpdate has read, so
-// it does not ask for them again. Assess comes first, as it may drop what
-// was read from other sources.
-func (a *Adapter) UseDependencies(packages map[string]map[int]feed.PackageMetadata) {
-	a.mu.Lock()
-	defer a.mu.Unlock()
-	if a.dependencies == nil {
-		a.dependencies, a.dependenciesAsked = map[string]feed.PackageMetadata{}, map[string]bool{}
-	}
-	for id, byScope := range packages {
-		for scope, metadata := range byScope {
-			if metadata.Info == nil {
-				continue
-			}
-			key := metadataKey(a.sources.Mapping, id, scope)
-			a.dependencies[key], a.dependenciesAsked[key] = metadata, true
-		}
-	}
-	a.metadataGen++
-}
-
 var errNoSourceAnswered = errors.New("no source supplied it")
 
 // AddVersion is the newest final release project can use that needs none

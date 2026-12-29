@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 	"strings"
@@ -45,7 +46,7 @@ func TestMutationPlanReportsOnlyActualChanges(t *testing.T) {
 		t.Fatalf("rows=%+v plan len=%d", rows, plan.Len())
 	}
 	before, _ := os.ReadFile(unchanged)
-	if _, err := plan.Apply(); err != nil {
+	if _, err := plan.ApplyContext(context.Background()); err != nil {
 		t.Fatal(err)
 	}
 	after, _ := os.ReadFile(unchanged)
@@ -73,7 +74,7 @@ func TestInheritedReferenceScopePreservesCentralVersions(t *testing.T) {
 	if plan.Len() != 1 {
 		t.Fatalf("len=%d", plan.Len())
 	}
-	if _, err := plan.Apply(); err != nil {
+	if _, err := plan.ApplyContext(context.Background()); err != nil {
 		t.Fatal(err)
 	}
 	defined, err := projectedit.DefinesPackage(props, "Keep")
@@ -199,7 +200,7 @@ func TestUpdateWritesEveryCentralVersionAnUndecidedImportMayHold(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := plan.Apply(); err != nil {
+	if _, err := plan.ApplyContext(context.Background()); err != nil {
 		t.Fatal(err)
 	}
 	for _, file := range []string{first, second} {
@@ -243,7 +244,7 @@ func TestCPMAddRejectsExplicitVersionLocationsWithoutWriting(t *testing.T) {
 	if err != nil || plan.Len() != 2 {
 		t.Fatalf("central retry: files=%d, err=%v", plan.Len(), err)
 	}
-	if _, err := plan.Apply(); err != nil {
+	if _, err := plan.ApplyContext(context.Background()); err != nil {
 		t.Fatal(err)
 	}
 	data, _ := os.ReadFile(path)
