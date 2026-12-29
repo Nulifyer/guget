@@ -962,6 +962,24 @@ var lockScenarios = []lockScenario{
 		fails:    true,
 	},
 	{
+		// A lower version takes its lower dependencies with it.
+		name:     "lower",
+		packages: acme,
+		files:    map[string]string{"app/app.csproj": project("net11.0", ref("Acme.A", "2.0.0"))},
+		after:    map[string]string{"app/app.csproj": project("net11.0", ref("Acme.A", "1.0.0"))},
+	},
+	{
+		name:     "lower-in-a-library",
+		packages: with(acme, netstandard),
+		files: map[string]string{
+			"app/app.csproj": project("net11.0", ref("Acme.Core", "1.0.0"), pref("../lib/Lib.csproj")),
+			"lib/Lib.csproj": project("netstandard2.0", ref("Acme.A", "1.1.0")),
+		},
+		after:     map[string]string{"lib/Lib.csproj": project("netstandard2.0", ref("Acme.A", "1.0.0"))},
+		restore:   []string{"app/app.csproj"},
+		lockfiles: []string{"lib/packages.lock.json", "app/packages.lock.json"},
+	},
+	{
 		name:     "downgrade",
 		packages: acme,
 		files:    map[string]string{"app/app.csproj": project("net11.0", ref("Acme.A", "1.0.0"))},
