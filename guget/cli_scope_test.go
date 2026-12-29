@@ -110,8 +110,9 @@ func TestAddFindsItsProject(t *testing.T) {
 		root := useNPMDirs(t)
 		mustWriteFile(t, filepath.Join(root, "requirements.txt"), "a==1.0\n")
 		mustWriteFile(t, filepath.Join(root, "requirements-dev.txt"), "-r requirements.txt\nb==1.0\n")
-		_, stdout, stderr := runHermetic(t, "add", "c", "--version", "1.0", "--project", root, "--dry-run")
-		if strings.Contains(stderr, "choose with --file") {
+		t.Setenv("PIP_INDEX_URL", servePython(t, map[string][][2]string{"a": {{"1.0", ""}}, "b": {{"1.0", ""}}, "c": {{"1.0", ""}}})+"/simple/")
+		code, stdout, stderr := runHermetic(t, "add", "c", "--version", "1.0", "--project", root, "--dry-run")
+		if code != ExitSuccess || strings.Contains(stderr, "choose with --file") {
 			t.Errorf("%s%s", stdout, stderr)
 		}
 	})

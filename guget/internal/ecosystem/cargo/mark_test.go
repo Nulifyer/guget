@@ -23,7 +23,7 @@ func TestMarkVersions(t *testing.T) {
 			"Cargo.lock":         "version = 3\n\n[[package]]\nname = \"log\"\nversion = \"0.4.0\"\nsource = \"registry+https://github.com/rust-lang/crates.io-index\"\n",
 			".cargo/config.toml": config,
 		})
-		a := newTestAdapter(t, Options{Index: srv.URL + "/", OSV: fake.Client})
+		a := newTestAdapter(t, Options{Index: srv.URL + "/", API: srv.URL + "/", OSV: fake.Client})
 		projects, _ := a.Load(root, []string{filepath.Join(root, "Cargo.toml")})
 		info, err := a.Package(context.Background(), projects[0], "log")
 		if err != nil {

@@ -115,6 +115,7 @@ func TestAddRefusesAtOnceWithoutAnotherSection(t *testing.T) {
 	isolateEcosystemHome(t)
 	resetEcosystemsAfter(t)
 	root := t.TempDir()
+	t.Setenv("PIP_INDEX_URL", serveIdna(t, "3.4"))
 	mustWriteFile(t, filepath.Join(root, "requirements.txt"), "idna==3.4\n")
 	if status := addInSection(t, root, "requirements.txt", "idna", "", ""); status != "▲ idna is in project" {
 		t.Errorf("status %q", status)

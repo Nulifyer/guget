@@ -2,6 +2,8 @@ package pypi
 
 import (
 	"context"
+	"errors"
+	"net/http"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -40,11 +42,18 @@ func unexpected(warnings []string) []string {
 	return out
 }
 
+// noNetwork fails every request, as a machine with no connection does.
+type noNetwork struct{}
+
+func (noNetwork) Do(r *http.Request) (*http.Response, error) {
+	return nil, errors.New("no network: " + r.URL.Host)
+}
+
 // testAdapter reads no machine configuration: its home and system
-// configuration directories do not exist.
+// configuration directories do not exist. It reaches no index.
 func testAdapter(env map[string]string) *Adapter {
 	return New(Options{
-		Index: "https://index.test/simple/", Env: func(key string) string { return env[key] },
+		HTTP: noNetwork{}, Index: "https://index.test/simple/", Env: func(key string) string { return env[key] },
 		Home: "/nonexistent/home", SystemConfigDir: "/nonexistent/etc", GOOS: "linux",
 	})
 }

@@ -20,6 +20,8 @@ import (
 // which no code imports, and has a go.sum.
 func goEditModule(t *testing.T) (string, *ecoProject) {
 	t.Helper()
+	serveGoModules(t, map[string]string{"lib@v1.0.0": "module example.com/lib\n", "lib@v1.1.0": "module example.com/lib\n", "new@v1.2.0": "module example.com/new\n"},
+		map[string]string{"lib": "v1.1.0", "new": "v1.2.0"})
 	root := t.TempDir()
 	mustWriteFile(t, filepath.Join(root, "go.mod"), "module example.com/app\n\ngo 1.22\n\nrequire example.com/lib v1.0.0 // indirect\n")
 	mustWriteFile(t, filepath.Join(root, "go.sum"), "")

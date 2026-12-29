@@ -9,7 +9,11 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"regexp"
+	"runtime"
+	"slices"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/nulifyer/guget/internal/ecosystem/npm"
@@ -30,21 +34,72 @@ func TestMain(m *testing.M) {
 
 // refusePublicHosts makes a request to any host but this machine fail before
 // it leaves: every registry and advisory source of a unit test is a fake on
-// localhost. Each HTTP client clones or uses http.DefaultTransport.
+// localhost. Each HTTP client clones or uses http.DefaultTransport. The run
+// fails for it at the end (reportPublicHosts), since many tests pass when a
+// lookup fails.
 func refusePublicHosts() {
 	transport := http.DefaultTransport.(*http.Transport)
 	dial := transport.DialContext
 	transport.DialContext = func(ctx context.Context, network, addr string) (net.Conn, error) {
 		host, _, _ := net.SplitHostPort(addr)
 		if ip := net.ParseIP(host); host != "localhost" && !ip.IsLoopback() {
+			notePublicHost(addr)
 			return nil, fmt.Errorf("unit tests reach localhost only, not %s", addr)
 		}
 		return dial(ctx, network, addr)
 	}
 }
 
-func runIsolated(m *testing.M) int {
+var publicHosts struct {
+	sync.Mutex
+	reached []string // "host:port from TestName", each once
+}
+
+// runningTest is a frame of a test in a goroutine dump, not the "created by"
+// line of a goroutine an earlier test left behind.
+var runningTest = regexp.MustCompile(`(?m)^github\.com/nulifyer/guget\.(Test\w+)`)
+
+// notePublicHost records that the running test asked for addr. The dial runs
+// in a goroutine of net/http, so the test is found among all goroutines.
+func notePublicHost(addr string) {
+	stacks := make([]byte, 1<<20)
+	n := runtime.Stack(stacks, true)
+	for n == len(stacks) {
+		stacks = make([]byte, 2*n)
+		n = runtime.Stack(stacks, true)
+	}
+	var tests []string
+	for _, match := range runningTest.FindAllSubmatch(stacks[:n], -1) {
+		if name := string(match[1]); name != "TestMain" && !slices.Contains(tests, name) {
+			tests = append(tests, name)
+		}
+	}
+	if len(tests) == 0 {
+		tests = []string{"a test that had ended"}
+	}
+	line := addr + " from " + strings.Join(tests, " or ")
+	publicHosts.Lock()
+	defer publicHosts.Unlock()
+	if !slices.Contains(publicHosts.reached, line) {
+		publicHosts.reached = append(publicHosts.reached, line)
+	}
+}
+
+// reportPublicHosts is the exit code of a run that ended with code: it fails
+// one whose tests asked for a public host, and names them.
+func reportPublicHosts(code int) int {
+	publicHosts.Lock()
+	defer publicHosts.Unlock()
+	if len(publicHosts.reached) == 0 {
+		return code
+	}
+	fmt.Fprintf(os.Stderr, "FAIL: tests asked for a public host; give each a fake on localhost:\n\t%s\n", strings.Join(publicHosts.reached, "\n\t"))
+	return max(code, 1)
+}
+
+func runIsolated(m *testing.M) (code int) {
 	refusePublicHosts()
+	defer func() { code = reportPublicHosts(code) }()
 	// A test binary a test runs again (a helper process, which may end in
 	// os.Exit) inherits the isolated environment: it makes no folder of its
 	// own, which nothing would remove.

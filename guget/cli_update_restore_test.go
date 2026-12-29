@@ -138,6 +138,10 @@ func TestUpdateWithoutPackageSurvivesARefusedMove(t *testing.T) {
 func TestUpdateOfARefusedMoveFails(t *testing.T) {
 	root, _ := lockedWorkspace(t)
 	t.Setenv("GUGET_FAKE_TOOL_REFUSE", "flask==3.0.3")
+	index := servePython(t, map[string][][2]string{"flask": {{"2.2.5", ""}, {"3.0.3", ""}}, "idna": {{"3.0", ""}, {"3.7", ""}}, "pyyaml": {{"5.4", ""}, {"6.0.3", ""}}}) + "/simple"
+	t.Setenv("UV_INDEX_URL", index)
+	lockfile := filepath.Join(root, "py", "uv.lock")
+	mustWriteFile(t, lockfile, strings.ReplaceAll(readFile(t, lockfile), "https://pypi.org/simple", index))
 	code, stdout, stderr := runHermetic(t, "update", "flask", "--version", "3.0.3", "--file", "py/pyproject.toml", "--project", root, "--restore", "--format", "json")
 	doc := decodePlan(t, stdout)
 	if code != ExitRestore || doc.Error == nil || !strings.Contains(*doc.Error, "flask stays at 2.2.5") || lockRow(doc, "flask") != "" || !slices.ContainsFunc(doc.Changes, func(row nuget.PlanRow) bool { return row.Operation == "unchanged" && row.Version == "2.2.5" }) || len(doc.Changed) != 1 || filepath.Base(doc.Changed[0]) != "pyproject.toml" {

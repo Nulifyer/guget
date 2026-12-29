@@ -4,13 +4,16 @@ import (
 	"cmp"
 	"context"
 	"io"
+	"net/http"
 	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
 
 	"github.com/nulifyer/guget/internal/ecosystem"
+	"github.com/nulifyer/guget/internal/ecosystem/maven"
 	"github.com/nulifyer/guget/internal/ecosystem/nuget"
+	"github.com/nulifyer/guget/internal/ecosystem/osv"
 )
 
 // planRows are rows as text: file, operation, package, version, and the
@@ -37,6 +40,25 @@ func (l *listedPackages) Package(_ context.Context, _ ecosystem.Project, name st
 	return ecosystem.PackageInfo{Name: name, Versions: l.versions}, nil
 }
 
+// mavenCentral is the Maven adapter with a repository that has 1.0.0 and
+// 1.0.5 of every library, and no advisories.
+func mavenCentral(t *testing.T) *maven.Adapter {
+	t.Helper()
+	srv := serveHTTP(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.Method == http.MethodPost:
+			io.WriteString(w, `{"results":[]}`)
+		case strings.HasSuffix(r.URL.Path, "/maven-metadata.xml"):
+			io.WriteString(w, `<metadata><versioning><versions><version>1.0.0</version><version>1.0.5</version></versions></versioning></metadata>`)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	t.Cleanup(srv.Close)
+	return maven.New(maven.Options{Central: srv.URL + "/central/", Google: srv.URL + "/google/", PluginPortal: srv.URL + "/portal/",
+		OSV: osv.New(osv.Options{API: srv.URL}), MavenSettings: filepath.Join(t.TempDir(), "settings.xml")})
+}
+
 // The plan rows of every ecosystem name the property a version is in, and
 // the file for several projects an add writes a version to.
 func TestPlanRowsNameWhereTheVersionIs(t *testing.T) {
@@ -61,7 +83,11 @@ func TestPlanRowsNameWhereTheVersionIs(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			useNPMDirs(t)
 			t.Setenv("GRADLE_USER_HOME", t.TempDir())
+			central := mavenCentral(t)
 			useFakeManagers(t, func(a ecosystem.Adapter) ecosystem.Adapter {
+				if _, java := a.(*maven.Adapter); java {
+					a = central
+				}
 				return &listedPackages{a.(ecosystem.PackageManager), []ecosystem.PublishedVersion{{Version: "1.0.5"}, {Version: "1.0.0"}}}
 			})
 			root := t.TempDir()

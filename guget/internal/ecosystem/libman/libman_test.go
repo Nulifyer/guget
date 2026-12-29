@@ -13,6 +13,7 @@ import (
 	"github.com/nulifyer/guget/internal/ecosystem"
 	"github.com/nulifyer/guget/internal/ecosystem/npm"
 	"github.com/nulifyer/guget/internal/ecosystem/osv"
+	"github.com/nulifyer/guget/internal/ecosystem/osv/osvtest"
 	"github.com/nulifyer/guget/internal/updates"
 )
 
@@ -311,7 +312,7 @@ func TestUpdatesStopAtTheProvidersCurrentVersion(t *testing.T) {
 		io.WriteString(w, `{"dist-tags":{"latest":"6.0.2"},"versions":{"6.0.1":{},"6.0.2":{},"6.65.7":{}}}`)
 	}))
 	defer registry.Close()
-	reg := npm.New(npm.Options{Home: t.TempDir(), Env: func(k string) string {
+	reg := npm.New(npm.Options{Home: t.TempDir(), OSV: osvtest.New(t).Client, Env: func(k string) string {
 		if k == "npm_config_registry" {
 			return registry.URL
 		}

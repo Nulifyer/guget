@@ -521,7 +521,7 @@ func TestPackageRustVersion(t *testing.T) {
 		"clap": msrvIndex("clap", [2]string{"4.0.32", "1.60"}, [2]string{"4.5.20", "1.74"}),
 		"new":  msrvIndex("new", [2]string{"1.0.0", "1.74"}),
 	})
-	a := newTestAdapter(t, Options{Index: srv.URL, OSV: osv.New(osv.Options{API: fakeOSV(t, nil, false).URL})})
+	a := newTestAdapter(t, Options{Index: srv.URL, API: srv.URL + "/", OSV: osv.New(osv.Options{API: fakeOSV(t, nil, false).URL})})
 	_, projects := loadTree(t, a, map[string]string{"Cargo.toml": "[package]\nname = \"app\"\nedition = \"2021\"\nrust-version = \"1.70\"\n[dependencies]\n"})
 	for _, tt := range []struct{ name, want string }{{"clap", "4.5.20:incompatible 4.0.32:compatible"}, {"new", "1.0.0:incompatible"}} {
 		info, err := a.Package(context.Background(), projects[0], tt.name)

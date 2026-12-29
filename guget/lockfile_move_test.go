@@ -40,7 +40,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 
 // cargoMoveWorkspace writes a Cargo project whose lockfile resolves serde
 // at 1.0.193, puts a recording cargo on PATH, and returns the project's
-// directory and the recording.
+// directory and the recording. crates.io is a fake that has serde.
 func cargoMoveWorkspace(t *testing.T, mode string) (string, string) {
 	t.Helper()
 	t.Setenv("HOME", t.TempDir())
@@ -48,6 +48,7 @@ func cargoMoveWorkspace(t *testing.T, mode string) (string, string) {
 	root := t.TempDir()
 	mustWriteFile(t, filepath.Join(root, "Cargo.toml"), moveManifest)
 	mustWriteFile(t, filepath.Join(root, "Cargo.lock"), moveLock)
+	useCrateIndex(t, root, "serde", "1.0.190", "1.0.193", "1.0.200", "2.0.0")
 	calls := filepath.Join(t.TempDir(), "calls")
 	installFakeTool(t, "cargo", mode)
 	t.Setenv("GUGET_FAKE_TOOL_LOG", calls)
