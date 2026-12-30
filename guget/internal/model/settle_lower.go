@@ -17,6 +17,11 @@ type tooNew struct {
 	by       Blocker
 }
 
+// isOf reports whether p is about ref or the entry it takes its version from.
+func (p tooNew) isOf(ref Ref) bool {
+	return p.ref == ref || SamePackage(ref.Project.Ecosystem, p.ref.Dependency().Name, ref.Dependency().Name) && SharesEntry(p.ref, ref)
+}
+
 // Settle decides which version each declaration in scope moves to, and why
 // one stays. It reads the rows alone. A package takes its targets with
 // ChooseUpdate; the declarations of other projects that take their version
@@ -32,15 +37,16 @@ type tooNew struct {
 // need for it (Settlement.Passed); what the versions picked need is for the
 // caller to say.
 func Settle(ws *Workspace, req SettleRequest) Settlement {
-	rows := rowMemo{}
-	s := settleLower(ws, req, rows)
-	if req.Needs != IgnoreNeeds {
-		lim := &limiting{ws: ws, req: req, rows: rows}
-		s = lim.settle(s)
-		if req.Needs == HoldBack {
-			s.reasonsAfter(ws, req)
-		}
-		s.limitsAfter(ws, rows, lim.judged)
+	rows := rowMemo{} // by project: the copies a round settles have rows of their own
+	s, more := settleRound(ws, req, rows)
+	for round := 1; more && round < settleRounds; round++ {
+		moved := movedBy(ws, &s)
+		var next Settlement
+		next, more = settleRound(moved.ws, moved.request(req), rows)
+		more = s.goOn(moved.original(next)) && more
+	}
+	if req.Needs == HoldBack {
+		s.reasonsAfter(ws, req)
 	}
 	if !req.EveryProject && req.Needs == HoldBack {
 		s.passLinked(ws, req)
@@ -111,7 +117,7 @@ func (s *Settlement) reasonsAfter(ws *Workspace, req SettleRequest) {
 			left := after[project]
 			if _, limits := project.Adapter.(ecosystem.UpdateLimiter); limits && m.By.Limit != "" {
 				if moves[id] == nil {
-					moves[id] = set.movesIn(id)
+					moves[id] = set.movesIn(id, nil)
 				}
 				left.Moved = moves[id]
 			}
@@ -145,26 +151,124 @@ func (b Blocker) isAsDeclared(ws *Workspace, id ecosystem.ID) bool {
 	})
 }
 
-// settleLower is Settle without what linked projects need.
-func settleLower(ws *Workspace, req SettleRequest, rows rowMemo) Settlement {
+// settleRounds bounds the times an update is settled again from its own
+// result. Each time but the last moves something further, and never one back.
+const settleRounds = 10
+
+// settleRound settles req once. more reports whether, for an update that holds
+// moves back, a version it leaves out could be taken once its moves are made.
+func settleRound(ws *Workspace, req SettleRequest, rows rowMemo) (_ Settlement, more bool) {
+	s, past, none := settleLower(ws, req, rows)
+	if req.Needs == IgnoreNeeds {
+		return s, false
+	}
+	lim := &limiting{ws: ws, req: req, rows: rows}
+	s = lim.settle(s)
+	s.limitsAfter(ws, rows, lim.judged)
+	return s, s.canGoOn(ws, req, rows, lim, past, none && !lim.moved)
+}
+
+// movedBy is ws once the moves of s are made.
+func movedBy(ws *Workspace, s *Settlement) *leftOut {
+	t := &coupling{ws: ws, sharers: newSharers(ws), definitions: true}
+	to := map[Ref]string{}
+	for _, m := range s.Moves {
+		if m.To == "" {
+			continue
+		}
+		to[m.Ref] = m.To
+		for _, c := range t.consumers(m.Ref) {
+			if !c.Dependency().PeerRange() {
+				to[c] = m.To
+			}
+		}
+	}
+	l := newLeftOut(ws)
+	after := s.movedProjects(ws)
+	for i, p := range ws.Projects {
+		moved := *after.of(Ref{p, 0}).Project
+		moved.Dependencies = slices.Clone(p.Dependencies)
+		_, changed := p.Adapter.(ecosystem.UpdateLimiter) // by the moves of others
+		for dep := range p.Dependencies {
+			if version, ok := to[Ref{p, dep}]; ok {
+				moved.Dependencies[dep], changed = movedTo(p.Adapter.Versioning(), p.Dependencies[dep], version), true
+			}
+		}
+		if changed {
+			l.ws.Projects[i], l.copies[p], l.of[&moved] = &moved, &moved, p
+		}
+	}
+	return l
+}
+
+// movedTo is d once an update wrote version: its spec keeps its form, and a
+// range without one that has version stays.
+func movedTo(v ecosystem.Versioning, d ecosystem.Dependency, version string) ecosystem.Dependency {
+	spec, ok := v.Rewrite(d.EffectiveSpec, version)
+	switch {
+	case ok:
+	case allows(v, d.EffectiveSpec, version):
+		spec = d.EffectiveSpec
+	default:
+		spec = exactly(v, d.EffectiveSpec, version)
+	}
+	if d.Spec == d.EffectiveSpec {
+		d.Spec = spec
+	}
+	d.EffectiveSpec, d.Resolved = spec, version
+	return d
+}
+
+// goOn adds next, the update settled again once s is made, to s. It reports
+// false, and leaves s alone, when next moves nothing.
+func (s *Settlement) goOn(next Settlement) bool {
+	if !next.movesAny() {
+		return false
+	}
+	for i := range s.Moves {
+		m, then := &s.Moves[i], next.Moves[i]
+		m.Limits, m.Over = then.Limits, then.Over
+		if v := m.Ref.Project.Adapter.Versioning(); then.To != "" || then.Why == WhyNeeds {
+			if ecosystem.Newer(v, then.Own, m.Own) {
+				m.Own = then.Own // a move lifted a limit
+			}
+		}
+		if then.To != "" {
+			m.To, m.Along = then.To, then.Along
+		} else if m.To == m.Own || then.Why == WhyNothing {
+			continue // it is where it was going, or its reason stands
+		}
+		m.Why, m.By, m.With, m.Package, m.Cap = then.Why, then.By, then.With, then.Package, then.Cap
+	}
+	s.Outside = next.Outside
+	s.Reads = append(s.Reads, next.Reads...)
+	return true
+}
+
+func (s *Settlement) movesAny() bool {
+	return slices.ContainsFunc(s.Moves, func(m SettledMove) bool { return m.To != "" })
+}
+
+// settleLower is a round of Settle without upper limits. past are the versions
+// left out on the way, and none is set when raise found that none of those can
+// be let in again.
+func settleLower(ws *Workspace, req SettleRequest, rows rowMemo) (_ Settlement, past []tooNew, none bool) {
 	first := settleOnce(ws, req, rows)
 	s, past := lowerFrom(ws, req, rows, first, nil)
 	if req.Needs == HoldBack && len(past) > 0 {
-		s, past = raise(ws, req, rows, first, s, past)
+		s, past, none = raise(ws, req, rows, first, s, past)
 	}
 	if len(past) == 0 {
-		return first
+		return first, nil, false
 	}
 	for i := range s.Moves {
 		m, was := &s.Moves[i], first.Moves[i]
 		m.Own, m.Bound = was.Own, was.Bound
-		at := slices.IndexFunc(past, func(p tooNew) bool {
-			return p.ref == m.Ref || SamePackage(m.Ref.Project.Ecosystem, p.ref.Dependency().Name, m.Ref.Dependency().Name) && SharesEntry(p.ref, m.Ref)
-		})
+		at := slices.IndexFunc(past, func(p tooNew) bool { return p.isOf(m.Ref) })
 		switch {
 		case m.To == "" && was.To == "" && was.Why != WhyNothing:
 			if req.Needs == AddNeeded && was.Why == WhyNeeds {
-				return first // no version fits: the update stops there
+				return first, nil, false // no version fits: the update stops there
 			}
 			*m = was
 		case at >= 0 && (m.To != "" && m.To != m.Own || m.To == "" && was.To != "" && m.Why == WhyNothing):
@@ -172,7 +276,7 @@ func settleLower(ws *Workspace, req SettleRequest, rows rowMemo) Settlement {
 		}
 	}
 	if s.Stop != nil || s.Waiting != "" {
-		return first
+		return first, nil, false
 	}
 	for _, o := range first.Outside {
 		key := VersionDefinition(o.Ref.Project.Ecosystem, o.Ref.Dependency())
@@ -183,7 +287,66 @@ func settleLower(ws *Workspace, req SettleRequest, rows rowMemo) Settlement {
 			s.Outside = append(s.Outside, o)
 		}
 	}
-	return s
+	return s, past, none
+}
+
+// canGoOn reports whether a version between where a declaration ends and the
+// newest it could take without limits can be taken once the moves of s are made:
+// what it needs is met by them, or by another such version. past are the versions
+// left out on the way, and none is set when raise found that none of those can be.
+func (s *Settlement) canGoOn(ws *Workspace, req SettleRequest, rows rowMemo, lim *limiting, past []tooNew, none bool) bool {
+	if req.Needs != HoldBack || !s.movesAny() {
+		return false
+	}
+	out := map[raised]bool{}
+	for _, p := range past {
+		for _, version := range p.versions {
+			out[raised{p.ref, version}] = true
+		}
+	}
+	var after *movedProjects
+	var above []tooNew
+	for _, m := range s.Moves {
+		v, top := m.Ref.Project.Adapter.Versioning(), m.Own
+		if len(rows.of(m.Ref, "").Limits) > 0 || lim.judged[m.Ref] {
+			if after == nil {
+				after = s.movedProjects(ws)
+			}
+			offer := rows.of(after.of(m.Ref), "").Offer
+			if newest := cmp.Or(offer.Capped, offer.Update); top == "" || ecosystem.Newer(v, newest, top) {
+				top = newest
+			}
+		}
+		of := func(p tooNew) bool { return p.isOf(m.Ref) }
+		if top == "" || m.To == top || slices.ContainsFunc(above, of) {
+			continue
+		}
+		p := tooNew{ref: m.Ref}
+		switch at := slices.IndexFunc(past, of); {
+		case at >= 0:
+			p.ref, p.by = past[at].ref, past[at].by
+		case m.Why == WhyNeeds:
+			p.by = *m.By
+		case m.Why == WhyLinked:
+			p.by = Blocker{Name: m.Ref.Dependency().Name, Requested: CurrentVersion(m.Cap.By), Project: m.Cap.By.Project.Manifest, Stays: true}
+		case m.Why != WhyNothing: // which is a version linked projects share, or a limit
+			continue
+		}
+		for _, pv := range p.ref.Assessment().Versions {
+			if !pv.Unlisted && (!pv.Prerelease || v.Prerelease(top)) && !ecosystem.Newer(v, pv.Version, top) {
+				p.versions = append(p.versions, pv.Version)
+				none = none && (out[raised{p.ref, pv.Version}] || !ecosystem.Newer(v, pv.Version, cmp.Or(m.To, m.At)))
+			}
+		}
+		above = append(above, p)
+	}
+	if none || len(above) == 0 {
+		return false
+	}
+	if after == nil {
+		after = s.movedProjects(ws)
+	}
+	return len(triesOf(ws, req, *s, above, map[raised]bool{}, after)) > 0
 }
 
 // lowerFrom settles req without the versions of past, and without those that
@@ -207,12 +370,16 @@ const raiseTries = 10
 
 // raise gives versions left out in past another chance: what one needs can be
 // met by where the other moves of s ended, which was not known when it was
-// left out. A second run would take it.
-func raise(ws *Workspace, req SettleRequest, rows rowMemo, first, s Settlement, past []tooNew) (Settlement, []tooNew) {
+// left out. none is set when no version left out in the result can be let in.
+func raise(ws *Workspace, req SettleRequest, rows rowMemo, first, s Settlement, past []tooNew) (_ Settlement, _ []tooNew, none bool) {
 	tried := map[raised]bool{}
 	for failed := 0; failed < raiseTries; {
 		higher := false
-		for _, try := range triesOf(ws, req, s, past, tried) {
+		tries := triesOf(ws, req, s, past, tried, nil)
+		if len(tries) == 0 && len(tried) == 0 {
+			return s, past, true
+		}
+		for _, try := range tries {
 			var next Settlement
 			var left []tooNew
 			if next, left = lowerFrom(ws, req, rows, first, without(past, try.with)); goesHigher(s, next) {
@@ -228,7 +395,7 @@ func raise(ws *Workspace, req SettleRequest, rows rowMemo, first, s Settlement, 
 			break
 		}
 	}
-	return s, past
+	return s, past, false
 }
 
 // raised is a version left out for ref.
@@ -245,8 +412,10 @@ type raiseTry struct {
 
 // triesOf are the versions of past, but for those tried, to let in again: the
 // newest of each package that works with where s leaves the rest, all of them
-// first; or, when there is none, each that works with others left out.
-func triesOf(ws *Workspace, req SettleRequest, s Settlement, past []tooNew, tried map[raised]bool) []raiseTry {
+// first; or, when there is none, each that works with others left out. With
+// moved, the projects of s, limits are judged as its moves leave them, and met
+// by any newer version of the package that sets one.
+func triesOf(ws *Workspace, req SettleRequest, s Settlement, past []tooNew, tried map[raised]bool, moved *movedProjects) []raiseTry {
 	t := &coupling{ws: ws, sharers: newSharers(ws), definitions: true}
 	set := moveSet{}
 	for _, m := range s.Moves {
@@ -261,25 +430,30 @@ func triesOf(ws *Workspace, req SettleRequest, s Settlement, past []tooNew, trie
 	for _, p := range past {
 		project, id, v := p.ref.Project, p.ref.Project.Ecosystem, p.ref.Project.Adapter.Versioning()
 		if _, known := after[project]; !known {
-			after[project] = t.after(project, set)
+			left := t.after(project, set)
+			if moved != nil {
+				left.Moved = moved.of(p.ref).Project.Moved
+			}
+			after[project] = left
 		}
 		at := cmp.Or(set[placeOf(project, p.ref.Dependency().Name)], CurrentVersion(p.ref))
 		out := make(map[string]bool, len(p.versions))
 		for _, version := range p.versions {
 			out[version] = true
 		}
+		checks := updates.PolicyOrDefault(string(project.Policy)).ChecksCompatibility()
 		for _, pv := range p.ref.Assessment().Versions {
 			version := pv.Version
 			r := raised{p.ref, version}
-			if _, seen := needs[r]; !out[version] || seen || tried[r] || pv.Compat.Disqualifies() || !ecosystem.Newer(v, version, at) {
+			if _, seen := needs[r]; !out[version] || seen || tried[r] || checks && pv.Compat.Disqualifies() || !ecosystem.Newer(v, version, at) {
 				continue
 			}
+			needs[r], left = nil, append(left, r)
 			if p.by.Stays {
-				if stays := set[place{id, p.by.Project, nameKey(id, p.by.Name)}]; stays == "" || ecosystem.Newer(v, version, stays) {
-					continue
+				if stays := cmp.Or(set[place{id, p.by.Project, nameKey(id, p.by.Name)}], p.by.Requested); ecosystem.Newer(v, version, stays) {
+					needs[r] = append(needs[r], Blocker{Name: p.by.Name, Project: p.by.Project, Minimum: ">=" + version})
 				}
 			}
-			needs[r], left = nil, append(left, r)
 			for _, b := range needsOf(project, after[project], p.ref.Dep, pv, req.EveryProject) {
 				if need, ok := blockerOf(p.ref, b); ok && !MeetsMinimum(v, set[place{id, need.Project, nameKey(id, need.Name)}], need.Minimum) {
 					needs[r] = append(needs[r], need)
@@ -310,13 +484,25 @@ func triesOf(ws *Workspace, req SettleRequest, s Settlement, past []tooNew, trie
 		minimum string
 	}
 	var meeting map[ask][]raised
+	gives := map[place][]Ref{} // the declarations of left that set a version there
+	for i, r := range left {
+		if i > 0 && r.ref == left[i-1].ref {
+			continue
+		}
+		for _, c := range t.consumers(r.ref) {
+			if at := placeOf(c.Project, c.Dependency().Name); !slices.Contains(gives[at], r.ref) {
+				gives[at] = append(gives[at], r.ref)
+			}
+		}
+	}
 	meets := func(by raised, need Blocker) []raised {
 		id := by.ref.Project.Ecosystem
 		key := ask{place{id, need.Project, nameKey(id, need.Name)}, need.Minimum}
 		found, known := meeting[key]
-		if !known {
+		_, limits := by.ref.Project.Adapter.(ecosystem.UpdateLimiter)
+		if from := gives[key.at]; !known && len(from) > 0 {
 			for _, o := range left {
-				if placeOf(o.ref.Project, o.ref.Dependency().Name) == key.at && MeetsMinimum(by.ref.Project.Adapter.Versioning(), o.version, need.Minimum) {
+				if slices.Contains(from, o.ref) && (moved != nil && limits && need.Limit != "" || MeetsMinimum(by.ref.Project.Adapter.Versioning(), o.version, need.Minimum)) {
 					found = append(found, o)
 				}
 			}
@@ -407,14 +593,6 @@ func (l *leftOut) add(past []tooNew) (added bool) {
 		l.copies[p.ref.Project], l.of[without.Project] = without.Project, p.ref.Project
 	}
 	return added
-}
-
-// replace puts next, a copy of project, in its place.
-func (l *leftOut) replace(project, next *Project) {
-	if l.copies[project] == nil {
-		l.ws.Projects[slices.Index(l.ws.Projects, project)] = next
-		l.copies[project], l.of[next] = next, project
-	}
 }
 
 func (l *leftOut) copy(ref Ref) Ref {

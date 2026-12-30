@@ -25,9 +25,16 @@ func (s *Settlement) movesOf(ws *Workspace) moveSet {
 	return set
 }
 
-// movesIn is the ecosystem.Project.Moved of the projects of id for set.
-func (set moveSet) movesIn(id ecosystem.ID) *ecosystem.Moves {
-	return &ecosystem.Moves{To: func(manifest, name string) string { return set[place{id, manifest, nameKey(id, name)}] }}
+// movesIn is the ecosystem.Project.Moved of the projects of id for set, after
+// the moves of before.
+func (set moveSet) movesIn(id ecosystem.ID, before *ecosystem.Moves) *ecosystem.Moves {
+	return &ecosystem.Moves{To: func(manifest, name string) string {
+		to := set[place{id, manifest, nameKey(id, name)}]
+		if to == "" && before != nil {
+			return before.To(manifest, name)
+		}
+		return to
+	}}
 }
 
 // limits reports whether set moves a package that limits m, whose row is row.
@@ -59,7 +66,7 @@ func (c *movedProjects) of(ref Ref) Ref {
 	if c.copies[ref.Project] == nil {
 		id, next := ref.Project.Ecosystem, *ref.Project
 		if c.moves[id] == nil {
-			c.moves[id] = c.set.movesIn(id)
+			c.moves[id] = c.set.movesIn(id, ref.Project.Moved)
 		}
 		next.Moved = c.moves[id]
 		c.copies[ref.Project] = &next
@@ -82,54 +89,6 @@ func (s *Settlement) limitsAfter(ws *Workspace, rows rowMemo, judged map[Ref]boo
 		}
 		m.Limits, m.Over = row.Limits, row.Offer.Capped
 	}
-}
-
-// liftLimits settles again, with the packages that limit others at the versions
-// s moves them to, when one of those allows more than the installed version: a
-// second update would take it. It keeps s when that moves nothing further. What
-// then goes past another limit is for limiting to settle.
-func liftLimits(ws *Workspace, req SettleRequest, rows rowMemo, s Settlement) Settlement {
-	for s.anyLimits(rows) {
-		after := s.movedProjects(ws)
-		again := newLeftOut(ws)
-		t := &coupling{ws: ws, sharers: newSharers(ws), definitions: true}
-		further := false
-		for _, m := range s.Moves {
-			target, ok := after.lifts(m, rows)
-			if !ok {
-				continue
-			}
-			further = further || m.To != target
-			for _, user := range t.consumers(m.Ref) {
-				again.replace(user.Project, after.of(user).Project)
-			}
-		}
-		if !further {
-			break
-		}
-		next := again.original(settleLower(again.ws, again.request(req), rows))
-		if !goesHigher(s, next) {
-			break
-		}
-		s = next
-	}
-	return s
-}
-
-// lifts reports whether m can go further once the packages that limit it have
-// moved, and to which version.
-func (c *movedProjects) lifts(m SettledMove, rows rowMemo) (target string, ok bool) {
-	row := rows.of(m.Ref, "")
-	if !m.Ref.Dependency().Edit.Supported || !c.set.limits(m, row) {
-		return "", false
-	}
-	left := c.of(m.Ref)
-	if m.By != nil && m.By.Limit != "" {
-		needs := needsOf(left.Project, left.Project.Project, left.Dep, publishedAs(left, m.Own), false)
-		return m.Own, !slices.ContainsFunc(needs, func(b ecosystem.Blocker) bool { return b.Limit != "" })
-	}
-	to := rows.of(left, "").Offer.Update
-	return to, to != "" && (row.Offer.Update == "" || ecosystem.Newer(row.Versioning(), to, row.Offer.Update))
 }
 
 // limitLeft is limit, on one of moves, as the update leaves it. It reports false
@@ -184,12 +143,8 @@ type overLimit struct {
 // that limits it takes the newest version that allows it.
 func (l *limiting) settle(s Settlement) Settlement {
 	first := s
-	if l.req.Needs == HoldBack {
-		s = liftLimits(l.ws, l.req, l.rows, s)
-		l.moved = goesHigher(first, s)
-	}
 	s, fits := l.lower(s)
-	for fits && l.moved {
+	for fits && l.moved && l.req.Needs == AddNeeded {
 		// Where the limits ended was not known when these were judged.
 		next, ok := l.lower(l.again(&s, s.movedProjects(l.ws)))
 		if !ok || !goesHigher(s, next) {
@@ -259,13 +214,6 @@ func (s Settlement) stopped(need *Blocker) Settlement {
 // declarations limited as after has them.
 func (l *limiting) again(s *Settlement, after *movedProjects) Settlement {
 	l.moved = true
-	t := &coupling{ws: l.ws, sharers: newSharers(l.ws), definitions: true}
-	for _, m := range s.Moves {
-		// One that a move lets go further stays judged by that.
-		if row := l.rows.of(m.Ref, ""); m.To != "" && len(row.Limits) > 0 && (row.Offer.Update == "" || ecosystem.Newer(row.Versioning(), m.To, row.Offer.Update)) {
-			l.judge(t, m.Ref)
-		}
-	}
 	left := newLeftOut(l.ws)
 	left.add(l.refused)
 	for ref := range l.stay {
@@ -277,10 +225,7 @@ func (l *limiting) again(s *Settlement, after *movedProjects) Settlement {
 		left.put(ref.Project, &next)
 	}
 	req := left.request(l.req)
-	next := settleLower(left.ws, req, l.rows)
-	if req.Needs == HoldBack {
-		next = liftLimits(left.ws, req, l.rows, next)
-	}
+	next, _, _ := settleLower(left.ws, req, l.rows)
 	return left.original(next)
 }
 
@@ -405,7 +350,7 @@ func (l *limiting) refuse(t *coupling, set moveSet, o overLimit) bool {
 		only := moveSet{}
 		t.set(only, by, version)
 		project := *o.ref.Project
-		project.Moved = only.movesIn(id)
+		project.Moved = only.movesIn(id, project.Moved)
 		return len(l.limitsBy(Ref{&project, o.ref.Dep}, why.Requested, o.by)) == 0
 	}
 	versions := []string{to}

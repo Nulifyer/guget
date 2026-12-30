@@ -273,7 +273,8 @@ func (t *coupling) eachUnmet(moves []Move, set moveSet, yield func(need Blocker,
 
 // needsOf are what the declaration dep of p, as after has it, needs moved
 // before it can move to to: by the adapter's UpdateBlockers, and with
-// everyProject by its LinkedBlockers.
+// everyProject by its LinkedBlockers. An adapter that reads needs from its own
+// files knows nothing of the moves of after.Moved, which can meet one.
 func needsOf(p *Project, after ecosystem.Project, dep int, to ecosystem.PublishedVersion, everyProject bool) []ecosystem.Blocker {
 	var out []ecosystem.Blocker
 	if ub, ok := p.Adapter.(ecosystem.UpdateBlockers); ok {
@@ -282,7 +283,14 @@ func needsOf(p *Project, after ecosystem.Project, dep int, to ecosystem.Publishe
 	if lb, ok := p.Adapter.(ecosystem.LinkedBlockers); ok && everyProject {
 		out = append(slices.Clip(out), lb.LinkedBlockers(after, dep, to)...)
 	}
-	return out
+	if after.Moved == nil {
+		return out
+	}
+	return slices.DeleteFunc(slices.Clone(out), func(b ecosystem.Blocker) bool {
+		need, ok := blockerOf(Ref{p, dep}, b)
+		to := after.Moved.To(need.Project, need.Name)
+		return ok && to != "" && MeetsMinimum(p.Adapter.Versioning(), to, need.Minimum)
+	})
 }
 
 // after is p as set leaves it: each package moved is asked for, and

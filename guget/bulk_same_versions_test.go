@@ -316,6 +316,13 @@ var bulkCases = []bulkCase{
 		files: map[string]string{"web/package.json": packageJSON("web", node18+`"dependencies":{"next":"13.0.0","react":"17.0.2"}`)},
 		npm:   nextAndReact,
 		moves: []string{"web next 13.5.0", "web react 18.3.0"}, said: []string{"stops at 18.3.0 in web, not 19.0.0"}},
+	{name: "npm packages that need each other and a third below its newest",
+		files: map[string]string{"web/package.json": packageJSON("web", `"dependencies":{"a":"1.0.0","b":"1.0.0","c":"1.0.0"}`)},
+		npm: peerDocs{
+			"a": {{"1.0.0", `"b":"^1.0.0"`}, {"2.0.0", ""}, {"3.0.0", ""}, {"4.0.0", `"c":"^3.0.0"`}},
+			"b": {{"1.0.0", `"a":"^1.0.0"`}, {"2.0.0", `"c":"1.0.0 - 2.0.0"`}, {"3.0.0", `"c":"^4.0.0"`}, {"4.0.0", ""}, {"5.0.0", ""}},
+			"c": {{"1.0.0", `"a":"1.0.0 - 2.0.0","b":"^1.0.0"`}, {"2.0.0", `"b":">=3.0.0"`}, {"3.0.0", ""}, {"4.0.0", `"a":"^2.0.0","b":"2.0.0 - 3.0.0"`}}},
+		moves: []string{"web a 4.0.0", "web b 5.0.0", "web c 3.0.0"}, said: []string{"stops at 3.0.0 in web, not 4.0.0"}},
 	{name: "Cargo pins and holds",
 		files: map[string]string{"one/Cargo.toml": crate("one", `a = "=1.0.0"`, `b = "~1.0.0"`, `c = "~1.0.0"`, `d = "1.0.0"`)},
 		answers: map[string]ecosystem.Assessment{"a": listing("1.2.0", "1.0.0"), "b": listing("2.0.0", "1.0.0"), "c": listing("2.0.0", "1.0.4", "1.0.0"),

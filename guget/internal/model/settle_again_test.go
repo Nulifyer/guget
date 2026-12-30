@@ -10,6 +10,7 @@ import (
 
 	"github.com/nulifyer/guget/internal/ecosystem"
 	"github.com/nulifyer/guget/internal/model"
+	"github.com/nulifyer/guget/internal/updates"
 )
 
 // peerAdapter is an adapter whose versions have peers, as npm's do:
@@ -51,23 +52,57 @@ func (a peerAdapter) Blockers(p ecosystem.Project, at int, to ecosystem.Publishe
 	return out
 }
 
-// randomPeers is a project of a few packages that ask for one another, whose
-// installed versions work together.
-func randomPeers(r *rand.Rand) (peerAdapter, []string) {
+// peerShape is how entangled the workspaces of a draw are.
+type peerShape struct {
+	name string
+	// Each has fewest to most packages, with up to majors versions, and a
+	// version asks for each other package in all but skip of of cases.
+	fewest, most, majors int
+	skip, of             int
+	// shared is set for a few projects that take some versions from one
+	// catalog, in place of one project.
+	shared bool
+	// linked is set for shared ones of which some reference others or take
+	// any stable version. What they say of a version that linked projects
+	// share is not checked.
+	linked bool
+	// seeds are how many are drawn, a tenth under the race detector, and found those that once left something
+	// for a second run.
+	seeds uint64
+	found []uint64
+}
+
+var peerShapes = []peerShape{
+	{name: "small", fewest: 2, most: 4, majors: 5, skip: 1, of: 2, seeds: 2000,
+		found: []uint64{5502, 6021, 6242, 11577, 14358, 15303, 16062, 19633}},
+	{name: "dense", fewest: 3, most: 4, majors: 5, skip: 1, of: 4, seeds: 1000,
+		found: []uint64{378, 5216, 6625, 7204, 7560, 11185, 11863, 17507, 19309}},
+	{name: "large", fewest: 5, most: 7, majors: 8, skip: 2, of: 3, seeds: 500,
+		found: []uint64{1645, 2203, 4639, 7516, 8620, 9299, 9405, 9563, 9683, 11161, 12473, 13307, 16378, 16732}},
+	{name: "large and dense", fewest: 4, most: 7, majors: 7, skip: 2, of: 5, seeds: 500,
+		found: []uint64{6505, 13786, 22231}},
+	{name: "shared", fewest: 2, most: 4, majors: 5, skip: 1, of: 2, shared: true, seeds: 1000,
+		found: []uint64{1262, 2043, 2942, 3236, 3962, 4160, 4574, 5502, 5608, 6242, 7083, 7132, 21376, 54936, 56727}},
+	{name: "linked", fewest: 2, most: 4, majors: 5, skip: 1, of: 2, shared: true, linked: true, seeds: 1000,
+		found: []uint64{255, 414, 790, 1810, 2754, 3746, 5578, 5684, 6523, 6534, 6748, 7965}},
+}
+
+// randomPeers are a few packages that ask for one another, whose oldest
+// versions work together.
+func randomPeers(r *rand.Rand, shape peerShape) (peerAdapter, []string) {
 	a := peerAdapter{pastSpec(npmAdapter), map[string]map[string]string{}, map[string][]string{}}
-	names := []string{"a", "b", "c", "d"}[:2+r.IntN(3)]
-	const majors = 5
+	names := []string{"a", "b", "c", "d", "e", "f", "g"}[:shape.fewest+r.IntN(shape.most-shape.fewest+1)]
 	for _, name := range names {
-		for v := 1 + r.IntN(majors); v >= 1; v-- {
+		for v := 1 + r.IntN(shape.majors); v >= 1; v-- {
 			a.listed[name] = append(a.listed[name], fmt.Sprintf("%d.0.0", v))
 		}
 		for _, version := range a.listed[name] {
 			asks := map[string]string{}
 			for _, other := range names {
-				if other == name || r.IntN(2) == 0 {
+				if other == name || r.IntN(shape.of) < shape.skip {
 					continue
 				}
-				low := 1 + r.IntN(majors)
+				low := 1 + r.IntN(shape.majors)
 				if version == "1.0.0" {
 					low = 1
 				}
@@ -79,62 +114,151 @@ func randomPeers(r *rand.Rand) (peerAdapter, []string) {
 	return a, names
 }
 
+// peerProject is a project of a draw: the packages it declares, and those of
+// them whose version is the catalog's.
+type peerProject struct {
+	name       string
+	names      []string
+	catalog    map[string]bool
+	references []string
+	policy     updates.Policy
+}
+
+// entry is what gives name its version in p.
+func (p peerProject) entry(name string) string {
+	if p.catalog[name] {
+		return "catalog " + name
+	}
+	return p.name + " " + name
+}
+
+func randomProjects(r *rand.Rand, shape peerShape, names []string) []peerProject {
+	if !shape.shared {
+		return []peerProject{{name: "web", names: names}}
+	}
+	var out []peerProject
+	for i := range 2 + r.IntN(2) {
+		p := peerProject{name: fmt.Sprint("p", i), catalog: map[string]bool{}}
+		for _, name := range names {
+			if r.IntN(5) > 0 {
+				p.names = append(p.names, name)
+				p.catalog[name] = r.IntN(2) == 0
+			}
+		}
+		if shape.linked {
+			for _, before := range out {
+				if r.IntN(2) == 0 {
+					p.references = append(p.references, "/w/"+before.name+"/manifest")
+				}
+			}
+			if r.IntN(6) == 0 {
+				p.policy = updates.Stable
+			}
+		}
+		out = append(out, p)
+	}
+	return out
+}
+
 // One update of everything leaves nothing for a second one, works together,
-// and says why each package that stays does: a need that still stands once the
-// update is made, of a package at the version it then has. The projects are drawn at random,
-// far more entangled than real ones: a few in ten thousand still leave
-// something, none of them among these.
+// takes nothing down, and says why each package that stays does: a need that
+// still stands once the update is made, of a package at the version it then
+// has. The projects are drawn at random, far more entangled than real ones.
+// In the found ones, packages that need each other were left out because of a
+// version of another one that it did not take in the end.
 func TestSettleLeavesNothingForASecondRun(t *testing.T) {
-	for seed := range uint64(1000) {
-		r := rand.New(rand.NewPCG(seed, 1))
-		a, names := randomPeers(r)
-		at := map[string]string{}
-		for _, name := range names {
-			at[name] = "1.0.0"
+	for _, shape := range peerShapes {
+		t.Run(shape.name, func(t *testing.T) {
+			t.Parallel()
+			for _, seed := range shape.found {
+				settleTwice(t, shape, seed)
+			}
+			seeds := shape.seeds
+			if underRace {
+				seeds /= 10
+			}
+			for seed := range seeds {
+				settleTwice(t, shape, seed)
+			}
+		})
+	}
+}
+
+func settleTwice(t *testing.T, shape peerShape, seed uint64) {
+	t.Helper()
+	r := rand.New(rand.NewPCG(seed, 1))
+	a, names := randomPeers(r, shape)
+	drawn := randomProjects(r, shape, names)
+	at := map[string]string{} // by entry
+	for _, p := range drawn {
+		for _, name := range p.names {
+			at[p.entry(name)] = "1.0.0"
 		}
-		var wrong []string
-		run := func(at map[string]string) (map[string]string, []string) {
+	}
+	var wrong []string
+	run := func(at map[string]string) (map[string]string, []string) {
+		var projects []*model.Project
+		of := map[*model.Project]peerProject{}
+		for _, p := range drawn {
 			var deps []offering
-			for _, name := range names {
-				deps = append(deps, offer(name, at[name], a.listed[name]...))
-			}
-			p := settleProject(a, "web", deps...)
-			lines, s := settled(t, model.SettleRequest{EveryProject: true}, []*model.Project{p}, p)
-			after := maps.Clone(at)
-			for _, m := range s.Moves {
-				name := m.Ref.Dependency().Name
-				if m.To != "" {
-					after[name] = m.To
+			for _, name := range p.names {
+				o := offer(name, at[p.entry(name)], a.listed[name]...)
+				if p.catalog[name] {
+					o = o.from("/w/catalog", ecosystem.ViaCatalog, name)
 				}
-				if m.To != m.Own && m.Why == model.WhyNothing {
-					wrong = append(wrong, name+" does not say why")
-				}
+				deps = append(deps, o)
 			}
-			for _, m := range s.Moves {
-				if by := m.By; by != nil && m.Why == model.WhyNeeds {
-					at := after[by.Name]
-					if by.Requested != at || by.Minimum != "" && model.MeetsMinimum(a.v, at, by.Minimum) {
-						wrong = append(wrong, fmt.Sprintf("%s waits for %s %s to be %s%s, and the run leaves it at %s", m.Ref.Dependency().Name, by.Name, by.Requested, by.Minimum, by.Limit, at))
-					}
-				}
-			}
-			return after, lines
+			project := settleProject(a, p.name, deps...)
+			project.References, project.Policy = p.references, p.policy
+			projects, of[project] = append(projects, project), p
 		}
-		once, lines := run(at)
-		twice, more := run(once)
-		if !maps.Equal(once, twice) {
-			wrong = append(wrong, fmt.Sprintf("a second run gives %q", more))
-		}
-		for _, name := range names {
-			for other, want := range a.peers[name+" "+once[name]] {
-				if !model.MeetsMinimum(a.v, once[other], want) {
-					wrong = append(wrong, name+" needs "+other+" "+want)
+		lines, s := settled(t, model.SettleRequest{EveryProject: true}, projects, projects...)
+		after := maps.Clone(at)
+		for _, m := range s.Moves {
+			entry := of[m.Ref.Project].entry(m.Ref.Dependency().Name)
+			if m.To != "" {
+				if ecosystem.Newer(a.v, at[entry], m.To) {
+					wrong = append(wrong, entry+" goes down to "+m.To)
 				}
+				after[entry] = m.To
+			}
+			if !shape.linked && m.To != m.Own && m.Why == model.WhyNothing {
+				wrong = append(wrong, entry+" does not say why")
 			}
 		}
-		if len(wrong) > 0 {
-			t.Fatalf("seed %d: %q: %q, with peers %v", seed, lines, wrong, a.peers)
+		for _, m := range s.Moves {
+			by := m.By
+			if shape.linked || by == nil || m.Why != model.WhyNeeds {
+				continue
+			}
+			for _, p := range drawn {
+				if by.Project != "/w/"+p.name+"/manifest" {
+					continue
+				}
+				at := after[p.entry(by.Name)]
+				if by.Requested != at || by.Minimum != "" && model.MeetsMinimum(a.v, at, by.Minimum) {
+					wrong = append(wrong, fmt.Sprintf("%s waits for %s %s to be %s%s, and the run leaves it at %s", m.Ref.Dependency().Name, by.Name, by.Requested, by.Minimum, by.Limit, at))
+				}
+			}
 		}
+		return after, lines
+	}
+	once, lines := run(at)
+	twice, more := run(once)
+	if !maps.Equal(once, twice) {
+		wrong = append(wrong, fmt.Sprintf("a second run gives %q", more))
+	}
+	for _, p := range drawn {
+		for _, name := range p.names {
+			for other, want := range a.peers[name+" "+once[p.entry(name)]] {
+				if slices.Contains(p.names, other) && !model.MeetsMinimum(a.v, once[p.entry(other)], want) {
+					wrong = append(wrong, p.name+": "+name+" needs "+other+" "+want)
+				}
+			}
+		}
+	}
+	if len(wrong) > 0 {
+		t.Errorf("seed %d: %q: %q, with peers %v in %+v", seed, lines, wrong, a.peers, drawn)
 	}
 }
 
