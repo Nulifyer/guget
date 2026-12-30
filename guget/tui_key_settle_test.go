@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/nulifyer/guget/internal/ecosystem"
+	"github.com/nulifyer/guget/internal/model"
 	ui "github.com/nulifyer/guget/internal/ui"
 	"github.com/nulifyer/guget/internal/ui/spinner"
 )
@@ -277,6 +278,7 @@ func TestAnAnswerIsOfTheAppsProjects(t *testing.T) {
 	// Those makeChanges fills, which runs after a settle.
 	later := map[string]bool{"sharers": true, "changeRefs": true, "moved": true, "lockRefs": true, "lockLeftDependents": true}
 	typ, refs, projects := reflect.TypeOf(up), reflect.TypeOf([]ecoRef(nil)), reflect.TypeOf([]*ecoProject(nil))
+	moves := reflect.TypeOf(up.settled)
 	set := func(field string, v any) {
 		f := reflect.ValueOf(&up).Elem().FieldByName(field)
 		reflect.NewAt(f.Type(), f.Addr().UnsafePointer()).Elem().Set(reflect.ValueOf(v))
@@ -287,6 +289,12 @@ func TestAnAnswerIsOfTheAppsProjects(t *testing.T) {
 			set(f.Name, []ecoRef{{copied, 0}})
 		case projects:
 			set(f.Name, []*ecoProject{copied})
+		case moves:
+			set(f.Name, map[ecoRef]model.SettledMove{{copied, 0}: {To: "2.0.0"}})
+		default:
+			if strings.Contains(f.Type.String(), "eco") && f.Type != reflect.TypeOf(up.moves) { // moves are makeChanges'
+				t.Errorf("%s may hold a copy: map it in among, and add it here", f.Name)
+			}
 		}
 	}
 	up = up.among(map[*ecoProject]*ecoProject{copied: own})
@@ -302,5 +310,8 @@ func TestAnAnswerIsOfTheAppsProjects(t *testing.T) {
 		if projects, ok := at.([]*ecoProject); ok && projects[0] != own {
 			t.Errorf("%s keeps the copy", f.Name)
 		}
+	}
+	if up.settled[ecoRef{own, 0}].To != "2.0.0" || len(up.settled) != 1 {
+		t.Errorf("settled is %v", up.settled)
 	}
 }

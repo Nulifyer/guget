@@ -9,6 +9,7 @@ import (
 
 	"github.com/nulifyer/guget/internal/ecosystem"
 	"github.com/nulifyer/guget/internal/logging"
+	"github.com/nulifyer/guget/internal/model"
 	ui "github.com/nulifyer/guget/internal/ui"
 )
 
@@ -187,6 +188,11 @@ func (up ecoUpdate) among(to map[*ecoProject]*ecoProject) ecoUpdate {
 		scope[i] = to[p]
 	}
 	up.scope = scope
+	settled := make(map[ecoRef]model.SettledMove, len(up.settled))
+	for ref, move := range up.settled {
+		settled[ecoRef{to[ref.project], ref.index}] = move
+	}
+	up.settled = settled
 	return up
 }
 
