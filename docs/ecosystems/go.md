@@ -338,9 +338,10 @@ puts it in the direct block. The requirements are the same.
 An add, and a fix, raises the other requirements as an update does.
 
 A fix of a module that only other modules require (`guget update MODULE
---version V`, with the version the build uses or a higher one) adds it as `go get` does: with `// indirect`, sorted into the
-last block of `// indirect` requirements. A single `// indirect` line becomes
-a block of two. With neither, the line goes where a direct one would.
+--version V`, with V above the version the build uses) adds it as `go get`
+does: with `// indirect`, sorted into the last block of `// indirect`
+requirements. A single `// indirect` line becomes a block of two. With
+neither, the line goes where a direct one would.
 
 Guget refuses to add a module that `go.mod` already requires, directly or
 `// indirect`. Change its version instead. A `go.work` has no requirements;

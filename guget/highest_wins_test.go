@@ -135,15 +135,16 @@ func TestANamedGoVersionBelowWhatAnotherModuleNeeds(t *testing.T) {
 	}
 }
 
-// update writes a line for a module go.mod does not name, from the version the
-// build has up, and refuses one below it as add does. The plan shows the
+// update writes a line for a module go.mod does not name, above the version the
+// build uses. At that version it writes nothing, and below it refuses, as add
+// does. The plan shows the
 // version written.
 func TestUpdateOfAGoModuleWithoutALine(t *testing.T) {
 	for _, tc := range []struct{ name, lines, version, has, said string }{
 		{"below", "", "v1.1.0", "", "guget: edit refused: example.com/leaf v1.1.0: example.com/lib v1.0.0 needs v1.2.0, which the build uses already"},
-		{"at", "", "v1.2.0", "example.com/leaf v1.2.0", ""},
+		{"at", "", "v1.2.0", "", alreadyThere},
 		{"above", "", "v1.3.0", "example.com/leaf v1.3.0", ""},
-		{"at, beside an indirect line", "require example.com/other v1.0.0 // indirect\n", "v1.2.0", "example.com/leaf v1.2.0 // indirect", ""},
+		{"above, beside an indirect line", "require example.com/other v1.0.0 // indirect\n", "v1.3.0", "example.com/leaf v1.3.0 // indirect", ""},
 		{"a line, raised", "require example.com/leaf v1.3.0\n", "v1.1.0", "example.com/leaf v1.2.0", "so go.mod gets v1.2.0"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -164,7 +165,11 @@ func TestUpdateOfAGoModuleWithoutALine(t *testing.T) {
 				code, stdout, stderr := runHermetic(t, "update", "example.com/leaf", "--version", tc.version, "--project", root, "--file", file, "--format", "json")
 				got := readFile(t, file)
 				if tc.has == "" {
-					if code != ExitRefused || got != before {
+					exit := ExitRefused
+					if tc.said == alreadyThere {
+						exit = ExitSuccess
+					}
+					if code != exit || got != before {
 						t.Errorf("exit %d:\n%s", code, got)
 					}
 				} else if _, written, _ := strings.Cut(tc.has, " "); code != ExitSuccess || !strings.Contains(got, tc.has) || !strings.Contains(stdout, `"version": "`+strings.Fields(written)[0]+`"`) {

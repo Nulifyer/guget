@@ -1904,8 +1904,7 @@ guget: edit refused: no fix gives bytes 0.5.0: bytes 1.5.0 in app: 0.5.0 is not 
 ```
 
 - Go and Gradle take the highest version anything asks for, so a version below
-  what another package needs is refused. In Go, the version the build uses now
-  is written too: `go.mod` gets a line for the module.
+  what another package needs is refused.
 - NuGet restore can fail with NU1605 on a version below what another package
   needs. Guget writes the reference and warns.
 - Cargo, Poetry, and pip have no override, so Cargo and Poetry write only a
@@ -1915,7 +1914,7 @@ A version no registry has exits 4 and names the newest one. When a registry
 does not answer, the version is written unchecked and the command exits 7. A
 lockfile move that needs that registry then waits for `--restore`, or is
 refused where the tool's command takes no version. In a project already at the
-version nothing changes, except in Go. With several projects, the ones that refuse get a
+version nothing changes. With several projects, the ones that refuse get a
 warning and the others are written.
 
 ### Lockfiles follow a restore

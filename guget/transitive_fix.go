@@ -275,10 +275,7 @@ func (f *transitiveFix) planFixes(ctx context.Context, version string, unfit map
 	kinds := map[string][]ecosystem.FixKind{} // of the chosen fixes, by lockfile
 	for _, set := range f.found {
 		name := ecoProjectName(set.owner)
-		// A tool that takes a requirement at the version the build has already
-		// gets one.
-		raised, declares := f.pick.versions[set.owner]
-		version := cmp.Or(raised, version)
+		version := cmp.Or(f.pick.versions[set.owner], version)
 		// byFramework are the chosen fixes that each apply to some of the
 		// project's target frameworks: one edit writes them all.
 		var byFramework []*remediation.Step
@@ -305,12 +302,12 @@ func (f *transitiveFix) planFixes(ctx context.Context, version string, unfit map
 					continue
 				}
 			}
-			if version != "" && !declares && set.at(d, version) {
-				skip(alreadyThere, "")
-				continue
-			}
 			if why := f.pick.refused[set.owner]; why != nil {
 				f.refused = append(f.refused, fixRefusal{name: d.Name, version: d.Resolved, project: name, reason: why.Error()})
+				continue
+			}
+			if version != "" && set.at(d, version) {
+				skip(alreadyThere, "")
 				continue
 			}
 			steps, notes := set.fixPlan(ctx, f.files.pending, dep, version)
