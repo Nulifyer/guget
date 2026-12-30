@@ -267,6 +267,54 @@ func TestCLINamesTheRebuiltLockEntries(t *testing.T) {
 	}
 }
 
+// Lockfiles of one name are told apart by their paths, whichever command
+// writes them.
+func TestCLINamesTheRebuiltLockfileByItsPath(t *testing.T) {
+	for _, tc := range []struct {
+		command, lockfile, rebuilt string
+		setup                      func(t *testing.T, root string, stale bool)
+		stale                      []string // of the projects one and two
+	}{
+		{"update Acme.A --all", "packages.lock.json", "Acme.B", staleNuGet, []string{"one", "two"}},
+		{"update Acme.A --all", "packages.lock.json", "Acme.B", staleNuGet, []string{"two"}},
+		{"update --all", "packages.lock.json", "Acme.B", staleNuGet, []string{"one", "two"}},
+		{"remove Acme.A --all", "packages.lock.json", "Acme.B", staleNuGet, []string{"one", "two"}},
+		{"update com.ex:beta --version 1.2 --all", "gradle.lockfile", "com.ex:alpha", staleGradle, []string{"one", "two"}},
+	} {
+		t.Run(tc.command+" "+strings.Join(tc.stale, " "), func(t *testing.T) {
+			isolateEcosystemHome(t)
+			resetEcosystemsAfter(t)
+			root := t.TempDir()
+			for _, project := range []string{"one", "two"} {
+				tc.setup(t, filepath.Join(root, project), slices.Contains(tc.stale, project))
+			}
+			code, stdout, stderr := runHermetic(t, append(strings.Fields(tc.command), "--project", root, "--format", "json")...)
+			if code != ExitSuccess {
+				t.Fatalf("code %d: %s", code, stderr)
+			}
+			var said, notes, want []string
+			for _, line := range strings.Split(stderr, "\n") {
+				if strings.Contains(line, "old entries") {
+					said = append(said, strings.TrimPrefix(line, "guget: "))
+				}
+			}
+			for _, n := range decodePlan(t, stdout).Notes {
+				if strings.Contains(n, "old entries") {
+					notes = append(notes, n)
+				}
+			}
+			for _, project := range tc.stale {
+				want = append(want, project+"/"+tc.lockfile+": old entries removed to resolve: "+tc.rebuilt)
+			}
+			slices.Sort(said)
+			slices.Sort(notes)
+			if !slices.Equal(said, want) || !slices.Equal(notes, want) {
+				t.Errorf("stderr says %q, notes %q; want %q\n%s", said, notes, want, stderr)
+			}
+		})
+	}
+}
+
 // The log has the line once at info level, for u and for the run of Ctrl+U,
 // whose history entry lists the other notes about lockfiles.
 func TestTUILogsTheRebuiltLockEntriesOnce(t *testing.T) {

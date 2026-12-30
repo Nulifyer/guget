@@ -751,6 +751,14 @@ func (r *cliRuntime) emitNotes(doc *planDocument, notes []string) {
 	}
 }
 
+// emitRebuilt is emitNotes for the old entries rebuilt in lockfiles, each
+// named by its path (lockNotesAt).
+func (r *cliRuntime) emitRebuilt(doc *planDocument, notes []lockNote) {
+	for _, note := range notes {
+		r.emitNotes(doc, lockNotesAt(doc.Workspace, []string{note.text}, []string{note.lockfile}))
+	}
+}
+
 func (r *cliRuntime) emitWarnings(warnings []string) {
 	for _, warning := range warnings {
 		fmt.Fprintf(r.stderr, "guget: warning: %s\n", logging.RedactCredentials(warning))

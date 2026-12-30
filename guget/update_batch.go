@@ -45,7 +45,7 @@ type updateBatch struct {
 	lockNotes []lockNote
 }
 
-// lockNote is what a batch says about one lockfile, and left is set when it
+// lockNote is what an update says about one lockfile, and left is set when it
 // left the lockfile to restore. rebuilt is set for the line that names the old
 // entries a lockfile lost (ecoUpdate.rebuilt), which the log has already.
 type lockNote struct {

@@ -106,7 +106,7 @@ type ecoUpdate struct {
 	held, lockLeft []string
 	// rebuilt are the lines of the locks whose old entries conflicted with
 	// the update (ecosystem.NoteRebuilt).
-	rebuilt []string
+	rebuilt []lockNote
 	// lockLeftFiles are the lockfiles lockLeft speaks of, in order.
 	lockLeftFiles []string
 	// lockLeftDependents are the projects whose lockfiles only follow the
@@ -766,7 +766,7 @@ func (up *ecoUpdate) writeLocks(ctx context.Context, locks []*lockPlan) error {
 		}
 		up.locked = append(up.locked, plan.lockfile)
 		if rebuilt != "" {
-			up.rebuilt = append(up.rebuilt, rebuilt)
+			up.rebuilt = append(up.rebuilt, lockNote{lockfile: plan.lockfile, text: rebuilt, rebuilt: true})
 		}
 		for _, h := range held {
 			if !slices.Contains(up.held, h) {
@@ -964,7 +964,7 @@ func lockNotesAt(workspace string, notes, files []string) []string {
 	for i, note := range notes {
 		out[i] = note
 		if i < len(files) {
-			if base := filepath.Base(files[i]); strings.HasPrefix(note, base+" ") {
+			if base := filepath.Base(files[i]); strings.HasPrefix(note, base+" ") || strings.HasPrefix(note, base+": ") {
 				out[i] = relOrAbs(workspace, files[i]) + strings.TrimPrefix(note, base)
 			}
 		}

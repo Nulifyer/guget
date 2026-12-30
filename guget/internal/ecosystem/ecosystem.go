@@ -617,7 +617,8 @@ func WithRebuilt(ctx context.Context, into *string) context.Context {
 
 // NoteRebuilt says that WriteLock, called with ctx, rebuilt lockfile's old
 // entries of names, which conflicted with the edit: in the log, and to the
-// caller that asked (WithRebuilt). Without names it says nothing.
+// caller that asked (WithRebuilt). Without names it says nothing. A writer
+// calls it once, with the names of the whole lockfile.
 func NoteRebuilt(ctx context.Context, lockfile string, names []string) {
 	if len(names) == 0 {
 		return

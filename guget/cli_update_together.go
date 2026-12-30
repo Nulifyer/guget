@@ -231,7 +231,7 @@ func (r *cliRuntime) noteLockfiles(doc *planDocument, notes []lockNote, projects
 	var warnings []string
 	for _, note := range notes {
 		if note.rebuilt {
-			r.emitNotes(doc, []string{note.text})
+			r.emitRebuilt(doc, []lockNote{note})
 			continue
 		}
 		text := lockNotesAt(doc.Workspace, []string{note.text}, []string{note.lockfile})[0]

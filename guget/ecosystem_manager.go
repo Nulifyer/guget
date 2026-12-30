@@ -57,7 +57,7 @@ type ecoChangePlan struct {
 	// (ecosystem.LockWriter), and lockLeft say why others were left to restore.
 	locked, lockLeft []string
 	// rebuilt is ecoUpdate.rebuilt.
-	rebuilt []string
+	rebuilt []lockNote
 	// lockLeftFiles are the lockfiles lockLeft speaks of, in order.
 	lockLeftFiles []string
 	// sharers are the workspace's projects, whose lockfiles may resolve a
@@ -121,7 +121,7 @@ func (c *ecoChangePlan) writeLocks(ctx context.Context, name, version string) er
 		}
 		c.locked = append(c.locked, lockfile)
 		if rebuilt != "" {
-			c.rebuilt = append(c.rebuilt, rebuilt)
+			c.rebuilt = append(c.rebuilt, lockNote{lockfile: lockfile, text: rebuilt, rebuilt: true})
 		}
 		if change.Path != "" {
 			c.locks = append(c.locks, change)
