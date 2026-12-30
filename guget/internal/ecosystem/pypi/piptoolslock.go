@@ -532,9 +532,9 @@ func (w *pipWriter) write(moves []ecosystem.LockMove) (string, error) {
 		return why, err
 	}
 	// The old pins stand in the way: pip-compile's search may drop them.
-	fits, err := w.settle(gone, added, picks)
-	if err != nil || !fits {
-		return why, err
+	stopped, err := w.settle(gone, added, picks)
+	if err != nil || stopped != "" {
+		return because(why, stopped), err
 	}
 	moved = nil
 	for _, e := range w.c.entries {
@@ -544,7 +544,7 @@ func (w *pipWriter) write(moves []ecosystem.LockMove) (string, error) {
 	}
 	again, err := w.change(moved, added, gone, picks, pins)
 	if again != "" {
-		return why, err
+		return because(why, again), err
 	}
 	return "", err
 }

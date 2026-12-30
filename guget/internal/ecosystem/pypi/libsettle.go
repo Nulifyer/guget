@@ -12,7 +12,7 @@ import (
 // stays while something it does not rule out allows it. fits is false when
 // no versions do, when the graph would lose or gain packages, or when PDM
 // weighs something guget does not read.
-func (w *pdmWriter) settle(moves []ecosystem.LockMove) (fits bool, err error) {
+func (w *pdmWriter) settle(moves []ecosystem.LockMove) (why string, err error) {
 	tracked := map[string]bool{}
 	refresh := map[string]string{}
 	for _, m := range moves {
@@ -27,18 +27,18 @@ func (w *pdmWriter) settle(moves []ecosystem.LockMove) (fits bool, err error) {
 		if picks[q.name] != "" { // pdm add replaces the requirement
 			spec = "==" + picks[q.name]
 		}
-		d, ok := newLockDep(q.name, spec)
-		if !ok {
-			return false, nil
+		d, why := newLockDep(q.name, spec)
+		if why != "" {
+			return why, nil
 		}
 		s.root = append(s.root, d)
 	}
 	for _, name := range sortedKeys(picks) {
 		tracked[name] = true
 		if !slices.ContainsFunc(s.root, func(d lockDep) bool { return d.name == name }) {
-			d, ok := newLockDep(name, "=="+picks[name])
-			if !ok {
-				return false, nil
+			d, why := newLockDep(name, "=="+picks[name])
+			if why != "" {
+				return why, nil
 			}
 			s.root = append(s.root, d)
 		}
@@ -51,14 +51,14 @@ func (w *pdmWriter) settle(moves []ecosystem.LockMove) (fits bool, err error) {
 	for name, b := range w.byName {
 		if !w.removed[name] {
 			if locked[name], err = ParseVersion(b.version); err != nil || locked[name].IsPrerelease() {
-				return false, nil
+				return name + " is locked at a pre-release, " + b.version, nil
 			}
 		}
 	}
 	s.candidates = func(name string, deps []lockDep, bad map[string]bool) ([]Version, string, error) {
 		at, isLocked := locked[name]
 		if !isLocked && !added[name] {
-			return nil, name + " is not in pdm.lock", nil
+			return nil, name + " is not locked", nil
 		}
 		page, err := w.a.page(w.ctx, pageKey{w.index, name})
 		if err != nil {
@@ -88,9 +88,9 @@ func (w *pdmWriter) settle(moves []ecosystem.LockMove) (fits bool, err error) {
 					if b.extras && dep == name {
 						continue
 					}
-					d, ok := newLockDep(dep, r.spec)
-					if !ok {
-						return nil, name + " has a requirement guget does not read", nil
+					d, why := newLockDep(dep, r.spec)
+					if why != "" {
+						return nil, why, nil
 					}
 					d.partly = w.scope.partly(r.marker) || w.scope.partly(blockMark(b.text, "marker"))
 					out = append(out, d)
@@ -103,11 +103,11 @@ func (w *pdmWriter) settle(moves []ecosystem.LockMove) (fits bool, err error) {
 			return nil, "", err
 		}
 		list, ok := w.scope.applying(meta.requires)
-		out, read := lockDeps(list, w.scope)
-		if !ok || !read {
+		if !ok {
 			return nil, name + " has a requirement guget does not read", nil
 		}
-		return out, "", nil
+		out, why := lockDeps(list, w.scope)
+		return out, why, nil
 	}
 	s.less = func(a, b libOpen) bool {
 		key := func(o libOpen) []int {
@@ -132,8 +132,14 @@ func (w *pdmWriter) settle(moves []ecosystem.LockMove) (fits bool, err error) {
 		return a.name < b.name
 	}
 	found, _, why, err := s.solve()
-	if err != nil || why != "" || len(found) != len(locked)+len(added) {
-		return false, err
+	if err != nil || why != "" {
+		return why, err
+	}
+	if found == nil {
+		return "no versions fit together", nil
+	}
+	if len(found) != len(locked)+len(added) {
+		return unlike(found, sortedKeys(locked)), nil
 	}
 	to := map[string]Version{}
 	for name, v := range found {
@@ -142,28 +148,28 @@ func (w *pdmWriter) settle(moves []ecosystem.LockMove) (fits bool, err error) {
 			continue
 		}
 		if refresh[name] != "" && v.String() != refresh[name] {
-			return false, nil
+			return "PDM picks " + name + " " + v.String(), nil
 		}
 		if slices.ContainsFunc(w.lock.blocks, func(b *pdmBlock) bool { return b.extras && b.name == name }) {
-			return false, nil
+			return name + " is locked with extras", nil
 		}
 		to[name] = v
 	}
 	w.to, w.settled = to, true
-	return true, nil
+	return "", nil
 }
 
 // lockDeps are requirements as a solver weighs them.
-func lockDeps(list []requirement, scope *lockScope) (out []lockDep, ok bool) {
+func lockDeps(list []requirement, scope *lockScope) (out []lockDep, why string) {
 	for _, q := range list {
-		d, ok := newLockDep(normalize(q.name), q.spec)
-		if !ok {
-			return nil, false
+		d, why := newLockDep(normalize(q.name), q.spec)
+		if why != "" {
+			return nil, why
 		}
 		d.partly = scope.partly(q.marker)
 		out = append(out, d)
 	}
-	return out, true
+	return out, ""
 }
 
 func clauseCount(spec string) int {
@@ -279,23 +285,23 @@ func pdmDependency(q requirement) string {
 // conflict names. fits is false when pip-compile would fail, when the graph
 // would lose or gain packages, or when it weighs something guget does not
 // read.
-func (w *pipWriter) settle(gone map[string]bool, added []string, picks map[string]string) (fits bool, err error) {
+func (w *pipWriter) settle(gone map[string]bool, added []string, picks map[string]string) (why string, err error) {
 	var root []lockDep
 	place := map[string]int{}
-	add := func(name, spec string) bool {
-		d, ok := newLockDep(name, spec)
+	add := func(name, spec string) string {
+		d, why := newLockDep(name, spec)
 		root = append(root, d)
-		return ok
+		return why
 	}
 	for i, name := range w.after.order {
 		place[name] = i + 1
-		if !add(name, w.after.reqs[name]) {
-			return false, nil
+		if why := add(name, w.after.reqs[name]); why != "" {
+			return why, nil
 		}
 	}
 	for _, name := range sortedKeys(picks) {
-		if !add(name, "=="+picks[name]) {
-			return false, nil
+		if why := add(name, "=="+picks[name]); why != "" {
+			return why, nil
 		}
 	}
 	pinned := map[string]Version{}
@@ -308,14 +314,14 @@ func (w *pipWriter) settle(gone map[string]bool, added []string, picks map[strin
 		n++
 		v, err := ParseVersion(e.version)
 		if err != nil || v.IsPrerelease() {
-			return false, nil
+			return e.name + " is locked at a pre-release, " + e.version, nil
 		}
 		pinned[e.name] = v
 		drop[e.name] = picks[e.name] != "" || !poetryAllows(nonEmpty(w.after.reqs[e.name]), v)
 	}
 	s := &libSolver{candidates: func(name string, deps []lockDep, bad map[string]bool) ([]Version, string, error) {
 		if _, ok := pinned[name]; !ok && !slices.Contains(added, name) {
-			return nil, name + " is not pinned", nil
+			return nil, name + " is not locked", nil
 		}
 		page, err := w.a.page(w.ctx, pageKey{w.index, name})
 		if err != nil {
@@ -333,9 +339,9 @@ func (w *pipWriter) settle(gone map[string]bool, added []string, picks map[strin
 	}}
 	s.requires = func(name string, v Version) ([]lockDep, string, error) {
 		list, why, err := w.requiresAt(name, v)
-		out, ok := lockDeps(list, nil)
-		if !ok {
-			why = name + " has a requirement guget does not read"
+		out, odd := lockDeps(list, nil)
+		if why == "" {
+			why = odd
 		}
 		if slices.ContainsFunc(w.pages[name].files, func(f distFile) bool {
 			return f.version == v.String() && strings.TrimSpace(f.requiresPython) != ""
@@ -373,26 +379,26 @@ func (w *pipWriter) settle(gone map[string]bool, added []string, picks map[strin
 		s.root, s.saved, s.safe = root, nil, false
 		found, conflict, why, err := s.solve()
 		if err != nil || why != "" {
-			return false, err
+			return why, err
 		}
 		if found != nil {
 			if len(found) != n {
-				return false, nil
+				return unlike(found, sortedKeys(pinned)), nil
 			}
 			w.settled, w.asked = found, map[string]string{}
 			for name, v := range found {
 				w.asked[name] = s.asked[[2]string{name, v.String()}]
 			}
-			return true, nil
+			return "", nil
 		}
 		for _, name := range conflict {
 			if _, ok := pinned[name]; !ok || drop[name] {
-				return false, nil // pip-compile fails
+				return "no versions fit with the old pins", nil // pip-compile fails
 			}
 			drop[name] = true
 		}
 	}
-	return false, nil
+	return "no versions fit with the old pins", nil
 }
 
 // runs reports whether pip takes v of page on the header's Python.
@@ -414,7 +420,7 @@ func (w *pipWriter) requiresAt(name string, v Version) (out []requirement, why s
 	if err != nil {
 		return nil, "", err
 	}
-	odd := name + " " + v.String() + " requires other packages"
+	odd := name + " " + v.String() + " has a requirement guget does not read"
 	read := func(requires []string) (list []requirement, ok bool) {
 		for _, line := range requires {
 			q, err := parseRequirement(line)
@@ -441,6 +447,7 @@ func (w *pipWriter) requiresAt(name string, v Version) (out []requirement, why s
 			out = append(out, q)
 			continue
 		}
+		odd := name + " requires " + q.name + " under a marker"
 		e := w.byName[name]
 		if e == nil {
 			return nil, odd, nil

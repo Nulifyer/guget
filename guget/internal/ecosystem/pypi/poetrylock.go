@@ -675,9 +675,11 @@ func writePoetryLock(ctx context.Context, a *Adapter, lockfile string, read, rea
 	}
 	if err == nil && why != "" && w.shaped {
 		// The old entries stand in the way: Poetry's search may go past them.
-		var fits bool
-		if fits, err = w.settle(moves); fits && err == nil {
+		var stopped string
+		if stopped, err = w.settle(moves); stopped == "" && err == nil {
 			why, err = w.write()
+		} else {
+			why = because(why, stopped)
 		}
 	}
 	if err != nil || why != "" {
@@ -1104,7 +1106,11 @@ func (w *poetryWriter) write() (string, error) {
 				}
 			}
 			if respec {
-				return fmt.Sprintf("%s %s requires other packages than %s", b.name, nv.String(), b.version), nil
+				why := fmt.Sprintf("%s %s requires other packages than %s", b.name, nv.String(), b.version)
+				if w.settled {
+					why += ": guget does not write the new requirements as Poetry does"
+				}
+				return why, nil
 			}
 			if !sameStrings(f.requires, f.requiresOld) {
 				var ok bool

@@ -79,7 +79,7 @@ func poetry1Scenarios(poetry string) []lockScenario {
 		{name: "two moves", stages: two, manifest: pg([]string{`requests = ">=2"`, `rich = ">=13"`}, group("dev", `pytest = ">=8"`)),
 			moves: []ecosystem.LockMove{{Name: "urllib3", Version: "2.2.2", Refresh: true}, {Name: "packaging", Version: "24.1", Refresh: true}}},
 		{name: "move that changes requirements", stages: two, manifest: p(`rich = ">=13"`), moves: move("rich", "14.0.0"),
-			refuse: "rich 14.0.0 requires other packages than 13.7.1"},
+			refuse: "rich 14.0.0 requires other packages than 13.7.1: typing-extensions is no longer required"},
 		{name: "caret python and a new requires-python", stages: two, manifest: p(`rich = "^13.7"`), moves: move("mdurl", "0.1.3")},
 		{name: "extras", stages: two, manifest: p(`requests = {version = ">=2", extras = ["socks"]}`), moves: move("certifi", "2024.6.2")},
 		{name: "manifest edit past range", stages: two, manifest: p(`idna = ">=3.6,<3.8"`, `rich = ">=13"`), after: p(`idna = ">=3.8,<4"`, `rich = ">=13"`),
@@ -91,7 +91,7 @@ func poetry1Scenarios(poetry string) []lockScenario {
 		{name: "add to legacy dev-dependencies", stages: two, manifest: pg([]string{`rich = ">=13"`}, "\n[tool.poetry.dev-dependencies]\nmdurl = \">=0.1\"\n"),
 			after: pg([]string{`rich = ">=13"`}, "\n[tool.poetry.dev-dependencies]\nmdurl = \">=0.1\"\npackaging = \">=23\"\n"), moves: pin("packaging", "24.1")},
 		{name: "add with dependencies", stages: two, manifest: p(`certifi = "*"`), after: p(`certifi = "*"`, `click = "*"`),
-			refuse: "poetry.lock needs a full resolution: click requires other packages"},
+			refuse: "poetry.lock needs a full resolution: click requires other packages: click requires a package under a marker"},
 		{name: "remove a dependency", stages: two, manifest: p(`click = "*"`, `rich = ">=13"`), after: p(`rich = ">=13"`)},
 		{name: "a wheel for a version locked from its sdist", stages: two, manifest: p(`solo = ">=1"`), after: p(`solo = ">=1"`, `packaging = ">=23"`),
 			moves: pin("packaging", "24.1"), refuse: "poetry.lock needs a full resolution: solo 1.0 has a wheel now"},
@@ -111,6 +111,9 @@ func poetry1Scenarios(poetry string) []lockScenario {
 			if poetry < "1.3" && m.Name == "certifi" {
 				sc.refuse = "poetry.lock may be Poetry 1.1's, which takes yanked certifi 2024.7.4"
 			}
+		}
+		if why, _, more := strings.Cut(sc.refuse, " requires other packages"); poetry < "1.3" && more {
+			sc.refuse = why + " requires other packages" + map[string]string{"rich 14.0.0": " than 13.7.1"}[why] + ": guget does not search as this version of Poetry does"
 		}
 		out = append(out, sc)
 	}

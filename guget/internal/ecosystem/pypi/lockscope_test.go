@@ -35,8 +35,8 @@ func TestPrereleaseRanges(t *testing.T) {
 		"<2.0a.0,>=1.12.36": true, "<3.0.0dev": true, "!=4.0.0a1": true, ">=1": true, "": true,
 		">=0.43.0dev0": false, "==0.46b0": false, "<=3.1.0-dev0,>=3.0": false, ">1.0rc1": false, "~=1.0b2": false,
 	} {
-		if _, ok := newLockDep("p", spec); ok != want {
-			t.Errorf("%q: %v", spec, ok)
+		if _, why := newLockDep("p", spec); (why == "") != want {
+			t.Errorf("%q: %q", spec, why)
 		}
 	}
 }

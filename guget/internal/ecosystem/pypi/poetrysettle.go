@@ -12,7 +12,7 @@ import (
 // version stays while something it does not rule out allows it. fits is
 // false when no versions do, when the graph would lose or gain packages,
 // or when Poetry weighs something guget does not read.
-func (w *poetryWriter) settle(moves []ecosystem.LockMove) (fits bool, err error) {
+func (w *poetryWriter) settle(moves []ecosystem.LockMove) (why string, err error) {
 	latest := map[string]bool{}
 	refresh := map[string]string{}
 	for _, m := range moves {
@@ -22,26 +22,28 @@ func (w *poetryWriter) settle(moves []ecosystem.LockMove) (fits bool, err error)
 	}
 	s := &pubSolver{}
 	for _, q := range w.project.reqs {
-		d, ok := newLockDep(q.name, q.spec)
-		if !ok {
-			return false, nil
+		d, why := newLockDep(q.name, q.spec)
+		if why != "" {
+			return why, nil
 		}
 		s.root = append(s.root, d)
 	}
 	picks := lockPicks(moves)
 	if w.lock.v1 && (w.lock.minor < 3 || w.lock.minor < 5 && len(picks) > 0) {
-		return false, nil // these search in another order, or poetry add moves more
+		return "guget does not search as this version of Poetry does", nil // these search in another order, or poetry add moves more
 	}
 	for _, name := range sortedKeys(picks) {
 		latest[name] = true
-		d, ok := newLockDep(name, "=="+picks[name])
-		if !ok {
-			return false, nil
+		d, why := newLockDep(name, "=="+picks[name])
+		if why != "" {
+			return why, nil
 		}
 		s.root = append(s.root, d)
 	}
-	if slices.ContainsFunc(w.lock.blocks, func(b *poetryBlock) bool { v, err := ParseVersion(b.version); return err != nil || v.IsPrerelease() }) {
-		return false, nil
+	for _, b := range w.lock.blocks {
+		if v, err := ParseVersion(b.version); err != nil || v.IsPrerelease() {
+			return b.name + " is locked at a pre-release, " + b.version, nil
+		}
 	}
 	slices.SortStableFunc(s.root, func(a, b lockDep) int { return strings.Compare(a.name, b.name) })
 	locked := func(name string) (Version, bool) {
@@ -55,7 +57,7 @@ func (w *poetryWriter) settle(moves []ecosystem.LockMove) (fits bool, err error)
 	allowed := func(name string, deps []lockDep) (out, unfit []Version, why string) {
 		page := w.pages[name]
 		if page == nil {
-			return nil, nil, name + " is not in poetry.lock"
+			return nil, nil, name + " is not locked"
 		}
 		if len(page.yanked) > 0 && w.lock.files != nil {
 			return nil, nil, "Poetry 1.1 takes yanked versions"
@@ -76,17 +78,21 @@ func (w *poetryWriter) settle(moves []ecosystem.LockMove) (fits bool, err error)
 	}
 	s.requires = func(name string, v Version, _ []string) ([]lockDep, string, error) {
 		var out []lockDep
-		add := func(dep, spec string) bool {
-			d, ok := newLockDep(dep, spec)
+		add := func(dep, spec string) string {
+			d, why := newLockDep(dep, spec)
 			out = append(out, d)
-			return ok
+			return why
 		}
-		odd := name + " has a requirement guget does not weigh as Poetry does"
 		if at, ok := locked(name); ok && CompareVersions(at, v) == 0 {
 			b := w.byName[name]
 			for _, dep := range sortedKeys(b.requires) {
-				if specs := b.requires[dep]; len(specs) != 1 || !add(dep, specs[0]) || w.lock.v1 && strings.Contains(b.text, "markers = ") {
-					return nil, odd, nil
+				specs := b.requires[dep]
+				if len(specs) != 1 {
+					return nil, name + " requires " + dep + " twice, for different Pythons", nil
+				} else if w.lock.v1 && strings.Contains(b.text, "markers = ") {
+					return nil, name + " requires a package under a marker", nil
+				} else if why := add(dep, specs[0]); why != "" {
+					return nil, why, nil
 				}
 				out[len(out)-1].partly = w.scope.partly(b.markers[dep]) || w.scope.partly(blockMark(b.text, "markers"))
 			}
@@ -99,12 +105,16 @@ func (w *poetryWriter) settle(moves []ecosystem.LockMove) (fits bool, err error)
 		seen := map[string]bool{}
 		list, ok := w.scope.applying(meta.requires)
 		if !ok {
-			return nil, odd, nil
+			return nil, name + " has a requirement guget does not weigh as Poetry does", nil
 		}
 		for _, q := range list {
 			dep := normalize(q.name)
-			if seen[dep] || !add(dep, q.spec) || w.lock.v1 && q.marker != "" {
-				return nil, odd, nil
+			if seen[dep] {
+				return nil, name + " requires " + dep + " twice, for different Pythons", nil
+			} else if w.lock.v1 && q.marker != "" {
+				return nil, name + " requires a package under a marker", nil
+			} else if why := add(dep, q.spec); why != "" {
+				return nil, why, nil
 			}
 			out[len(out)-1].partly = w.scope.partly(q.marker)
 			seen[dep] = true
@@ -180,42 +190,45 @@ func (w *poetryWriter) settle(moves []ecosystem.LockMove) (fits bool, err error)
 		return best, "", nil
 	}
 	found, why, err := s.solve()
-	if err != nil || why != "" || found == nil {
-		return false, err
+	if err != nil || why != "" {
+		return why, err
+	}
+	if found == nil {
+		return "no versions fit together", nil
 	}
 	to := map[string]Version{}
-	n := 0
-	for name, b := range w.byName {
+	for _, name := range sortedKeys(w.byName) {
 		if w.removed[name] {
 			continue
 		}
-		n++
+		b := w.byName[name]
 		v, in := found[name]
-		if !in || refresh[name] != "" && v.String() != refresh[name] {
-			return false, nil
+		if !in && w.optional(name, "optional = true") {
+			return name + " is there for an extra", nil
+		} else if !in {
+			return name + " is no longer required", nil
+		} else if refresh[name] != "" && v.String() != refresh[name] {
+			return "Poetry picks " + name + " " + v.String(), nil
 		}
 		if at, _ := ParseVersion(b.version); CompareVersions(at, v) != 0 {
 			to[name] = v
-			if w.optional(name) {
-				return false, nil
+			if w.optional(name, "optional = true}") {
+				return name + " is there for an extra", nil
 			}
 		}
 	}
 	for _, q := range w.added {
 		to[q.name] = found[q.name]
 	}
-	if len(found) != n+len(w.added) {
-		return false, nil
-	}
 	w.to, w.settled = to, true
-	return true, nil
+	return "", nil
 }
 
 // optional reports whether a locked package requires name only for an
-// extra, which the lock does not say is in use.
-func (w *poetryWriter) optional(name string) bool {
+// extra, as mark says. A line that ends there does not say which extra.
+func (w *poetryWriter) optional(name, mark string) bool {
 	return slices.ContainsFunc(w.lock.blocks, func(b *poetryBlock) bool {
-		return !w.removed[b.name] && b.requires[name] != nil && strings.Contains(b.text, "optional = true}")
+		return !w.removed[b.name] && b.requires[name] != nil && strings.Contains(b.text, mark)
 	})
 }
 

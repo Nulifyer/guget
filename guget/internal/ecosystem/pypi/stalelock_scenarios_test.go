@@ -113,7 +113,7 @@ func staleScenarios(tool string, deps func(deps ...string) string) []lockScenari
 		// pinned has a Requires-Python, which pip pins as well. Whether
 		// pinned or plain comes first decides which pins pip-compile drops.
 		for _, sc := range []struct{ name, first, second, refuse string }{
-			{"stale entry with a python range listed first", "pinned>=1.0", "plain>=1.0", "host 2.0 requires other packages than 1.0"},
+			{"stale entry with a python range listed first", "pinned>=1.0", "plain>=1.0", "host 2.0 requires other packages than 1.0: no versions fit with the old pins"},
 			{"stale entry with a python range listed second", "plain>=1.0", "pinned>=1.0", ""},
 		} {
 			out = append(out, lockScenario{name: sc.name, manifest: deps(sc.first, sc.second, "host>=1.0"), after: deps(sc.first, sc.second, "host>=2.0"),
@@ -130,19 +130,19 @@ func staleScenarios(tool string, deps func(deps ...string) string) []lockScenari
 		out[i].stages = []map[string][]lockRelease{old, now}
 		// pip-compile drops only a pin the conflict names, never cap's.
 		if tool == "pip-tools" && (i == 5 || i == 6) {
-			out[i].refuse = "app 2.0 requires other packages than 1.0"
+			out[i].refuse = "app 2.0 requires other packages than 1.0: no versions fit with the old pins"
 		}
 		switch out[i].name {
 		case "stale entry of a package that asks for a pre-release":
 			if tool != "uv" {
-				out[i].refuse = "asks 2.0 requires other packages than 1.0"
+				out[i].refuse = "asks 2.0 requires other packages than 1.0: lib >=2.0a1 asks for a pre-release"
 			}
 		case "stale entry with a newer pre-release":
 			if tool == "pdm" || tool == "pip-tools" {
-				out[i].refuse = "early 2.0 requires other packages than 1.0"
+				out[i].refuse = "early 2.0 requires other packages than 1.0: beta has a pre-release its range allows"
 			}
 		case "stale entry beside a locked pre-release":
-			out[i].refuse = "app 2.0 requires other packages than 1.0"
+			out[i].refuse = "app 2.0 requires other packages than 1.0: alpha ==1.0a1 asks for a pre-release"
 			if tool == "uv" {
 				out[i].refuse = "alpha asks for a pre-release"
 			}

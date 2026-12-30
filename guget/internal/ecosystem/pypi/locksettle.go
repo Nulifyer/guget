@@ -31,15 +31,40 @@ type lockDep struct {
 	partly bool
 }
 
-// newLockDep reads spec. ok is false for one guget does not read, or that
+// newLockDep reads spec. why is set for one guget does not read, or that
 // asks for a pre-release: it names one other than to stay below it or to
 // leave it out.
-func newLockDep(name, spec string) (lockDep, bool) {
+func newLockDep(name, spec string) (d lockDep, why string) {
 	c, err := parseConstraint(spec)
+	if err != nil {
+		return lockDep{}, "guget does not read " + name + " " + spec
+	}
 	asks := slices.ContainsFunc(slices.Concat(c.alts...), func(cl clause) bool {
 		return !cl.any && cl.op != "<" && cl.op != "!=" && cl.v.IsPrerelease()
 	})
-	return lockDep{name: name, spec: spec, c: c}, err == nil && !asks
+	if asks {
+		return lockDep{}, name + " " + spec + " asks for a pre-release"
+	}
+	return lockDep{name: name, spec: spec, c: c}, ""
+}
+
+// because adds what stopped the search to a why that names only a version
+// with other requirements.
+func because(why, stopped string) string {
+	if !strings.Contains(why, " requires other packages") {
+		return why
+	}
+	return why + ": " + strings.TrimPrefix(stopped, uvUnresolved)
+}
+
+// unlike says how the packages found differ from the ones locked.
+func unlike(found map[string]Version, locked []string) string {
+	for _, name := range locked {
+		if _, in := found[name]; !in {
+			return name + " is no longer required"
+		}
+	}
+	return "the packages differ"
 }
 
 func allowedBy(deps []lockDep, v Version) bool {

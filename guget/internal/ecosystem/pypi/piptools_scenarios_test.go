@@ -73,7 +73,7 @@ func pipScenarios() []lockScenario {
 			manifest: pipIn("cat>=1.0", "dog>=1.0", "gnu>=1.0"), after: pipIn("cat>=1.0", "dog>=1.0", "gnu>=1.0", "idna>=3.8"), moves: pin("idna", "3.8"),
 			differs: [2]string{"elk==1.0\n    # via dog\n", "elk==1.0\n    # via\n    #   cat\n    #   dog\n"}},
 		{name: "pip-compile add with dependencies", stages: two, input: in, manifest: pipIn("certifi"), after: pipIn("certifi", "requests"),
-			refuse: "requirements.txt needs a full resolution: requests requires other packages"},
+			refuse: "requirements.txt needs a full resolution: requests requires other packages: idna is not locked"},
 		{name: "pip-compile constrain a transitive package", stages: two, input: in, manifest: pipIn("requests>=2"), after: pipIn("requests>=2", "idna>=3.7"),
 			moves: pin("idna", "3.7")},
 		{name: "pip-compile constrain a transitive package past its pin", stages: two, input: in, manifest: pipIn("requests>=2"), after: pipIn("requests>=2", "urllib3>=2.2.2")},

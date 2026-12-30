@@ -358,9 +358,11 @@ func writePDMLock(ctx context.Context, a *Adapter, lockfile string, read, readOl
 	}
 	if err == nil && why != "" && w.shaped {
 		// The old entries stand in the way: PDM's search may go past them.
-		var fits bool
-		if fits, err = w.settle(moves); fits && err == nil {
+		var stopped string
+		if stopped, err = w.settle(moves); stopped == "" && err == nil {
 			why, err = w.write()
+		} else {
+			why = because(why, stopped)
 		}
 	}
 	if err != nil || why != "" {
@@ -878,7 +880,11 @@ func (w *pdmWriter) write() (string, error) {
 				text, ok = pdmDependencies(text, old.requires, m.requires)
 			}
 			if !ok {
-				return fmt.Sprintf("%s %s requires other packages than %s", b.name, nv.String(), b.version), nil
+				why := fmt.Sprintf("%s %s requires other packages than %s", b.name, nv.String(), b.version)
+				if w.settled {
+					why += ": guget does not write the new requirements as PDM does"
+				}
+				return why, nil
 			}
 		}
 		ov, _ := ParseVersion(b.version)
