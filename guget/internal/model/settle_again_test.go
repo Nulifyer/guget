@@ -147,7 +147,7 @@ var peerShapes = []peerShape{
 	{name: "shared", fewest: 2, most: 4, majors: 5, skip: 1, of: 2, shared: true, seeds: 1000,
 		found: []uint64{1262, 2043, 2942, 3236, 3962, 4160, 4574, 5502, 5608, 6242, 7083, 7132, 21376, 54936, 56727}},
 	{name: "linked", fewest: 2, most: 4, majors: 5, skip: 1, of: 2, shared: true, linked: true, seeds: 1000,
-		found: []uint64{255, 414, 790, 1810, 2754, 3746, 5578, 5684, 6523, 6534, 6748, 7965, 100076, 1036381}},
+		found: []uint64{255, 414, 790, 1810, 2754, 3746, 5578, 5684, 6523, 6534, 6748, 7965, 48468, 100076, 1036381}},
 	{name: "property", fewest: 2, most: 4, majors: 5, skip: 1, of: 2, shared: true, property: true, seeds: 1000,
 		found: []uint64{1404, 1669, 2099, 2143, 2959, 1501725}},
 	{name: "limits", fewest: 2, most: 5, majors: 5, skip: 1, of: 2, limits: true, seeds: 1000,

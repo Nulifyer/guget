@@ -272,7 +272,6 @@ func (s *Settlement) canGoOn(ws *Workspace, req SettleRequest, rows rowMemo, lim
 	var above []tooNew
 	for _, m := range s.Moves {
 		v, top := m.Ref.Project.Adapter.Versioning(), m.Own
-		_, limits := m.Ref.Project.Adapter.(ecosystem.UpdateLimiter)
 		if lim.moved || len(rows.of(m.Ref, "").Limits) > 0 {
 			if after == nil {
 				after = s.movedProjects(ws)
@@ -294,7 +293,7 @@ func (s *Settlement) canGoOn(ws *Workspace, req SettleRequest, rows rowMemo, lim
 			p.by = *m.By
 		case m.Why == WhyLinked:
 			p.by = Blocker{Name: m.Ref.Dependency().Name, Requested: CurrentVersion(m.Cap.By), Project: m.Cap.By.Project.Manifest, Stays: true}
-		case m.Why == WhyEntry && limits: // of a user of the entry
+		case m.Why == WhyEntry: // of a user of the entry
 		case m.Why != WhyNothing: // which is a version linked projects share, or a limit
 			continue
 		}
