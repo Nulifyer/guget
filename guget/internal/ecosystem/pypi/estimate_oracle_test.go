@@ -18,6 +18,8 @@ import (
 var estimateDiffers = map[string]string{
 	"poetry-*/a-wheel-for-a-version-locked-from-its-sdist/outdated": "the index's files of a locked version changed, which only an install reads",
 	"poetry-1.1.15/add-a-leaf-dependency/outdated":                  "Poetry 1.1 takes yanked versions",
+	"pip-tools/*first-asker/*":                                      "pip-compile names a package that asked first, though its version lost",
+	"pip-tools/*asked-for-another-first/outdated":                   "pip-compile names a package that asked first, though its version lost",
 	"*/*stale-entry-with-a-newer-pre-release/outdated":              "guget's graph takes a pre-release when any range names one, as in <2.0a0, and the tools took the final release",
 }
 

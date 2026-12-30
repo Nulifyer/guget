@@ -389,6 +389,9 @@ type pipWriter struct {
 	pages          map[string]*projectPage
 	// settled are the versions settle found, once it has.
 	settled map[string]Version
+	// asked are the packages that first asked for the settled versions, ""
+	// for the input.
+	asked map[string]string
 }
 
 func (w *pipWriter) write(moves []ecosystem.LockMove) (string, error) {
@@ -659,6 +662,12 @@ func (w *pipWriter) change(moved, added []string, gone map[string]bool, picks, p
 		}
 	}
 	w.c.entries = append(w.c.entries, fresh...)
+	for _, e := range w.c.entries {
+		// pip-compile names it even when its version there lost.
+		if by := w.asked[e.name]; by != "" && by != e.name && !hasString(e.via, by) {
+			e.via = sortedStrings(append(slices.Clone(e.via), by))
+		}
+	}
 	sort.SliceStable(w.c.entries, func(i, j int) bool { return w.c.entries[i].name < w.c.entries[j].name })
 	return w.drop(gone), nil
 }

@@ -246,6 +246,18 @@ type libSolver struct {
 	// search goes on from there without them.
 	saved []libState
 	safe  bool
+	// asked is the package that first asked for a version, "" for the
+	// project, by name and version. It outlives the search, as pip keeps
+	// what it built for a version that lost.
+	asked map[[2]string]string
+}
+
+// ask records who asks for name at v when nobody did before.
+func (s *libSolver) ask(name string, v Version, from string) {
+	key := [2]string{name, v.String()}
+	if _, known := s.asked[key]; !known && s.asked != nil {
+		s.asked[key] = from
+	}
 }
 
 // needPython is what a Requires-Python requires. pip pins it like a package,
@@ -278,11 +290,15 @@ type libState struct {
 	// bad are the versions a conflict ruled out.
 	bad    map[string]map[string]bool
 	causes map[string]bool
+	// first is the package whose requirement led the last look for
+	// versions of a name.
+	first map[string]string
 }
 
 func (s libState) clone() libState {
 	s.pinned = slices.Clone(s.pinned)
 	s.at, s.deps, s.bad, s.causes = maps.Clone(s.at), maps.Clone(s.deps), maps.Clone(s.bad), maps.Clone(s.causes)
+	s.first = maps.Clone(s.first)
 	return s
 }
 
@@ -319,10 +335,14 @@ func (s *libSolver) solve() (out map[string]Version, conflict []string, why stri
 			if len(fit) == 0 {
 				return nil, deps[d.name], nil
 			}
+			s.ask(d.name, fit[0], deps[d.name][0].from)
+		}
+		for _, d := range list {
+			st.first[d.name] = deps[d.name][0].from
 		}
 		return deps, nil, nil
 	}
-	first := libState{at: map[string]Version{}, deps: map[string][]lockDep{}, bad: map[string]map[string]bool{}, causes: map[string]bool{}}
+	first := libState{at: map[string]Version{}, deps: map[string][]lockDep{}, bad: map[string]map[string]bool{}, causes: map[string]bool{}, first: map[string]string{}}
 	deps, clash, err := extend(first, "", s.root)
 	if err != nil || why != "" {
 		return nil, nil, why, err
@@ -405,6 +425,7 @@ func (s *libSolver) solve() (out map[string]Version, conflict []string, why stri
 		var causes []lockDep
 		done, after := false, rest
 		for _, v := range fit {
+			s.ask(name, v, st.first[name])
 			list, w, err := s.needs(name, v)
 			if err != nil || w != "" {
 				return nil, nil, w, err
@@ -528,6 +549,10 @@ func (s *libSolver) back(states []libState, causes []lockDep, matches func(strin
 				return nil, err
 			}
 			works = works && len(fit) > 0
+			if works && len(st.deps[n]) > 0 {
+				st.first[n] = st.deps[n][0].from
+				s.ask(n, fit[0], st.first[n])
+			}
 		}
 		states = append(states, st)
 		if works {

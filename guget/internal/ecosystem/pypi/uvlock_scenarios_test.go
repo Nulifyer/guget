@@ -26,6 +26,9 @@ type lockScenario struct {
 	moves    []ecosystem.LockMove
 	// refuse is the writer's why, for a change it leaves to the tool.
 	refuse string
+	// differs is text of the tool's file, and what guget knowingly writes
+	// there instead.
+	differs [2]string
 	// input is the manifest's file name; "" is pyproject.toml.
 	input string
 	// compile is the pip-compile command line before the input, for pip-tools.

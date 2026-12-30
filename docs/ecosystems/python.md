@@ -625,6 +625,10 @@ It also leaves lockfiles it does not write:
   `setup.py` or `setup.cfg` input). An edit that leaves the `[project]`
   and `[build-system]` tables as they were leaves such output as it is.
 
+In `pip-compile` output, a `# via` comment can name one package more than a
+new `pip-compile` run would, when that package's requirement counted only
+while the old file was compiled; the pins are the same.
+
 The status line then says why, as in `pdm.lock is left to restore: pdm.lock
 locks for several targets`, and the lockfile stays behind until the
 restore above updates it. When the edit was inside the requirement, that

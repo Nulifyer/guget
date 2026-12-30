@@ -51,6 +51,7 @@ func staleScenarios(tool string, deps func(deps ...string) string) []lockScenari
 		"early": {r("1.0", "beta<1.1,>=1.0", "keep>=1")}, "keep": {r("1.0", "beta<2.0a.0,>=1.0")}, "beta": {r("1.0")},
 		"alpha": {r("1.0a1")},
 		"host":  {r("1.0", "pinned<2.0", "side>=1.0")}, "pinned": {py("1.0", ">=3.8")}, "side": {r("1.0")}, "plain": {r("1.0")},
+		"ant": {r("1.0", "bee")}, "bee": {r("1.0")}, "fox": {r("1.0", "bee")},
 	}
 	newShapes := stage1(shapes, map[string][]lockRelease{
 		"bound": {r("2.0", "core<1.6,>=1.5", "move<3.0.0dev,>=1")}, "core": {r("1.5")},
@@ -61,6 +62,7 @@ func staleScenarios(tool string, deps func(deps ...string) string) []lockScenari
 		"early": {r("2.0", "beta<1.7,>=1.5", "keep>=1")}, "beta": {r("1.5"), r("1.6a1")},
 		"ranged": {r("2.0", "old>=2")},
 		"host":   {r("2.0", "pinned>=2.0", "side>=2.0")}, "pinned": {py("2.0", ">=3.8")}, "side": {r("2.0")},
+		"ant": {r("2.0")}, "newant": {r("1.0", "ant>=2.0")},
 		"old": {py("2.0", ">=2.7, !=3.0.*, !=3.1.*"), py("2.1", ">=3.14")},
 	})
 	for name, list := range shapes {
@@ -117,6 +119,12 @@ func staleScenarios(tool string, deps func(deps ...string) string) []lockScenari
 			out = append(out, lockScenario{name: sc.name, manifest: deps(sc.first, sc.second, "host>=1.0"), after: deps(sc.first, sc.second, "host>=2.0"),
 				moves: []ecosystem.LockMove{{Name: "host", Version: "2.0"}}, refuse: sc.refuse})
 		}
+	}
+	if tool == "pip-tools" {
+		// pip-compile names the package that first asked for another, even
+		// when its version lost in the search: ant 1.0 asks for bee.
+		out = append(out, lockScenario{name: "stale entry that asked for another first", manifest: deps("ant>=1.0", "fox>=1.0"), after: deps("ant>=1.0", "fox>=1.0", "newant>=1.0"),
+			moves: []ecosystem.LockMove{{Name: "newant", Version: "1.0"}}})
 	}
 	for i := range out {
 		out[i].stages = []map[string][]lockRelease{old, now}

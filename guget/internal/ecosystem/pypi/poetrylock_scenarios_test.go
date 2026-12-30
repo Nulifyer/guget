@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/nulifyer/guget/internal/ecosystem"
@@ -142,6 +143,12 @@ func replayFixedLock(t *testing.T, lockName string, sc lockScenario, lock0, want
 		got = change.After
 	}
 	want = []byte(rangedHash(t, lockName, sc, string(want)))
+	if sc.differs[0] != "" {
+		if strings.Count(string(want), sc.differs[0]) != 1 || string(got) == string(want) {
+			t.Fatalf("the known difference %q is gone:\n%s", sc.differs, got)
+		}
+		want = []byte(strings.Replace(string(want), sc.differs[0], sc.differs[1], 1))
+	}
 	if string(got) != string(want) {
 		t.Errorf("held %v\n%s", held, lineDiff(string(want), string(got)))
 	}

@@ -43,6 +43,14 @@ func pipScenarios() []lockScenario {
 		"setuptools": {{version: "75.1.0", python: ">=3.8"}},
 	})
 	toolNewer := stage1(tool, map[string][]lockRelease{"idna": {{version: "3.8", day: 70}}})
+	// cat 3.0 asks for elk first, then gnu moves cat to 2.0, which does not:
+	// the first lock names cat beside elk, and one from its pins does not.
+	first := map[string][]lockRelease{
+		"elk": {{version: "1.0"}}, "dog": {{version: "1.0", requires: []string{"elk"}}},
+		"cat": {{version: "2.0"}, {version: "3.0", requires: []string{"elk"}}},
+		"gnu": {{version: "1.0", requires: []string{"cat<3.0"}}},
+	}
+	firstNewer := stage1(first, map[string][]lockRelease{"idna": {{version: "3.8"}}})
 	hashes := []string{"--generate-hashes"}
 	in := "requirements.in"
 	pin := func(name, v string) []ecosystem.LockMove { return []ecosystem.LockMove{{Name: name, Version: v}} }
@@ -61,6 +69,9 @@ func pipScenarios() []lockScenario {
 			moves: pin("six", "1.17.0")},
 		{name: "pip-compile add a name with an underscore", stages: two, input: in, manifest: pipIn("rich>=13"), after: pipIn("rich>=13", "Typing_Extensions>=4"),
 			moves: pin("Typing_Extensions", "4.10.0")},
+		{name: "pip-compile add beside a lost first asker", stages: []map[string][]lockRelease{first, firstNewer}, input: in,
+			manifest: pipIn("cat>=1.0", "dog>=1.0", "gnu>=1.0"), after: pipIn("cat>=1.0", "dog>=1.0", "gnu>=1.0", "idna>=3.8"), moves: pin("idna", "3.8"),
+			differs: [2]string{"elk==1.0\n    # via dog\n", "elk==1.0\n    # via\n    #   cat\n    #   dog\n"}},
 		{name: "pip-compile add with dependencies", stages: two, input: in, manifest: pipIn("certifi"), after: pipIn("certifi", "requests"),
 			refuse: "requirements.txt needs a full resolution: requests requires other packages"},
 		{name: "pip-compile constrain a transitive package", stages: two, input: in, manifest: pipIn("requests>=2"), after: pipIn("requests>=2", "idna>=3.7"),

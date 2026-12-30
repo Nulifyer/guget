@@ -368,6 +368,7 @@ func (w *pipWriter) settle(gone map[string]bool, added []string, picks map[strin
 		}
 		return a.name < b.name
 	}
+	s.asked = map[[2]string]string{}
 	for range 10 {
 		s.root, s.saved, s.safe = root, nil, false
 		found, conflict, why, err := s.solve()
@@ -378,7 +379,10 @@ func (w *pipWriter) settle(gone map[string]bool, added []string, picks map[strin
 			if len(found) != n {
 				return false, nil
 			}
-			w.settled = found
+			w.settled, w.asked = found, map[string]string{}
+			for name, v := range found {
+				w.asked[name] = s.asked[[2]string{name, v.String()}]
+			}
 			return true, nil
 		}
 		for _, name := range conflict {
