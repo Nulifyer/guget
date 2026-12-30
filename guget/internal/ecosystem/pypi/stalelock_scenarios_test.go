@@ -80,36 +80,51 @@ func TestRebuiltEntries(t *testing.T) {
 	}
 }
 
+// The log names old entries only when a search moved them past a conflict.
+// The plain pass of uv and pip-compile moves a package along that no move
+// names. In poetry.lock and pdm.lock only the edited package can, when the
+// run names no move.
 func TestRebuiltEntriesAreLogged(t *testing.T) {
-	const name = "stale companions of one edit"
-	find := func(scs []lockScenario, name string) lockScenario {
-		i := slices.IndexFunc(scs, func(sc lockScenario) bool { return sc.name == name })
-		if i < 0 {
-			t.Fatalf("no scenario %q", name)
-		}
-		return scs[i]
+	const stale = "stale companions of one edit"
+	const moved = "old entries removed to resolve: compa, compb\n"
+	uv := func(t *testing.T, sc lockScenario) { replayLockScenario(t, "uv", "uv.lock", sc) }
+	fixed := func(tool, lock string) func(*testing.T, lockScenario) {
+		return func(t *testing.T, sc lockScenario) { replayFixedScenario(t, tool, lock, sc) }
 	}
+	poetry, pdm, pip := fixed("poetry", "poetry.lock"), fixed("pdm", "pdm.lock"), fixed("pip-tools", "requirements.txt")
 	for _, tc := range []struct {
-		lock   string
-		replay func(t *testing.T)
+		scenarios []lockScenario
+		name      string
+		replay    func(*testing.T, lockScenario)
+		log       string // "" for no line
 	}{
-		{"uv.lock", func(t *testing.T) { replayLockScenario(t, "uv", "uv.lock", find(uvScenarios(), name)) }},
-		{"poetry.lock", func(t *testing.T) { replayFixedScenario(t, "poetry", "poetry.lock", find(poetryScenarios(), name)) }},
-		{"pdm.lock", func(t *testing.T) { replayFixedScenario(t, "pdm", "pdm.lock", find(pdmScenarios(), name)) }},
-		{"requirements.txt", func(t *testing.T) {
-			replayFixedScenario(t, "pip-tools", "requirements.txt", find(pipScenarios(), "pip-compile "+name))
-		}},
+		{uvScenarios(), stale, uv, "uv.lock: " + moved},
+		{uvScenarios(), "stale entry below a new range", uv, ""},
+		{poetryScenarios(), stale, poetry, "poetry.lock: " + moved},
+		{poetryScenarios(), "manifest edit past range", poetry, ""},
+		{pdmScenarios(), stale, pdm, "pdm.lock: " + moved},
+		{pdmScenarios(), "manifest edit past range", pdm, ""},
+		{pipScenarios(), "pip-compile " + stale, pip, "requirements.txt: " + moved},
+		{pipScenarios(), "pip-compile constrain a transitive package past its pin", pip, ""},
 	} {
-		t.Run(tc.lock, func(t *testing.T) {
+		i := slices.IndexFunc(tc.scenarios, func(sc lockScenario) bool { return sc.name == tc.name })
+		if i < 0 {
+			t.Fatalf("no scenario %q", tc.name)
+		}
+		t.Run(tc.name, func(t *testing.T) {
 			saved := logging.Current()
 			t.Cleanup(func() { logging.Restore(saved) })
 			var log strings.Builder
 			logging.SetOutput(&log)
 			logging.SetLevel(logging.LevelInfo)
 			logging.SetColor(false)
-			tc.replay(t)
-			if line := tc.lock + ": old entries removed to resolve: compa, compb\n"; strings.Count(log.String(), line) != 1 {
-				t.Errorf("want the line once:\n%s", log.String())
+			sc := tc.scenarios[i]
+			if tc.log == "" && sc.name == "manifest edit past range" {
+				sc.moves = nil
+			}
+			tc.replay(t, sc)
+			if tc.log == "" && strings.Contains(log.String(), "old entries") || tc.log != "" && strings.Count(log.String(), tc.log) != 1 {
+				t.Errorf("want %q once:\n%s", tc.log, log.String())
 			}
 		})
 	}

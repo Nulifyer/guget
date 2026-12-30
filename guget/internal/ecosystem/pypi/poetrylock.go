@@ -682,7 +682,11 @@ func writePoetryLock(ctx context.Context, a *Adapter, lockfile string, read, rea
 	if l.files == nil && !strings.HasSuffix(l.metadata, "\n") {
 		l.metadata += "\n" // Poetry ends the file with a line break
 	}
-	return []byte(l.render()), nil, true, "", nil
+	out := []byte(l.render())
+	if w.settled {
+		logRebuilt(lockfile, data, out, moves)
+	}
+	return out, nil, true, "", nil
 }
 
 // poetryWriter plans and makes the changes of one poetry.lock.

@@ -362,7 +362,11 @@ func writePDMLock(ctx context.Context, a *Adapter, lockfile string, read, readOl
 	}
 	l.header = strings.Replace(l.header, "content_hash = \"sha256:"+l.hash+"\"", "content_hash = \"sha256:"+after.hash+"\"", 1)
 	l.header = strings.Replace(l.header, "\nlock_version = "+tomlString(l.lockVersion)+"\n", "\nlock_version = \"4.6.0\"\n", 1)
-	return []byte(l.render()), nil, true, "", nil
+	out := []byte(l.render())
+	if w.settled {
+		logRebuilt(lockfile, data, out, moves)
+	}
+	return out, nil, true, "", nil
 }
 
 // pdmLockIndex is the one index the project takes packages from.

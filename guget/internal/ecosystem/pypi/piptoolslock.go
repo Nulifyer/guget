@@ -343,7 +343,11 @@ func writePipCompiled(ctx context.Context, a *Adapter, lockfile string, read, re
 		}
 		return nil, nil, false, "", err
 	}
-	return []byte(c.render()), nil, true, "", nil
+	out := []byte(c.render())
+	if w.settled != nil {
+		logRebuilt(lockfile, data, out, moves)
+	}
+	return out, nil, true, "", nil
 }
 
 // pipWrites reports whether guget writes what run's options make

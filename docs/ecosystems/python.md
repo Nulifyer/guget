@@ -556,7 +556,8 @@ Old entries of the lockfile can conflict with an edit, as when a new version
 needs a newer release of a locked package. Guget then moves the entries that
 do not fit, to the versions the tool's own command above moves them to, and
 keeps the others. The log names them: `uv.lock: old entries removed to
-resolve: idna, urllib3`.
+resolve: idna, urllib3`. It says nothing when no old entry was in the way, also
+when `uv.lock` moves other packages along with the edit.
 
 Guget resolves `uv.lock` again the way uv does, in each fork the lock records
 (`resolution-markers`). It leaves `uv.lock` to the restore when the

@@ -147,12 +147,14 @@ func writeUVLock(ctx context.Context, a *Adapter, lockfile string, read, _ func(
 	}
 	g := &uvGraph{c: c, forked: len(old.forks) > 0}
 	earlier := map[string][]uvPref{}
+	settled := false
 	for _, f := range orderForks(forks) {
 		r := &uvResolver{a: a, ctx: ctx, index: index, c: c, fork: f, locked: prefs, earlier: earlier,
 			upgrade: upgrade, limit: limit, nodes: map[string]*uvNode{}}
 		why, err := r.resolve(rootReqs)
 		if strings.HasPrefix(why, uvUnresolved) {
 			why, err = r.settle(rootReqs, why)
+			settled = true
 		}
 		if err != nil || why != "" {
 			return nil, nil, false, why, err
@@ -186,7 +188,11 @@ func writeUVLock(ctx context.Context, a *Adapter, lockfile string, read, _ func(
 		}
 	}
 	sort.Strings(held)
-	return []byte(renderUVLock(out)), held, true, "", nil
+	after := []byte(renderUVLock(out))
+	if settled {
+		logRebuilt(lockfile, before, after, moves)
+	}
+	return after, held, true, "", nil
 }
 
 // r0 is the new lock's header: uv.lock's version, revision 5, and the
