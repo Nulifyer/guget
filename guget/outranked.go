@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"sync"
 
 	"github.com/nulifyer/guget/internal/ecosystem"
 	"github.com/nulifyer/guget/internal/remediation"
@@ -37,44 +38,96 @@ func higherNeeds(ctx context.Context, n namedVersion, projects []*ecoProject, me
 		})
 	}
 	v := p.adapter.Versioning()
-	graphs, errs := readGraphs(ctx, takers)
-	for i, q := range takers {
-		if errs[i] != nil {
-			notes = append(notes, fmt.Sprintf("could not check what else asks for %s in %s: %v", n.name, ecoProjectName(q), errs[i]))
-			takes = true
-			continue
-		}
-		before, present := len(needs), false
-		for node, found := range graphs[i].Nodes {
-			if found.Local || !samePackage(p.project.Ecosystem, found.Name, n.name) {
-				continue
+	for i, graphs := range needGraphs(ctx, taker, n, takers) {
+		q := takers[i]
+		var have []string // where the package is
+		first := len(needs)
+		at := map[string][]string{} // where each of needs is, by package and version
+		for _, g := range graphs {
+			why := g.Unread
+			if g.Err != nil {
+				why = g.Err.Error()
 			}
-			present = true
-			for _, by := range remediation.Above(v, graphs[i], node, n.version, func(a, b string) bool { return samePackage(p.project.Ecosystem, a, b) }) {
-				b := ecosystem.Blocker{Dep: -1, Project: q.project.Manifest, Name: by.Name, Requested: by.Version, Limit: n.name + " " + by.Spec}
-				needed := found.Version
-				if c, plain := v.Compare(found.Version, by.Spec); plain {
-					if c < 0 {
-						continue // something else already decides the version
-					}
-					b.Limit, needed = n.name+" >= "+by.Spec, by.Spec
+			if why != "" {
+				notes = append(notes, fmt.Sprintf("could not check what else asks for %s in %s: %s", n.name, ecoProjectName(q), why))
+			}
+			found, present := needsIn(v, taker, n, q, g.Graph, met)
+			takes = takes || len(found) == 0 && (present || why != "")
+			if present {
+				have = append(have, g.Where)
+			}
+			for _, need := range found {
+				key := need.by.Name + " " + need.by.Version + " " + need.by.Spec
+				if at[key] == nil {
+					needs = append(needs, need)
 				}
-				if by.Local { // its own declaration
-					b.Project, b.Name, b.Requested, b.Limit = by.Manifest, found.Name, by.Spec, found.Name+" "+by.Spec
-				}
-				b.Outcome = taker.BelowNeed(p.project, n.dep, n.kind, needed)
-				if met == nil || !met(p, b) {
-					needs = append(needs, higherNeed{q, by, b})
-				}
+				at[key] = append(at[key], g.Where)
 			}
 		}
-		takes = takes || present && len(needs) == before
+		for j := range needs[first:] {
+			need := &needs[first+j]
+			if where := at[need.by.Name+" "+need.by.Version+" "+need.by.Spec]; len(where) < len(have) {
+				need.blocker.Outcome += " on " + where[0]
+			}
+		}
 	}
 	slices.SortStableFunc(needs, func(a, b higherNeed) int {
 		c, _ := v.Compare(b.by.Spec, a.by.Spec)
 		return c
 	})
 	return needs, takes, notes
+}
+
+// needGraphs are the graphs that decide what is installed of n in each of
+// takers.
+func needGraphs(ctx context.Context, taker ecosystem.HighestTaker, n namedVersion, takers []*ecoProject) [][]ecosystem.NeedGraph {
+	out := make([][]ecosystem.NeedGraph, len(takers))
+	grapher, ok := taker.(ecosystem.NeedGrapher)
+	if !ok {
+		graphs, errs := readGraphs(ctx, takers)
+		for i := range takers {
+			out[i] = []ecosystem.NeedGraph{{Graph: graphs[i], Err: errs[i]}}
+		}
+		return out
+	}
+	var wg sync.WaitGroup
+	for i, q := range takers {
+		wg.Go(func() {
+			out[i] = grapher.NeedGraphs(ctx, n.project.project, n.dep, n.name, n.version, n.kind, q.project)
+		})
+	}
+	wg.Wait()
+	return out
+}
+
+// needsIn are what in g, a graph of q, asks for more than n's version. present
+// is set when g has the package.
+func needsIn(v ecosystem.Versioning, taker ecosystem.HighestTaker, n namedVersion, q *ecoProject, g ecosystem.Graph, met func(p *ecoProject, b ecosystem.Blocker) bool) (needs []higherNeed, present bool) {
+	p := n.project
+	for node, found := range g.Nodes {
+		if found.Local || !samePackage(p.project.Ecosystem, found.Name, n.name) {
+			continue
+		}
+		present = true
+		for _, by := range remediation.Above(v, g, node, n.version, func(a, b string) bool { return samePackage(p.project.Ecosystem, a, b) }) {
+			b := ecosystem.Blocker{Dep: -1, Project: q.project.Manifest, Name: by.Name, Requested: by.Version, Limit: n.name + " " + by.Spec}
+			needed := found.Version
+			if c, plain := v.Compare(found.Version, by.Spec); plain {
+				if c < 0 {
+					continue // something else already decides the version
+				}
+				b.Limit, needed = n.name+" >= "+by.Spec, by.Spec
+			}
+			if by.Local { // its own declaration
+				b.Project, b.Name, b.Requested, b.Limit = by.Manifest, found.Name, by.Spec, found.Name+" "+by.Spec
+			}
+			b.Outcome = taker.BelowNeed(p.project, n.dep, n.kind, needed)
+			if met == nil || !met(p, b) {
+				needs = append(needs, higherNeed{q, by, b})
+			}
+		}
+	}
+	return needs, present
 }
 
 // outranked is why a version picked for an override, one of the declarations

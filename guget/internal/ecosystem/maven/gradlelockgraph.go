@@ -179,16 +179,21 @@ func sortedNames[T any](m map[string]T) []string {
 	return names
 }
 
-// gradleLockGraph is the graph of a project with the gradle.lockfile data.
-func (a *Adapter) gradleLockGraph(ctx context.Context, project ecosystem.Project, data string) (ecosystem.Graph, error) {
-	locked := readLockConfs(data)
-	t := a.newGradleTree(project)
-	platforms := map[string]bool{}
-	declared := map[string]bool{}
+// declares are the modules the project declares, and which are platforms.
+func (t *gradleTree) declares() (platforms, declared map[string]bool) {
+	platforms, declared = map[string]bool{}, map[string]bool{}
 	for i, d := range t.self.deps {
 		platforms[d.Name] = d.Kind == "platform"
 		declared[d.Name] = declared[d.Name] || !t.self.constraints[i]
 	}
+	return platforms, declared
+}
+
+// gradleLockGraph is the graph of a project with the gradle.lockfile data.
+func (a *Adapter) gradleLockGraph(ctx context.Context, project ecosystem.Project, data string) (ecosystem.Graph, error) {
+	locked := readLockConfs(data)
+	t := a.newGradleTree(project)
+	platforms, declared := t.declares()
 	modules, err := t.lockedModules(ctx, locked, platforms)
 	if err != nil {
 		return ecosystem.Graph{}, err
@@ -227,6 +232,7 @@ func (a *Adapter) gradleLockGraph(ctx context.Context, project ecosystem.Project
 		resolved[conf.name] = true
 		t.locked = entries
 		clear(t.forced)
+		clear(t.forcedBy)
 		t.manage(ctx)
 		roots, projects := t.roots(func(kind string) bool { return slices.Contains(conf.from, kind) })
 		roots = slices.DeleteFunc(roots, func(e gradleEdge) bool {
@@ -234,7 +240,7 @@ func (a *Adapter) gradleLockGraph(ctx context.Context, project ecosystem.Project
 			// knows.
 			return e.platform && entries[e.key] == "" && slices.ContainsFunc(modules, func(m *lockedModule) bool { return m.key == e.key })
 		})
-		roots = append(roots, added(modules, conf.name, roots, declared)...)
+		roots = append(roots, addedModules(modules, conf.name, roots, declared)...)
 		g, err := t.resolve(ctx, roots, projects)
 		if err != nil {
 			return ecosystem.Graph{}, err
@@ -362,10 +368,10 @@ func shares(a, b map[string]bool) bool {
 	return false
 }
 
-// added are the modules conf locks that neither roots nor another of its
+// addedModules are the modules conf locks that neither roots nor another of its
 // modules requires: a plugin adds them, or the project did when it was
 // locked.
-func added(modules []*lockedModule, conf string, roots []gradleEdge, declared map[string]bool) []gradleEdge {
+func addedModules(modules []*lockedModule, conf string, roots []gradleEdge, declared map[string]bool) []gradleEdge {
 	required := map[string]bool{}
 	for _, e := range roots {
 		required[e.key] = true

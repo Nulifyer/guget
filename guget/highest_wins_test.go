@@ -186,7 +186,7 @@ func TestUpdateOfAGoModuleWithoutALine(t *testing.T) {
 // A Gradle version named below what another module needs is written with a
 // warning that names the module and the version Gradle installs. A constraint is
 // refused instead, since it would do nothing, also one that the root script
-// gives its subprojects.
+// gives other projects.
 func TestANamedGradleVersionBelowWhatAnotherModuleNeeds(t *testing.T) {
 	const (
 		lib     = "implementation 'com.example:lib:1.0.0'\n"
@@ -220,11 +220,35 @@ func TestANamedGradleVersionBelowWhatAnotherModuleNeeds(t *testing.T) {
 		{"add", "add", "1.1.0", declared(""), "build.gradle", lowered, "", warns},
 		{"update", "update", "1.1.0", declared(leaf), "build.gradle", lowered, "", warns},
 		{"update, as needed", "update", "1.2.0", declared(leaf), "build.gradle", "leaf:1.2.0'", "", ""},
-		{"update, a compile-only one", "update", "1.1.0", declared("compileOnly 'com.example:leaf:2.0.0'"), "build.gradle", "leaf:1.1.0'", "", ""},
+		{"update, a compile-only one", "update", "1.1.0", declared("compileOnly 'com.example:leaf:2.0.0'"), "build.gradle", "leaf:1.1.0'", "", warns},
 		{"update, given to subprojects", "update", "1.1.0", given("subprojects", leaf, nil), "build.gradle", lowered, "", inCore},
 		{"update, a constraint for subprojects", "update", "1.1.0", given("subprojects", constraint(leaf), nil), "", "", refuses, ""},
 		{"update, a constraint for allprojects", "update", "1.1.0", given("allprojects", constraint(leaf), nil), "", "", refuses, ""},
 		{"update, a constraint one subproject takes", "update", "1.1.0", given("subprojects", constraint(leaf), map[string]string{"web": "implementation 'com.example:leaf'"}), "build.gradle", lowered, "", inCore},
+		{"update, given to one project", "update", "1.1.0", given("project(':core')", leaf, nil), "build.gradle", lowered, "", inCore},
+		{"update, a constraint for one project", "update", "1.1.0", given("project(':core')", constraint(leaf), nil), "", "", refuses, ""},
+		{"update, a constraint for listed projects", "update", "1.1.0", given("configure([project(':core'), project(':web')])", constraint(leaf), map[string]string{"web": "implementation 'com.example:leaf'"}), "build.gradle", lowered, "", inCore},
+		{"update, a constraint for no project with the package", "update", "1.1.0", given("configure(subprojects - project(':core'))", constraint(leaf), map[string]string{"web": ""}), "build.gradle", lowered, "", ""},
+		{"update, a constraint for projects code chooses", "update", "1.1.0", given("configure(subprojects.findAll { it.name == 'core' })", constraint(leaf), nil), "build.gradle", lowered, "",
+			"could not check what else asks for com.example:leaf in app: guget cannot tell which projects build.gradle:16 is for"},
+		{"update, a constraint for a project without a script", "update", "1.1.0", func(files map[string]string) {
+			given("project(':bare')", lib+"        "+constraint(leaf), nil)(files)
+			files["settings.gradle"] += "include 'bare'\n"
+		}, "", "", "com.example:lib 1.0.0 needs com.example:leaf 1.2.0", ""},
+		{"update, needed to compile only", "update", "1.1.0", func(files map[string]string) {
+			declared(leaf)(files)
+			files["build.gradle"] = strings.Replace(files["build.gradle"], lib, "compileOnly"+strings.TrimPrefix(lib, "implementation"), 1)
+		}, "build.gradle", lowered, "", warns + " on the compile classpath"},
+		{"update, needed by tests only", "update", "1.1.0", func(files map[string]string) {
+			declared("compileOnly 'com.example:leaf:2.0.0'")(files)
+			files["build.gradle"] = strings.Replace(files["build.gradle"], lib, "testImplementation"+strings.TrimPrefix(lib, "implementation"), 1)
+		}, "build.gradle", "leaf:1.1.0'", "", ""},
+		{"add, managed by a platform", "add", "1.1.0", func(files map[string]string) {
+			declared("implementation platform(project(':bom'))")(files)
+			files["build.gradle"] = strings.Replace(files["build.gradle"], lib, "", 1)
+			files["settings.gradle"] += "include 'bom'\n"
+			files["bom/build.gradle"] = "plugins { id 'java-platform' }\ndependencies { constraints { api 'com.example:leaf:2.0.0' } }\n"
+		}, "build.gradle", lowered, "", "com.example:leaf 1.1.0: bom/build.gradle pins com.example:leaf to 2.0.0; Gradle installs 2.0.0"},
 		{"update, a linked project's own", "update", "1.1.0", func(files map[string]string) {
 			declared("implementation project(':core')\n    " + leaf)(files)
 			files["build.gradle"] = strings.Replace(files["build.gradle"], lib, "", 1)

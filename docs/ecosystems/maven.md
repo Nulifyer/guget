@@ -108,9 +108,9 @@ Dependency trees do evaluate it; see [dependency trees](#dependency-trees).
 Gradle asks only the repositories the build declares:
 
 - A project's repositories are those in its own `repositories { }` block and
-  in the root script's `allprojects { }` and `subprojects { }` blocks. The
-  root script's own top-level `repositories { }` block serves only the root
-  project.
+  in the root script's blocks for it: `allprojects { }`, `subprojects { }`,
+  `project(":x") { }`, and `configure(...) { }`. The root script's own
+  top-level `repositories { }` block serves only the root project.
 - When a project declares any repositories, Gradle uses them and ignores the
   settings' `dependencyResolutionManagement` repositories. A project with
   none uses the settings' repositories.
@@ -477,6 +477,45 @@ The oracle tests check this target against
 qualifiers, and against the version Gradle resolves for `+` with the same
 rule.
 
+### Name a lower Gradle version
+
+Gradle installs the highest version anything asks for. When you name a version
+with `v`, `--version`, or `add --version`, Guget resolves each classpath the
+declaration is on and compares. A `compileOnly` library is judged on the compile
+classpath, a `testImplementation` one on the two test classpaths, and an
+`annotationProcessor` one on the processor path.
+
+| Something asks for more | Guget |
+| --- | --- |
+| than a declaration | writes it and warns which version Gradle installs |
+| than a constraint, wherever it applies | writes nothing and exits 4 |
+
+These can ask for more:
+
+- another module, through its POM or Gradle Module Metadata. A POM's `runtime`
+  dependencies do not count on a compile classpath.
+- a `platform(...)` or `enforcedPlatform(...)`, on the classpaths its own
+  configuration is on. That includes a `java-platform` project of the build.
+- a project of the build. Its `api` dependencies, platforms, and constraints
+  count on your compile classpath, its `implementation` ones only at runtime.
+- another declaration of the same module.
+
+With the `io.spring.dependency-management` plugin, a version the project
+declares wins, so Guget does not warn. A constraint loses to the plugin's BOMs.
+
+A declaration in a root script counts for the projects its block names:
+`subprojects`, `allprojects`, `project(":x")`, and `configure(...)` with these, a
+list of them, or `subprojects - project(":x")`. Projects without a build script
+count too.
+
+Guget does not run the script. It writes the version and warns `could not
+check` when the script picks the projects with code, such as
+`subprojects.findAll { ... }`, when a platform is an expression, or when the
+declaration is in a configuration Guget does not know, such as `kapt`.
+
+An enforced platform also wins over a higher version you name. Guget does not
+warn about that.
+
 ### The Java release
 
 `u` passes over a library version that needs a newer Java than the project
@@ -657,7 +696,9 @@ and in the BOMs they import. Guget follows at most 24 POMs for one version.
   transitive `list` row. Guget starts from what the project's build script
   declares for the runtime classpath (`implementation`, `api`,
   `runtimeOnly`, and an Android module's `release` ones), catalog entries
-  included, and from the project dependencies it declares, such as
+  included, from what the root script's `subprojects`, `allprojects`,
+  `project(":x")` and `configure(...)` blocks declare for it, and from the
+  project dependencies it declares, such as
   `project(":lib")` or `projects.lib`, which show as their path with their
   own declarations below them. It reads each module's Gradle Module Metadata
   (the `.module` file) when the module was published with one, taking the
@@ -665,11 +706,12 @@ and in the BOMs they import. Guget follows at most 24 POMs for one version.
   the module's POM otherwise. Each module gets the highest version any part
   of the tree asks for, as Gradle's conflict rule does, and constraints from
   `platform(...)`, from a dependency on a platform, and from module
-  metadata raise versions of modules already in the tree. With the Spring
+  metadata raise versions of modules already in the tree. An
+  `enforcedPlatform(...)` sets them, also to a lower version. With the Spring
   Boot and dependency-management plugins applied, Spring Boot's BOM, at the
   plugin's version, sets every module's version and exclusions, as the
   plugin does; BOMs that `dependencyManagement { imports { mavenBom } }`
-  names do too. Kotlin's `jvm` and `android` plugins, when the build script
+  names do too. A version the project declares wins over both. Kotlin's `jvm` and `android` plugins, when the build script
   applies them with a version, add `kotlin-stdlib` at that version.
 
 ## Limits

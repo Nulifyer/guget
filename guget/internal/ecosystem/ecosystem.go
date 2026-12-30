@@ -1978,6 +1978,30 @@ type Needed struct {
 	Unchecked map[string]error
 }
 
+// A NeedGrapher is a HighestTaker whose tool resolves a project more than once,
+// each time with other declarations, such as Gradle's compile and runtime
+// classpaths. For another HighestTaker the project's Graph is what decides.
+type NeedGrapher interface {
+	HighestTaker
+	// NeedGraphs are the graphs that other, which Takes the declaration,
+	// resolves with project.Dependencies[dep] at version, or with a new
+	// declaration of name in kind when dep is -1. What constrains a package counts as asking
+	// for it. There are none when the declaration decides.
+	NeedGraphs(ctx context.Context, project Project, dep int, name, version, kind string, other Project) []NeedGraph
+}
+
+// NeedGraph is one graph of a project that a declaration takes part in.
+type NeedGraph struct {
+	Graph Graph
+	// Where is where the tool uses the graph, such as "the compile
+	// classpath".
+	Where string
+	// Unread says what the adapter could not read that can also ask for more,
+	// or "".
+	Unread string
+	Err    error
+}
+
 // An OverrideReader is a PackageManager whose projects override packages they
 // do not declare. Overridden is the package name as project's override sets
 // it: its Version is what the override says, a version or a range. ok is

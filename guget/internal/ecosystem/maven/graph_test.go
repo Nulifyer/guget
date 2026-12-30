@@ -146,7 +146,7 @@ dependencies {
 
 // TestGradleGraphSpringDependencyManagement follows the Spring
 // dependency-management plugin: Spring Boot's BOM, at the Boot plugin's
-// version, sets every module's version, a transitive one included, and
+// version, sets every module's version but one the project declares, and
 // its exclusions; Boot's plugin puts developmentOnly on the runtime
 // classpath.
 func TestGradleGraphSpringDependencyManagement(t *testing.T) {
@@ -184,7 +184,7 @@ dependencies {
 	}
 	want := []string{
 		"com.example:delta@1.0",
-		"com.example:devtool@1.1*",
+		"com.example:devtool@1.0*",
 		"com.example:driver@2.0*",
 		"org.springframework.boot:spring-boot-starter@3.0.0* -> com.example:delta@1.0",
 	}

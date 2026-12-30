@@ -182,11 +182,14 @@ func (a *Adapter) setGradleProject(manifest, dir, path string) {
 }
 
 // gradleManifest is the build script of the project at path in project's build,
-// or "".
+// or the root's for one without its own, or "".
 func (a *Adapter) gradleManifest(project ecosystem.Project, path string) string {
 	dir := a.gradleTarget(project).dir
 	a.mu.Lock()
 	defer a.mu.Unlock()
+	if in := a.gradleInputs[gradleRef{dir: dir, path: path}]; in != nil && in.bare {
+		path = ":"
+	}
 	for manifest, ref := range a.gradle {
 		if ref == (gradleRef{dir: dir, path: path}) {
 			return manifest

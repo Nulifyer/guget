@@ -34,61 +34,94 @@ var _ ecosystem.HighestTaker = (*Adapter)(nil)
 
 // IsOverride reports whether a Gradle declaration is a constraint.
 func (a *Adapter) IsOverride(project ecosystem.Project, dep int) bool {
-	if project.Tool != "gradle" {
-		return false
-	}
-	own, given := a.gradleUses(project, dep)
-	return slices.Contains(append(own, given...), true)
+	return slices.ContainsFunc(a.gradleUses(project, dep), func(u gradleUse) bool { return u.constraint })
 }
 
 // Takes reports whether the Gradle project other resolves with a declaration of
-// project: its own, or one of a root script's subprojects or allprojects block.
+// project: its own, or one of a root script's blocks for other projects. The
+// root also stands for the projects without a build script, and for those that
+// guget cannot tell.
 func (a *Adapter) Takes(project ecosystem.Project, dep int, other ecosystem.Project) bool {
 	if project.Tool != "gradle" || other.Tool != "gradle" {
 		return false
 	}
-	own, given := a.gradleUses(project, dep)
-	if other.Manifest == project.Manifest {
-		return len(own) > 0 || len(given) == 0
-	}
+	uses := a.gradleUses(project, dep)
 	from, to := a.gradleTarget(project), a.gradleTarget(other)
-	return len(given) > 0 && from.dir == to.dir && to.path != ":"
+	if other.Manifest == project.Manifest {
+		return len(uses) == 0 || slices.ContainsFunc(uses, func(u gradleUse) bool {
+			return u.reach.unread != "" || u.reach.takes(":") || len(a.bareTakers(from.dir, u.reach)) > 0
+		})
+	}
+	return from.dir == to.dir && slices.ContainsFunc(uses, func(u gradleUse) bool { return u.reach.takes(to.path) })
 }
 
-// gradleUses are the declarations project.Dependencies[dep] can be, each true
-// for a constraint: own those of the project itself, given those of a root
-// script's blocks for the subprojects.
-func (a *Adapter) gradleUses(project ecosystem.Project, dep int) (own, given []bool) {
+// gradleUse is one declaration that a dependency of a project can be.
+type gradleUse struct {
+	conf                 string
+	constraint, enforced bool
+	// reach is the projects it is for, where the project's own path is ":".
+	reach gradleReach
+}
+
+// gradleUses are the declarations project.Dependencies[dep] can be: those of
+// the project itself, and those of a root script's blocks for others.
+func (a *Adapter) gradleUses(project ecosystem.Project, dep int) (uses []gradleUse) {
+	if project.Tool != "gradle" {
+		return nil
+	}
 	ref, d := a.gradleTarget(project), project.Dependencies[dep]
 	in := a.gradleInputsOf(ref.dir)[ref.path]
 	if in == nil {
-		return nil, nil
+		return nil
 	}
-	same := func(c ecosystem.Dependency) bool {
-		return c.Name == d.Name && c.Kind == d.Kind && c.EffectiveSpec == d.EffectiveSpec
-	}
-	for i, c := range in.deps {
+	same := func(c ecosystem.Dependency) bool { return sameDeclaration(c, d, d.EffectiveSpec) }
+	for i, c := range in.deps[:in.own] {
 		if same(c) {
-			own = append(own, in.constraints[i])
-		}
-	}
-	if in.every != nil {
-		for i, c := range in.every.deps {
-			if same(c) {
-				given = append(given, in.every.constraints[i])
+			use := gradleUse{conf: d.Kind, constraint: in.constraints[i], reach: gradleReach{root: true}}
+			if p, ok := in.platforms[i]; ok {
+				use.conf, use.enforced = p.conf, p.enforced
 			}
+			uses = append(uses, use)
 		}
 	}
-	return own, given
+	for _, g := range in.given {
+		if slices.ContainsFunc(g.deps, same) {
+			reach := g.reach
+			reach.root = false // it is among in.deps
+			uses = append(uses, gradleUse{g.d.conf, g.constraint, g.d.enforced, reach})
+		}
+	}
+	return uses
+}
+
+// sameDeclaration reports whether a can be b, of which the script says spec.
+func sameDeclaration(a, b ecosystem.Dependency, spec string) bool {
+	return a.Name == b.Name && a.Kind == b.Kind && a.EffectiveSpec == spec && a.VersionOwner == b.VersionOwner
+}
+
+// bareTakers are the paths of the projects without a build script, in the build
+// at dir, that reach names.
+func (a *Adapter) bareTakers(dir string, reach gradleReach) (paths []string) {
+	for path, in := range a.gradleInputsOf(dir) {
+		if in.bare && reach.takes(path) {
+			paths = append(paths, path)
+		}
+	}
+	slices.Sort(paths)
+	return paths
 }
 
 // BelowNeed: Gradle installs the higher version, unless the declaration is
-// strict. Only the runtime classpath and the test ones, which extend it, are
-// what the graph has.
+// strict. The buildscript's classpath is not in the project's graphs.
 func (a *Adapter) BelowNeed(project ecosystem.Project, dep int, kind, needed string) string {
-	if !gradleRuntimeKind(kind, true) && kind != "testImplementation" && kind != "testRuntimeOnly" ||
-		dep >= 0 && project.Dependencies[dep].Pinned {
+	if project.Tool != "gradle" || kind == "plugin" || kind == "classpath" || kind == managedKind || dep >= 0 && project.Dependencies[dep].Pinned {
 		return ""
+	}
+	if kind == "platform" && dep >= 0 {
+		// An enforced platform is strict.
+		if uses := a.gradleUses(project, dep); len(uses) > 0 && !slices.ContainsFunc(uses, func(u gradleUse) bool { return !u.enforced }) {
+			return ""
+		}
 	}
 	return "Gradle installs " + needed
 }
@@ -269,7 +302,7 @@ func (s *script) constraintsOn(name string) []gdecl {
 	var out []gdecl
 	read := 0 // the end of the last constraint read
 	for i, t := range s.toks {
-		if !s.underBlock(i, "constraints") || s.forOthers(i) || s.underBlock(i, "buildscript") {
+		if !s.underBlock(i, "constraints") || !s.reach(i).root || s.underBlock(i, "buildscript") {
 			continue
 		}
 		if s.statementStart(i) && s.inBlock(i, "constraints") {

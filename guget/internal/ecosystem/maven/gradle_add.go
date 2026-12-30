@@ -33,6 +33,9 @@ func hasAPIConfiguration(manifest string) bool {
 func (s *script) topBlock(label string) int {
 	for b, blk := range s.blocks {
 		if blk.parent < 0 && blk.label == label {
+			if _, others, _ := s.blockReach(b); others {
+				continue // project(":x").dependencies { }
+			}
 			return b
 		}
 	}

@@ -439,7 +439,9 @@ func (up *ecoUpdate) unmet(ctx context.Context, projects []*ecoProject) []string
 		}
 		named = append(named, n)
 	}
-	return unmetBy(ctx, named, projects, up.meets)
+	return slices.DeleteFunc(unmetBy(ctx, named, projects, up.meets), func(warning string) bool {
+		return slices.Contains(up.held, warning) // outranked says it
+	})
 }
 
 // meets reports whether the declaration b, of p or of b.Project, moves with the

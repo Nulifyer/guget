@@ -27,7 +27,11 @@ type gdecl struct {
 	// strict is set when a version { strictly(...) } block names one
 	// version: a pin, as "1.2.3!!" is.
 	strict bool
-	at     int // the token starting the declaration
+	// conf is the configuration a platform is declared in, and enforced is
+	// set for an enforcedPlatform.
+	conf     string
+	enforced bool
+	at       int // the token starting the declaration
 }
 
 // excludedConfs are calls inside dependencies {} that do not declare one.
@@ -195,9 +199,9 @@ func (s *script) depAt(i int) (gdecl, bool) {
 	if s.isPunct(j, "(") {
 		j = s.skipNL(j + 1)
 	}
-	kind := conf
+	kind, enforced := conf, false
 	if (s.isIdent(j, "platform") || s.isIdent(j, "enforcedPlatform")) && s.isPunct(j+1, "(") {
-		kind = "platform"
+		kind, enforced = "platform", s.isIdent(j, "enforcedPlatform")
 		j = s.skipNL(j + 2)
 	}
 	if j >= len(s.toks) {
@@ -217,13 +221,15 @@ func (s *script) depAt(i int) (gdecl, bool) {
 				d.ver, d.strict = ver, strict
 			}
 		}
-		d.kind = kind
+		d.kind, d.conf, d.enforced = kind, conf, enforced
 		return d, true
 	case s.toks[j].kind == tIdent && (s.isPunct(j+1, ":") || s.isPunct(j+1, "=")) && s.toks[j].text == "group":
-		return s.mapNotation(j, kind)
+		d, ok := s.mapNotation(j, kind)
+		d.conf, d.enforced = conf, enforced
+		return d, ok
 	case s.toks[j].kind == tIdent && s.isPunct(j+1, "."):
 		chain, _ := s.identChain(j)
-		return gdecl{kind: kind, accessor: chain}, true
+		return gdecl{kind: kind, conf: conf, enforced: enforced, accessor: chain}, true
 	}
 	return gdecl{}, false
 }

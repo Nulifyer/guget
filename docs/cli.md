@@ -768,10 +768,14 @@ needs is written as you name it, with the version builds use:
 example.com/web needs`.
 
 Gradle installs the highest version that anything in the project asks for, so
-its warning ends in `...; Gradle installs 1.2.0`. A Gradle constraint only sets the version of a
-module that others bring in, so a lower one would do nothing: `update PACKAGE`
-writes nothing and exits 4, also when the constraint is in a `subprojects` or
-`allprojects` block and none of those projects would install the version.
+its warning says what Gradle does with a lower one: `...; Gradle installs
+1.2.0`. When only one of Gradle's classpaths gets the higher version, the
+warning names it: `...; Gradle installs 1.2.0 on the compile classpath`. A
+Gradle constraint only sets the version of a module that others bring in, so a
+lower one would do nothing: `update PACKAGE` writes nothing and exits 4. For a
+constraint that a root script gives other projects, it does so when none of
+them would install the version. [Name a lower Gradle
+version](ecosystems/maven.md#name-a-lower-gradle-version) has the details.
 
 A package that the same command moves far enough gives no warning. NuGet restore
 installs a version above the range that another package allows, with a warning
@@ -1244,7 +1248,7 @@ when the project's own tool would refuse the result: `X 2.0.0: it needs Y
 | pnpm | The same, only with `strictPeerDependencies: true` in `pnpm-workspace.yaml`, or with `strict-peer-dependencies=true` in `.npmrc` for pnpm 10 and earlier. |
 | yarn, bun | Never: they install the package with a warning of their own. |
 | Go | Another member of the `go.work` needs a newer version, which builds with `go.work` use instead. A version below what the module's own build needs is refused with exit 4, since the build uses the newer one already. |
-| Gradle | A module on the runtime classpath needs a newer version, which Gradle installs instead. Never for a strict version. |
+| Gradle | Another module, a platform or a constraint on a classpath that gets the declaration asks for a newer version, which Gradle installs instead. Never for a strict version. |
 | Cargo, uv, Poetry, PDM | The requirements cannot resolve together with yours, and neither can a newer version that the new requirement allows. |
 
 To check, `add` asks the registries about the packages the project declares,

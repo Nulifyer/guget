@@ -107,6 +107,9 @@ type gradleProject struct {
 	// scriptLock is buildscript-gradle.lockfile (and, for the root,
 	// settings-gradle.lockfile): the locks of classpath dependencies.
 	scriptLock map[string]string
+	// bare is set for a project without a build script, which Load does not
+	// return.
+	bare bool
 }
 
 // gradleLoader reads each file once per Load.
@@ -196,6 +199,7 @@ func (a *Adapter) loadGradle(root string, files []string, warnings *[]string) []
 		}
 		claimed[dir] = true
 		b.projects = append(b.projects, rootProject)
+		var bare []*gradleProject
 		for _, path := range info.includes {
 			pdir := filepath.Join(dir, filepath.FromSlash(strings.ReplaceAll(strings.TrimPrefix(path, ":"), ":", "/")))
 			if custom, ok := info.projectDir[path]; ok {
@@ -207,10 +211,13 @@ func (a *Adapter) loadGradle(root string, files []string, warnings *[]string) []
 			claimed[pdir] = true
 			manifest := buildFile(pdir)
 			if manifest == "" {
-				continue // a project with no build script declares nothing
+				// It declares nothing itself, but the root script can for it.
+				bare = append(bare, &gradleProject{path: path, dir: pdir, manifest: filepath.Join(pdir, "build.gradle"), bare: true})
+				continue
 			}
 			b.projects = append(b.projects, &gradleProject{path: path, dir: pdir, manifest: manifest, script: l.script(manifest)})
 		}
+		b.projects = append(b.projects, bare...)
 		b.catalogs = a.loadCatalogs(dir, info.catalogs, warnings)
 		var pluginScripts []string
 		b.localPlugins, pluginScripts = localPlugins(l, b, info.includeBuilds)
@@ -262,12 +269,16 @@ func (a *Adapter) loadGradle(root string, files []string, warnings *[]string) []
 		}
 	}
 	var projects []ecosystem.Project
+	loadWarn := warn
 	for _, b := range builds {
 		b.rootProps = l.properties(filepath.Join(b.dir, "gradle.properties"))
 		rootManifest := b.projects[0].manifest
 		proxies := gradleProxies(homeProps, b.rootProps)
 		settingsLock := filepath.Join(b.dir, "settings-gradle.lockfile")
 		for _, gp := range b.projects {
+			if warn = loadWarn; gp.bare {
+				warn = func(string) {} // there is no file to name
+			}
 			gp.props = l.properties(filepath.Join(gp.dir, "gradle.properties"))
 			lockPath := filepath.Join(gp.dir, "gradle.lockfile")
 			scriptLock := filepath.Join(gp.dir, "buildscript-gradle.lockfile")
@@ -331,32 +342,34 @@ func (a *Adapter) loadGradle(root string, files []string, warnings *[]string) []
 				scripts = append(scripts, b.settings)
 			}
 			repos := gradleRepos(b, gp, warn)
-			graphIn := &gradleGraphInput{constraints: map[int]bool{}}
+			graphIn := &gradleGraphInput{constraints: map[int]bool{}, bare: gp.bare}
 			for _, s := range scripts {
 				if s == nil {
 					continue
 				}
 				for _, d := range s.decls() {
-					for _, dep := range a.gradleDependencies(b, gp, s, d) {
-						project.Dependencies = append(project.Dependencies, dep)
-						if gp.path == ":" && !d.plugin && s.forEvery(d.at) {
-							if graphIn.every == nil {
-								graphIn.every = &gradleGraphInput{constraints: map[int]bool{}}
-							}
-							graphIn.every.add(dep, s.inBlock(d.at, "constraints"))
+					reach := s.reach(d.at)
+					deps := a.gradleDependencies(b, gp, s, d)
+					project.Dependencies = append(project.Dependencies, deps...)
+					if reach.others() && !d.plugin {
+						if gp.path != ":" {
+							// Only the root script's blocks are followed.
+							reach = gradleReach{unread: s.place(d.at)}
 						}
-						if gp.path == ":" && s.forOthers(d.at) {
-							continue
-						}
-						graphIn.add(dep, s.inBlock(d.at, "constraints"))
+						graphIn.given = append(graphIn.given, gradleGiven{deps, s.inBlock(d.at, "constraints"), d, reach})
+					}
+					if reach.root {
+						graphIn.declare(s, d, deps)
 					}
 				}
-				graphIn.projectDeps = append(graphIn.projectDeps, s.projectDeps()...)
-				graphIn.plugins = append(graphIn.plugins, s.appliedPlugins()...)
-				graphIn.boms = append(graphIn.boms, a.mavenBoms(b, gp, s)...)
+				own := func(at int) bool { return s.reach(at).root }
+				graphIn.projectDeps = append(graphIn.projectDeps, s.projectDeps(own)...)
+				graphIn.plugins = append(graphIn.plugins, s.pluginsWhere(own)...)
+				graphIn.boms = append(graphIn.boms, a.mavenBoms(b, gp, s, own)...)
 			}
+			graphIn.own = len(graphIn.deps)
 			if gp.path != ":" && b.rootScript != nil {
-				graphIn.inherit(a, b)
+				graphIn.inherit(a, b, gp.path)
 			}
 			if locked != nil && !changesResolution(b, scripts) {
 				if _, why := lockUnfit(locked, graphIn); why != "" {
@@ -376,6 +389,9 @@ func (a *Adapter) loadGradle(root string, files []string, warnings *[]string) []
 			a.setCreds(gp.manifest, creds)
 			a.setProxy(gp.manifest, proxies)
 			a.setGradleProject(gp.manifest, b.dir, gp.path)
+			if gp.bare {
+				continue
+			}
 			projects = append(projects, project)
 		}
 	}
@@ -400,13 +416,19 @@ type handlerFilter struct{ key, rules string }
 
 // add adds the declarations s makes in the given scopes.
 func (h *repoHandler) add(s *script, scopes ...repoScope) {
+	h.addWhere(s, func(_ int, scope repoScope) bool { return slices.Contains(scopes, scope) })
+}
+
+// addWhere adds the declarations of s that takes picks, by a token of them and
+// their scope.
+func (h *repoHandler) addWhere(s *script, takes func(at int, scope repoScope) bool) {
 	if s == nil {
 		return
 	}
 	repos, filters := s.repoDecls()
 	key := func(block int) string { return s.path + "\x00" + strconv.Itoa(block) }
 	for _, r := range repos {
-		if !slices.Contains(scopes, r.scope) {
+		if !takes(r.tok, r.scope) {
 			continue
 		}
 		d := handlerDecl{ref: r.ref, from: s.path}
@@ -416,7 +438,7 @@ func (h *repoHandler) add(s *script, scopes ...repoScope) {
 		h.decls = append(h.decls, d)
 	}
 	for _, f := range filters {
-		if slices.Contains(scopes, f.scope) {
+		if takes(s.openBrace(f.block), f.scope) {
 			h.filters = append(h.filters, handlerFilter{key(f.block), f.rules})
 		}
 	}
@@ -464,7 +486,10 @@ func gradleRepos(b *gradleBuild, gp *gradleProject, warn func(string)) projectRe
 	var pr projectRepos
 	var project, settings, plugins, script repoHandler
 	if gp.path != ":" {
-		project.add(b.rootScript, scopeAll, scopeChildren)
+		root := b.rootScript
+		project.addWhere(root, func(at int, scope repoScope) bool {
+			return scope == scopeAll || scope == scopeChildren || scope == scopeProject && root.reach(at).takes(gp.path)
+		})
 	}
 	project.add(gp.script, scopeProject, scopeAll)
 	script.add(gp.script, scopeScript)
@@ -720,15 +745,60 @@ func (in *gradleGraphInput) add(dep ecosystem.Dependency, constraint bool) {
 	in.deps = append(in.deps, dep)
 }
 
-// inherit adds what the root script gives every subproject.
-func (in *gradleGraphInput) inherit(a *Adapter, b *gradleBuild) {
+// declare adds the declaration d of s, which names deps.
+func (in *gradleGraphInput) declare(s *script, d gdecl, deps []ecosystem.Dependency) {
+	for _, dep := range deps {
+		if d.kind == "platform" {
+			if in.platforms == nil {
+				in.platforms = map[int]gradlePlatform{}
+			}
+			in.platforms[len(in.deps)] = gradlePlatform{d.conf, d.enforced}
+		}
+		if d.plugin && s.notApplied(d.at) {
+			if in.notApplied == nil {
+				in.notApplied = map[string]bool{}
+			}
+			in.notApplied[dep.Name] = true
+		}
+		in.add(dep, s.inBlock(d.at, "constraints"))
+	}
+	if d.kind != "platform" || len(deps) > 0 && deps[0].EffectiveSpec != "" {
+		return
+	}
+	if strings.HasSuffix(d.accessor, "SpringBootPlugin.BOM_COORDINATES") {
+		in.bootBOMs = append(in.bootBOMs, gradlePlatform{d.conf, d.enforced})
+		return
+	}
+	in.unread = append(in.unread, gradleUnread{d.conf, "guget cannot read the platform at " + s.place(d.at)})
+}
+
+// inherit adds what the root script gives the project at path.
+func (in *gradleGraphInput) inherit(a *Adapter, b *gradleBuild, path string) {
 	s := b.rootScript
 	for _, d := range s.decls() {
-		if !d.plugin && s.forEvery(d.at) {
-			for _, dep := range a.gradleDependencies(b, b.projects[0], s, d) {
-				in.add(dep, s.inBlock(d.at, "constraints"))
-			}
+		if d.plugin {
+			continue
+		}
+		switch reach := s.reach(d.at); {
+		case reach.takes(path):
+			in.declare(s, d, a.gradleDependencies(b, b.projects[0], s, d))
+		case reach.unread != "":
+			in.unread = append(in.unread, gradleUnread{d.conf, unreadReach(reach)})
 		}
 	}
-	in.plugins = append(in.plugins, s.pluginsWhere(s.forEvery)...)
+	takes := func(at int) bool { return s.reach(at).takes(path) }
+	in.projectDeps = append(in.projectDeps, s.projectDeps(takes)...)
+	in.plugins = append(in.plugins, s.pluginsWhere(takes)...)
+	in.boms = append(in.boms, a.mavenBoms(b, b.projects[0], s, takes)...)
+}
+
+// notApplied reports whether the plugin declaration at token i ends in apply
+// false.
+func (s *script) notApplied(i int) bool {
+	for i++; i < len(s.toks) && s.toks[i].kind != tNL; i++ {
+		if s.isIdent(i, "apply") && (s.isIdent(i+1, "false") || s.isPunct(i+1, "(") && s.isIdent(i+2, "false")) {
+			return true
+		}
+	}
+	return false
 }

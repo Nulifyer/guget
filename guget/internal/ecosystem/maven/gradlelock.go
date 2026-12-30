@@ -667,7 +667,7 @@ func (a *Adapter) gradleLockInputs(project ecosystem.Project, ref gradleRef, rea
 	if !locking {
 		return nil, refuse("guget finds no dependencyLocking in the build scripts")
 	}
-	if len(s.projectDeps()) > 0 {
+	if len(s.projectDeps(func(int) bool { return true })) > 0 {
 		return nil, refuse("the project depends on other projects of the build")
 	}
 	// Plugins: the project's, those the root script applies to every
@@ -721,6 +721,9 @@ func (a *Adapter) gradleLockInputs(project ecosystem.Project, ref gradleRef, rea
 			if s.underBlock(d.at, outer) {
 				return nil, refuse("%s declares dependencies in %s { }", filepath.Base(s.path), outer)
 			}
+		}
+		if s.reach(d.at).others() {
+			return nil, refuse("%s declares dependencies for other projects", filepath.Base(s.path))
 		}
 		conf := s.toks[d.at].text
 		if !declaringConfs[conf] {
@@ -806,6 +809,8 @@ func checkScript(s *script, own bool) error {
 			return refuse("%s applies a script plugin", name)
 		case !own && t.text == "dependencies" && (s.underBlock(i, "allprojects") || s.underBlock(i, "subprojects")):
 			return refuse("%s declares dependencies for every project", name)
+		case !own && t.text == "dependencies" && s.isPunct(i+1, "{") && i+2 < len(s.toks) && s.reach(i+2).others():
+			return refuse("%s declares dependencies for other projects", name)
 		}
 	}
 	return nil

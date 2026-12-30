@@ -86,10 +86,11 @@ func attr(attrs map[string]any, name string) string {
 	return s
 }
 
-// gmmConsumer is what the project's runtime classpath asks of a variant.
+// gmmConsumer is what one of the project's classpaths asks of a variant.
 type gmmConsumer struct {
 	android  bool
 	platform bool // the dependency asks for a platform (category platform)
+	api      bool // for a compile classpath
 }
 
 // score rates variant v for consumer c: -1 when it does not fit, else
@@ -103,13 +104,19 @@ func (c gmmConsumer) score(v gmmVariant) int {
 	case !c.platform && category != "" && category != "library":
 		return -1
 	}
-	if usage := attr(v.Attributes, "org.gradle.usage"); usage != "" && usage != "java-runtime" && usage != "java-runtime-jars" {
+	usage := attr(v.Attributes, "org.gradle.usage")
+	if c.api && (usage == "java-api" || usage == "java-api-jars") {
+		usage = "java-runtime" // the one asked for
+	} else if c.api && usage == "java-runtime" {
+		usage = "java-runtime-jars" // taken when there is no better
+	}
+	if usage != "" && usage != "java-runtime" && usage != "java-runtime-jars" {
 		if !c.platform || usage != "java-api" {
 			return -1
 		}
 	}
 	s := 1
-	if attr(v.Attributes, "org.gradle.usage") == "java-runtime" {
+	if usage == "java-runtime" {
 		s += 2
 	}
 	switch attr(v.Attributes, "org.jetbrains.kotlin.platform.type") {

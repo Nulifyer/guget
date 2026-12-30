@@ -59,25 +59,49 @@ type gradleGraphInput struct {
 	// constraints are the indexes in deps of those in a constraints block,
 	// which set a version without bringing the module in.
 	constraints map[int]bool
-	// every has the deps and constraints a root script gives the subprojects,
-	// nil without one.
-	every *gradleGraphInput
+	// platforms are how those of deps that are platforms are declared, by
+	// index, and bootBOMs the platforms named by SpringBootPlugin's constant.
+	platforms map[int]gradlePlatform
+	bootBOMs  []gradlePlatform
+	// notApplied are the plugins declared with apply false.
+	notApplied map[string]bool
+	// given are the script's declarations for other projects.
+	given []gradleGiven
+	// unread are what else may take part that guget cannot read.
+	unread []gradleUnread
+	// own is how many of deps, the first ones, the project's scripts declare
+	// themselves. The root script's blocks give it the rest.
+	own int
+	// bare is set for a project without a build script.
+	bare bool
 }
 
-// forOthers reports whether the declaration at token i of a root script is
-// in a block that configures other projects than the root, and forEvery
-// whether it is in one that configures the subprojects.
-func (s *script) forOthers(i int) bool {
-	return s.underBlock(i, "subprojects") || s.underBlock(i, "configure") || s.underBlock(i, "project")
+// gradlePlatform is the configuration a platform is declared in, and whether
+// it is an enforcedPlatform, whose versions win over higher ones.
+type gradlePlatform struct {
+	conf     string
+	enforced bool
 }
 
-func (s *script) forEvery(i int) bool {
-	return s.underBlock(i, "subprojects") || s.underBlock(i, "allprojects")
+// gradleGiven is a declaration, d, for the projects reach names. It is one of
+// deps, or a constraint on them.
+type gradleGiven struct {
+	deps       []ecosystem.Dependency
+	constraint bool
+	d          gdecl
+	reach      gradleReach
 }
+
+// gradleUnread is why guget does not know what is declared in configuration
+// conf.
+type gradleUnread struct{ conf, why string }
 
 // gradleProjectDep is a project(":path") or projects.x.y dependency.
 type gradleProjectDep struct {
 	kind string
+	// platform is set for platform(project(":x")), and enforced for an
+	// enforcedPlatform.
+	platform, enforced bool
 	// path is the project path (":core:data"), or the type-safe accessor
 	// (projects.core.data) for the graph to resolve.
 	path, accessor string
@@ -123,6 +147,25 @@ func gradleRuntimeKind(kind string, boot bool) bool {
 	return false
 }
 
+// gradleAPIKind reports whether a dependency declared in configuration kind of
+// a project is on the compile classpath of the projects that use it.
+func gradleAPIKind(kind string) bool {
+	return kind == "api" || kind == "compileOnlyApi" || kind == "compile" || strings.HasSuffix(kind, "Api") && gradleRuntimeKind(kind, false)
+}
+
+// managedKind is the kind of a version the dependency-management plugin sets:
+// dependencyManagement { dependencies { dependency "g:a:v" } }.
+const managedKind = "dependency"
+
+// cutVersion splits group:artifact:version.
+func cutVersion(coord string) (name, version string, ok bool) {
+	i := strings.LastIndex(coord, ":")
+	if i < 0 {
+		return "", "", false
+	}
+	return coord[:i], coord[i+1:], true
+}
+
 // projectAccessor is the type-safe accessor Gradle generates for a
 // project path: ":core:data-sync" is projects.core.dataSync.
 func projectAccessor(path string) string {
@@ -147,17 +190,22 @@ func projectAccessor(path string) string {
 }
 
 // projectDeps lists the project dependencies the script declares in its
-// dependencies block: project(":x"), project(path: ":x"), and
-// projects.x.y.
-func (s *script) projectDeps() []gradleProjectDep {
+// dependencies blocks, of the statements takes picks: project(":x"),
+// project(path: ":x"), and projects.x.y, also inside platform(...).
+func (s *script) projectDeps(takes func(at int) bool) []gradleProjectDep {
 	var out []gradleProjectDep
 	for i, t := range s.toks {
-		if t.kind != tIdent || !s.statementStart(i) || !s.inBlock(i, "dependencies") || excludedConfs[t.text] {
+		if t.kind != tIdent || !s.statementStart(i) || !s.inBlock(i, "dependencies") || excludedConfs[t.text] || !takes(i) {
 			continue
 		}
 		j := i + 1
 		if s.isPunct(j, "(") {
 			j = s.skipNL(j + 1)
+		}
+		dep := gradleProjectDep{kind: t.text}
+		if (s.isIdent(j, "platform") || s.isIdent(j, "enforcedPlatform")) && s.isPunct(j+1, "(") {
+			dep.platform, dep.enforced = true, s.isIdent(j, "enforcedPlatform")
+			j = s.skipNL(j + 2)
 		}
 		switch {
 		case s.isIdent(j, "project") && s.isPunct(j+1, "("):
@@ -166,11 +214,13 @@ func (s *script) projectDeps() []gradleProjectDep {
 				k += 2
 			}
 			if s.isStr(k) && !s.toks[k].interp && strings.HasPrefix(s.toks[k].text, ":") {
-				out = append(out, gradleProjectDep{kind: t.text, path: s.toks[k].text})
+				dep.path = s.toks[k].text
+				out = append(out, dep)
 			}
 		case s.isIdent(j, "projects") && s.isPunct(j+1, "."):
 			chain, _ := s.identChain(j)
-			out = append(out, gradleProjectDep{kind: t.text, accessor: chain})
+			dep.accessor = chain
+			out = append(out, dep)
 		}
 	}
 	return out
@@ -181,6 +231,7 @@ func (s *script) projectDeps() []gradleProjectDep {
 // Catalog aliases are left to the declarations Load reads.
 func (s *script) appliedPlugins() []string { return s.pluginsWhere(func(int) bool { return true }) }
 
+// pluginsWhere are the appliedPlugins of the statements takes picks.
 func (s *script) pluginsWhere(takes func(at int) bool) []string {
 	var out []string
 	for i, t := range s.toks {
@@ -210,11 +261,12 @@ func (s *script) pluginsWhere(takes func(at int) bool) []string {
 
 // mavenBoms lists the BOMs the dependency-management plugin imports:
 // mavenBom "g:a:v" or mavenBom("g:a:${v}") in dependencyManagement {
-// imports { } }, the version looked up as a declaration's is.
-func (a *Adapter) mavenBoms(b *gradleBuild, gp *gradleProject, s *script) []string {
+// imports { } }, the version looked up as a declaration's is, of the
+// statements takes picks.
+func (a *Adapter) mavenBoms(b *gradleBuild, gp *gradleProject, s *script, takes func(at int) bool) []string {
 	var out []string
 	for i, t := range s.toks {
-		if t.kind != tIdent || t.text != "mavenBom" || !s.inBlock(i, "imports") || !s.underBlock(i, "dependencyManagement") {
+		if t.kind != tIdent || t.text != "mavenBom" || !s.inBlock(i, "imports") || !s.underBlock(i, "dependencyManagement") || !takes(i) {
 			continue
 		}
 		j := i + 1
@@ -249,12 +301,21 @@ type gradleResolver struct {
 	// android is set for an Android project, whose classpath takes a
 	// library's Android variant.
 	android bool
+	// api is set for a compile classpath, which has only what a library's
+	// users compile against.
+	api bool
+	// constraints is set to draw a line in the graph also from what
+	// constrains a module, when the module is in it.
+	constraints bool
 	// forced are versions nothing else can move: strict declarations and
 	// the dependency-management plugin's BOMs. managedExcl are the
 	// exclusions those BOMs give a module, which apply below it wherever it
 	// is.
 	forced      map[string]string
 	managedExcl map[string][]exclusion
+	// forcedBy names what forces a version of forced, when it is not a
+	// declaration.
+	forcedBy map[string]string
 	// locked are the versions of the configuration being resolved in an
 	// outdated gradle.lockfile, which stay while the declarations allow it.
 	locked map[string]string
@@ -275,6 +336,8 @@ type gradleEdge struct {
 	// platform is set for a dependency on a platform, whose constraints
 	// apply instead of its dependencies.
 	platform bool
+	// enforced is set for an enforced platform, whose versions win.
+	enforced bool
 	// constraint is set for a constraint the project itself declares, and
 	// added for a dependency its plugins add.
 	constraint, added bool
@@ -311,6 +374,9 @@ func (gr *gradleResolver) moduleDeps(ctx context.Context, key, version string, p
 	if platform {
 		id += ":platform"
 	}
+	if gr.api {
+		id += ":api"
+	}
 	gr.mu.Lock()
 	out, done := gr.deps[id]
 	gr.mu.Unlock()
@@ -321,7 +387,7 @@ func (gr *gradleResolver) moduleDeps(ctx context.Context, key, version string, p
 	g := gav{group, artifact, version}
 	repos := gr.reposOf(key)
 	if f := gr.moduleMetadata(ctx, repos, g); f != nil {
-		if v := (gmmConsumer{android: gr.android, platform: platform}).variant(f); v != nil {
+		if v := (gmmConsumer{android: gr.android, platform: platform, api: gr.api}).variant(f); v != nil {
 			out = gmmEdges(v)
 		}
 	} else if err := ctx.Err(); err != nil {
@@ -330,7 +396,7 @@ func (gr *gradleResolver) moduleDeps(ctx context.Context, key, version string, p
 		m, err := gr.r.effective(ctx, g, repos, map[string]bool{})
 		switch {
 		case err == nil:
-			out = pomEdges(m, platform)
+			out = pomEdges(m, platform, gr.api)
 		case ctx.Err() != nil:
 			return out, ctx.Err()
 		case !errors.Is(err, errBadPOM):
@@ -361,6 +427,7 @@ func gmmEdges(v *gmmVariant) moduleEdges {
 		switch attr(d.Attributes, "org.gradle.category") {
 		case "platform", "enforced-platform":
 			e.platform = true
+			e.enforced = attr(d.Attributes, "org.gradle.category") == "enforced-platform"
 		}
 		out.deps = append(out.deps, e)
 	}
@@ -373,13 +440,18 @@ func gmmEdges(v *gmmVariant) moduleEdges {
 }
 
 // pomEdges are what POM model m brings to the runtime classpath: its
-// compile and runtime dependencies, and, as a platform, the versions it
-// manages as constraints.
-func pomEdges(m *model, platform bool) moduleEdges {
+// compile and runtime dependencies, or with api to a compile classpath,
+// which has no runtime ones. As a platform, the versions it manages are
+// constraints.
+func pomEdges(m *model, platform, api bool) moduleEdges {
 	var out moduleEdges
 	for _, d := range m.deps {
 		switch d.scope {
-		case "", "compile", "runtime":
+		case "", "compile":
+		case "runtime":
+			if api {
+				continue
+			}
 		default:
 			continue
 		}
@@ -495,13 +567,21 @@ const maxGradleRounds = 32
 func (gr *gradleResolver) resolve(ctx context.Context, roots []gradleEdge, projects map[string][]gradleEdge) (ecosystem.Graph, error) {
 	selected := map[string]string{}
 	var order []string
-	var edges []resolvedEdge
+	var edges, constrained []resolvedEdge
+	choose := func(key string, specs, constraints []string, enforced map[string]string) string {
+		if v := enforced[key]; v != "" && gr.forced[key] == "" {
+			return v
+		}
+		return gr.choose(ctx, key, specs, constraints)
+	}
 	for range maxGradleRounds {
 		specs := map[string][]string{}
 		constraints := map[string][]string{}
+		enforced := map[string]string{} // by enforced platforms
+		constrained = nil
 		type node struct {
-			key      string
-			platform bool
+			key                string
+			platform, enforced bool
 		}
 		excl := map[node][]exclusion{}
 		reached := map[string]bool{}
@@ -529,7 +609,7 @@ func (gr *gradleResolver) resolve(ctx context.Context, roots []gradleEdge, proje
 			}
 			below := append(slices.Clone(fromExcl), e.excl...)
 			below = append(below, gr.managedExcl[e.key]...)
-			n := node{e.key, e.platform}
+			n := node{e.key, e.platform, e.enforced}
 			old, ok := excl[n]
 			if !ok {
 				excl[n] = below
@@ -562,12 +642,19 @@ func (gr *gradleResolver) resolve(ctx context.Context, roots []gradleEdge, proje
 			sem := make(chan struct{}, maxModelFetches)
 			for i, it := range batch {
 				if strings.HasPrefix(it.key, ":") {
-					found[i].deps = projects[it.key]
+					for _, e := range projects[it.key] {
+						switch {
+						case e.constraint:
+							found[i].constraints = append(found[i].constraints, e)
+						case !it.platform || e.platform:
+							found[i].deps = append(found[i].deps, e)
+						}
+					}
 					continue
 				}
 				v, ok := selected[it.key]
 				if !ok {
-					v = gr.choose(ctx, it.key, specs[it.key], constraints[it.key])
+					v = choose(it.key, specs[it.key], constraints[it.key], enforced)
 				}
 				if !isPlainVersion(v) {
 					continue // a version no repository resolved
@@ -586,6 +673,9 @@ func (gr *gradleResolver) resolve(ctx context.Context, roots []gradleEdge, proje
 				return ecosystem.Graph{}, err
 			}
 			for i, it := range batch {
+				for _, c := range found[i].constraints {
+					constrained = append(constrained, resolvedEdge{from: it.key, to: c.key, spec: c.spec})
+				}
 				if used[i] != "" && used[i] == gr.locked[it.key] {
 					// It is as locked, so what it brings in is what the
 					// lockfile has, whatever rules led to that.
@@ -598,6 +688,9 @@ func (gr *gradleResolver) resolve(ctx context.Context, roots []gradleEdge, proje
 				}
 				for _, c := range found[i].constraints {
 					constraints[c.key] = append(constraints[c.key], c.spec)
+					if it.enforced && isPlainVersion(c.spec) && (enforced[c.key] == "" || compareVersions(c.spec, enforced[c.key]) > 0) {
+						enforced[c.key] = c.spec
+					}
 				}
 				for _, e := range found[i].deps {
 					visit(it.key, it.excl, e)
@@ -607,7 +700,7 @@ func (gr *gradleResolver) resolve(ctx context.Context, roots []gradleEdge, proje
 		next := map[string]string{}
 		for _, key := range order {
 			if !strings.HasPrefix(key, ":") {
-				next[key] = gr.choose(ctx, key, specs[key], constraints[key])
+				next[key] = choose(key, specs[key], constraints[key], enforced)
 			}
 		}
 		stable := len(next) == len(selected)
@@ -648,7 +741,41 @@ func (gr *gradleResolver) resolve(ctx context.Context, roots []gradleEdge, proje
 			b.require(from, to, e.spec)
 		}
 	}
+	if gr.constraints {
+		gr.drawConstraints(b, index, constrained)
+	}
 	return b.g, nil
+}
+
+// drawConstraints adds the constraints between nodes of b as requirements,
+// where they ask for more than what is there, and what forces a version.
+func (gr *gradleResolver) drawConstraints(b *graphBuilder, index map[string]int, constrained []resolvedEdge) {
+	for key, by := range gr.forcedBy {
+		if to, ok := index[key]; ok {
+			name, version, bom := cutVersion(by)
+			if !bom {
+				name = by
+			}
+			from := b.node(name, version)
+			if !bom {
+				b.g.Nodes[from].Local, b.g.Nodes[from].Manifest = true, gr.project.Manifest
+			}
+			b.require(from, to, gr.forced[key])
+		}
+	}
+	for _, c := range constrained {
+		from, ok := index[c.from]
+		to, brought := index[c.to]
+		if !ok || !brought {
+			continue
+		}
+		at := slices.IndexFunc(b.g.Nodes[from].Requires, func(e ecosystem.Edge) bool { return e.Node == to })
+		if at < 0 {
+			b.require(from, to, c.spec)
+		} else if e := &b.g.Nodes[from].Requires[at]; isPlainVersion(c.spec) && (e.Spec == "" || isPlainVersion(e.Spec) && compareVersions(c.spec, e.Spec) > 0) {
+			e.Spec = c.spec
+		}
+	}
 }
 
 // gradleTree is what the trees of one Gradle project resolve from.
@@ -663,15 +790,19 @@ type gradleTree struct {
 	// plugins add.
 	boot   bool
 	stdlib []ecosystem.Dependency
-	// boms are the BOMs the dependency-management plugin applies.
-	boms []string
+	// boms are the BOMs the dependency-management plugin applies. managed is
+	// set when a project applies that plugin, and bootBOM is Spring Boot's
+	// own BOM at the version of its plugin.
+	boms    []string
+	managed bool
+	bootBOM string
 }
 
 func (a *Adapter) newGradleTree(project ecosystem.Project) *gradleTree {
 	ref := a.gradleTarget(project)
 	t := &gradleTree{inputs: a.gradleInputsOf(ref.dir), accessors: map[string]string{}, gradleResolver: &gradleResolver{
 		a: a, r: a.newMavenResolver(project), project: project, failed: map[string]error{},
-		forced: map[string]string{}, managedExcl: map[string][]exclusion{}, deps: map[string]moduleEdges{}, repos: map[string][]string{},
+		forced: map[string]string{}, forcedBy: map[string]string{}, managedExcl: map[string][]exclusion{}, deps: map[string]moduleEdges{}, repos: map[string][]string{},
 	}}
 	if t.self = t.inputs[ref.path]; t.self == nil {
 		t.self = &gradleGraphInput{deps: project.Dependencies}
@@ -694,7 +825,7 @@ func (a *Adapter) newGradleTree(project ecosystem.Project) *gradleTree {
 			if d.Kind != "plugin" {
 				continue
 			}
-			if in == t.self {
+			if in == t.self && !in.notApplied[d.Name] {
 				applied[d.Name] = true
 			}
 			if _, ok := pluginVersion[d.Name]; !ok && isPlainVersion(d.EffectiveSpec) {
@@ -712,9 +843,13 @@ func (a *Adapter) newGradleTree(project ecosystem.Project) *gradleTree {
 	// The dependency-management plugin manages every module, direct or
 	// not, as Maven's dependencyManagement does: Spring Boot's BOM when
 	// Spring Boot's plugin is applied, and the BOMs it imports.
-	if applied["io.spring.dependency-management"] {
-		if v := pluginVersion["org.springframework.boot"]; t.boot && v != "" {
-			t.boms = append(t.boms, "org.springframework.boot:spring-boot-dependencies:"+v)
+	t.managed = applied["io.spring.dependency-management"]
+	if v := pluginVersion["org.springframework.boot"]; v != "" {
+		t.bootBOM = "org.springframework.boot:spring-boot-dependencies:" + v
+	}
+	if t.managed {
+		if t.boot && t.bootBOM != "" {
+			t.boms = append(t.boms, t.bootBOM)
 		}
 		t.boms = append(t.boms, t.self.boms...)
 	}
@@ -731,11 +866,19 @@ func (a *Adapter) newGradleTree(project ecosystem.Project) *gradleTree {
 // manage reads the BOMs that decide versions for the whole project. What
 // an outdated lockfile has was decided by them already.
 func (t *gradleTree) manage(ctx context.Context) {
+	if t.managed {
+		for _, d := range t.self.deps {
+			// dependencyManagement { dependencies { dependency "g:a:v" } }
+			if _, ok := t.forced[d.Name]; d.Kind == managedKind && !ok && t.locked[d.Name] == "" && isPlainVersion(d.EffectiveSpec) {
+				t.forced[d.Name], t.forcedBy[d.Name] = d.EffectiveSpec, "dependencyManagement"
+			}
+		}
+	}
 	for _, coord := range t.boms {
 		for _, d := range t.bomManaged(ctx, coord) {
 			key := d.group + ":" + d.artifact
 			if _, ok := t.forced[key]; !ok && t.locked[key] == "" {
-				t.forced[key] = d.version
+				t.forced[key], t.forcedBy[key] = d.version, coord
 				t.managedExcl[key] = d.exclusions
 			}
 		}
@@ -747,7 +890,10 @@ func (t *gradleTree) manage(ctx context.Context) {
 // runtime classpath it is.
 func (t *gradleTree) roots(wants func(kind string) bool) (roots []gradleEdge, projects map[string][]gradleEdge) {
 	projects = map[string][]gradleEdge{}
-	runtime := func(kind string) bool { return gradleRuntimeKind(kind, t.boot) }
+	linked := func(kind string) bool { return gradleRuntimeKind(kind, t.boot) }
+	if t.api {
+		linked = gradleAPIKind
+	}
 	var declared func(in *gradleGraphInput, extra []ecosystem.Dependency, wants func(string) bool) []gradleEdge
 	expand := func(path string) {
 		if _, ok := projects[path]; ok {
@@ -755,7 +901,7 @@ func (t *gradleTree) roots(wants func(kind string) bool) (roots []gradleEdge, pr
 		}
 		projects[path] = nil // against cycles
 		if in := t.inputs[path]; in != nil {
-			projects[path] = declared(in, nil, runtime)
+			projects[path] = declared(in, nil, linked)
 		}
 	}
 	declared = func(in *gradleGraphInput, extra []ecosystem.Dependency, wants func(string) bool) []gradleEdge {
@@ -764,16 +910,33 @@ func (t *gradleTree) roots(wants func(kind string) bool) (roots []gradleEdge, pr
 			switch {
 			case d.Kind == "platform":
 				// The platform shows in the tree; its constraints do not.
-				out = append(out, gradleEdge{key: d.Name, spec: d.EffectiveSpec, platform: true})
+				if p := in.platforms[i]; p.conf == "" || wants(p.conf) {
+					if p.enforced && isPlainVersion(d.EffectiveSpec) {
+						t.forced[d.Name] = d.EffectiveSpec
+					}
+					out = append(out, gradleEdge{key: d.Name, spec: d.EffectiveSpec, platform: true, enforced: p.enforced})
+				}
 			case in.constraints[i]:
 				if wants(d.Kind) {
 					out = append(out, gradleEdge{key: d.Name, spec: d.EffectiveSpec, constraint: true})
 				}
 			case wants(d.Kind):
+				if in == t.self && t.managed && i < len(in.deps) && isPlainVersion(d.EffectiveSpec) {
+					// The dependency-management plugin lets the project's own
+					// declaration decide.
+					t.forced[d.Name] = d.EffectiveSpec
+					delete(t.forcedBy, d.Name)
+				}
 				if v, ok := pinnedVersion(d.EffectiveSpec); ok && d.Pinned {
 					t.forced[d.Name] = v
+					delete(t.forcedBy, d.Name)
 				}
 				out = append(out, gradleEdge{key: d.Name, spec: d.EffectiveSpec})
+			}
+		}
+		for _, p := range in.bootBOMs {
+			if name, version, ok := cutVersion(t.bootBOM); ok && wants(p.conf) {
+				out = append(out, gradleEdge{key: name, spec: version, platform: true, enforced: p.enforced})
 			}
 		}
 		for _, pd := range in.projectDeps {
@@ -784,7 +947,7 @@ func (t *gradleTree) roots(wants func(kind string) bool) (roots []gradleEdge, pr
 			if path == "" || !wants(pd.kind) {
 				continue
 			}
-			out = append(out, gradleEdge{key: path})
+			out = append(out, gradleEdge{key: path, platform: pd.platform, enforced: pd.enforced})
 			expand(path)
 		}
 		return out
