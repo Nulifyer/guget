@@ -125,7 +125,7 @@ func needsJobs(projects []*ecoProject, originals map[*ecoProject]*ecoProject) []
 	var jobs []settleJob
 	for _, rows := range packageListRows(projects, projects, true, "") {
 		for _, row := range rows {
-			if r := row.eco; readsNeeds(r.project()) && r.settles() && row.err == nil {
+			if r := row.eco; readsNeeds(r.project()) && r.updates() && row.err == nil {
 				jobs = append(jobs, settleJob{key: settledKey{ecoRef{originals[r.refs[0].project], r.refs[0].index}, true}, refs: r.refs, pastHold: r.Update == ""})
 			}
 		}

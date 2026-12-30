@@ -12,8 +12,9 @@ import (
 // A row first shows its package's own target. What u writes can be lower, or
 // nothing, once the packages and projects it shares versions with have had
 // their say (model.Settle). That takes too long for the event loop, so each
-// row with an update is settled off it, as u settles it, on a copy of what is
-// known. The rows then change in place, all at once.
+// row with an update, and each that others may keep from one, is settled off it,
+// as u settles it, on a copy of what is known. The rows then change in place,
+// all at once.
 
 // settledKey is a row of a view: its first declaration, and whether the row
 // is of All Projects.
@@ -60,9 +61,12 @@ func (r *ecoRow) judged() *ecoRow {
 	return &ecoRow{Row: *r.own, refs: r.refs}
 }
 
-// settles reports whether u may write something else than the row shows: it
-// has an update to write.
-func (r *ecoRow) settles() bool {
+// settles reports whether the row is one to settle: u may write something else
+// than it shows, or it may not show what keeps it.
+func (r *ecoRow) settles() bool { return r.updates() || r.keptByOthers() }
+
+// updates reports whether the row has an update for u to write.
+func (r *ecoRow) updates() bool {
 	return r.State != model.Loading && (r.Update != "" || r.PastHold != "") && !allReadOnly(r.refs)
 }
 
@@ -72,6 +76,14 @@ func (r *ecoRow) settled(s settledRow) bool {
 		return false
 	}
 	own, was := r.judged().Row, r.own
+	if own.Update == "" && own.PastHold == "" {
+		if r.own != nil || s.kept == "" || own.Stable != "" {
+			return false
+		}
+		r.ownWidth = style.Width(availableText(&own))
+		r.own, r.Row = &own, own.Kept(s.kept)
+		return true
+	}
 	limits := s.limits
 	if limits == nil {
 		limits = own.Limits
@@ -163,6 +175,10 @@ func (m *App) settleRows() {
 func (s settledRow) among(to map[*ecoProject]*ecoProject) settledRow {
 	up := s.up.among(to)
 	s.up = &up
+	if s.picked != nil {
+		picked := s.picked.among(to)
+		s.picked = &picked
+	}
 	return s
 }
 
@@ -182,7 +198,7 @@ func (m *App) settleJobs(rows []*ecoRow, all bool) ([]*ecoProject, []settleJob) 
 	projects, copies := m.projectCopies()
 	jobs := make([]settleJob, len(rows))
 	for i, r := range rows {
-		jobs[i] = settleJob{key: settledKey{r.refs[0], all}, refs: refsAmong(r.refs, copies), pastHold: r.Update == "",
+		jobs[i] = settleJob{key: settledKey{r.refs[0], all}, refs: refsAmong(r.refs, copies), pastHold: goesPastHold(r.Row),
 			failed: r.State == model.Failed}
 	}
 	return projects, jobs
@@ -210,6 +226,11 @@ func (m *App) rowsSettled(msg rowsSettledMsg) {
 // detail panel.
 func (m *App) showSettledAgain() {
 	if !m.showSettled(m.packages.rows) {
+		if at := m.packages.cursor; at < len(m.packages.rows) && m.packages.rows[at].eco != nil && m.packages.rows[at].eco.judged().keptByOthers() {
+			offset := m.detail.vp.YOffset()
+			m.refreshDetail() // detailStops had no answer yet
+			m.detail.vp.SetYOffset(offset)
+		}
 		return
 	}
 	var selected *ecoRow

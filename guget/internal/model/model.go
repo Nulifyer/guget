@@ -987,6 +987,19 @@ func (r *Row) splitUpdate(policy updates.Policy) (shown string) {
 	return ""
 }
 
+// Kept is r, which has nothing newer of its own to offer, as one that others
+// keep from version.
+func (r *Row) Kept(version string) Row {
+	s := *r
+	s.Stable, s.HeldBack = version, true
+	s.Offer.LatestChange = ecosystem.UpdateType(r.Versioning(), r.Current, version)
+	s.TargetPublished = time.Time{}
+	if r.Assessment != nil {
+		s.TargetPublished = publishedOf(r.Versioning(), r.Assessment.Versions, version)
+	}
+	return s
+}
+
 // CoveredByHold reports whether ref's hold already allows target in a form
 // a rewrite would keep as it is ("5.4.x" for 5.4.5) or cannot keep
 // (">=3.0.0 <3.3.0"), and the adapter cannot move the lockfile to it

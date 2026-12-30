@@ -228,8 +228,11 @@ type settledRow struct {
 	unanswered string
 	// reads are the moves u reads the needs of before it writes (toRead).
 	reads ecoUpdate
-	// up is all that u does, for the detail panel.
-	up *ecoUpdate
+	// kept is the newest version others keep it from when nothing is written.
+	kept string
+	// up is all that u does, and picked what v does with kept, for the detail
+	// panel.
+	up, picked *ecoUpdate
 }
 
 // settleRow is what u writes for the row of refs, among projects, as req asks
@@ -247,6 +250,17 @@ func settleRow(projects []*ecoProject, refs []ecoRef, req model.SettleRequest, p
 	}
 	if up.unanswered != "" || !pastHold && up.holdRefusal(func(path string) string { return path }) != "" {
 		return row, true
+	}
+	if len(up.edited) == 0 && len(up.stays) > 0 {
+		for _, move := range s.Moves {
+			if move.Own != "" && (row.kept == "" || ecosystem.Newer(move.Ref.Project.Adapter.Versioning(), move.Own, row.kept)) {
+				row.kept = move.Own
+			}
+		}
+		if row.kept != "" {
+			picked := settlePicked(projects, refs, row.kept, req.EveryProject)
+			row.picked = &picked
+		}
 	}
 	for i, move := range s.Moves {
 		row.to[i], row.compat[i] = move.To, move.Compat()
@@ -292,6 +306,14 @@ type singleUpdate struct {
 	failed []ecosystem.SourceProblem
 }
 
+// settlePicked settles version, picked for refs, whatever it needs.
+func settlePicked(projects []*ecoProject, refs []ecoRef, version string, everyProject bool) ecoUpdate {
+	up := settleEcoPackage(projects, refs, model.SettleRequest{Pick: exactPick(version),
+		Options: model.UpdateOptions{Exact: true, Downgrade: true}, Needs: model.IgnoreNeeds, EveryProject: everyProject})
+	up.picked = refs
+	return up
+}
+
 // updateOne decides an update of one package for the TUI and the CLI, which
 // differ only in how they ask and what they print. rel shows a path.
 func updateOne(projects []*ecoProject, req singleRequest, rel func(string) string) singleUpdate {
@@ -301,9 +323,7 @@ func updateOne(projects []*ecoProject, req singleRequest, rel func(string) strin
 		one.refusal, one.failed = one.holdRefusal(rel), unansweredOf(one.edited)
 		return one
 	}
-	one := singleUpdate{ecoUpdate: settleEcoPackage(projects, req.refs, model.SettleRequest{Pick: exactPick(req.version),
-		Options: model.UpdateOptions{Exact: true, Downgrade: true}, Needs: model.IgnoreNeeds, EveryProject: req.everyProject})}
-	one.picked = req.refs
+	one := singleUpdate{ecoUpdate: settlePicked(projects, req.refs, req.version, req.everyProject)}
 	one.refusal = cmp.Or(unwritable(req), one.holdRefusal(rel))
 	return one
 }

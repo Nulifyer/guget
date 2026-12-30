@@ -155,7 +155,7 @@ func (tc bulkCase) rowsApart(t *testing.T) (apart []string, rows int) {
 	for i, row := range shown {
 		own := row.eco.judged()
 		single := make([]string, len(own.refs))
-		if own.settles() && row.err == nil {
+		if own.updates() && row.err == nil {
 			if s, ok := settleRow(m.eco.projects, own.refs, keyRequest(every, own.Update == ""), own.Update == ""); ok {
 				single = s.to
 			}
@@ -322,7 +322,8 @@ func TestSortingKeepsWhatWasSettled(t *testing.T) {
 }
 
 // Logs what showing the versions u writes costs in a workspace of 300
-// projects of 41 packages, each with an update (go test -v). On the event loop
+// projects of 41 packages, each with an update, or each up to date with a
+// central version, which others may keep it at (go test -v). On the event loop
 // a rebuild gains "known", for rows settled before, or else "start" and later
 // "show"; "off it" is the run itself. Under the race detector it is
 // timedProjects.
@@ -337,9 +338,30 @@ func TestSettledRowTimes(t *testing.T) {
 		packages = append(packages, p)
 	}
 	projects := timedProjects()
-	start := time.Now()
-	m, root := manyProjectsAppWith(t, projects, packages)
-	t.Logf("%d projects loaded in %v", projects, time.Since(start).Round(time.Millisecond))
+	t.Run("updates", func(t *testing.T) {
+		start := time.Now()
+		m, root := manyProjectsAppWith(t, projects, packages)
+		t.Logf("%d projects loaded in %v", projects, time.Since(start).Round(time.Millisecond))
+		logSettledRowTimes(t, m, root)
+	})
+	t.Run("central versions, up to date", func(t *testing.T) {
+		references, versions := "", ""
+		current := slices.Clone(packages[len(packages)-41:])
+		for i, p := range current {
+			current[i].versions = p.versions[:2] // 3.0.0 is not for net8.0
+			references += `<PackageReference Include="` + p.id + `"/>`
+			versions += `<PackageVersion Include="` + p.id + `" Version="2.0.0"/>`
+		}
+		files := map[string]string{"Directory.Packages.props": `<Project>` + testCPMOn + `<ItemGroup>` + versions + `</ItemGroup></Project>`}
+		for i := range projects {
+			files[fmt.Sprintf("p%d/p%d.csproj", i, i)] = shapeProject(`<ItemGroup>` + references + `</ItemGroup>`)
+		}
+		m, _, root := newActionTestAppFiles(t, files, current)
+		logSettledRowTimes(t, m, root)
+	})
+}
+
+func logSettledRowTimes(t *testing.T, m *App, root string) {
 	took := func(n int, do func()) time.Duration {
 		start := time.Now()
 		for range n {
@@ -358,6 +380,9 @@ func TestSettledRowTimes(t *testing.T) {
 		done := make(chan ui.Event, 1)
 		m.send = func(e ui.Event) { done <- e }
 		start := took(1, m.settleRows)
+		if m.packages.settled.cancel == nil {
+			t.Fatalf("%s: no row to settle", view)
+		}
 		var msg ui.Event
 		off := took(1, func() { msg = <-done })
 		show := took(1, func() { m.rowsSettled(msg.(rowsSettledMsg)) })
@@ -366,6 +391,10 @@ func TestSettledRowTimes(t *testing.T) {
 		m.rebuildPackageRows()
 		m.packages.settled.known = found
 		known := took(20, func() { m.showSettled(m.packages.rows) })
+		t.Logf("%s: %d rows, one on the loop %v", view, len(found), took(3, func() {
+			e := m.packages.rows[m.firstSelectableRow()].eco
+			updateOne(m.eco.projects, m.keyRequest(e.judged(), e.refs, scopeSelected), m.relativePath)
+		}))
 		t.Logf("%s: rebuild %v, known %v, start %v, show %v, off it %v; draw %v, settled %v", view,
 			rebuild, known, start, show, off, draw, took(50, func() { m.Render() }))
 	}

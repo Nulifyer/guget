@@ -13,6 +13,7 @@ import (
 	"github.com/nulifyer/guget/internal/model"
 	ui "github.com/nulifyer/guget/internal/ui"
 	"github.com/nulifyer/guget/internal/ui/spinner"
+	"github.com/nulifyer/guget/internal/ui/text"
 )
 
 var (
@@ -314,4 +315,39 @@ func TestAnAnswerIsOfTheAppsProjects(t *testing.T) {
 	if up.settled[ecoRef{own, 0}].To != "2.0.0" || len(up.settled) != 1 {
 		t.Errorf("settled is %v", up.settled)
 	}
+}
+
+// A row that only another project keeps from a newer version is settled off the
+// event loop with the others. Until then the panel leaves the reason out.
+func TestAKeptRowIsSettledOffTheLoop(t *testing.T) {
+	bubble(func(t *testing.T) {
+		files := map[string]string{"Cargo.toml": "[workspace]\nmembers = [\"one\", \"two\"]\n\n[workspace.dependencies]\na = \"1.0.0\"\n",
+			"one/Cargo.toml": crate("one", "a = { workspace = true }"), "two/Cargo.toml": crate("two", "a = { workspace = true }")}
+		tc := bulkCase{files: files, answers: map[string]ecosystem.Assessment{"a": listing("2.0.0", "1.0.0"), "two a": listing("1.0.0")}}
+		tc.serve(t)
+		g := tc.opened(t)
+		g.selectPackage("a")
+		shows := func() (icon string, reason bool) {
+			g.m.refreshDetail()
+			return selectedRow(g.m).statusIcon(), strings.Contains(text.Strip(g.m.detail.vp.View()), "stays in one, not 2.0.0")
+		}
+		if icon, reason := shows(); icon != "⇑" || !reason {
+			t.Errorf("settled, it shows %s, the reason %v", icon, reason)
+		}
+		g.m.refreshRowsKeepingSelection()
+		if icon, reason := shows(); icon != "✓" || reason || g.m.detailUpdates != nil {
+			t.Errorf("before that, it shows %s, the reason %v; settled on the loop: %v", icon, reason, g.m.detailUpdates != nil)
+		}
+		g.handle(ui.ResizeEvent{Width: 200, Height: 40})
+		g.settle()
+		if icon, reason := shows(); icon != "⇑" || !reason {
+			t.Errorf("settled again, it shows %s, the reason %v", icon, reason)
+		}
+		known := g.m.packages.settled.known[settledKey{selectedRow(g.m).eco.refs[0], true}]
+		for picked, up := range g.m.detailUpdates {
+			if picked != "2.0.0" || len(up.edited) == 0 || &up.edited[0] != &known.picked.edited[0] {
+				t.Errorf("the panel settled %q on the loop", picked)
+			}
+		}
+	})(t)
 }

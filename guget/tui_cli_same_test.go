@@ -87,11 +87,11 @@ func TestRowAndPanelSayWhatUSaysWhenNothingIsWritten(t *testing.T) {
 		panel, u, cli  string // cli is "" when update PACKAGE says only that nothing changes
 		code           ExitCode
 	}{
-		{bulkCase{name: "central version, the project it is kept in", files: central, file: "one/one.csproj"}, "✓", "1.5.0", kept, kept, kept, ExitSuccess},
-		{bulkCase{name: "central version, All Projects", files: central}, "✓", "1.5.0", kept, kept, kept, ExitSuccess},
+		{bulkCase{name: "central version, the project it is kept in", files: central, file: "one/one.csproj"}, "⇑", "(2.0.0)", kept, kept, kept, ExitSuccess},
+		{bulkCase{name: "central version, All Projects", files: central}, "⇑", "(2.0.0)", kept, kept, kept, ExitSuccess},
 		{bulkCase{name: "central version, the project whose sources lack the newer one", files: central, file: "two/two.csproj"}, "✓", "1.5.0", current, current, "", ExitSuccess},
 		{bulkCase{name: "inherited version of another ecosystem", files: inherited, answers: map[string]ecosystem.Assessment{"a": listing("2.0.0", "1.0.0"), "two a": listing("1.0.0")}},
-			"✓", "1.0.0", keptIn, keptIn, keptIn, ExitRefused},
+			"⇑", "(2.0.0)", keptIn, keptIn, keptIn, ExitRefused},
 		{bulkCase{name: "inherited version, sources that share none", files: inherited, answers: map[string]ecosystem.Assessment{"a": listing("2.0.0", "1.0.0"), "two a": listing("1.6.0", "1.5.0")}},
 			"⇑", "- (2.0.0)", keptIn, keptIn, keptIn, ExitRefused},
 		{bulkCase{name: "sources that share no version", files: cratesOf("2.0.0", "1.6.0"), answers: apart(listing("2.0.0", "1.0.0"))}, "✓", "2.0.0", current, current, "", ExitSuccess},
@@ -130,6 +130,7 @@ func TestRowAndPanelSayWhatUSaysWhenNothingIsWritten(t *testing.T) {
 			}
 			g.m.focus = focusPackages
 			g.selectPackage(pkg)
+			g.handle(ui.ResizeEvent{Width: 200, Height: 40}) // the selection above is no event
 			g.settle()
 			row := selectedRow(g.m)
 			if got := availableText(&row.eco.Row); row.statusIcon() != tc.row || got != tc.available {

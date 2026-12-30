@@ -490,9 +490,13 @@ func (m *App) settleDetail(e *ecoRow, picked string) *ecoUpdate {
 		return up
 	}
 	refs := m.ecoScopeRefs(e, scopeSelected)
-	if s := m.packages.settled.known[settledKey{e.refs[0], m.selectedEco() == nil}]; picked == "" && s.up != nil && len(refs) == len(e.refs) {
+	if s := m.packages.settled.known[settledKey{e.refs[0], m.selectedEco() == nil}]; s.up != nil && len(refs) == len(e.refs) && (picked == "" || picked == s.kept) {
 		// The row was settled off the event loop already.
-		up := singleUpdate{ecoUpdate: *s.up}.withoutFollowers(refs).ecoUpdate
+		settled := s.up
+		if picked != "" {
+			settled = s.picked
+		}
+		up := singleUpdate{ecoUpdate: *settled}.withoutFollowers(refs).ecoUpdate
 		m.detailUpdates[picked] = &up
 		return &up
 	}
@@ -522,9 +526,14 @@ func (r *ecoRow) keptByOthers() bool {
 func (m *App) detailStops(e *ecoRow) []string {
 	own := e.judged()
 	if own.keptByOthers() {
-		return m.settleDetail(e, "").stays
+		// Settled off the event loop with the list's rows; the panel is drawn
+		// again once it is.
+		if s := m.packages.settled.known[settledKey{e.refs[0], m.selectedEco() == nil}]; s.up != nil {
+			return s.up.stays
+		}
+		return nil
 	}
-	if !own.settles() || own.State == model.Failed {
+	if !own.updates() || own.State == model.Failed {
 		return nil
 	}
 	up := m.settleDetail(e, "")
