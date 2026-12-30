@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/nulifyer/guget/internal/ecosystem"
+	"github.com/nulifyer/guget/internal/ecosystem/npm/pnpmlock"
 )
 
 const pnpmLockLeftPad = `lockfileVersion: '9.0'
@@ -228,5 +229,39 @@ func TestWritePnpmLockPnpm12Document(t *testing.T) {
 	os.WriteFile(manifest, []byte(strings.Replace(string(data), "pnpm@10.34.10", "pnpm@12.29.0", 1)), 0o644)
 	if _, _, ok, why, _ := a.WriteLock(context.Background(), lockfile, nil, []ecosystem.LockMove{{Name: "left-pad", Version: "1.1.0"}}); ok || why != "its pnpm document records pnpm 12.30.1, not the pinned 12.29.0" {
 		t.Errorf("other pnpm: ok %v, why %q", ok, why)
+	}
+}
+
+// Each pnpm reads whether to leave packages as they are from other files.
+func TestPnpmIgnoreCompatibilityDb(t *testing.T) {
+	const npmrc, workspace = "ignore-compatibility-db=true\n", "packages:\n  - .\nignoreCompatibilityDb: true\n"
+	for _, c := range []struct {
+		flavor        string
+		major         int
+		file, content string
+		want          bool
+		why           string
+	}{
+		{flavorPnpm, 9, ".npmrc", npmrc, true, ""},
+		{flavorPnpm, 9, "pnpm-workspace.yaml", workspace, false, ""},
+		{flavorPnpm, 10, ".npmrc", npmrc, true, ""},
+		{flavorPnpm, 10, "pnpm-workspace.yaml", workspace, true, ""},
+		{flavorPnpm11, 11, ".npmrc", npmrc, false, ""},
+		{flavorPnpm11, 11, "pnpm-workspace.yaml", workspace, true, ""},
+		{flavorPnpm11, 12, ".npmrc", npmrc, false, ""},
+		{flavorPnpm11, 12, "pnpm-workspace.yaml", workspace, true, ""},
+		{flavorPnpmUnpinned, 11, ".npmrc", npmrc, false, ".npmrc sets ignore-compatibility-db, which pnpm 11 does not read"},
+		{flavorPnpmUnpinned, 11, ".npmrc", "ignore-compatibility-db=false\n", false, ""},
+		{flavorPnpmUnpinned, 11, "pnpm-workspace.yaml", workspace, true, ""},
+	} {
+		dir := t.TempDir()
+		if err := os.WriteFile(filepath.Join(dir, c.file), []byte(c.content), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		in := pnpmlock.Input{Major: c.major}
+		why, err := pnpmLockConfig(lockAdapter(t, "http://localhost"), dir, []byte("{}"), c.flavor, os.ReadFile, &in)
+		if err != nil || why != c.why || in.IgnoreCompat != c.want {
+			t.Errorf("pnpm %d (%s) %s %q: ignored %v, why %q, err %v; want %v, %q", c.major, c.flavor, c.file, c.content, in.IgnoreCompat, why, err, c.want, c.why)
+		}
 	}
 }

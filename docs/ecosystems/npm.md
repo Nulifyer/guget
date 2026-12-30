@@ -46,7 +46,7 @@ pnpm 10: no pnpm version is pinned".
 | File | What Guget reads |
 | --- | --- |
 | `package.json` | `name`, `version`, `packageManager`, `devEngines.packageManager`, `engines.node`; `dependencies`, `devDependencies`, `peerDependencies`, and `optionalDependencies`; `workspaces`, as a list or as `{ "packages": [...] }` with `catalog` and `catalogs`; top-level `catalog` and `catalogs` (bun); `overrides` (npm, bun), `resolutions` (yarn, bun), and, for pnpm 10, `pnpm.overrides`, `pnpm.patchedDependencies`, and `pnpm.peerDependencyRules`. pnpm 11 ignores the `pnpm` field, and so does Guget. |
-| `pnpm-workspace.yaml` | `packages`, `catalog`, `catalogs`, `overrides`, `patchedDependencies`, `allowUnusedPatches`, and the settings below: `catalogMode`, `saveCatalogName`, `savePrefix`, `saveExact`, `catalogPrune` or `cleanupUnusedCatalogs`, `minimumReleaseAge`, `minimumReleaseAgeExclude`, `peerDependencyRules`, `strictPeerDependencies`; for pnpm 11, `registry`, `registries`, and `namedRegistries`. |
+| `pnpm-workspace.yaml` | `packages`, `catalog`, `catalogs`, `overrides`, `patchedDependencies`, `allowUnusedPatches`, and the settings below: `catalogMode`, `saveCatalogName`, `savePrefix`, `saveExact`, `catalogPrune` or `cleanupUnusedCatalogs`, `minimumReleaseAge`, `minimumReleaseAgeExclude`, `peerDependencyRules`, `strictPeerDependencies`, `ignoreCompatibilityDb`; for pnpm 11, `registry`, `registries`, and `namedRegistries`. |
 | `.yarnrc.yml` | Yarn 4's registries, scopes, and tokens; catalogs (yarn 4.10 and later); `defaultSemverRangePrefix`; `npmMinimalAgeGate` and `npmPreapprovedPackages`. |
 | `package-lock.json`, `npm-shrinkwrap.json` | The installed version of each package, and the tree. Lockfile version 2 or 3; version 1 has no `packages` map. npm 12 no longer reads `npm-shrinkwrap.json`, and its install writes a `package-lock.json` beside it: rename the file before moving to npm 12. |
 | `pnpm-lock.yaml` | Installed versions and the tree, for lockfile version 6 and later. |
@@ -676,7 +676,11 @@ records from 10.28.2 on for packages it reaches as optional. It resolves
 peer dependencies as pnpm does: suffixes such as `pp@1.0.0(react@18.2.0)`,
 nested and optional peers, peers from the workspace root or a workspace
 project, peer cycles, and missing peers pnpm installs from a version already
-in the tree. Settings at pnpm's
+in the tree. pnpm adds dependencies and peers to some packages that leave them
+out of their own manifest, such as `supports-color` to `debug`. Guget adds the
+same ones the project's pnpm does. `ignoreCompatibilityDb: true` turns that
+off, and so does `ignore-compatibility-db=true` in `.npmrc` under pnpm 9
+and 10. Settings at pnpm's
 defaults are followed, and so is `link-workspace-packages=true` when no
 dependency names a workspace project. Guget leaves `pnpm-lock.yaml` to the
 restore when:
@@ -703,7 +707,14 @@ restore when:
 - an override names a parent (`a>b`) or a version, changes to a range, or
   is removed;
 - a dependency of a dependency has to move without an override;
+- `packageManager` names no exact pnpm 11 release, or no pnpm at all, and only
+  later 11 releases add dependencies to a package the edit brings, such as
+  `notistack` 3;
+- under pnpm 9, 10, or 11 before 11.28.1, a workspace project has the name and
+  version of a package pnpm adds dependencies to;
+- no pnpm is pinned and `.npmrc` sets `ignore-compatibility-db=true`;
 - the workspace has a `.pnpmfile.cjs`, `patchedDependencies`,
+  `packageExtensions`,
   `resolutions`, a setting off its default that changes the lockfile (such
   as `auto-install-peers=false`, `dedupe-peers`, `trustPolicy`, or
   `supportedArchitectures.libc`), `minimumReleaseAgeExcludePrune` that

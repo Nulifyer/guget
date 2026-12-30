@@ -1,0 +1,102 @@
+lockfileVersion: '9.0'
+
+settings:
+  autoInstallPeers: true
+  excludeLinksFromLockfile: false
+
+importers:
+
+  .:
+    dependencies:
+      '@angular/build':
+        specifier: 20.0.0
+        version: 20.0.0
+      '@volar/typescript':
+        specifier: 2.0.0
+        version: 2.0.0
+      eslint-import-resolver-vite:
+        specifier: 2.0.0
+        version: 2.0.0
+      gatsby-core-utils:
+        specifier: 2.10.0
+        version: 2.10.0
+      notistack:
+        specifier: 3.0.1
+        version: 3.0.1
+      typescript:
+        specifier: 5.0.0
+        version: 5.0.0
+
+packages:
+
+  '@angular/build@20.0.0':
+    resolution: {integrity: sha512-W5jE/lqjXXCkepLrQO1pWhjih9+bKliAII07uL35O6MW6cjoCCQvoxSOGBsbEmp86/qeuC6xT174ldYVTBVBMA==}
+
+  '@types/keyv@3.1.4':
+    resolution: {integrity: sha512-6KOW0pgmrX4dXDPm1m5xH9tKEiBIMr69H9m+3d7Ipk1c5d2CIGLQXkeJzCcXK+uWkVUsULHSCg8fUMnsj3VO0Q==}
+
+  '@types/responselike@1.0.0':
+    resolution: {integrity: sha512-HBoekMHM34CAPyLMKgY9q6kPSCflBzLjw7QEJyZNsPpGrKo6rso2XCjUKMAZFU8S4cHKoQe7v14a4JPdw0kR0Q==}
+
+  '@volar/typescript@2.0.0':
+    resolution: {integrity: sha512-eZB+1glH8/B6Omhai3Lx+W2rZyJeeV3ngecd1P/f42LZNuCByLCkmy7zgPDJevp4/0jObRMKLVxSV9+qpaPo8g==}
+
+  debug@4.4.0:
+    resolution: {integrity: sha512-5c7F68EfTgZ1/lgurCph7WE74A7sLpIw7kdGJilUpFJzyf6IezGxBYaK1vYZGfJZprfo1OVaHuk1fbmyhqZoHQ==}
+
+  eslint-import-resolver-vite@2.0.0:
+    resolution: {integrity: sha512-17OZfPw1Sj/bZjlBbJDH5ckX3MqvqiE3i7YCveHDvF3HxvpqPEocXdh10J1wWlbNpBSVDKKOw6RB2QK+zlMhMg==}
+
+  gatsby-core-utils@2.10.0:
+    resolution: {integrity: sha512-sdlNfijjw0ZiNnpvj47Sp4jL0vYO4HYxFqg8h1Oi1C0RQW9ENNUpNpMuIV4oHTu1WIIkrfBD0SvBHdzWXKewug==}
+
+  got@8.3.2:
+    resolution: {integrity: sha512-IicaQCN+qemmmkPXnpDVSCrTZ3fVdkUdNZ+KTWM5EvCmrv5wkQ2uRf+jvpCV5uV6pTVz/mpdCsOD0J63A32BXw==}
+
+  ms@2.1.3:
+    resolution: {integrity: sha512-SNPMCfwMJciLloOwk1dR7uiNbEGq+2NV3Dxrg760V/KNK+Uq4w5U2vcmL31cswWNU1Fht3QgPY4jDq3ysrp7FQ==}
+
+  notistack@3.0.1:
+    resolution: {integrity: sha512-krBK1b6p9vKQwQekcW3ewLEKezYQlzPAGQNc3S4yQfE8g/TxwMdi5ElIEmOMiOJesnQ4h2Z9x69IsG15upRf8Q==}
+
+  resolve@1.22.8:
+    resolution: {integrity: sha512-cIwpn0e5/36NjjTuhFXgvyQbTA+USb467FGw1Mz9DlaPRv0DYaRS1BKFIZ9KDEvVgsr3gUV1F/iBWJjrLhi7QA==}
+
+  typescript@5.0.0:
+    resolution: {integrity: sha512-+oT9wTBj7QlLpxAcO8NHmXHNin9I3rhnt2ZjdIkVlMWvQrXJv3cwM0vrBZihn6PK70nwSacpTJz69mr046t+mg==}
+
+snapshots:
+
+  '@angular/build@20.0.0': {}
+
+  '@types/keyv@3.1.4': {}
+
+  '@types/responselike@1.0.0': {}
+
+  '@volar/typescript@2.0.0': {}
+
+  debug@4.4.0:
+    dependencies:
+      ms: 2.1.3
+
+  eslint-import-resolver-vite@2.0.0:
+    dependencies:
+      debug: 4.4.0
+      resolve: 1.22.8
+
+  gatsby-core-utils@2.10.0:
+    dependencies:
+      got: 8.3.2
+
+  got@8.3.2:
+    dependencies:
+      '@types/keyv': 3.1.4
+      '@types/responselike': 1.0.0
+
+  ms@2.1.3: {}
+
+  notistack@3.0.1: {}
+
+  resolve@1.22.8: {}
+
+  typescript@5.0.0: {}

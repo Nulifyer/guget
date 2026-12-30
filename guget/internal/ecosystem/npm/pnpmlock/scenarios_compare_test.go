@@ -46,10 +46,14 @@ func input(t *testing.T, lock []byte, files map[string]string, pins map[string]s
 			}
 		}
 	}
+	in.IgnoreCompat = major < 11 && strings.Contains(files[".npmrc"], "ignore-compatibility-db=true")
 	if ws, ok := files["pnpm-workspace.yaml"]; ok {
 		doc, err := Parse([]byte(ws))
 		if err != nil {
 			t.Fatalf("pnpm-workspace.yaml: %v", err)
+		}
+		if n := doc.Get("ignoreCompatibilityDb"); n != nil && major != 9 {
+			in.IgnoreCompat = n.S == "true"
 		}
 		if c := doc.Get("catalog"); c != nil {
 			in.Catalogs["default"] = scalars(c)

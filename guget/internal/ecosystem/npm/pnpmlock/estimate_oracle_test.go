@@ -9,6 +9,7 @@ import (
 
 func TestEstimateMatchesPnpm(t *testing.T) {
 	const nine = "pnpm 9 passes over the overrides of pnpm-workspace.yaml, and the project pins no pnpm"
+	const compat = "the estimate reads manifests as published, without what pnpm adds to them; the lockfile guget writes has it"
 	estimatetest.Run(t, pnpmlock.RecordedLocks(t, estimatetest.Document), map[string]string{
 		"override-*/9/*":                                              nine,
 		"late-deprecation-override/9/outdated":                        nine,
@@ -20,5 +21,6 @@ func TestEstimateMatchesPnpm(t *testing.T) {
 		"stale-locked-above-what-a-new-package-brings/1[12]/outdated": "since pnpm 11 a version resolved above a new package wins over a locked one",
 		"stale-dependency-of-what-moves/*/outdated":                   "pnpm drops the old dependencies of what moves out of its range",
 		"random-04/*/outdated":                                        "which of pnpm's fetches returns first decides",
+		"compat-*/*/*":                                                compat,
 	})
 }

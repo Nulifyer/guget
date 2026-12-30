@@ -1,0 +1,34 @@
+lockfileVersion: '9.0'
+
+settings:
+  autoInstallPeers: true
+  excludeLinksFromLockfile: false
+
+importers:
+
+  .:
+    dependencies:
+      react:
+        specifier: ^17.0.0
+        version: 17.0.0
+      react-color:
+        specifier: 2.19.0
+        version: 2.19.0(react@17.0.0)
+
+packages:
+
+  react-color@2.19.0:
+    resolution: {integrity: sha512-UWHIFixZRYgvV7yTGj3VBMjV+53p35d6RZ0FqJSS5cRxt2AnLLslWTrj+wME/CYu9CmmRBQfzy1WG+iYSXiJDQ==}
+    peerDependencies:
+      react: '*'
+
+  react@17.0.0:
+    resolution: {integrity: sha512-GKvcrjTazv0FdhgVjb9ejZG0sFxzsWrJWzFqP1JPVezpWwc7lDMlIoyj8xHDS6EWPeSkRkiHzPj3z7RLyvl4yA==}
+
+snapshots:
+
+  react-color@2.19.0(react@17.0.0):
+    dependencies:
+      react: 17.0.0
+
+  react@17.0.0: {}

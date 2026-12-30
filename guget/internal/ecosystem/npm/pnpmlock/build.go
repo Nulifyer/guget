@@ -58,6 +58,9 @@ type Input struct {
 	// LinkWorkspace is set when pnpm links a project's dependency on a
 	// workspace project's name to that project (link-workspace-packages).
 	LinkWorkspace bool
+	// IgnoreCompat is set when pnpm adds nothing to the packages of
+	// compat.json (ignoreCompatibilityDb).
+	IgnoreCompat bool
 }
 
 // Override is one overrides entry: a selector ("name", "parent>name")
@@ -263,6 +266,9 @@ func Build(ctx context.Context, reg Registry, in Input) (*Result, error) {
 		if why := pnpm12Covered(in.Version); why != "" {
 			return nil, unsupported("%s", why)
 		}
+	}
+	if err := in.compatProjects(); err != nil {
+		return nil, err
 	}
 	env, main := SplitEnv(in.Lockfile)
 	if env == nil {
@@ -671,7 +677,11 @@ func (b *builder) manifest(name, version string) (*Manifest, error) {
 		b.manifests[key] = r
 	}
 	b.mu.Unlock()
-	r.once.Do(func() { r.m, r.err = b.reg.Manifest(b.ctx, name, version) })
+	r.once.Do(func() {
+		if r.m, r.err = b.reg.Manifest(b.ctx, name, version); r.err == nil {
+			r.m, r.err = b.in.extend(r.m)
+		}
+	})
 	return r.m, r.err
 }
 

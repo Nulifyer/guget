@@ -72,7 +72,7 @@ var pnpmWorkspaceKeys = []string{
 	"registry", "registries", "shellEmulator", "ignoreWorkspaceRootCheck", "ignoreWorkspaceCycles",
 	"updateNotifier", "verifyDepsBeforeRun", "confirmModulesPurge", "fetchRetries", "nodeOptions",
 	"updateConfig", "saveWorkspaceProtocol", "hoistWorkspacePackages", "symlink",
-	"minimumReleaseAgeExcludePrune", "dlxCacheMaxAge", "permissions",
+	"minimumReleaseAgeExcludePrune", "dlxCacheMaxAge", "permissions", "ignoreCompatibilityDb",
 }
 
 // pnpmManifestKeys are the keys of package.json's pnpm field likewise.
@@ -285,6 +285,19 @@ func pnpmLockConfig(a *Adapter, dir string, rootData []byte, flavor string, read
 			}
 		}
 	}
+	for _, path := range npmrcs {
+		// The project's .npmrc is read first; pnpm 11 and later do not read
+		// this from one.
+		v := a.client.readNpmrc(path).last("ignore-compatibility-db")
+		if v == "" || in.Major >= 11 && flavor != flavorPnpmUnpinned {
+			continue
+		}
+		if flavor == flavorPnpmUnpinned && v == "true" {
+			return filepath.Base(path) + " sets ignore-compatibility-db, which pnpm 11 does not read", nil
+		}
+		in.IgnoreCompat = v == "true"
+		break
+	}
 	if global := a.client.pnpmGlobalConfig(); global != nil {
 		for _, key := range pnpmLockSettings {
 			if n := global.get(kebabToCamel(key)); n != nil {
@@ -357,6 +370,9 @@ func pnpmLockConfig(a *Adapter, dir string, rootData []byte, flavor string, read
 				return "pnpm 9 does not read " + key + " from pnpm-workspace.yaml", nil
 			}
 		}
+	}
+	if n := doc.get("ignoreCompatibilityDb"); n != nil && in.Major != 9 {
+		in.IgnoreCompat = n.scalar == "true"
 	}
 	if n := doc.get("supportedArchitectures"); n != nil && n.values["libc"] != nil {
 		// pnpm then reads every package's full manifest, and records

@@ -1,0 +1,39 @@
+lockfileVersion: '9.0'
+
+settings:
+  autoInstallPeers: true
+  excludeLinksFromLockfile: false
+
+importers:
+
+  .:
+    dependencies:
+      '@tailwindcss/aspect-ratio':
+        specifier: 0.2.0
+        version: 0.2.0(tailwindcss@2.0.2)
+      x:
+        specifier: 1.0.0
+        version: 1.0.0
+
+packages:
+
+  '@tailwindcss/aspect-ratio@0.2.0':
+    resolution: {integrity: sha512-4IjAzm92+0a7i9sywrHLB7Wm4GQE7peAXS1PhKbMgKQPXkjAf/n7/Wz0KlH3+FOBtl5I9xBa37GjnLgWg8CtQg==}
+    peerDependencies:
+      tailwindcss: ^2.0.2
+
+  tailwindcss@2.0.2:
+    resolution: {integrity: sha512-Ovo0SmraCY6mbklWKT8RYxVnoaYToG7qcS8SDtIhFAZR3yzez7YyZLNb7oXH2rromSlDS3pif3QR+3nkKq4Kxg==}
+
+  x@1.0.0:
+    resolution: {integrity: sha512-25JoNW+CIZc1x2LkPSJTKYdqOpSXHzFY9MTvJmOi3LDIwscDDYih/cNAd4euEzVpJw3kGHISXrO6YbYGW5gcCQ==}
+
+snapshots:
+
+  '@tailwindcss/aspect-ratio@0.2.0(tailwindcss@2.0.2)':
+    dependencies:
+      tailwindcss: 2.0.2
+
+  tailwindcss@2.0.2: {}
+
+  x@1.0.0: {}

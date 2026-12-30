@@ -1,0 +1,59 @@
+lockfileVersion: '9.0'
+
+settings:
+  autoInstallPeers: true
+  excludeLinksFromLockfile: false
+
+importers:
+
+  .:
+    dependencies:
+      express:
+        specifier: 4.21.2
+        version: 4.21.2
+
+packages:
+
+  debug@2.6.9:
+    resolution: {integrity: sha512-IGyVRcglbQuX9vghGUdjPizKtlC9kF6pKI4iF0VbeM2D4OcU4I7EVNu7jF1NtCnvCg2K4VRgeCD4JBcMVJvekg==}
+    peerDependencies:
+      supports-color: '*'
+    peerDependenciesMeta:
+      supports-color:
+        optional: true
+
+  express@4.21.2:
+    resolution: {integrity: sha512-78Rtha5E0q7lqROXa5yK0lFuaAyCNAHyXfKEgfdluSRrKig9V+LQjtW2jsnLo/8EB5ifOukybSlSEXFtVSqxGQ==}
+
+  ms@2.0.0:
+    resolution: {integrity: sha512-GzDco1VK+DfxVedli4bMu6XC47vqtBmY8/ezspZotp8r4Hs/5pUXBizBu70MZuxmkTa9Zk713DWfcC47dVLcaA==}
+
+  qs@6.13.0:
+    resolution: {integrity: sha512-CSPHNoh7moAvH6mQdMMXwRXgP255eMQ1QMWKTm4IeJ8owli3mNFmIi19qM4PgGvjP8JjMnJ6o7JuvCWHnbrZCg==}
+
+  send@0.19.0:
+    resolution: {integrity: sha512-RASy7nga6yT/FuAdctVejrtqDliAm/lJr7kzo4Eo3Z02GOGAGiV24IyZG3vegMxm9uE0f8d9rIkf04ihS3DS7A==}
+
+snapshots:
+
+  debug@2.6.9:
+    dependencies:
+      ms: 2.0.0
+
+  express@4.21.2:
+    dependencies:
+      debug: 2.6.9
+      qs: 6.13.0
+      send: 0.19.0
+    transitivePeerDependencies:
+      - supports-color
+
+  ms@2.0.0: {}
+
+  qs@6.13.0: {}
+
+  send@0.19.0:
+    dependencies:
+      debug: 2.6.9
+    transitivePeerDependencies:
+      - supports-color
