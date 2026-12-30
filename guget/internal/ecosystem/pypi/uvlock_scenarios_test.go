@@ -165,7 +165,7 @@ func uvScenarios() []lockScenario {
 			refuse: "needs a full resolution: no version of idna fits"},
 		{name: "forked manifest edit", stages: forked, manifest: deps("idna", "rich>=13,<14"), after: deps("idna", "rich>=14,<15"),
 			moves: []ecosystem.LockMove{{Name: "rich", Version: "14.0.0"}}},
-		{name: "forked remove the fork's cause", stages: forked, manifest: deps("idna", "rich"), after: deps("rich")},
+		{name: "forked remove the cause of the fork", stages: forked, manifest: deps("idna", "rich"), after: deps("rich")},
 		{name: "forked remove a dependency", stages: forked, manifest: deps("idna", "requests", "rich"), after: deps("idna", "rich")},
 		{name: "platform fork add", stages: platform, manifest: deps("plat"), after: deps("click>=8", "plat"),
 			moves: []ecosystem.LockMove{{Name: "click", Version: "8.1.7"}}},
