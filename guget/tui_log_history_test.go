@@ -3,7 +3,6 @@ package main
 import (
 	"bytes"
 	"io"
-	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -330,31 +329,38 @@ func TestSourceFailureNamesTheSourceOnce(t *testing.T) {
 }
 
 // Every ecosystem logs the sources that could not answer, as an error,
-// once until the source answers again.
+// once until the source answers again. Of the packages it names only the
+// selected one, whose own lookup for the detail panel fails too.
 func TestUnreachableRegistryIsLoggedOncePerSource(t *testing.T) {
-	root := filepath.Join(t.TempDir(), "golden-npm")
-	writeGoldenNPMWorkspace(t, root)
-	dead := httptest.NewServer(nil)
-	dead.Close()
-	t.Setenv("npm_config_registry", dead.URL+"/")
-	g := newGoldenApp(t, root, 120, 40)
-	captureAppLog(t, g)
-	g.handle(ui.KeyPress(ui.Key{Code: 'r', Mod: ui.ModCtrl}))
-	host := strings.TrimPrefix(dead.URL, "http://")
-	line := regexp.MustCompile(`\[ERROR\] [0-9:.]+ npm ` + regexp.QuoteMeta(host) + `: 4 packages not checked: .+`)
-	g.pumpUntil("the source failure", 15*time.Second, func() bool { return line.MatchString(g.logged()) })
-	logged := g.logged()
-	if n := len(line.FindAllString(logged, -1)); n != 1 {
-		t.Fatalf("%d lines for one source:\n%s", n, logged)
-	}
-	if strings.Contains(logged, "package data for") {
-		t.Fatalf("a line per package:\n%s", logged)
-	}
-	// An automatic reload finds the same failure: it is not news.
-	g.m.logSourceFailures(g.m.eco.projects)
-	if n := len(line.FindAllString(g.logged(), -1)); n != 1 {
-		t.Fatalf("the same failure was logged again:\n%s", g.logged())
-	}
+	bubble(func(t *testing.T) {
+		root := filepath.Join(t.TempDir(), "golden-npm")
+		writeGoldenNPMWorkspace(t, root)
+		dead := serveHTTP(nil)
+		dead.Close()
+		// It keeps its address, so nothing else can answer there.
+		l := dead.Listener.(*memListener)
+		memListeners.Store(l.addr, l)
+		t.Cleanup(func() { memListeners.Delete(l.addr) })
+		t.Setenv("npm_config_registry", dead.URL+"/")
+		g := newGoldenApp(t, root, 120, 40)
+		captureAppLog(t, g)
+		g.handle(ui.KeyPress(ui.Key{Code: 'r', Mod: ui.ModCtrl}))
+		g.settle()
+		line := regexp.MustCompile(`\[ERROR\] [0-9:.]+ npm ` + regexp.QuoteMeta(l.addr) + `: 4 packages not checked: .+`)
+		logged := g.logged()
+		if n := len(line.FindAllString(logged, -1)); n != 1 {
+			t.Fatalf("%d lines for one source:\n%s", n, logged)
+		}
+		selected := "package data for " + selectedRow(g.m).name + " "
+		if strings.Count(logged, "package data for") != 1 || !strings.Contains(logged, selected) {
+			t.Fatalf("want one package's line, %q:\n%s", selected, logged)
+		}
+		// An automatic reload finds the same failure: it is not news.
+		g.m.logSourceFailures(g.m.eco.projects)
+		if n := len(line.FindAllString(g.logged(), -1)); n != 1 {
+			t.Fatalf("the same failure was logged again:\n%s", g.logged())
+		}
+	})(t)
 }
 
 // --log-file gets the info history whatever the verbosity, while the
