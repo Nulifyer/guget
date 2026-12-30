@@ -382,9 +382,8 @@ there.
   does not restore `packages.config`. Use `nuget.exe restore` or Visual Studio.
 - NuGet ignores the file when the project is SDK-style, has a
   `PackageReference`, or sets `RestoreProjectStyle` to `PackageReference`.
-  Guget then lists both sets. The `PackageReference` items stay editable, and
-  the project restores as usual. An older version in the ignored file can hold
-  back the same package in projects this one references.
+  Guget ignores it too. It lists the project's `PackageReference` items and
+  warns that it did not read the file.
 - Guget warns about a `packages.config` that no project uses, and does not read
   it. If a file has an entry Guget cannot read, `list` shows the others, warns,
   and exits 7.

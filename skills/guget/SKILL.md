@@ -49,7 +49,7 @@ Judgment calls:
 - **Pins.** Exact pins (`[1.2.3]`, `=1.2.3`, `===1.2.3`) and narrowed ranges (`held: true`, e.g. `~1.2.3`; any npm `peerDependencies` range) set on purpose. `update` skips. `update PKG`: exit 4 + `alsoUpdates` rows for PKG itself (`pinned: true`), nothing written; dry run exits 0 + same rows + note. `--include-pinned` (moves every pin + held range in scope past itself, `update` and `update PKG` alike) only when user asked to move them; else `--file` the other projects.
 - **Linked .NET projects.** `--file` moves only named projects; warning names `ProjectReference`-linked projects left lower, restore can refuse (NU1605). Tell user, suggest leaving out `--file`.
 - **Refusals.** Exit 4 = guget declined unsafe edit. Report; no hand-editing around it unless user asks.
-- **packages.config.** Listed, read-only (`kind: packages.config`): `update`, `add`, `remove`, `restore` exit 4; bare `update` skips.
+- **packages.config.** Listed, read-only (`kind: packages.config`): `update`, `add`, `remove`, `restore` exit 4; bare `update` skips. Project uses PackageReference → file not read, warning only.
 - **Partial.** Exit 7 = some sources/files failed, warnings say which; rest usable. `update` leaves package with failed source unchanged.
 - **Credentials, settings.** `--interactive` lets credential providers prompt: only when user authorized and terminal attached. Change `guget config` only when asked.
 

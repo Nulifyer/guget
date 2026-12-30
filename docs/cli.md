@@ -2363,7 +2363,7 @@ guget update Example --project ./src --file App/App.csproj --version 2.0.0 --for
 
 Warnings about permanent conditions do not change the exit code. Examples are a
 restore-only source skipped by search and a package file Guget does not read,
-such as a `packages.config` that no project uses.
+such as a `packages.config` beside a project that uses `PackageReference`.
 
 Codes each command can return besides 0, 1, and 130. Every command that
 accepts `--timeout` can also return 124.
