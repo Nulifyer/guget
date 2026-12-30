@@ -129,7 +129,8 @@ type peerShape struct {
 	// place of peers.
 	limits bool
 	// seeds are how many are drawn, a tenth under the race detector, and found
-	// those that once left something for a second run or gave a false reason, or went on without end (440).
+	// those that once left something for a second run, put a project past one
+	// that references it or gave a false reason, or went on without end (440).
 	seeds uint64
 	found []uint64
 }
@@ -146,7 +147,7 @@ var peerShapes = []peerShape{
 	{name: "shared", fewest: 2, most: 4, majors: 5, skip: 1, of: 2, shared: true, seeds: 1000,
 		found: []uint64{1262, 2043, 2942, 3236, 3962, 4160, 4574, 5502, 5608, 6242, 7083, 7132, 21376, 54936, 56727}},
 	{name: "linked", fewest: 2, most: 4, majors: 5, skip: 1, of: 2, shared: true, linked: true, seeds: 1000,
-		found: []uint64{255, 414, 790, 1810, 2754, 3746, 5578, 5684, 6523, 6534, 6748, 7965, 100076}},
+		found: []uint64{255, 414, 790, 1810, 2754, 3746, 5578, 5684, 6523, 6534, 6748, 7965, 100076, 1036381}},
 	{name: "property", fewest: 2, most: 4, majors: 5, skip: 1, of: 2, shared: true, property: true, seeds: 1000,
 		found: []uint64{1404, 1669, 2099, 2143, 2959, 1501725}},
 	{name: "limits", fewest: 2, most: 5, majors: 5, skip: 1, of: 2, limits: true, seeds: 1000,
@@ -241,9 +242,9 @@ func randomProjects(r *rand.Rand, shape peerShape, names []string) []peerProject
 }
 
 // One update of everything leaves nothing for a second one, works together,
-// takes nothing down, and says why each package that stays does: a need that
-// still stands once the update is made, of a package at the version it then
-// has. The projects are drawn at random, far more entangled than real ones.
+// takes nothing down, leaves no project newer than one that references it, and
+// says why each package that stays does: a need that still stands once the
+// update is made, of a package at the version it then has. The projects are drawn at random, far more entangled than real ones.
 // In the found ones, packages that need each other were left out because of a
 // version of another one that it did not take in the end.
 func TestSettleLeavesNothingForASecondRun(t *testing.T) {
@@ -312,6 +313,16 @@ func settleTwice(t *testing.T, shape peerShape, seed uint64) {
 			}
 			if m.To != m.Own && m.Why == model.WhyNothing {
 				wrong = append(wrong, entry+" does not say WHY")
+			}
+		}
+		// Restore refuses a project newer than one that references it.
+		for _, p := range drawn {
+			for _, to := range drawn {
+				for _, name := range p.names {
+					if slices.Contains(p.references, "/w/"+to.name+"/manifest") && slices.Contains(to.names, name) && ecosystem.Newer(a.v, after[to.entry(name)], after[p.entry(name)]) {
+						wrong = append(wrong, fmt.Sprintf("REFERENCE %s %s ends at %s, and %s, which references it, at %s", to.name, name, after[to.entry(name)], p.name, after[p.entry(name)]))
+					}
+				}
 			}
 		}
 		entryIn := func(manifest, name string) string {

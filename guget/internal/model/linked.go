@@ -91,9 +91,16 @@ func refTargets(refs []Ref, policy updates.Policy, pick UpdatePick, pinsStay boo
 	if linked {
 		linkGroups(refs, policy, pick, find, references, own, &p)
 	}
-	capByStayers(refs, policy, references, pinsStay, &p)
+	// A levelled entry can leave a project below one it references, and a
+	// capped project the others of its entry above it. Each only lowers.
+	for lowered := true; lowered; {
+		capByStayers(refs, policy, references, pinsStay, &p)
+		lowered = false
+		for _, members := range entries {
+			lowered = levelEntry(refs, members, &p) || lowered
+		}
+	}
 	for _, members := range entries {
-		levelEntry(refs, members, &p)
 		for _, i := range members {
 			p.shared[i] = p.shared[i] || mine[i] != targets[i]
 		}
@@ -204,8 +211,9 @@ func entryTargets(refs []Ref, members []int, policy updates.Policy, pick UpdateP
 }
 
 // levelEntry keeps members, which share an entry, on one version once
-// linked projects have changed what some of them end on: the oldest.
-func levelEntry(refs []Ref, members []int, p *refPlan) {
+// linked projects have changed what some of them end on: the oldest. It
+// reports whether that changed one.
+func levelEntry(refs []Ref, members []int, p *refPlan) (lowered bool) {
 	v := refs[members[0]].Project.Adapter.Versioning()
 	at := func(i int) string { return versionOf(resolvedDependency(refs[i]), v).current }
 	oldest := ""
@@ -215,7 +223,7 @@ func levelEntry(refs []Ref, members []int, p *refPlan) {
 			final = at(i)
 		}
 		if final == "" || p.loading[i] {
-			return
+			return false
 		}
 		if oldest == "" || ecosystem.Newer(v, oldest, final) {
 			oldest = final
@@ -223,12 +231,13 @@ func levelEntry(refs []Ref, members []int, p *refPlan) {
 	}
 	for _, i := range members {
 		if p.targets[i] != "" && p.targets[i] != oldest {
-			p.targets[i] = ""
+			p.targets[i], lowered = "", true
 			if ecosystem.Newer(v, oldest, at(i)) {
 				p.targets[i] = oldest
 			}
 		}
 	}
+	return lowered
 }
 
 // refPlan is refTargets' answer: targets[i] is what refs[i] moves to,

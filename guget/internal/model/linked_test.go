@@ -77,6 +77,36 @@ func TestChooseUpdateNeverLeavesAReferencedProjectNewer(t *testing.T) {
 	}
 }
 
+// Api takes its version from a central entry with Tool, which cannot use
+// 2.0.0, so the entry stays, and so does Lib, which Api references.
+func TestChooseUpdateKeepsAReferencedProjectAtASharedEntry(t *testing.T) {
+	v := nugetversion.Versioning{}
+	var refs []model.Ref
+	for _, name := range []string{"Lib", "Api", "Tool"} {
+		d := dep("Db", "1.0.0", "1.0.0", "")
+		d.VersionOwner = "/w/Directory.Packages.props"
+		list := versions(v, "1.0.0", "2.0.0")
+		if name == "Lib" {
+			d.VersionOwner = "/w/Lib/manifest"
+		} else if name == "Tool" {
+			list = versions(v, "1.0.0", "2.0.0~x")
+		}
+		p := project(nugetAdapter, name, d)
+		if name == "Api" {
+			p.References = []string{"/w/Lib/manifest"}
+		}
+		p.Assessments = []ecosystem.Assessment{{Versions: list}}
+		refs = append(refs, model.Ref{Project: p, Dep: 0})
+	}
+	c := model.ChooseUpdate(refs, model.UpdateOptions{SkipPins: true, Policy: updates.CompatibleStable}, func(r model.Row) (string, bool) { return r.UpdateTo(), false })
+	if len(c.Edited) != 0 {
+		t.Fatalf("%s moves to %s, want none", c.Edited[0].Project.Name, c.Versions[0])
+	}
+	if len(c.Capped) != 1 || c.Capped[0].Ref != refs[0] || c.Capped[0].By != refs[1] {
+		t.Fatalf("capped %v, want Lib by Api", c.Capped)
+	}
+}
+
 // The version linked projects share is the newest all of them can use,
 // whether or not it moves anyone: once they are there, or one of them is,
 // the others do not move past it to their own.
