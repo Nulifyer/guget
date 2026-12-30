@@ -1675,7 +1675,7 @@ first:
 ```text
 Quit with 1 lockfile move not made?
 react 19.3.1  web/package-lock.json
-Nothing ran yet: r or R makes them as part of the restore. Quitting drops them; the manifests stay as written.
+r or R makes them. Quitting drops them; the manifests stay as written.
 ```
 
 It lists up to three moves, then how many more. `Cancel` has the focus, so

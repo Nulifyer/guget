@@ -86,7 +86,7 @@ func (s *confirmQuit) Render() string {
 		for _, move := range m.eco.moves {
 			waiting = append(waiting, move.name+" "+move.version+"  "+m.relativePath(move.lockfile))
 		}
-		why = "Nothing ran yet: r or R makes them as part of the restore. Quitting drops them; the manifests stay as written."
+		why = "r or R makes them. Quitting drops them; the manifests stay as written."
 		if len(dropped) > 1 {
 			why = "r or R makes the lockfile moves. Quitting drops them and the queued changes."
 		}

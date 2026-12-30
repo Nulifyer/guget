@@ -43,10 +43,14 @@ func TestQuitAsksWhileLockfileMovesWait(t *testing.T) {
 			t.Fatal("q with a move waiting did not ask")
 		}
 		frame := text.Strip(m.confirmQuit.Render())
-		for _, want := range []string{"Quit with 1 lockfile move not made?", "react 19.3.1", "Nothing ran yet: r or R makes them"} {
+		for _, want := range []string{"Quit with 1 lockfile move not made?", "react 19.3.1", "r or R makes them"} {
 			if !strings.Contains(frame, want) {
 				t.Errorf("the question lacks %q:\n%s", want, frame)
 			}
+		}
+		// A move also waits after a restore that failed.
+		if strings.Contains(frame, "Nothing ran") {
+			t.Errorf("the question says nothing ran:\n%s", frame)
 		}
 		if quits(m.HandleEvent(ui.KeyPress(cancel))) || m.confirmQuit.active {
 			t.Fatalf("%v did not cancel", cancel)
