@@ -150,6 +150,8 @@ var peerShapes = []peerShape{
 		found: []uint64{255, 414, 790, 1810, 2754, 3746, 5578, 5684, 6523, 6534, 6748, 7965, 16932, 33233, 48468, 100076, 1036381}},
 	{name: "property", fewest: 2, most: 4, majors: 5, skip: 1, of: 2, shared: true, property: true, seeds: 1000,
 		found: []uint64{1404, 1669, 2099, 2143, 2959, 1501725}},
+	{name: "linked property", fewest: 2, most: 4, majors: 5, skip: 1, of: 2, shared: true, linked: true, property: true, seeds: 1000,
+		found: []uint64{1918, 5688, 13221, 13504, 14998, 15648, 16660, 26179, 28350, 29252, 36717, 1024025}},
 	{name: "limits", fewest: 2, most: 5, majors: 5, skip: 1, of: 2, limits: true, seeds: 1000,
 		found: []uint64{1390, 1425, 1550, 1840, 1938}},
 	{name: "limits shared", fewest: 2, most: 4, majors: 5, skip: 1, of: 2, shared: true, limits: true, seeds: 1000,
@@ -311,8 +313,19 @@ func settleTwice(t *testing.T, shape peerShape, seed uint64) {
 				}
 				after[entry] = m.To
 			}
-			if m.To != m.Own && m.Why == model.WhyNothing {
-				wrong = append(wrong, entry+" does not say WHY")
+		}
+		for _, m := range s.Moves {
+			own, name := of[m.Ref.Project], m.Ref.Dependency().Name
+			// Projects linked by references can share a version instead.
+			shares := slices.Contains(s.Linked, m.To) && slices.ContainsFunc(drawn, func(p peerProject) bool {
+				return slices.Contains(p.names, name) && after[p.entry(name)] == m.To &&
+					(slices.Contains(p.references, "/w/"+own.name+"/manifest") || slices.Contains(own.references, "/w/"+p.name+"/manifest"))
+			})
+			if m.To != m.Own && m.Why == model.WhyNothing && !shares {
+				wrong = append(wrong, own.name+" "+name+" does not say WHY")
+			}
+			if entry := own.entry(name); m.To != after[entry] && (m.To != "" || after[entry] != at[entry]) {
+				wrong = append(wrong, fmt.Sprintf("DEFINITION %s of %s moves to %s, and %s is said to move to %q", entry, m.Ref.Project.Name, after[entry], m.Ref.Dependency().Name, m.To))
 			}
 		}
 		// Restore refuses a project newer than one that references it.

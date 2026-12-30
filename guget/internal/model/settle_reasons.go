@@ -51,6 +51,12 @@ func (s *Settlement) reasonsAfter(ws *Workspace, req SettleRequest) {
 			if m.By != nil && m.By.Minimum != "" && !SamePackage(id, with, m.By.Name) {
 				// Of the version the definition would take, when it still stands.
 				to := r.moved.set[place{id, m.By.Project, nameKey(id, m.By.Name)}]
+				if to == "" && !m.By.isAsDeclared(ws, id) {
+					// It was going to move, and stays.
+					if at := slices.IndexFunc(ws.Projects, func(p *Project) bool { return p.Ecosystem == id && p.Manifest == m.By.Project }); at >= 0 {
+						to = currentIn(ws.Projects[at], m.By.Name)
+					}
+				}
 				if by := *m.By; !MeetsMinimum(m.Ref.Project.Adapter.Versioning(), cmp.Or(to, by.Requested), by.Minimum) {
 					by.Requested = cmp.Or(to, by.Requested)
 					m.By = &by
@@ -107,11 +113,15 @@ func sharingWith(users []Ref, version string, before *Blocker) string {
 // stopsWith gives m, which nothing keeps below own but the others that end
 // where it does, the one of those that does not go there.
 func (r *reasons) stopsWith(m *SettledMove, own string) {
-	if m.To != "" && slices.Contains(r.s.Linked, m.To) {
+	group := r.linked(*m)
+	links := func(o Ref) bool {
+		return slices.Contains(o.Project.References, m.Ref.Project.Manifest) || slices.Contains(m.Ref.Project.References, o.Project.Manifest)
+	}
+	if m.To != "" && slices.Contains(r.s.Linked, m.To) && (m.By == nil || !m.By.Stays) && slices.ContainsFunc(group, links) {
 		m.Why, m.By = WhyNothing, nil // linked projects share it
 		return
 	}
-	for _, ref := range r.linked(*m) {
+	for _, ref := range group {
 		at := r.ends(ref)
 		if m.To == "" && at != "" && ecosystem.Newer(ref.Project.Adapter.Versioning(), at, own) {
 			// It would go where that one is, past its own target.
