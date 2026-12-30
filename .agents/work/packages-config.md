@@ -21,10 +21,10 @@ Out: converting a project to `PackageReference`; running install scripts; buildi
 
 ## Current state
 Phase: definition for editing; the read-only step is being built
-Plan: 1. read-only listing (a worker); 2. facts on what NuGet writes for these projects (a research worker), then the supervisor's edit design and questions to the owner; 3. edits in the steps the owner agrees to
+Plan: 1. read-only listing (a worker builds it); 2. the owner's answers to the edit design (Risks and unknowns); 3. edits in stages, proposed: update of library-only packages (`packages.config`, `Reference` identity and `HintPath`, dependency moves; about 1,100 to 1,500 lines with a .NET metadata reader and a flat resolver), then add and remove, then a package's build imports, then analyzers, redirects, content files and transforms as the owner's projects need them
 Dependencies: none
 Integration: workers build in worktrees; the supervisor reviews, runs the full checks of TESTING.md and fast-forwards local main
-Next action: review the read-only worker's branch and the research worker's report when they return
+Next action: review the read-only worker's branch when it returns; ask the owner the open questions
 
 ## Decisions
 | Decision | Reason | Evidence |
@@ -35,12 +35,14 @@ Next action: review the read-only worker's branch and the research worker's repo
 | Finding | Evidence | Status |
 | --- | --- | --- |
 | At f1a57817 `guget list` on such a project prints `packages.config mutation is not supported` and an empty table | the supervisor's run on a scratch project | open until step 1 |
+| What `nuget.exe update` and Visual Studio write, what MSBuild needs of a `Reference`, and what an oracle can prove | [research.md](packages-config/research.md), a worker's reading of NuGet.Client and runs under Mono; not rerun | input to the design |
+| The design rules hold for edits: guget can fetch a `.nupkg` and read it in memory. They cannot cover install scripts (arbitrary PowerShell against Visual Studio), and restore needs `msbuild` or `nuget.exe`, which is the user-started restore | research.md | told to the owner |
 
 ## Changes
 | Path or artifact | Change | Verification |
 | --- | --- | --- |
 
 ## Risks and unknowns
-- What an update must write besides `packages.config`: `HintPath`s, the assembly identity in `Reference`, imports of a package's build files, content files and their transforms, binding redirects. The research step settles what `nuget.exe update` and Visual Studio each write.
-- What counts as proof: `nuget.exe` runs only on Windows or Mono. Assumed: the owner's VM `guget-win11`, or a container with Mono.
-- Not asked yet: which kinds of packages the owner's projects use (libraries only, or packages with content files such as scripts and styles), and whether editing must be in 2.0 stable.
+- Asked of the owner, 2026-12-30, not answered: which kinds of packages the work projects use (libraries only, or content packages such as scripts and styles); whether editing must be in 2.0 stable; whether a package with `install.ps1` is edited with a warning, as `nuget.exe update` does without running it, or refused; whether an existing binding redirect is moved to the new assembly version.
+- The supervisor's calls, for the owner to overrule: a dependency that must move goes to its own update target and is asked about once, as in every ecosystem (NuGet's own defaults differ by command); `packages.config` keeps its comments, order and encoding, unlike NuGet's writer; restore for these projects runs `msbuild -t:restore -p:RestorePackagesConfig=true` or `nuget restore`.
+- Proof for removal, redirects, content items and analyzers needs Visual Studio samples: no command-line tool writes them. Whether the owner's VM may get Visual Studio is not asked.
