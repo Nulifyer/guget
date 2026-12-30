@@ -66,7 +66,7 @@ func pdmScenarios() []lockScenario {
 		{name: "remove a dependency", stages: two, manifest: pdmDeps("click", "rich>=13"), after: pdmDeps("rich>=13")},
 		{name: "remove a shared dependency", stages: two, manifest: pdmDeps("click", "rich>=13") + dev, after: pdmDeps("rich>=13") + dev,
 			refuse: "pdm.lock needs a full resolution: colorama is also required elsewhere"},
-	}, pickScenarios("pdm", pdmDeps)...)
+	}, append(pickScenarios("pdm", pdmDeps), staleScenarios("pdm", pdmDeps)...)...)
 }
 
 // TestPDMLockScenarios replays each recorded PDM run.

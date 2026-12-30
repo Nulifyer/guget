@@ -133,6 +133,11 @@ func uvScenarios() []lockScenario {
 		"cov":    {{version: "7.0", requires: []string{`tomli; python_version < "3.10" and extra == "toml"`}}},
 		"pponly": {{version: "1.0", wheels: []string{"pp38-none-any", "pp39.pp310-none-any", "pp311-pypy311_pp73-manylinux_2_17_x86_64"}, sdist: true}},
 	})
+	stale := staleScenarios("uv", deps)
+	forkedStale := stale[4]
+	forkedStale.name = "forked " + forkedStale.name
+	forkedStale.manifest, forkedStale.after = deps("idna", "left>=1", "right>=1"), deps("idna", "left>=2.0", "right>=1")
+	forkedStale.stages = []map[string][]lockRelease{stage1(fb, forkedStale.stages[0]), stage1(fb, forkedStale.stages[1])}
 	forkedExtra := []map[string][]lockRelease{fx, stage1(fx, nil)}
 	twoExtras := lockDemo + "dependencies = [\"rich\"]\n\n[project.optional-dependencies]\ntest = [\"pytest\", \"packaging\"]\ntype = [\"pytest\"]\n\n[tool.uv.build-backend]\nmodule-name = \"demo\"\n"
 	upper := strings.Replace(lockDemo, `">=3.9"`, `">=3.9,<3.13"`, 1)
@@ -252,7 +257,7 @@ func uvScenarios() []lockScenario {
 		{name: "move that conflicts", stages: two, manifest: deps("requests>=2", "urllib3<2.2.2"),
 			moves:  []ecosystem.LockMove{{Name: "urllib3", Version: "2.2.2", Refresh: true}},
 			refuse: "needs a full resolution: no version of urllib3 fits"},
-	}, pickScenarios("uv", deps)...)
+	}, append(pickScenarios("uv", deps), append(stale, forkedStale)...)...)
 }
 
 // lockGolden is where a scenario's recording lives.

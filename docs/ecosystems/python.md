@@ -552,19 +552,29 @@ leaves the lockfile to the restore and says which: `pdm.lock is left to
 restore: lib needs idna >=3.8; restore may keep idna 3.22, which >=3.7
 admits`.
 
-Guget resolves `uv.lock` again the way uv does, without backtracking, in
-each fork the lock records (`resolution-markers`). It leaves `uv.lock` to
-the restore when a version it picked is ruled out later, or when the
-resolution would split further.
+Old entries of the lockfile can conflict with an edit, as when a new version
+needs a newer release of a locked package. Guget then moves the entries that
+do not fit, to the versions the tool's own command above moves them to, and
+keeps the others. The log names them: `uv.lock: old entries removed to
+resolve: idna, urllib3`.
+
+Guget resolves `uv.lock` again the way uv does, in each fork the lock records
+(`resolution-markers`). It leaves `uv.lock` to the restore when the
+resolution would split further, or when no versions fit.
 
 For the other three, Guget writes only changes that keep the shape of the
 dependency graph. It leaves the lockfile to the restore when:
 
-- a new version requires other packages than the old one did, or other
-  version ranges of the same ones. `requests` 2.31.0 after 2.34.2 is such a
-  version. Requirements that only an extra adds do not count, except in
-  `poetry.lock` when Guget cannot write the extra as Poetry does
-- an added package requires anything
+- a new version requires other packages than the old one did, or the same
+  ones with other markers or extras. Requirements that only an extra adds do
+  not count, except in `poetry.lock` when Guget cannot write the extra as
+  Poetry does
+- in a lockfile of Poetry 1.1 or 1.2, a new version requires other version
+  ranges of the same packages, or an added package requires anything. For
+  Poetry 1.3 and 1.4 this goes for a version you pick
+- an added package requires one that is not in the lockfile yet
+- the tool finds no versions either. `pip-compile` keeps an old pin unless
+  the conflict names it, so it can fail where the other tools move a package
 - in `poetry.lock` or `pdm.lock`, a removed package leaves behind one that
   something else still needs.
 

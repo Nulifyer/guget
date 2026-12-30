@@ -16,9 +16,10 @@ import (
 // (Load). guget writes it as pip-compile 7 does after the .in file is
 // edited: pip-compile keeps every pin the edit still allows, so an edit
 // changes only the entries it touches. As for poetry.lock, guget writes
-// only what keeps the shape of the graph: a version that requires what
-// the old one did, a new package that requires nothing, a removal whose
-// dependencies nothing else needs.
+// only what keeps the shape of the graph: a version that requires the same
+// packages as the old one, a new package that requires only pinned ones, a
+// removal whose dependencies nothing else needs. settle moves the old pins
+// that do not fit the edit.
 
 // pipCompiled is a pip-compile output file: the header and option lines,
 // the entries, and what follows them (pip-compile's unsafe packages).
@@ -158,6 +159,7 @@ func parsePipCompiled(data []byte) (*pipCompiled, string) {
 type pipInput struct {
 	reqs  map[string]string
 	names map[string]string // as written
+	order []string          // the names in the order required
 	// extras are the extras each requirement asks for, normalized and
 	// sorted.
 	extras map[string][]string
@@ -194,6 +196,7 @@ func (in *pipInput) add(r requirement) {
 		return
 	}
 	in.reqs[key], in.names[key] = r.spec, r.name
+	in.order = append(in.order, key)
 }
 
 func parsePipInput(data []byte) (*pipInput, string) {
@@ -379,6 +382,8 @@ type pipWriter struct {
 	index          string
 	byName         map[string]*pipEntry
 	pages          map[string]*projectPage
+	// settled are the versions settle found, once it has.
+	settled map[string]Version
 }
 
 func (w *pipWriter) write(moves []ecosystem.LockMove) (string, error) {
@@ -514,6 +519,35 @@ func (w *pipWriter) write(moves []ecosystem.LockMove) (string, error) {
 	if len(names) == 0 {
 		return w.drop(gone), nil
 	}
+	why, err := w.change(moved, added, gone, picks, pins)
+	if err != nil || why == "" {
+		return why, err
+	}
+	// The old pins stand in the way: pip-compile's search may drop them.
+	fits, err := w.settle(gone, added, picks)
+	if err != nil || !fits {
+		return why, err
+	}
+	moved = nil
+	for _, e := range w.c.entries {
+		if v, err := ParseVersion(e.version); err == nil && !gone[e.name] && CompareVersions(v, w.settled[e.name]) != 0 {
+			moved = append(moved, e.name)
+		}
+	}
+	again, err := w.change(moved, added, gone, picks, pins)
+	if again != "" {
+		return why, err
+	}
+	return "", err
+}
+
+// change moves the moved entries and writes the added ones, or changes
+// nothing and says why it cannot.
+func (w *pipWriter) change(moved, added []string, gone map[string]bool, picks, pins map[string]string) (string, error) {
+	names := map[string]bool{}
+	for _, n := range append(append([]string(nil), moved...), added...) {
+		names[n] = true
+	}
 	if err := w.fetchPages(names); err != nil {
 		return "", err
 	}
@@ -527,7 +561,7 @@ func (w *pipWriter) write(moves []ecosystem.LockMove) (string, error) {
 		e := w.byName[name]
 		specs := nonEmpty(w.after.reqs[name])
 		for _, dep := range e.via {
-			if dep == w.input {
+			if dep == w.input || w.settled != nil {
 				continue
 			}
 			spec, why, err := w.requirementOn(dep, name)
@@ -546,6 +580,9 @@ func (w *pipWriter) write(moves []ecosystem.LockMove) (string, error) {
 			}
 			specs = append(specs, "=="+pick)
 		}
+		if to, ok := w.settled[name]; ok {
+			specs = append(specs, "=="+to.String())
+		}
 		v, why := w.pick(name, specs)
 		if why != "" {
 			return why, nil
@@ -554,7 +591,10 @@ func (w *pipWriter) write(moves []ecosystem.LockMove) (string, error) {
 			return fmt.Sprintf("pip-compile moves %s to %s, not %s", name, v.String(), p), nil
 		}
 		old, _ := ParseVersion(e.version)
-		same, err := w.sameRequires(name, old, v, e.extras != "")
+		same, err := w.settled != nil, error(nil)
+		if !same {
+			same, err = w.sameRequires(name, old, v, e.extras != "")
+		}
 		if err != nil {
 			return "", err
 		}
@@ -568,8 +608,13 @@ func (w *pipWriter) write(moves []ecosystem.LockMove) (string, error) {
 		swaps = append(swaps, swap{e, v, hashes})
 	}
 	var fresh []*pipEntry
+	needs := map[string][]string{} // what the added packages require
 	for _, name := range added {
-		v, why := w.pick(name, nonEmpty(w.after.reqs[name]))
+		specs := nonEmpty(w.after.reqs[name])
+		if to, ok := w.settled[name]; ok {
+			specs = append(specs, "=="+to.String())
+		}
+		v, why := w.pick(name, specs)
 		if why != "" {
 			return why, nil
 		}
@@ -580,7 +625,9 @@ func (w *pipWriter) write(moves []ecosystem.LockMove) (string, error) {
 		if err != nil {
 			return "", err
 		}
-		if len(pdmPlainRequires(meta.requires)) > 0 {
+		if plain := pdmPlainRequires(meta.requires); w.settled != nil {
+			needs[name] = plain // settle found them pinned
+		} else if len(plain) > 0 {
 			return "requirements.txt needs a full resolution: " + name + " requires other packages", nil
 		}
 		hashes, why := w.fileHashes(name, v)
@@ -591,6 +638,13 @@ func (w *pipWriter) write(moves []ecosystem.LockMove) (string, error) {
 	}
 	for _, s := range swaps {
 		s.e.version, s.e.hashes = s.to.String(), s.hashes
+	}
+	for name, plain := range needs {
+		for _, line := range plain {
+			q, _ := parseRequirement(line)
+			e := w.byName[normalize(q.name)]
+			e.via = sortedStrings(append(e.via, name))
+		}
 	}
 	w.c.entries = append(w.c.entries, fresh...)
 	sort.SliceStable(w.c.entries, func(i, j int) bool { return w.c.entries[i].name < w.c.entries[j].name })

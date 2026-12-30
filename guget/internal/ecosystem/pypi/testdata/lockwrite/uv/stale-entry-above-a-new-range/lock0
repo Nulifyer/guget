@@ -1,0 +1,33 @@
+version = 1
+revision = 5
+requires-python = ">=3.9"
+
+[[package]]
+name = "demo"
+version = "0.1.0"
+source = { virtual = "." }
+dependencies = [
+    { name = "free" },
+]
+
+[package.metadata]
+requires-dist = [{ name = "free", specifier = "==1.0" }]
+
+[[package]]
+name = "free"
+version = "1.0"
+source = { registry = "http://index.test/simple/" }
+dependencies = [
+    { name = "shared" },
+]
+wheels = [
+    { url = "http://index.test/files/free-1.0-py3-none-any.whl", hash = "sha256:92f4b5e95fff248927bac14902b58886300db58cc6e42f852c593f45b08c2cb6", size = 786, upload-time = "2024-01-01T12:00:00Z" },
+]
+
+[[package]]
+name = "shared"
+version = "2.0"
+source = { registry = "http://index.test/simple/" }
+wheels = [
+    { url = "http://index.test/files/shared-2.0-py3-none-any.whl", hash = "sha256:5286dae4e0aa234a24107e0b2110fd2b63429d74dc479d1ff902f22eb6d343ea", size = 786, upload-time = "2024-01-01T12:00:00Z" },
+]

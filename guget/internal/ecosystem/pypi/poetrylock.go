@@ -613,9 +613,11 @@ func pyJSON(b *strings.Builder, v any) bool {
 // Poetry reads every locked version's files from its index again.
 //
 // guget writes only what keeps the shape of the graph: a package moving
-// to a version that requires what the old one did, a new package that
-// requires nothing, and a removed package whose dependencies nothing else
-// needs. Every other change is left to Poetry.
+// to a version that requires the same packages as the old one, a new
+// package that requires only locked ones, and a removed package whose
+// dependencies nothing else needs. When an old entry does not fit the edit,
+// settle finds the versions Poetry moves to. Every other change is left to
+// Poetry.
 func writePoetryLock(ctx context.Context, a *Adapter, lockfile string, read, readOld func(string) ([]byte, error), moves []ecosystem.LockMove) ([]byte, []string, bool, string, error) {
 	data, err := read(lockfile)
 	if err != nil {
@@ -662,10 +664,18 @@ func writePoetryLock(ctx context.Context, a *Adapter, lockfile string, read, rea
 		}
 		w.byName[b.name] = b
 	}
-	if why, err := w.plan(before, moves); err != nil || why != "" {
-		return nil, nil, false, why, err
+	why, err = w.plan(before, moves)
+	if err == nil && why == "" {
+		why, err = w.write()
 	}
-	if why, err := w.write(); err != nil || why != "" {
+	if err == nil && why != "" && w.shaped {
+		// The old entries stand in the way: Poetry's search may go past them.
+		var fits bool
+		if fits, err = w.settle(moves); fits && err == nil {
+			why, err = w.write()
+		}
+	}
+	if err != nil || why != "" {
 		return nil, nil, false, why, err
 	}
 	l.metadata = strings.Replace(l.metadata, "content-hash = "+tomlString(l.hash), "content-hash = "+tomlString(after.hash), 1)
@@ -688,6 +698,9 @@ type poetryWriter struct {
 	added   []poetryReq
 	removed map[string]bool
 	pages   map[string]*projectPage
+	// shaped is set once the edit is known to keep the graph's shape, and
+	// settled once to holds what settle found.
+	shaped, settled bool
 }
 
 // constraints are the requirements on name: the project's and every
@@ -789,6 +802,7 @@ func (w *poetryWriter) plan(before *poetryProject, moves []ecosystem.LockMove) (
 	if why, err := w.fetchPages(names); err != nil || why != "" {
 		return why, err
 	}
+	w.shaped = true
 	refresh := map[string]string{}
 	for _, m := range moves {
 		if m.Refresh {
@@ -998,6 +1012,9 @@ func (w *poetryWriter) write() (string, error) {
 		}()
 	}
 	for name, v := range w.to {
+		if w.byName[name] == nil {
+			continue // added, below
+		}
 		f := &fetched{}
 		metas[name] = f
 		old, _ := ParseVersion(w.byName[name].version)
@@ -1019,9 +1036,12 @@ func (w *poetryWriter) write() (string, error) {
 	for _, q := range w.added {
 		f := &fetched{}
 		metas[q.name] = f
-		v, why := w.newest(q.name, []string{q.spec})
-		if why != "" {
-			return why, nil
+		v, chosen := w.to[q.name]
+		if !w.settled || !chosen {
+			var why string
+			if v, why = w.newest(q.name, []string{q.spec}); why != "" {
+				return why, nil
+			}
 		}
 		w.to[q.name] = v
 		fetch(q.name, v, func(m *packageMeta, py string, err error) {
@@ -1051,7 +1071,13 @@ func (w *poetryWriter) write() (string, error) {
 		text := b.text
 		if nv, moved := w.to[b.name]; moved {
 			f := metas[b.name]
-			if !sameStrings(pdmPlainRequires(f.requires), pdmPlainRequires(f.requiresOld)) {
+			respec := !sameStrings(pdmPlainRequires(f.requires), pdmPlainRequires(f.requiresOld))
+			if respec && w.settled {
+				if swapped, ok := poetryRespec(text, f.requiresOld, f.requires); ok {
+					text, respec = swapped, false
+				}
+			}
+			if respec {
 				return fmt.Sprintf("%s %s requires other packages than %s", b.name, nv.String(), b.version), nil
 			}
 			if !sameStrings(f.requires, f.requiresOld) {
@@ -1103,7 +1129,11 @@ func (w *poetryWriter) write() (string, error) {
 	for _, q := range w.added {
 		f := metas[q.name]
 		v := w.to[q.name]
-		if len(f.requires) > 0 {
+		deps, ok := "", len(f.requires) == 0
+		if !ok && w.settled {
+			deps, ok = w.newDependencies(q, f.requires)
+		}
+		if !ok {
 			return "poetry.lock needs a full resolution: " + q.name + " requires other packages", nil
 		}
 		if why := w.pythonFits(q.name, f.python); why != "" {
@@ -1135,6 +1165,7 @@ func (w *poetryWriter) write() (string, error) {
 			fmt.Fprintf(&b, "groups = [%s]\n", tomlString(q.group))
 		}
 		b.WriteString(files)
+		b.WriteString(deps)
 		if _, src, _ := w.newSource(); src != nil {
 			fmt.Fprintf(&b, "\n[package.source]\ntype = %s\nurl = %s\nreference = %s\n", tomlString(src.kind), tomlString(src.url), tomlString(src.reference))
 		}
@@ -1302,32 +1333,42 @@ func poetryExtra(r string) (extra, item, marker string, ok bool) {
 	}
 	item = q.name
 	if q.spec != "" {
-		type clause struct {
-			text string
-			v    Version
+		spec, ok := poetrySpec(q.spec)
+		if !ok {
+			return "", "", "", false
 		}
-		var cs []clause
-		for _, c := range strings.Split(q.spec, ",") {
-			c = strings.ReplaceAll(c, " ", "")
-			v, err := ParseVersion(strings.TrimLeft(c, "<>=!~"))
-			if err != nil {
-				return "", "", "", false
-			}
-			cs = append(cs, clause{c, v})
-		}
-		sort.SliceStable(cs, func(i, j int) bool { return CompareVersions(cs[i].v, cs[j].v) < 0 })
-		texts := make([]string, len(cs))
-		for i, c := range cs {
-			op := strings.TrimSuffix(c.text, strings.TrimLeft(c.text, "<>=!~"))
-			first, last := i == 0, i == len(cs)-1
-			if !(op == ">=" && first || op == "<" && last || op == "!=" && !first) || !first && CompareVersions(cs[i-1].v, c.v) == 0 {
-				return "", "", "", false
-			}
-			texts[i] = c.text
-		}
-		item += " (" + strings.Join(texts, ",") + ")"
+		item += " (" + spec + ")"
 	}
 	return m[2], item, m[1], true
+}
+
+// poetrySpec is a specifier as Poetry writes it: its clauses by version,
+// without spaces. ok is false for a form Poetry rewrites.
+func poetrySpec(spec string) (string, bool) {
+	type clause struct {
+		text string
+		v    Version
+	}
+	var cs []clause
+	for _, c := range strings.Split(spec, ",") {
+		c = strings.ReplaceAll(c, " ", "")
+		v, err := ParseVersion(strings.TrimLeft(c, "<>=!~"))
+		if err != nil {
+			return "", false
+		}
+		cs = append(cs, clause{c, v})
+	}
+	sort.SliceStable(cs, func(i, j int) bool { return CompareVersions(cs[i].v, cs[j].v) < 0 })
+	texts := make([]string, len(cs))
+	for i, c := range cs {
+		op := strings.TrimSuffix(c.text, strings.TrimLeft(c.text, "<>=!~"))
+		first, last := i == 0, i == len(cs)-1
+		if !(op == ">=" && first || op == "<" && last || op == "!=" && !first) || !first && CompareVersions(cs[i-1].v, c.v) == 0 {
+			return "", false
+		}
+		texts[i] = c.text
+	}
+	return strings.Join(texts, ","), true
 }
 
 // poetryFiles is a version's files = [...] as Poetry writes it: every

@@ -109,7 +109,18 @@ func pipScenarios() []lockScenario {
 			manifest: pipIn("setuptools", "idna"), after: pipIn("idna"), refuse: "pip-compile lists setuptools as an unsafe package"},
 		{name: "pip-compile line annotations", stages: two, input: in, manifest: pipIn("idna>=3.6,<3.8"), after: pipIn("idna>=3.8,<4"),
 			compile: []string{"--annotation-style=line"}, moves: pin("idna", "3.8"), refuse: "requirements.txt was compiled with options guget does not write"},
-	}, pipPicks(pickScenarios("pip-tools", pipIn))...)
+	}, append(pipPicks(pickScenarios("pip-tools", pipIn)), pipStale(staleScenarios("pip-tools", pipIn))...)...)
+}
+
+// pipStale are stale-entry scenarios compiled from requirements.in, one
+// also with hashes.
+func pipStale(scs []lockScenario) []lockScenario {
+	for i := range scs {
+		scs[i].name, scs[i].input = "pip-compile "+scs[i].name, "requirements.in"
+	}
+	hashed := scs[0]
+	hashed.name, hashed.compile = "pip-compile with hashes and a stale entry", []string{"--generate-hashes"}
+	return append(scs, hashed)
 }
 
 // pipPicks are picks compiled from requirements.in, one with hashes, one

@@ -151,6 +151,9 @@ func writeUVLock(ctx context.Context, a *Adapter, lockfile string, read, _ func(
 		r := &uvResolver{a: a, ctx: ctx, index: index, c: c, fork: f, locked: prefs, earlier: earlier,
 			upgrade: upgrade, limit: limit, nodes: map[string]*uvNode{}}
 		why, err := r.resolve(rootReqs)
+		if strings.HasPrefix(why, uvUnresolved) {
+			why, err = r.settle(rootReqs, why)
+		}
 		if err != nil || why != "" {
 			return nil, nil, false, why, err
 		}
@@ -685,9 +688,9 @@ type uvNode struct {
 func (n *uvNode) key() string { return n.name + "@" + n.version.String() }
 
 // uvResolver resolves one fork as uv lock does with the old lock as
-// preferences, one layer of newly required packages at a time. It never
-// backtracks: a requirement that rules out a version already picked ends
-// with a refusal.
+// preferences, one layer of newly required packages at a time. When a
+// requirement rules out a version already picked, settle searches for the
+// versions uv goes back to.
 type uvResolver struct {
 	a     *Adapter
 	ctx   context.Context
@@ -708,6 +711,117 @@ type uvResolver struct {
 	specs map[string][]uvReq
 	// roots are the project's requirements within the fork.
 	roots []uvReq
+	// only, when set, are the versions settle found.
+	only map[string]Version
+	// tried are versions choose passes over.
+	tried map[string]bool
+}
+
+// uvUnresolved starts the reasons the plain pass of resolve ends with when
+// versions conflict; uvNoVersion, choose's when no version is left.
+const (
+	uvUnresolved = "needs a full resolution: "
+	uvNoVersion  = uvUnresolved + "no version of "
+)
+
+// settle resolves again after resolve ended with why, going back on
+// versions as uv does (pubSolver): it decides a package held to one version
+// first, then the packages in the order they are required, those of one list
+// by name, each at the lock's version while that fits. It returns why when no versions fit.
+func (r *uvResolver) settle(all []uvReq, why string) (string, error) {
+	nodes := map[string]*uvNode{}
+	convert := func(reqs []uvReq) []lockDep {
+		var out []lockDep
+		for _, q := range reqs {
+			out = append(out, lockDep{name: q.name, spec: q.spec, c: q.c, extras: q.extras})
+		}
+		slices.SortStableFunc(out, func(a, b lockDep) int { return strings.Compare(a.name, b.name) })
+		return out
+	}
+	var root []lockDep
+	direct := map[string][]uvReq{}
+	sections := map[string][]uvReq{}
+	var order []string
+	for _, q := range all {
+		if sections[q.section] == nil {
+			order = append(order, q.section)
+		}
+		sections[q.section] = append(sections[q.section], q)
+	}
+	for _, s := range order {
+		reqs, w := r.within(sections[s], "")
+		if w != "" {
+			return w, nil
+		}
+		for _, q := range reqs {
+			direct[q.name] = append(direct[q.name], q)
+		}
+		root = append(root, convert(reqs)...)
+	}
+	s := &pubSolver{root: root}
+	s.pick = func(name string, deps []lockDep, tried map[string]bool) (Version, bool, string, error) {
+		pages, err := r.pages([]string{name})
+		if err != nil {
+			return Version{}, false, "", err
+		}
+		r.specs = map[string][]uvReq{name: slices.Clone(direct[name])}
+		for _, d := range deps {
+			if d.from != "" {
+				r.specs[name] = append(r.specs[name], uvReq{name: name, c: d.c})
+			}
+		}
+		r.tried = tried
+		n, w := r.choose(name, pages[0])
+		r.tried = nil
+		if strings.HasPrefix(w, uvNoVersion) {
+			return Version{}, false, "", nil
+		}
+		if w != "" {
+			return Version{}, false, w, nil
+		}
+		if nodes[n.key()] == nil {
+			nodes[n.key()] = n
+		}
+		return n.version, true, "", nil
+	}
+	s.requires = func(name string, v Version, extras []string) ([]lockDep, string, error) {
+		n := nodes[name+"@"+v.String()]
+		if !n.read {
+			if err := r.readRequires([]*uvNode{n}); err != nil {
+				return nil, "", err
+			}
+		}
+		var out []lockDep
+		for _, extra := range append([]string{""}, extras...) {
+			reqs, w := r.requirementsOf(n, extra)
+			if w == "" {
+				reqs, w = r.within(reqs, n.name)
+			}
+			if w != "" {
+				return nil, w, nil
+			}
+			out = append(out, convert(reqs)...)
+		}
+		return out, "", nil
+	}
+	s.next = func(open []string, deps map[string][]lockDep) (string, string, error) {
+		for _, name := range open {
+			_, upgraded := r.upgrade[name]
+			if upgraded || slices.ContainsFunc(deps[name], func(d lockDep) bool { return exactSpec(d.spec) }) {
+				return name, "", nil
+			}
+		}
+		return open[0], "", nil
+	}
+	found, refused, err := s.solve()
+	if err != nil || refused != "" {
+		return refused, err
+	}
+	if found == nil {
+		return why, nil
+	}
+	r.only, r.nodes, r.roots = found, map[string]*uvNode{}, nil
+	return r.resolve(all)
 }
 
 func (r *uvResolver) resolve(all []uvReq) (string, error) {
@@ -717,7 +831,7 @@ func (r *uvResolver) resolve(all []uvReq) (string, error) {
 		r.specs[q.name] = append(r.specs[q.name], q)
 		if n := r.nodes[q.name]; n != nil {
 			if !q.c.allows(n.version) {
-				return "needs a full resolution: " + q.name + " " + n.version.String() + " is ruled out later"
+				return uvUnresolved + q.name + " " + n.version.String() + " is ruled out later"
 			}
 			for _, e := range q.extras {
 				n.extras[e] = true
@@ -956,6 +1070,9 @@ func (r *uvResolver) choose(name string, page *projectPage) (*uvNode, string) {
 		cs = append(cs, c)
 	}
 	allowed := func(v Version) bool {
+		if want, ok := r.only[name]; r.tried[v.String()] || r.only != nil && (!ok || CompareVersions(v, want) != 0) {
+			return false
+		}
 		for _, c := range cs {
 			if !c.allows(v) {
 				return false
@@ -1050,7 +1167,7 @@ func (r *uvResolver) choose(name string, page *projectPage) (*uvNode, string) {
 			return n, why
 		}
 	}
-	return nil, "needs a full resolution: no version of " + name + " fits"
+	return nil, uvNoVersion + name + " fits"
 }
 
 // onIndex reports whether the index still has files of v, yanked ones too.

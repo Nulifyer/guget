@@ -73,7 +73,7 @@ func poetryScenarios() []lockScenario {
 			moves: []ecosystem.LockMove{{Name: "certifi", Version: "2024.6.2", Refresh: true}}},
 		{name: "caret python and a new requires-python", stages: two, manifest: legacy,
 			moves: []ecosystem.LockMove{{Name: "mdurl", Version: "0.1.3", Refresh: true}}},
-	}, pickScenarios("poetry", poetryDeps)...)
+	}, append(pickScenarios("poetry", poetryDeps), staleScenarios("poetry", poetryDeps)...)...)
 }
 
 // TestPoetryLockScenarios replays each recorded Poetry run.

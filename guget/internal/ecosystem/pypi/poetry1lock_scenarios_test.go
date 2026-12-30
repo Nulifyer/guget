@@ -114,6 +114,14 @@ func poetry1Scenarios(poetry string) []lockScenario {
 		}
 		out = append(out, sc)
 	}
+	for _, sc := range staleScenarios("poetry-"+poetry, func(deps ...string) string { return p(poetry1Deps(deps)...) }) {
+		// Poetry before 1.3 searches in an order guget does not follow, and
+		// poetry add of 1.3 and 1.4 moves other packages too.
+		if poetry >= "1.3" && (sc.name == "stale entry below a new range" || sc.name == "stale entry caps a refreshed package") ||
+			poetry >= "1.5" && sc.name == "stale companions of one edit" {
+			out = append(out, sc)
+		}
+	}
 	return append(out, pickScenarios("poetry-"+poetry, func(deps ...string) string { return p(poetry1Deps(deps)...) })...)
 }
 

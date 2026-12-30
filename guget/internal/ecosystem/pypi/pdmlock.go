@@ -280,8 +280,9 @@ func anyStrings(list []string) []any {
 // requirement allows. Packages that keep their version keep their entries.
 //
 // As for poetry.lock, guget writes only what keeps the shape of the
-// graph: a version that requires what the old one did, a new package that
-// requires nothing, a removal whose dependencies nothing else needs.
+// graph: a version that requires the same packages as the old one, a new
+// package that requires only locked ones, a removal whose dependencies
+// nothing else needs. settle moves the old entries that do not fit the edit.
 func writePDMLock(ctx context.Context, a *Adapter, lockfile string, read, readOld func(string) ([]byte, error), moves []ecosystem.LockMove) ([]byte, []string, bool, string, error) {
 	data, err := read(lockfile)
 	if err != nil {
@@ -345,10 +346,18 @@ func writePDMLock(ctx context.Context, a *Adapter, lockfile string, read, readOl
 		}
 		w.byName[b.name] = b
 	}
-	if why, err := w.plan(before, moves); err != nil || why != "" {
-		return nil, nil, false, why, err
+	why, err = w.plan(before, moves)
+	if err == nil && why == "" {
+		why, err = w.write()
 	}
-	if why, err := w.write(); err != nil || why != "" {
+	if err == nil && why != "" && w.shaped {
+		// The old entries stand in the way: PDM's search may go past them.
+		var fits bool
+		if fits, err = w.settle(moves); fits && err == nil {
+			why, err = w.write()
+		}
+	}
+	if err != nil || why != "" {
 		return nil, nil, false, why, err
 	}
 	l.header = strings.Replace(l.header, "content_hash = \"sha256:"+l.hash+"\"", "content_hash = \"sha256:"+after.hash+"\"", 1)
@@ -381,6 +390,9 @@ type pdmWriter struct {
 	added   []poetryReq
 	removed map[string]bool
 	pages   map[string]*projectPage
+	// shaped is set once the edit is known to keep the graph's shape, and
+	// settled once to holds what settle found.
+	shaped, settled bool
 }
 
 // constraints are the specifiers on name: the project's and every locked
@@ -516,6 +528,7 @@ func (w *pdmWriter) plan(before *pdmProject, moves []ecosystem.LockMove) (string
 	if err := w.fetchPages(names); err != nil {
 		return "", err
 	}
+	w.shaped = true
 	for _, b := range w.lock.blocks {
 		if b.extras || w.removed[b.name] {
 			continue
@@ -603,6 +616,11 @@ func pdmRequireKey(r string) string {
 	if err != nil || q.url != "" {
 		return r
 	}
+	return pdmRequireLine(q)
+}
+
+// pdmRequireLine is pdmRequireKey for a parsed requirement.
+func pdmRequireLine(q requirement) string {
 	var specs []string
 	for _, c := range strings.Split(strings.ReplaceAll(q.spec, " ", ""), ",") {
 		if c != "" {
@@ -610,11 +628,15 @@ func pdmRequireKey(r string) string {
 		}
 	}
 	sort.Strings(specs)
-	key := q.name + "[" + strings.Join(q.extras, ",") + "]" + strings.Join(specs, ",")
-	if m := strings.Join(strings.Fields(q.marker), " "); m != "" {
-		key += "; " + strings.ReplaceAll(m, "'", "\"")
+	line := q.name
+	if len(q.extras) > 0 {
+		line += "[" + strings.Join(q.extras, ",") + "]"
 	}
-	return key
+	line += strings.Join(specs, ",")
+	if m := strings.Join(strings.Fields(q.marker), " "); m != "" {
+		line += "; " + strings.ReplaceAll(m, "'", "\"")
+	}
+	return line
 }
 
 // newestAllowed is the newest version every specifier allows, not yanked
@@ -779,6 +801,9 @@ func (w *pdmWriter) write() (string, error) {
 		}()
 	}
 	for name, v := range w.to {
+		if w.byName[name] == nil {
+			continue // added, below
+		}
 		pair := &[2]meta{}
 		metas[name] = pair
 		old, _ := ParseVersion(w.byName[name].version)
@@ -786,9 +811,12 @@ func (w *pdmWriter) write() (string, error) {
 		get(name, old, &pair[1])
 	}
 	for _, q := range w.added {
-		v, why := newestAllowed(q.name, w.pages[q.name], []string{q.spec})
-		if why != "" {
-			return "pdm.lock needs a full resolution: " + why, nil
+		v, chosen := w.to[q.name]
+		if !w.settled || !chosen {
+			var why string
+			if v, why = newestAllowed(q.name, w.pages[q.name], []string{q.spec}); why != "" {
+				return "pdm.lock needs a full resolution: " + why, nil
+			}
 		}
 		w.to[q.name] = v
 		pair := &[2]meta{}
@@ -814,11 +842,17 @@ func (w *pdmWriter) write() (string, error) {
 			continue
 		}
 		m, old := metas[b.name][0], metas[b.name][1]
+		text := b.text
 		if !sameStrings(pdmPlainRequires(m.requires), pdmPlainRequires(old.requires)) {
-			return fmt.Sprintf("%s %s requires other packages than %s", b.name, nv.String(), b.version), nil
+			ok := false
+			if w.settled {
+				text, ok = pdmRespec(text, old.requires, m.requires)
+			}
+			if !ok {
+				return fmt.Sprintf("%s %s requires other packages than %s", b.name, nv.String(), b.version), nil
+			}
 		}
 		ov, _ := ParseVersion(b.version)
-		text := b.text
 		oldPy, newPy := w.requiresPython(b.name, ov), w.requiresPython(b.name, nv)
 		if newPy != oldPy {
 			if why := w.pythonFits(b.name, newPy, python); why != "" {
@@ -864,7 +898,11 @@ func (w *pdmWriter) write() (string, error) {
 	for _, q := range w.added {
 		m := metas[q.name][0]
 		v := w.to[q.name]
-		if len(pdmPlainRequires(m.requires)) > 0 {
+		deps, ok := "", len(pdmPlainRequires(m.requires)) == 0
+		if !ok && w.settled {
+			deps, ok = w.newDependencies(q, m.requires)
+		}
+		if !ok {
 			return "pdm.lock needs a full resolution: " + q.name + " requires other packages", nil
 		}
 		py := w.requiresPython(q.name, v)
@@ -884,6 +922,7 @@ func (w *pdmWriter) write() (string, error) {
 			fmt.Fprintf(&b, "requires_python = %s\n", tomlString(py))
 		}
 		fmt.Fprintf(&b, "summary = %s\ngroups = [%s]\n", tomlString(m.summary), tomlString(q.group))
+		b.WriteString(deps)
 		b.WriteString(files)
 		out = append(out, &pdmBlock{text: b.String(), name: q.name, key: q.name})
 	}
