@@ -39,6 +39,9 @@ func (p tooNew) isOf(ref Ref) bool {
 func Settle(ws *Workspace, req SettleRequest) Settlement {
 	rows := rowMemo{} // by project: the copies a round settles have rows of their own
 	s, tries := settleRound(ws, req, rows)
+	if req.Needs == HoldBack {
+		s.levelDefinitions(s)
+	}
 	for round := 1; len(tries) > 0 && round < settleRounds; round++ {
 		moved := movedBy(ws, &s)
 		next, more := settleRound(moved.ws, moved.request(req), rows)
@@ -205,8 +208,35 @@ func (s *Settlement) goOn(next Settlement) {
 		}
 		m.Why, m.By, m.With, m.Package, m.Cap = then.Why, then.By, then.With, then.Package, then.Cap
 	}
+	s.levelDefinitions(next)
 	s.Outside = next.Outside
 	s.Reads, s.Linked = append(s.Reads, next.Reads...), append(s.Linked, next.Linked...)
+}
+
+// levelDefinitions gives the packages that take their version from a definition
+// next writes the version it has there: one can stay in next, for a reason
+// that does not stop another from taking the definition further.
+func (s *Settlement) levelDefinitions(next Settlement) {
+	to := map[string]string{}
+	for _, m := range next.Moves {
+		if key := VersionDefinition(m.Ref.Project.Ecosystem, m.Ref.Dependency()); key != "" && m.To != "" {
+			to[key] = m.To
+		}
+	}
+	if len(to) == 0 {
+		return
+	}
+	for i := range s.Moves {
+		m := &s.Moves[i]
+		version := to[VersionDefinition(m.Ref.Project.Ecosystem, m.Ref.Dependency())]
+		if version == "" || m.To == version || m.Why == WhyReadOnly || m.Why == WhyPinned || m.Why == WhyHeld {
+			continue
+		}
+		m.To, m.Along = version, m.Along || m.To == ""
+		if !ecosystem.Newer(m.Ref.Project.Adapter.Versioning(), m.Own, version) {
+			m.Own, m.Why, m.By, m.With, m.Package, m.Cap = version, WhyNothing, nil, Ref{}, "", nil
+		}
+	}
 }
 
 func (s *Settlement) movesAny() bool {

@@ -104,8 +104,8 @@ type SettledMove struct {
 	At, Own string
 	// To is the version it moves to, empty when it stays.
 	To string
-	// Along is set when another move of the package writes the entry it
-	// takes its version from: it needs no edit of its own.
+	// Along is set when another move writes the entry or definition it takes
+	// its version from: it needs no edit of its own.
 	Along bool
 	Why   Why
 	// By is what a move that stays waits for, or what keeps one below its
