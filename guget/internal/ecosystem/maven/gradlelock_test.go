@@ -5,6 +5,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -198,4 +199,16 @@ func TestUpdateVersionLockMoves(t *testing.T) {
 		return
 	}
 	t.Fatal("com.ex:dyn not loaded")
+}
+
+func TestGaveWay(t *testing.T) {
+	lock, err := parseGradleLock([]byte("com.ex:alpha:1.0=compileClasspath\ncom.ex:beta:1.0=compileClasspath\ncom.ex:gamma:1.0=compileClasspath\ncom.ex:same:1.0=compileClasspath\nempty=\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := map[string]map[string]string{"compileClasspath": {"com.ex:alpha": "1.1", "com.ex:gamma": "1.1", "com.ex:same": "1.0", "com.ex:new": "1.0"}}
+	got := gaveWay(lock, now, map[string]bool{"com.ex:gamma": true})
+	if want := []string{"com.ex:alpha"}; !slices.Equal(got, want) {
+		t.Errorf("gaveWay = %q, want %q", got, want)
+	}
 }

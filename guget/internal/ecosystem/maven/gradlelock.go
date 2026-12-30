@@ -14,6 +14,7 @@ import (
 
 	"github.com/nulifyer/guget/internal/ecosystem"
 	"github.com/nulifyer/guget/internal/edit"
+	"github.com/nulifyer/guget/internal/logging"
 	"github.com/nulifyer/guget/internal/toml"
 )
 
@@ -25,8 +26,9 @@ import (
 // convention plugins), resolution rules, substitutions, exclusions and
 // capabilities declared in the build, project dependencies, strict and
 // rich versions. Before writing, it resolves the build as it was and
-// requires that to give the lockfile as it is: a lock that build logic
-// guget does not see added to, or that is out of date, is left to Gradle.
+// requires that to give the lockfile as it is, or does so with the
+// declarations at their locked versions, for a script edited since: a
+// lock that build logic guget does not see added to is left to Gradle.
 // buildscript-gradle.lockfile and settings-gradle.lockfile lock the
 // build's plugins, which guget does not resolve: an edit that leaves the
 // plugins and the buildscript classpath alone leaves them as they are.
@@ -166,15 +168,18 @@ func (a *Adapter) writeGradleLock(ctx context.Context, project ecosystem.Project
 	}
 	ctx = withProxy(ctx, a.proxyFor(project))
 	lr := a.newLockResolver(project, newIn.jvm, minJVMOf(gradleVersion))
-	// The build as it was must give the lockfile as it is.
-	was, err := lr.resolveAll(ctx, lock, oldIn.decls, nil)
-	if err != nil {
-		return nil, nil, err
-	}
-	for _, c := range lock.confs {
-		if diff := lockDiff(lock.entries[c], was[c]); diff != "" {
-			return nil, nil, refuse("guget's resolution of %s differs from it (%s)", c, diff)
+	// The build as it was must give the lockfile as it is, or the build
+	// with the declarations the lockfile was written for.
+	behind := false
+	if err := lr.gives(ctx, lock, oldIn.decls); err != nil {
+		if _, ok := refusalOf(err); !ok {
+			return nil, nil, err
 		}
+		decls := lockedDecls(lock, oldIn.decls)
+		if len(changedDecls(oldIn.decls, decls)) == 0 || lr.gives(ctx, lock, decls) != nil {
+			return nil, nil, err
+		}
+		behind = true
 	}
 	if oldIn.jvm != newIn.jvm {
 		return nil, nil, refuse("the edit changes the Java version")
@@ -198,7 +203,66 @@ func (a *Adapter) writeGradleLock(ctx context.Context, project ecosystem.Project
 		}
 		held = append(held, fmt.Sprintf("%s %s %s: another dependency asks for %s", m.Name, does, got, got))
 	}
+	if behind {
+		if names := gaveWay(lock, now, update); len(names) > 0 {
+			logging.Info("%s: old entries removed to resolve: %s", base, strings.Join(names, ", "))
+		}
+	}
 	return formatGradleLock(gradleLockHeader(gradleVersion, ref.path), lock.confs, now), held, nil
+}
+
+// gives refuses unless decls, with lock's entries, resolve to lock.
+func (lr *lockResolver) gives(ctx context.Context, lock *gradleLock, decls []lockDecl) error {
+	was, err := lr.resolveAll(ctx, lock, decls, nil)
+	if err != nil {
+		return err
+	}
+	for _, c := range lock.confs {
+		if diff := lockDiff(lock.entries[c], was[c]); diff != "" {
+			return refuse("guget's resolution of %s differs from it (%s)", c, diff)
+		}
+	}
+	return nil
+}
+
+// lockedDecls are decls as they were when Gradle wrote lock, as far as it
+// shows: each at its locked version, without the dependencies it does not
+// lock. A build script edited since then differs from it only there. A
+// module lock holds that nothing brings in stays a difference: a removed
+// declaration looks the same as one that build logic adds.
+func lockedDecls(lock *gradleLock, decls []lockDecl) []lockDecl {
+	var out []lockDecl
+	for _, d := range decls {
+		var confs []string
+		for _, name := range lock.confs {
+			if conf, ok := lockConfNamed(name); ok && slices.Contains(conf.from, d.conf) {
+				confs = append(confs, name)
+			}
+		}
+		v := newestLocked(confs, lock.entries, d.name)
+		switch {
+		case v == "" && len(confs) > 0 && !d.constraint:
+			continue
+		case v != "" && d.spec != "" && d.spec != v:
+			d.spec, d.sel = v, gradleSelector{text: v, kind: selExact}
+		}
+		out = append(out, d)
+	}
+	return out
+}
+
+// gaveWay names the modules now holds at another version than lock, other
+// than those of update.
+func gaveWay(lock *gradleLock, now map[string]map[string]string, update map[string]bool) []string {
+	names := map[string]string{}
+	for _, c := range lock.confs {
+		for key, v := range lock.entries[c] {
+			if to, ok := now[c][key]; ok && to != v && !update[key] {
+				names[key] = v
+			}
+		}
+	}
+	return sortedKeys(names)
 }
 
 // minJVMOf is the lowest Java the Gradle at version runs on.

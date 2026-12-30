@@ -12,6 +12,7 @@ import (
 
 	"github.com/nulifyer/guget/internal/ecosystem"
 	"github.com/nulifyer/guget/internal/edit"
+	"github.com/nulifyer/guget/internal/logging"
 )
 
 // lockBase is the repository most scenarios start from.
@@ -598,6 +599,44 @@ var lockScenarios = []lockScenario{
 		update: []string{"com.ex:alpha"},
 		moves:  []ecosystem.LockMove{{Name: "com.ex:alpha", Version: "1.1"}},
 	},
+	{
+		// The script was edited by hand and the lockfile was not.
+		name:   "behind-bumped-by-hand",
+		log:    "com.ex:alpha, com.ex:beta",
+		repo:   behindRepo,
+		files:  groovyFiles("implementation 'com.ex:alpha:1.0'", "implementation 'com.ex:gamma:1.0'"),
+		edited: groovyFiles("implementation 'com.ex:alpha:1.1'", "implementation 'com.ex:gamma:1.0'"),
+		after:  map[string]string{"build.gradle": groovyBuild("java", "implementation 'com.ex:alpha:1.1'", "implementation 'com.ex:gamma:1.1'")},
+		update: []string{"com.ex:gamma"},
+		moves:  []ecosystem.LockMove{{Name: "com.ex:gamma", Version: "1.1"}},
+	},
+	{
+		name:   "behind-added-by-hand",
+		repo:   behindRepo,
+		files:  groovyFiles("implementation 'com.ex:gamma:1.0'"),
+		edited: groovyFiles("testImplementation 'com.ex:alpha:1.1'", "implementation 'com.ex:gamma:1.0'"),
+		after:  map[string]string{"build.gradle": groovyBuild("java", "testImplementation 'com.ex:alpha:1.1'", "implementation 'com.ex:gamma:1.1'")},
+		update: []string{"com.ex:gamma"},
+		moves:  []ecosystem.LockMove{{Name: "com.ex:gamma", Version: "1.1"}},
+	},
+	{
+		// A removed declaration looks like one build logic adds.
+		name:   "behind-removed-by-hand",
+		repo:   behindRepo,
+		files:  groovyFiles("implementation 'com.ex:alpha:1.0'", "implementation 'com.ex:gamma:1.0'"),
+		edited: groovyFiles("implementation 'com.ex:gamma:1.0'"),
+		after:  map[string]string{"build.gradle": groovyBuild("java", "implementation 'com.ex:gamma:1.1'")},
+		update: []string{"com.ex:gamma"},
+		moves:  []ecosystem.LockMove{{Name: "com.ex:gamma", Version: "1.1"}},
+		refuse: "guget's resolution of compileClasspath differs from it (com.ex:alpha is not in the graph)",
+	},
+}
+
+var behindRepo = []lockModule{
+	mod("com.ex", "alpha", "1.0", pomDeps(pomDep("com.ex", "beta", "1.0"))),
+	mod("com.ex", "alpha", "1.1", pomDeps(pomDep("com.ex", "beta", "1.1"))),
+	mod("com.ex", "beta", "1.0"), mod("com.ex", "beta", "1.1"),
+	mod("com.ex", "gamma", "1.0"), mod("com.ex", "gamma", "1.1"),
 }
 
 // qualityBuild applies java with checkstyle, pmd, and jacoco, and locks
@@ -638,6 +677,7 @@ func replayLockScenario(t *testing.T, sc lockScenario, version, golden string, l
 	t.Cleanup(srv.Close)
 	dir := t.TempDir()
 	writeLockBuild(t, dir, sc.files, srv.URL+"/", version)
+	writeLockBuild(t, dir, sc.edited, srv.URL+"/", "")
 	lockPath := filepath.Join(dir, filepath.FromSlash(sc.lockPath()))
 	if err := os.WriteFile(lockPath, lock0, 0o644); err != nil {
 		t.Fatal(err)
@@ -657,7 +697,11 @@ func replayLockScenario(t *testing.T, sc lockScenario, version, golden string, l
 		}
 		changes = append(changes, c)
 	}
+	log := captureLog(t)
 	change, held, ok, why, err := a.WriteLock(context.Background(), lockPath, changes, sc.moves)
+	if got := oldEntriesLogged(log.String()); got != sc.log {
+		t.Errorf("logged old entries %q, want %q", got, sc.log)
+	}
 	gradleErr, _ := os.ReadFile(filepath.Join(golden, "error.txt"))
 	switch {
 	case sc.refusal(version) != "":
@@ -690,4 +734,23 @@ func replayLockScenario(t *testing.T, sc lockScenario, version, golden string, l
 	if sc.held != nil && !slices.Equal(held, sc.held) {
 		t.Errorf("held %q, want %q", held, sc.held)
 	}
+}
+
+// captureLog returns what is logged from here to the end of t.
+func captureLog(t *testing.T) *strings.Builder {
+	saved := logging.Current()
+	t.Cleanup(func() { logging.Restore(saved) })
+	log := &strings.Builder{}
+	logging.SetOutput(log)
+	logging.SetLevel(logging.LevelInfo)
+	logging.SetColor(false)
+	return log
+}
+
+// oldEntriesLogged are the packages log says old lockfile entries gave way
+// for.
+func oldEntriesLogged(log string) string {
+	_, names, _ := strings.Cut(log, "old entries removed to resolve: ")
+	names, _, _ = strings.Cut(names, "\n")
+	return names
 }

@@ -45,6 +45,10 @@ type lockScenario struct {
 	path         string
 	repo, repo1  []lockModule
 	files, after map[string]string
+	// edited are files changed by hand after the lockfile was written.
+	edited map[string]string
+	// log is the modules the log names, only for a lockfile that was behind.
+	log string
 	// update are the modules --update-locks is given at stage 1.
 	update []string
 	moves  []ecosystem.LockMove

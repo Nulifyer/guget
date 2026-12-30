@@ -73,6 +73,7 @@ func recordGradleLock(t *testing.T, sc lockScenario, version string) {
 	writeGolden(t, filepath.Join(golden, "lock0"), lock0)
 
 	repo.publish(sc.repo1...)
+	writeLockBuild(t, dir, sc.edited, url, "")
 	after := map[string]string{}
 	for rel, content := range sc.after {
 		after[rel] = content

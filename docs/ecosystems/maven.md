@@ -609,8 +609,9 @@ vulnerable transitive module, write `gradle.lockfile` too, as
 `./gradlew dependencies --update-locks` with the changed modules would
 write it. Guget resolves each locked configuration as Gradle 7.6 to 9 do,
 from POMs and Gradle Module Metadata, and runs no Gradle. An update inside
-a dynamic version or range changes only the lockfile. Guget never creates
-a lockfile.
+a dynamic version or range changes only the lockfile. When a dependency was
+added or raised by hand and the lockfile still holds the old versions, the
+edit brings those up to date too. Guget never creates a lockfile.
 
 Guget covers a project that applies `java` or `java-library`, with plain
 coordinates in Groovy or the Kotlin DSL, version catalogs, `platform()`
@@ -625,8 +626,9 @@ BOMs, and `constraints { }`. It leaves the lockfile to the restore when:
   processors, such as `checkstyle` under `lockAllConfigurations()`;
 - the build sets resolution rules, exclusions, strict or rich versions,
   or a Java version for single tasks;
-- a module's metadata needs capabilities, rules, or relocations, or
-  Guget's resolution of the lockfile as it is differs from it.
+- a module's metadata needs capabilities, rules, or relocations;
+- the lockfile differs from Guget's resolution of the build in another way,
+  such as a locked module that no declaration brings in.
 
 The status line then says why, as in `gradle.lockfile is left to restore:
 buildSrc adds build logic`. `buildscript-gradle.lockfile` and
