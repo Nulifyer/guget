@@ -21,6 +21,7 @@ import (
 	"time"
 
 	"github.com/nulifyer/guget/internal/edit"
+	"github.com/nulifyer/guget/internal/logging"
 	"github.com/nulifyer/guget/internal/timing"
 )
 
@@ -600,8 +601,32 @@ type LockWriter interface {
 	// version: why". ok is false when the adapter does not write that
 	// lockfile, or not this change of it (a git dependency to resolve
 	// again, for one): the update then keeps to Commands and the next
-	// restore, and why says what was left to the tool.
+	// restore, and why says what was left to the tool. A writer that
+	// rebuilt old entries past its ordinary resolution names them with
+	// NoteRebuilt.
 	WriteLock(ctx context.Context, lockfile string, changes []edit.Change, moves []LockMove) (change edit.Change, held []string, ok bool, why string, err error)
+}
+
+type rebuiltKey struct{}
+
+// WithRebuilt marks ctx for a WriteLock whose caller wants NoteRebuilt's
+// line, which goes to into.
+func WithRebuilt(ctx context.Context, into *string) context.Context {
+	return context.WithValue(ctx, rebuiltKey{}, into)
+}
+
+// NoteRebuilt says that WriteLock, called with ctx, rebuilt lockfile's old
+// entries of names, which conflicted with the edit: in the log, and to the
+// caller that asked (WithRebuilt). Without names it says nothing.
+func NoteRebuilt(ctx context.Context, lockfile string, names []string) {
+	if len(names) == 0 {
+		return
+	}
+	line := filepath.Base(lockfile) + ": old entries removed to resolve: " + strings.Join(slices.Sorted(slices.Values(names)), ", ")
+	logging.Info("%s", line)
+	if into, ok := ctx.Value(rebuiltKey{}).(*string); ok {
+		*into = line
+	}
 }
 
 // SectionMover is an Adapter whose add takes a package out of the section

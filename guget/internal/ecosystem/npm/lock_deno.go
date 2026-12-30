@@ -17,7 +17,6 @@ import (
 	"github.com/nulifyer/guget/internal/ecosystem"
 	"github.com/nulifyer/guget/internal/ecosystem/npm/arbor"
 	"github.com/nulifyer/guget/internal/ecosystem/npm/npmsemver"
-	"github.com/nulifyer/guget/internal/logging"
 )
 
 func init() { lockFormats["deno.lock"] = writeDenoLock }
@@ -622,10 +621,7 @@ func buildDenoLock(ctx context.Context, a *Adapter, lockfile string, read func(s
 			rebuilt = append(rebuilt, name)
 		}
 	}
-	if len(rebuilt) > 0 {
-		slices.Sort(rebuilt)
-		logging.Info("deno.lock: old entries removed to resolve: %s", strings.Join(rebuilt, ", "))
-	}
+	ecosystem.NoteRebuilt(ctx, lockfile, rebuilt)
 	text, err := denoStringify(resolved, final, pkgReqs, configDeps, extra, reg.reg.cfg)
 	if err != nil {
 		return nil, nil, err

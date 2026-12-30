@@ -576,7 +576,7 @@ func (m *App) handleShownWritten(msg shownWrittenMsg) ui.Effect {
 	s.locked = append(s.locked, msg.locked...)
 	var noted []string
 	for _, note := range msg.lockNotes {
-		if !slices.Contains(noted, note.text) {
+		if !note.rebuilt && !slices.Contains(noted, note.text) {
 			noted = append(noted, note.text)
 			s.action.Note(logging.LevelInfo, note.text)
 		}

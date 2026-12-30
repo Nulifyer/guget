@@ -224,11 +224,16 @@ func writtenRows(up ecoUpdate, name string, transactions []batchTransaction) []n
 	})
 }
 
-// noteLockfiles warns of what a batch could not do in the lockfiles, and
-// lists each one it left to restore as behind.
+// noteLockfiles notes the old entries a batch rebuilt in the lockfiles, warns
+// of what it could not do in them, and lists each one it left to restore as
+// behind.
 func (r *cliRuntime) noteLockfiles(doc *planDocument, notes []lockNote, projects []*ecoProject) {
 	var warnings []string
 	for _, note := range notes {
+		if note.rebuilt {
+			r.emitNotes(doc, []string{note.text})
+			continue
+		}
 		text := lockNotesAt(doc.Workspace, []string{note.text}, []string{note.lockfile})[0]
 		if !slices.Contains(warnings, text) {
 			warnings = append(warnings, text)

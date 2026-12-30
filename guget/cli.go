@@ -743,6 +743,14 @@ func (inv *cliInvocation) guardOutputAgainst(inputs []string) ExitCode {
 	return ExitSuccess
 }
 
+// emitNotes adds notes to doc's and prints each on stderr.
+func (r *cliRuntime) emitNotes(doc *planDocument, notes []string) {
+	for _, note := range notes {
+		doc.Notes = append(doc.Notes, note)
+		fmt.Fprintln(r.stderr, "guget: "+note)
+	}
+}
+
 func (r *cliRuntime) emitWarnings(warnings []string) {
 	for _, warning := range warnings {
 		fmt.Fprintf(r.stderr, "guget: warning: %s\n", logging.RedactCredentials(warning))

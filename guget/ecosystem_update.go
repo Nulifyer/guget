@@ -104,6 +104,9 @@ type ecoUpdate struct {
 	lockRefs       []ecoRef
 	lockVersions   []string
 	held, lockLeft []string
+	// rebuilt are the lines of the locks whose old entries conflicted with
+	// the update (ecosystem.NoteRebuilt).
+	rebuilt []string
 	// lockLeftFiles are the lockfiles lockLeft speaks of, in order.
 	lockLeftFiles []string
 	// lockLeftDependents are the projects whose lockfiles only follow the
@@ -379,7 +382,7 @@ func (up *ecoUpdate) makeChanges(ctx context.Context, files *filePlan) (err erro
 	up.changes, up.changeRefs, up.changeVersions = nil, nil, nil
 	up.moves, up.moved, up.movedVersions = nil, nil, nil
 	up.locks, up.locked, up.lockRefs, up.lockVersions, up.held, up.lockLeft, up.lockLeftFiles = nil, nil, nil, nil, nil, nil, nil
-	up.lockPlans, up.lockLeftDependents = nil, nil
+	up.lockPlans, up.lockLeftDependents, up.rebuilt = nil, nil, nil
 	up.files = files
 	defer func(before []edit.Change) {
 		if err != nil {
@@ -734,7 +737,7 @@ func (up *ecoUpdate) writeLocks(ctx context.Context, locks []*lockPlan) error {
 		for _, e := range entries {
 			moves = append(moves, e.moves...)
 		}
-		change, held, left, err := writeLockfile(ctx, plan.writer, plan.lockfile, up.writes(), moves)
+		change, held, rebuilt, left, err := writeLockfile(ctx, plan.writer, plan.lockfile, up.writes(), moves)
 		if err != nil {
 			return err
 		}
@@ -762,6 +765,9 @@ func (up *ecoUpdate) writeLocks(ctx context.Context, locks []*lockPlan) error {
 			continue
 		}
 		up.locked = append(up.locked, plan.lockfile)
+		if rebuilt != "" {
+			up.rebuilt = append(up.rebuilt, rebuilt)
+		}
 		for _, h := range held {
 			if !slices.Contains(up.held, h) {
 				up.held = append(up.held, h)
@@ -871,29 +877,31 @@ func (e lockEntry) lockedAt(lockfile string, change edit.Change) (version, note 
 }
 
 // writeLockfile is lockfile as writer writes it after changes, with moves
-// made, and what moves it could not make. left, when not empty, says why
+// made, and what moves it could not make. rebuilt, when not empty, is the
+// line that names the old entries writer rebuilt (ecosystem.NoteRebuilt),
+// which the log has already. left, when not empty, says why
 // the lockfile is left to restore instead: the adapter does not write it, a
 // registry did not answer, or the tool would refuse the tree too. Only an
 // ended ctx is an error.
-func writeLockfile(ctx context.Context, writer ecosystem.LockWriter, lockfile string, changes []edit.Change, moves []ecosystem.LockMove) (change edit.Change, held []string, left string, err error) {
+func writeLockfile(ctx context.Context, writer ecosystem.LockWriter, lockfile string, changes []edit.Change, moves []ecosystem.LockMove) (change edit.Change, held []string, rebuilt, left string, err error) {
 	ctx, sp := timing.Start(ctx, timing.Lockfile, "write", lockfile)
 	defer sp.End()
-	change, held, ok, why, err := writer.WriteLock(ctx, lockfile, changes, moves)
+	change, held, ok, why, err := writer.WriteLock(ecosystem.WithRebuilt(ctx, &rebuilt), lockfile, changes, moves)
 	if err != nil && ctx.Err() != nil {
-		return edit.Change{}, nil, "", err
+		return edit.Change{}, nil, "", "", err
 	}
 	if err != nil {
 		ok, why = false, err.Error()
 	}
 	if ok {
-		return change, held, "", nil
+		return change, held, rebuilt, "", nil
 	}
 	left = filepath.Base(lockfile) + " is left to restore"
 	if why = strings.TrimPrefix(why, filepath.Base(lockfile)+": "); why != "" {
 		left += ": " + why
 	}
 	logging.Info("%s", left)
-	return edit.Change{}, nil, left, nil
+	return edit.Change{}, nil, "", left, nil
 }
 
 // raisedRows are the plan rows of the declarations change raises besides

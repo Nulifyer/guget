@@ -14,7 +14,6 @@ import (
 	"github.com/nulifyer/guget/internal/ecosystem/fetch"
 	"github.com/nulifyer/guget/internal/ecosystem/npm/arbor"
 	"github.com/nulifyer/guget/internal/edit"
-	"github.com/nulifyer/guget/internal/logging"
 )
 
 var _ ecosystem.LockWriter = (*Adapter)(nil)
@@ -210,7 +209,7 @@ func writePackageLock(ctx context.Context, a *Adapter, lockfile string, content 
 		}
 		if again, names, retryErr := arbor.Reinstall(ctx, reg, lock, load, req, format); retryErr == nil && len(names) > 0 {
 			res, err = again, nil
-			logging.Info("%s: old entries removed to resolve: %s", filepath.Base(lockfile), strings.Join(names, ", "))
+			ecosystem.NoteRebuilt(ctx, lockfile, names)
 		}
 	}
 	if errors.Is(err, arbor.ErrUnsupported) {

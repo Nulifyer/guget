@@ -14,7 +14,6 @@ import (
 
 	"github.com/nulifyer/guget/internal/ecosystem"
 	"github.com/nulifyer/guget/internal/edit"
-	"github.com/nulifyer/guget/internal/logging"
 )
 
 var _ ecosystem.LockWriter = (*Adapter)(nil)
@@ -61,9 +60,7 @@ func (a *Adapter) WriteLock(ctx context.Context, lockfile string, changes []edit
 	case err != nil:
 		return edit.Change{}, nil, false, "", err
 	}
-	if len(gaveWay) > 0 {
-		logging.Info("%s: old entries removed to resolve: %s", filepath.Base(lockfile), strings.Join(gaveWay, ", "))
-	}
+	ecosystem.NoteRebuilt(ctx, lockfile, gaveWay)
 	if string(after) == string(before) {
 		return edit.Change{}, held, true, "", nil
 	}

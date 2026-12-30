@@ -190,7 +190,7 @@ func writeUVLock(ctx context.Context, a *Adapter, lockfile string, read, _ func(
 	sort.Strings(held)
 	after := []byte(renderUVLock(out))
 	if settled {
-		logRebuilt(lockfile, before, after, moves)
+		noteRebuilt(ctx, lockfile, before, after, moves)
 	}
 	return after, held, true, "", nil
 }

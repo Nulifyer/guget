@@ -346,7 +346,7 @@ func writePipCompiled(ctx context.Context, a *Adapter, lockfile string, read, re
 	}
 	out := []byte(c.render())
 	if w.settled != nil {
-		logRebuilt(lockfile, data, out, moves)
+		noteRebuilt(ctx, lockfile, data, out, moves)
 	}
 	return out, nil, true, "", nil
 }

@@ -46,10 +46,11 @@ type updateBatch struct {
 }
 
 // lockNote is what a batch says about one lockfile, and left is set when it
-// left the lockfile to restore.
+// left the lockfile to restore. rebuilt is set for the line that names the old
+// entries a lockfile lost (ecoUpdate.rebuilt), which the log has already.
 type lockNote struct {
 	lockfile, text string
-	left           bool
+	left, rebuilt  bool
 }
 
 // saved reports whether any of the update was saved, or waits for a restore.
@@ -291,7 +292,7 @@ func writeUpdateBatch(ctx context.Context, updates []ecoUpdate, projects []*ecoP
 					}
 				}
 			}
-			change, held, left, err := writeLockfile(ctx, writer, lockfile, manifests, moves)
+			change, held, rebuilt, left, err := writeLockfile(ctx, writer, lockfile, manifests, moves)
 			if err != nil {
 				stopped = err // the context ended
 				break
@@ -323,6 +324,9 @@ func writeUpdateBatch(ctx context.Context, updates []ecoUpdate, projects []*ecoP
 				continue
 			}
 			batch.locked = append(batch.locked, lockfile)
+			if rebuilt != "" {
+				batch.lockNotes = append(batch.lockNotes, lockNote{lockfile: lockfile, text: rebuilt, rebuilt: true})
+			}
 			if change.Path != "" {
 				merged = append(merged, change)
 			}

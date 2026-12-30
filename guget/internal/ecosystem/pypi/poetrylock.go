@@ -691,7 +691,7 @@ func writePoetryLock(ctx context.Context, a *Adapter, lockfile string, read, rea
 	}
 	out := []byte(l.render())
 	if w.settled {
-		logRebuilt(lockfile, data, out, moves)
+		noteRebuilt(ctx, lockfile, data, out, moves)
 	}
 	return out, nil, true, "", nil
 }

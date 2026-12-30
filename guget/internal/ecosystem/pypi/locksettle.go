@@ -1,13 +1,12 @@
 package pypi
 
 import (
+	"context"
 	"maps"
-	"path/filepath"
 	"slices"
 	"strings"
 
 	"github.com/nulifyer/guget/internal/ecosystem"
-	"github.com/nulifyer/guget/internal/logging"
 )
 
 // The solvers here find the versions a lockfile ends with when its old
@@ -610,13 +609,11 @@ func (s *libSolver) reached(st *libState) map[string]Version {
 	return out
 }
 
-// logRebuilt names the old entries of lockfile that gave way to moves. The
+// noteRebuilt names the old entries of lockfile that gave way to moves. The
 // writers call it only when a search gave the answer: the plain pass moves
 // packages along with an edit without an old entry in the way.
-func logRebuilt(lockfile string, before, after []byte, moves []ecosystem.LockMove) {
-	if names := rebuiltEntries(string(before), string(after), moves); len(names) > 0 {
-		logging.Info("%s: old entries removed to resolve: %s", filepath.Base(lockfile), strings.Join(names, ", "))
-	}
+func noteRebuilt(ctx context.Context, lockfile string, before, after []byte, moves []ecosystem.LockMove) {
+	ecosystem.NoteRebuilt(ctx, lockfile, rebuiltEntries(string(before), string(after), moves))
 }
 
 // rebuiltEntries are the packages the lockfile texts before and after pin at

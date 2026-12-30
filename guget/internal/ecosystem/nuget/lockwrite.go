@@ -16,7 +16,6 @@ import (
 	"github.com/nulifyer/guget/internal/ecosystem/nuget/msbuild"
 	nugetversion "github.com/nulifyer/guget/internal/ecosystem/nuget/version"
 	"github.com/nulifyer/guget/internal/edit"
-	"github.com/nulifyer/guget/internal/logging"
 )
 
 var _ ecosystem.LockWriter = (*Adapter)(nil)
@@ -178,8 +177,8 @@ func (a *Adapter) WriteLock(ctx context.Context, lockfile string, changes []edit
 	if err != nil {
 		return edit.Change{}, nil, false, "", err
 	}
-	if names := rebuilt(old, lock, moves); behind && len(names) > 0 {
-		logging.Info("%s: old entries removed to resolve: %s", filepath.Base(lockfile), strings.Join(names, ", "))
+	if behind {
+		ecosystem.NoteRebuilt(ctx, lockfile, rebuilt(old, lock, moves))
 	}
 	return change, nil, true, "", nil
 }

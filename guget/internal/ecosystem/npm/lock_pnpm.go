@@ -13,7 +13,6 @@ import (
 	"github.com/nulifyer/guget/internal/ecosystem/npm/arbor"
 	"github.com/nulifyer/guget/internal/ecosystem/npm/npmsemver"
 	"github.com/nulifyer/guget/internal/ecosystem/npm/pnpmlock"
-	"github.com/nulifyer/guget/internal/logging"
 )
 
 func init() {
@@ -204,9 +203,7 @@ func writePnpmLock(ctx context.Context, a *Adapter, lockfile string, read func(s
 			return nil, nil, false, why, nil
 		}
 	}
-	if len(res.Rebuilt) > 0 {
-		logging.Info("%s: old entries removed to resolve: %s", filepath.Base(lockfile), strings.Join(res.Rebuilt, ", "))
-	}
+	ecosystem.NoteRebuilt(ctx, lockfile, res.Rebuilt)
 	if !res.Changed {
 		return lockData, res.Held, true, "", nil
 	}

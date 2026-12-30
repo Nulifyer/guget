@@ -112,6 +112,7 @@ func (r *cliRuntime) planTransitiveFixCommand(ctx context.Context, inv *cliInvoc
 	// pinned for every project using Directory.Packages.props.
 	plan, notes := r.ecoMutationPlan(doc, args, f.writes(), f.moves, f.touched, route.projects, f.locked, nil, f.partial)
 	plan.items, plan.columns = doc.Fixes, fixColumns
+	r.emitNotes(doc, f.rebuilt)
 	warnings = append(warnings, notes...)
 	doc.Warnings = append(doc.Warnings, redactAll(warnings)...)
 	r.emitWarnings(warnings)

@@ -55,6 +55,8 @@ type transitiveFix struct {
 	refused, skipped []fixRefusal
 	// lockNotes say what a lockfile kept, or why it was left to restore.
 	lockNotes []string
+	// rebuilt is ecoUpdate.rebuilt.
+	rebuilt []string
 	// unwritten are the reasons a version the user named is not written
 	// anywhere, one for each project whose registries do not have it, or that
 	// has the version it would be raised to.
@@ -413,7 +415,7 @@ func (f *transitiveFix) planFixes(ctx context.Context, version string, unfit map
 		for _, step := range plan.steps {
 			lockMoves = append(lockMoves, step.Lock...)
 		}
-		change, held, left, err := writeLockfile(ctx, plan.writer, plan.lockfile, f.files.pending, lockMoves)
+		change, held, rebuilt, left, err := writeLockfile(ctx, plan.writer, plan.lockfile, f.files.pending, lockMoves)
 		if err != nil {
 			return false // the context ended
 		}
@@ -440,6 +442,9 @@ func (f *transitiveFix) planFixes(ctx context.Context, version string, unfit map
 		}
 		f.warnings, f.lockNotes = append(f.warnings, held...), append(f.lockNotes, held...)
 		f.locked = append(f.locked, plan.lockfile)
+		if rebuilt != "" {
+			f.rebuilt = append(f.rebuilt, rebuilt)
+		}
 		if change.Path != "" {
 			f.locks = append(f.locks, change)
 		}

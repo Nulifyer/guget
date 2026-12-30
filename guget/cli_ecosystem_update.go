@@ -244,10 +244,8 @@ func (r *cliRuntime) planEcoUpdateCommand(ctx context.Context, inv *cliInvocatio
 	doc.Changes, doc.Skipped = append(doc.Changes, updateRows(up, packageID)...), up.skipped+len(up.pins)
 	pending := pendingChanges{}
 	touched := up.touched(projects, pending.add)
-	for _, note := range linkedNotes(packageID, up.linked, up.capped) {
-		doc.Notes = append(doc.Notes, note)
-		fmt.Fprintln(r.stderr, "guget: "+note)
-	}
+	r.emitNotes(doc, linkedNotes(packageID, up.linked, up.capped))
+	r.emitNotes(doc, up.rebuilt)
 	warnings = append(warnings, up.held...)
 	warnings = append(warnings, lockNotesAt(doc.Workspace, up.lockLeft, up.lockLeftFiles)...)
 	plan, notes := r.ecoMutationPlan(doc, args, up.writes(), up.moves, touched, projects, up.locked, pending, partial)

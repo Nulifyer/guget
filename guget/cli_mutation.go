@@ -52,7 +52,8 @@ type planDocument struct {
 	Unrecovered  []string        `json:"unrecovered"`
 	Warnings     []string        `json:"warnings"`
 	// Notes say how the update chose its versions where that is not
-	// plain: "Npgsql: linked projects share 8.0.9". Left out when none.
+	// plain: "Npgsql: linked projects share 8.0.9", and which old lockfile
+	// entries it rebuilt (ecosystem.NoteRebuilt). Left out when none.
 	Notes []string `json:"notes,omitempty"`
 	// AlsoUpdates are the declarations of other packages that update
 	// PACKAGE must move too: planned, made, or, when the command was

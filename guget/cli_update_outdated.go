@@ -196,10 +196,7 @@ func (r *cliRuntime) runUpdateOutdated(ctx context.Context, inv *cliInvocation, 
 		}
 	}
 
-	for _, note := range outdated.notes {
-		doc.Notes = append(doc.Notes, note)
-		fmt.Fprintln(r.stderr, "guget: "+note)
-	}
+	r.emitNotes(doc, outdated.notes)
 
 	failed := 0
 	firstFailure, firstCode := "", ExitSuccess

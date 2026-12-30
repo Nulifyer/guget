@@ -656,7 +656,7 @@ var lockScenarios = []lockScenario{
 		// The project file was edited by hand since the lock file was
 		// written: a version, a package more and one less.
 		name:     "behind",
-		log:      map[string]string{"app/packages.lock.json": "Acme.A, Acme.Core, Acme.B"},
+		log:      map[string]string{"app/packages.lock.json": "Acme.A, Acme.B, Acme.Core"},
 		packages: acme,
 		prior:    map[string]string{"app/app.csproj": project("net11.0", ref("Acme.A", "1.0.0"), ref("Acme.Cousin", "1.0.0"), ref("Acme.Core", "2.0.0"))},
 		files:    map[string]string{"app/app.csproj": project("net11.0", ref("Acme.A", "1.1.0"), ref("Acme.C", "1.0.0"), ref("Acme.Core", "1.0.0"))},

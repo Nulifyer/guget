@@ -580,6 +580,7 @@ func refusedTargets(inv *cliInvocation, doc *planDocument, plan ecoChangePlan, l
 // what it leaves behind without it (ecoMutationPlan). pending names the
 // dependencies the edits change.
 func (r *cliRuntime) finishEcoEdit(inv *cliInvocation, doc *planDocument, change ecoChangePlan, projects []*ecoProject, warnings []string, pending pendingChanges) mutationPlan {
+	r.emitNotes(doc, change.rebuilt)
 	warnings = append(warnings, lockNotesAt(doc.Workspace, change.lockLeft, change.lockLeftFiles)...)
 	plan, notes := r.ecoMutationPlan(doc, inv.args, change.changes(), nil, change.touched, projects, change.locked, pending, false)
 	warnings = append(warnings, notes...)

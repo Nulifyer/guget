@@ -14,7 +14,6 @@ import (
 
 	"github.com/nulifyer/guget/internal/ecosystem"
 	"github.com/nulifyer/guget/internal/edit"
-	"github.com/nulifyer/guget/internal/logging"
 	"github.com/nulifyer/guget/internal/toml"
 )
 
@@ -204,9 +203,7 @@ func (a *Adapter) writeGradleLock(ctx context.Context, project ecosystem.Project
 		held = append(held, fmt.Sprintf("%s %s %s: another dependency asks for %s", m.Name, does, got, got))
 	}
 	if behind {
-		if names := gaveWay(lock, now, update); len(names) > 0 {
-			logging.Info("%s: old entries removed to resolve: %s", base, strings.Join(names, ", "))
-		}
+		ecosystem.NoteRebuilt(ctx, lockfile, gaveWay(lock, now, update))
 	}
 	return formatGradleLock(gradleLockHeader(gradleVersion, ref.path), lock.confs, now), held, nil
 }

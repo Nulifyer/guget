@@ -1411,7 +1411,8 @@ The document also has `lockfilesBehind`, the projects whose lockfiles the
 command leaves behind; see
 [lockfiles follow a restore](#lockfiles-follow-a-restore). `notes`, present
 only when there is one, says how a version was chosen where that is not
-plain, such as `Npgsql: linked projects share 8.0.9`.
+plain, such as `Npgsql: linked projects share 8.0.9`, and which old lockfile
+entries Guget rebuilt.
 
 ## Restore projects
 
@@ -1964,6 +1965,10 @@ no `update lockfile` row, and a warning gives the reason:
 ```text
 log stays at 0.4.35 in Cargo.lock: lib needs ^0.4.20
 ```
+
+When old entries of a lockfile conflict with the edit, Guget rebuilds them and
+names their packages on stderr and in `notes`, as in `guget: Cargo.lock: old
+entries removed to resolve: b, c`.
 
 When Guget cannot write a lockfile the way its tool would, a warning says
 why, as in `bun.lockb is left to restore: binary format`, and the

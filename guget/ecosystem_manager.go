@@ -56,6 +56,8 @@ type ecoChangePlan struct {
 	// locked are the lockfiles of touched guget wrote with the changes
 	// (ecosystem.LockWriter), and lockLeft say why others were left to restore.
 	locked, lockLeft []string
+	// rebuilt is ecoUpdate.rebuilt.
+	rebuilt []string
 	// lockLeftFiles are the lockfiles lockLeft speaks of, in order.
 	lockLeftFiles []string
 	// sharers are the workspace's projects, whose lockfiles may resolve a
@@ -103,7 +105,7 @@ func (c *ecoChangePlan) writeLocks(ctx context.Context, name, version string) er
 		if version != "" && slices.Contains(c.touched, p) {
 			moves = []ecosystem.LockMove{{Name: name, Version: version}}
 		}
-		change, _, left, err := writeLockfile(ctx, writer, lockfile, c.files.pending, moves)
+		change, _, rebuilt, left, err := writeLockfile(ctx, writer, lockfile, c.files.pending, moves)
 		if err != nil {
 			return err
 		}
@@ -118,6 +120,9 @@ func (c *ecoChangePlan) writeLocks(ctx context.Context, name, version string) er
 			continue
 		}
 		c.locked = append(c.locked, lockfile)
+		if rebuilt != "" {
+			c.rebuilt = append(c.rebuilt, rebuilt)
+		}
 		if change.Path != "" {
 			c.locks = append(c.locks, change)
 			c.rows = append(c.rows, nuget.PlanRow{Operation: lockfileMoveOperation, Package: name, Version: version, Path: lockfile})
