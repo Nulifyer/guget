@@ -2,7 +2,6 @@ package gomod
 
 import (
 	"context"
-	"path/filepath"
 
 	"github.com/nulifyer/guget/internal/ecosystem"
 	"github.com/nulifyer/guget/internal/edit"
@@ -19,26 +18,6 @@ func (a *Adapter) Fixes() []ecosystem.FixKind {
 // OverrideBelow: Go selects the highest version any go.mod requires.
 func (a *Adapter) OverrideBelow(ecosystem.Project) ecosystem.LowOverride {
 	return ecosystem.LowOverrideIgnored
-}
-
-var _ ecosystem.HighestTaker = (*Adapter)(nil)
-
-// IsOverride is false: a requirement below what another module needs makes go
-// refuse the go.mod, so it is no silent no-op.
-func (a *Adapter) IsOverride(ecosystem.Project, int) bool { return false }
-
-// Takes reports whether other is project: a go.mod's requirements are its own.
-func (a *Adapter) Takes(project ecosystem.Project, _ int, other ecosystem.Project) bool {
-	return other.Manifest == project.Manifest
-}
-
-// BelowNeed: go build stops with "updates to go.mod needed", and go mod tidy
-// raises the requirement. The version of a replace is the one used.
-func (a *Adapter) BelowNeed(project ecosystem.Project, dep int, kind, needed string) string {
-	if filepath.Base(project.Manifest) != "go.mod" || dep >= 0 && kind == KindReplace {
-		return ""
-	}
-	return "go refuses go.mod until a restore raises it to " + needed
 }
 
 // LockMove refuses: go.sum only checks module contents; the go.mod

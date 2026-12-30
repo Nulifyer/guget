@@ -754,11 +754,18 @@ the project already declares:
 - uv, Poetry, PDM: a package in the lockfile allows only older versions, and so
   does its newest version.
 
-Go and Gradle take the highest version that anything in the project asks for, so
-there the warning says what the tool does with a lower one: `golang.org/x/text
-v0.3.0: example.com/lib v1.0.0 allows golang.org/x/text >= v0.14.0 only
-(go.mod); go refuses go.mod until a restore raises it to v0.14.0`, or
-`...; Gradle installs 1.2.0`. A Gradle constraint only sets the version of a
+Go refuses a `go.mod` that requires a module below the version another module
+of the build needs. Guget then writes the lowest version Go accepts and warns:
+`golang.org/x/text v0.3.0 (go.mod): example.com/lib v1.0.0 needs v0.14.0, so
+go.mod gets v0.14.0`. The plan and the JSON show v0.14.0. When `go.mod` has
+that version already, or has no line for the module, the command writes nothing
+and exits 4. In a `go.work` workspace, a version below what only another member
+needs is written as you name it, with the version builds use:
+`golang.org/x/text v0.3.0 (api/go.mod): builds with go.work use v0.14.0, which
+example.com/web needs`.
+
+Gradle installs the highest version that anything in the project asks for, so
+its warning ends in `...; Gradle installs 1.2.0`. A Gradle constraint only sets the version of a
 module that others bring in, so a lower one would do nothing: `update PACKAGE`
 writes nothing and exits 4, also when the constraint is in a `subprojects` or
 `allprojects` block and none of those projects would install the version.
@@ -1233,7 +1240,7 @@ when the project's own tool would refuse the result: `X 2.0.0: it needs Y
 | npm | A peer dependency is not met, unless `legacy-peer-deps` or `force` is set. |
 | pnpm | The same, only with `strictPeerDependencies: true` in `pnpm-workspace.yaml`, or with `strict-peer-dependencies=true` in `.npmrc` for pnpm 10 and earlier. |
 | yarn, bun | Never: they install the package with a warning of their own. |
-| Go | A module in the build needs a newer version. `go build` refuses the `go.mod` until a restore raises the version. |
+| Go | Another member of the `go.work` needs a newer version, which builds with `go.work` use instead. A version below what the module's own build needs is refused with exit 4, since the build uses the newer one already. |
 | Gradle | A module on the runtime classpath needs a newer version, which Gradle installs instead. Never for a strict version. |
 | Cargo, uv, Poetry, PDM | The requirements cannot resolve together with yours, and neither can a newer version that the new requirement allows. |
 
@@ -1897,7 +1904,8 @@ guget: edit refused: no fix gives bytes 0.5.0: bytes 1.5.0 in app: 0.5.0 is not 
 ```
 
 - Go and Gradle take the highest version anything asks for, so a version below
-  what another package needs is refused.
+  what another package needs is refused. In Go, the version the build uses now
+  is written too: `go.mod` gets a line for the module.
 - NuGet restore can fail with NU1605 on a version below what another package
   needs. Guget writes the reference and warns.
 - Cargo, Poetry, and pip have no override, so Cargo and Poetry write only a
@@ -1907,7 +1915,7 @@ A version no registry has exits 4 and names the newest one. When a registry
 does not answer, the version is written unchecked and the command exits 7. A
 lockfile move that needs that registry then waits for `--restore`, or is
 refused where the tool's command takes no version. In a project already at the
-version nothing changes. With several projects, the ones that refuse get a
+version nothing changes, except in Go. With several projects, the ones that refuse get a
 warning and the others are written.
 
 ### Lockfiles follow a restore

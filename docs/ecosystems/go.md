@@ -338,7 +338,7 @@ puts it in the direct block. The requirements are the same.
 An add, and a fix, raises the other requirements as an update does.
 
 A fix of a module that only other modules require (`guget update MODULE
---version V`) adds it as `go get` does: with `// indirect`, sorted into the
+--version V`, with the version the build uses or a higher one) adds it as `go get` does: with `// indirect`, sorted into the
 last block of `// indirect` requirements. A single `// indirect` line becomes
 a block of two. With neither, the line goes where a direct one would.
 
@@ -392,6 +392,44 @@ version, so the version replaces the old one.
 `Ctrl+U` and `guget update` without a module also update the `// indirect`
 requirements, each to its own update target. To move one module and only what
 it needs, use `u` or `guget update MODULE`.
+
+### Name a version below what another module needs
+
+Go refuses a `go.mod` that requires a module below the version its own module
+graph selects (`updates to go.mod needed`). So Guget writes the lowest version
+Go accepts, the one `go mod tidy` would write, for `v`, `guget update MODULE
+--version V`, and `guget add MODULE --version V`:
+
+```text
+guget: warning: github.com/spf13/pflag v1.0.3 (go.mod): github.com/spf13/cobra v1.8.0 needs v1.0.5, so go.mod gets v1.0.5
+```
+
+When nothing is left to write, Guget refuses with exit 4. That is so when
+`go.mod` has that version already, and when it has no line for the module,
+because the build uses that version already:
+
+```text
+guget: edit refused: github.com/spf13/pflag v1.0.3: github.com/spf13/cobra v1.8.0 needs v1.0.5, which the build uses already
+```
+
+A `replace` of the module does not change this: Go checks the `require` line
+all the same.
+
+In a `go.work` workspace, Go builds with the highest version any member needs
+and accepts every member's `go.mod`. Guget still holds each `go.mod` to what its
+own graph needs, because `go mod tidy` and `GOWORK=off` read it alone. A version
+below what only another member needs is written as you name it, with a warning:
+
+```text
+guget: warning: github.com/spf13/pflag v1.0.3 (m/go.mod): builds with go.work use v1.0.5, which example.com/n needs
+```
+
+Guget finds the `go.work` as Go does: the one `GOWORK` names, or the nearest one
+above the module, also outside the folder you point Guget at. With `GOWORK=off`
+it checks none. When it cannot read a module graph, it writes the version you
+name and warns `could not check what else needs MODULE`.
+
+### What moves with it
 
 In a `go.mod`, Guget writes the rest of what `go get path@version` writes,
 following the module's own graph, as with `GOWORK=off`:

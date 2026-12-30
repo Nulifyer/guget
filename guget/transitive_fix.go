@@ -55,9 +55,12 @@ type transitiveFix struct {
 	refused, skipped []fixRefusal
 	// lockNotes say what a lockfile kept, or why it was left to restore.
 	lockNotes []string
-	// unpublished are the reasons a version the user named is not written
-	// anywhere, one for each project whose registries do not have it.
-	unpublished []string
+	// unwritten are the reasons a version the user named is not written
+	// anywhere, one for each project whose registries do not have it, or that
+	// has the version it would be raised to.
+	unwritten []string
+	// pick is what becomes of a version the user named.
+	pick raisedPick
 	// partial is set when a registry did not answer for some version, and
 	// applied counts the edits planned.
 	partial bool
@@ -139,8 +142,8 @@ func (f *transitiveFix) notFound() string {
 }
 
 // plan plans the fix for each installed version found (remediation.FixPlan),
-// past its known vulnerabilities, or to exactly version: a version the
-// registries do not have is planned nowhere (unpublished). The first fix the
+// past its known vulnerabilities, or to exactly version: one that is
+// written in no project is planned nowhere (unwritten). The first fix the
 // package manager can make is applied; fixes lists them all. It asks the
 // projects' registries and writes nothing. When ctx ends, the plan is not
 // complete.
@@ -164,11 +167,24 @@ func (f *transitiveFix) plan(ctx context.Context, version string) {
 		}
 	}
 	picked := readPicked(ctx, refs, version)
-	if f.unpublished = picked.unpublished; len(f.unpublished) > 0 {
+	if f.unwritten = picked.unpublished; len(f.unwritten) > 0 {
+		return
+	}
+	var owners []*ecoProject
+	for _, set := range f.found {
+		owners = append(owners, set.owner)
+	}
+	f.pick = raisePick(ctx, f.name, version, owners, owners)
+	if n := len(f.pick.refused); n > 0 && n == len(f.pick.versions) {
+		for _, p := range owners {
+			if why := f.pick.refused[p]; why != nil && !slices.Contains(f.unwritten, why.Error()) {
+				f.unwritten = append(f.unwritten, why.Error())
+			}
+		}
 		return
 	}
 	f.partial = picked.partial
-	f.warnings = slices.Clip(append(f.warnings, picked.warnings...))
+	f.warnings = slices.Clip(slices.Concat(f.warnings, picked.warnings, f.pick.warnings))
 	// A lockfile that cannot hold the version is only known once it is
 	// written: the plan is then made again without its move.
 	unfit := map[string]string{}
@@ -259,6 +275,10 @@ func (f *transitiveFix) planFixes(ctx context.Context, version string, unfit map
 	kinds := map[string][]ecosystem.FixKind{} // of the chosen fixes, by lockfile
 	for _, set := range f.found {
 		name := ecoProjectName(set.owner)
+		// A tool that takes a requirement at the version the build has already
+		// gets one.
+		raised, declares := f.pick.versions[set.owner]
+		version := cmp.Or(raised, version)
 		// byFramework are the chosen fixes that each apply to some of the
 		// project's target frameworks: one edit writes them all.
 		var byFramework []*remediation.Step
@@ -285,8 +305,12 @@ func (f *transitiveFix) planFixes(ctx context.Context, version string, unfit map
 					continue
 				}
 			}
-			if version != "" && set.at(d, version) {
+			if version != "" && !declares && set.at(d, version) {
 				skip(alreadyThere, "")
+				continue
+			}
+			if why := f.pick.refused[set.owner]; why != nil {
+				f.refused = append(f.refused, fixRefusal{name: d.Name, version: d.Resolved, project: name, reason: why.Error()})
 				continue
 			}
 			steps, notes := set.fixPlan(ctx, f.files.pending, dep, version)

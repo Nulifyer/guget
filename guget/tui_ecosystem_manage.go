@@ -484,8 +484,15 @@ func (m *App) applyEcoUpdate(up ecoUpdate, name, written string, follow bool) ui
 		if len(up.picked) > 0 {
 			// Read here, off the event loop: u reads what it needs before it asks.
 			needsCtx, cancel := context.WithTimeout(ctx, updateReadLimit)
-			unmet = strings.Join(redactAll(up.unmet(needsCtx, projects)), "; ")
+			raised, refusal := up.raise(needsCtx, projects)
+			unmet = strings.Join(redactAll(append(raised, up.unmet(needsCtx, projects)...)), "; ")
 			cancel()
+			if refusal != "" {
+				return ecoWrite{problem: refusal}
+			}
+			if len(raised) > 0 {
+				written = strings.Join(up.targets, ", ")
+			}
 			unusable = strings.TrimPrefix(strings.TrimSuffix(unusable+"; "+unmet, "; "), "; ")
 		}
 		if err := up.makeChanges(ctx, &filePlan{}); err != nil {
@@ -856,6 +863,8 @@ func (m *App) addEcoPackageKinds(name, version string, kinds []string, targets [
 		if err != nil {
 			return ecoWrite{problem: err.Error()}
 		}
+		unasked = append(unasked, req.raise(ctx, version, projects)...)
+		written := strings.Replace(written, version, req.versionsIn(version), 1)
 		unasked = append(unasked, req.unmet(ctx, version, projects)...)
 		plan, err := req.plan(ctx, version, projects)
 		if err != nil {

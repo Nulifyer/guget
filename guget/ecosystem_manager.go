@@ -60,6 +60,8 @@ type ecoChangePlan struct {
 	// sharers are the workspace's projects, whose lockfiles may resolve a
 	// touched project's packages too (Project.LockIncludes).
 	sharers []*ecoProject
+	// raised are addRequest.raised.
+	raised map[*ecoProject]string
 }
 
 // changes are what the plan writes: one change for each file, and the
@@ -79,10 +81,6 @@ func (c *ecoChangePlan) writeLocks(ctx context.Context, name, version string) er
 	if len(c.files.pending) == 0 {
 		return nil
 	}
-	var moves []ecosystem.LockMove
-	if version != "" {
-		moves = []ecosystem.LockMove{{Name: name, Version: version}}
-	}
 	targets := slices.Clone(c.touched)
 	for _, p := range c.sharers {
 		if !slices.Contains(targets, p) && slices.ContainsFunc(c.touched, func(t *ecoProject) bool {
@@ -99,9 +97,10 @@ func (c *ecoChangePlan) writeLocks(ctx context.Context, name, version string) er
 			continue
 		}
 		seen = append(seen, lockfile)
-		moves := moves
-		if !slices.Contains(c.touched, p) {
-			moves = nil
+		version := cmp.Or(c.raised[p], version)
+		var moves []ecosystem.LockMove
+		if version != "" && slices.Contains(c.touched, p) {
+			moves = []ecosystem.LockMove{{Name: name, Version: version}}
 		}
 		change, _, left, err := writeLockfile(ctx, writer, lockfile, c.files.pending, moves)
 		if err != nil {
@@ -204,11 +203,13 @@ type addRequest struct {
 	unread [][]string
 	// left are the targets left out, and why.
 	left []ecoRefusal
+	// raised are the versions targets get in place of the one named (raise).
+	raised map[*ecoProject]string
 }
 
 // leave leaves out the targets why gives a reason for.
 func (a *addRequest) leave(why func(i int) error) {
-	kept := addRequest{name: a.name, source: a.source, left: a.left}
+	kept := addRequest{name: a.name, source: a.source, left: a.left, raised: a.raised}
 	for i, p := range a.targets {
 		if err := why(i); err != nil {
 			kept.left = append(kept.left, ecoRefusal{p, err})
@@ -482,10 +483,26 @@ func uncheckedVersion(name, version, why string) error {
 	return fmt.Errorf("cannot check that %s %s is published: %s", name, version, why)
 }
 
+// versionIn is the version p gets when the user names version.
+func (a *addRequest) versionIn(p *ecoProject, version string) string {
+	return cmp.Or(a.raised[p], version)
+}
+
+// versionsIn are the versions the targets get when the user names version.
+func (a *addRequest) versionsIn(version string) string {
+	var versions []string
+	for _, p := range a.targets {
+		if v := a.versionIn(p, version); !slices.Contains(versions, v) {
+			versions = append(versions, v)
+		}
+	}
+	return cmp.Or(strings.Join(versions, ", "), version)
+}
+
 // plan is planEcoAddFrom for the targets that remain, with those left out
 // among the refused.
 func (a *addRequest) plan(ctx context.Context, version string, sharers []*ecoProject) (ecoChangePlan, error) {
-	plan, err := planEcoAddFrom(ctx, a.targets, a.kinds, a.name, version, a.source, sharers)
+	plan, err := planEcoAddFrom(ctx, a.targets, a.kinds, a.name, version, a.source, a.raised, sharers)
 	refused := plan.refusals
 	plan.refused, plan.refusal, plan.refusals = 0, "", nil
 	for _, r := range slices.Concat(a.left, refused) {
@@ -497,11 +514,13 @@ func (a *addRequest) plan(ctx context.Context, version string, sharers []*ecoPro
 
 // planEcoAddFrom plans declaring name at version in each target, in
 // kinds[i] for targets[i], taking the package from source, a name
-// AddSources lists; the empty source is the default. A target the adapter
+// AddSources lists; the empty source is the default. A target in raised gets
+// its version there. A target the adapter
 // refuses is counted, not fatal; the caller decides.
-func planEcoAddFrom(ctx context.Context, targets []*ecoProject, kinds []string, name, version, source string, sharers []*ecoProject) (ecoChangePlan, error) {
-	plan := ecoChangePlan{sharers: sharers}
+func planEcoAddFrom(ctx context.Context, targets []*ecoProject, kinds []string, name, version, source string, raised map[*ecoProject]string, sharers []*ecoProject) (ecoChangePlan, error) {
+	plan := ecoChangePlan{sharers: sharers, raised: raised}
 	for i, p := range targets {
+		version := cmp.Or(raised[p], version)
 		pm, err := packageManagerOf(p.adapter)
 		if err != nil {
 			return plan, err

@@ -16,8 +16,8 @@ type highestCase struct {
 	want                   string // the warning, or empty when nothing is said
 }
 
-// runHighest runs tc on manifest, one of base's files, from the command line and, for update, as v
-// on project in the TUI.
+// runHighest runs tc on manifest, one of base's files, from the command line and, on project in
+// the TUI, as / or v.
 func runHighest(t *testing.T, base, manifest string, tc highestCase, project string) {
 	bubble(func(t *testing.T) {
 		isolateNuGetUser(t)
@@ -50,7 +50,7 @@ func runHighest(t *testing.T, base, manifest string, tc highestCase, project str
 					t.Errorf("%s: no %q in %s", by, part, said)
 				}
 			}
-			if strings.Count(said, " only ") != strings.Count(tc.want, " only ") || tc.want == "" && (strings.Contains(said, "Gradle installs") || strings.Contains(said, "could not check")) {
+			if strings.Count(said, " only ") != strings.Count(tc.want, " only ") || tc.want == "" && (strings.Contains(said, "Gradle installs") || strings.Contains(said, " gets ") || strings.Contains(said, "builds with") || strings.Contains(said, "could not check")) {
 				t.Errorf("%s: want only %q in %s", by, tc.want, said)
 			}
 		}
@@ -64,12 +64,15 @@ func runHighest(t *testing.T, base, manifest string, tc highestCase, project str
 			t.Errorf("exit %d, want %d: %s", code, exit, stderr)
 		}
 		check(tc.command, stderr)
-		if tc.command != "update" {
-			return
-		}
 		write()
 		g := newGoldenApp(t, root, 240, 40)
 		g.selectProject(project)
+		if tc.command == "add" {
+			g.run(g.m.addEcoPackage(c.leaf, tc.version, "", []*ecoProject{g.m.selectedEco()}))
+			g.settle()
+			check("/", g.m.ctx.StatusLine)
+			return
+		}
 		g.m.focus = focusPackages
 		g.selectPackage(c.leaf)
 		g.run(g.m.applyEcoVersion(selectedRow(g.m), tc.version, scopeSelected))
@@ -78,23 +81,100 @@ func runHighest(t *testing.T, base, manifest string, tc highestCase, project str
 	})(t)
 }
 
-// A Go version named below what another module needs is written with a warning
-// that names the module and the version go raises it to: go build refuses the
-// go.mod until then.
-func TestANamedGoVersionBelowWhatAnotherModuleNeedsWarns(t *testing.T) {
-	const want = "example.com/leaf v1.1.0: example.com/lib v1.0.0 allows example.com/leaf >= v1.2.0 only (go.mod); go refuses go.mod until a restore raises it to v1.2.0"
+// A Go version named below what another module needs is raised to the version
+// go accepts, with a warning that names the module, or refused when that leaves
+// nothing to write. In a workspace, one below what another member needs is
+// written as named, since go accepts it, with the version builds use.
+func TestANamedGoVersionBelowWhatAnotherModuleNeeds(t *testing.T) {
+	const (
+		direct   = "require example.com/leaf v1.3.0\n"
+		indirect = "require example.com/leaf v1.3.0 // indirect\n"
+		raised   = "example.com/leaf v1.1.0 (go.mod): example.com/lib v1.0.0 needs v1.2.0, so go.mod gets v1.2.0"
+		inM      = "example.com/leaf v1.1.0 (m/go.mod): example.com/lib v1.0.0 needs v1.2.0, so go.mod gets v1.2.0"
+		needs    = "example.com/leaf v1.1.0: example.com/lib v1.0.0 needs v1.2.0, which "
+		has      = "example.com/leaf v1.2.0"
+	)
 	require := func(lines string) func(map[string]string) {
 		return func(files map[string]string) { files["go.mod"] += lines }
 	}
-	const direct = "require example.com/leaf v1.3.0\n"
+	// member moves the project to m, with lines in place of lib when alone, and
+	// has n, which other makes.
+	member := func(alone bool, lines, other string) func(map[string]string) {
+		return func(files map[string]string) {
+			mod := files["go.mod"]
+			if alone {
+				mod = strings.Replace(mod, "require example.com/lib v1.0.0\n", "", 1)
+			}
+			delete(files, "go.mod")
+			delete(files, "main.go")
+			files["go.work"] = "go 1.22\n\nuse (\n\t./m\n\t./n\n)\n"
+			files["m/go.mod"] = mod + lines
+			files["n/go.mod"] = "module example.com/n\n\ngo 1.22\n\n" + other
+		}
+	}
+	const uses = "example.com/leaf v1.1.0 (m/go.mod): builds with go.work use v1.2.0, which "
 	for _, tc := range []highestCase{
-		{"add", "add", "v1.1.0", require(""), "go.mod", "example.com/leaf v1.1.0", "", want},
-		{"add, as needed", "add", "v1.2.0", require(""), "go.mod", "example.com/leaf v1.2.0", "", ""},
-		{"update", "update", "v1.1.0", require(direct), "go.mod", "example.com/leaf v1.1.0", "", want},
-		{"update, an indirect line", "update", "v1.1.0", require("require example.com/leaf v1.3.0 // indirect\n"), "go.mod", "example.com/leaf v1.1.0", "", want},
-		{"update, as needed", "update", "v1.2.0", require(direct), "go.mod", "example.com/leaf v1.2.0", "", ""},
+		{"add", "add", "v1.1.0", require(""), "", "", needs + "the build uses already", ""},
+		{"add, as needed", "add", "v1.2.0", require(""), "go.mod", has, "", ""},
+		{"update", "update", "v1.1.0", require(direct), "go.mod", has, "", raised},
+		{"update, an indirect line", "update", "v1.1.0", require(indirect), "go.mod", has + " // indirect", "", raised},
+		{"update, as needed", "update", "v1.2.0", require(direct), "go.mod", has, "", ""},
+		{"update, at the need", "update", "v1.1.0", require(strings.Replace(direct, "1.3", "1.2", 1)), "", "", needs + "go.mod has already", ""},
+		{"update, a member", "update", "v1.1.0", member(false, direct, ""), "m/go.mod", has, "", inM},
+		{"update, below another member's", "update", "v1.1.0", member(true, direct, "require example.com/leaf v1.2.0\n"), "m/go.mod", "example.com/leaf v1.1.0", "", uses + "example.com/n needs"},
+		{"update, below what another member needs", "update", "v1.1.0", member(true, direct, "require example.com/lib v1.0.0\n"), "m/go.mod", "example.com/leaf v1.1.0", "", uses + "example.com/lib v1.0.0 needs"},
+		{"add, below what another member needs", "add", "v1.1.0", member(true, "", "require example.com/lib v1.0.0\n"), "m/go.mod", "example.com/leaf v1.1.0", "", uses + "example.com/lib v1.0.0 needs"},
 	} {
-		t.Run(tc.name, func(t *testing.T) { runHighest(t, "go", "go.mod", tc, "example.com/app") })
+		t.Run(tc.name, func(t *testing.T) {
+			manifest := "go.mod"
+			if strings.HasPrefix(tc.file, "m/") {
+				manifest = tc.file
+			}
+			runHighest(t, "go", manifest, tc, "example.com/app")
+		})
+	}
+}
+
+// update writes a line for a module go.mod does not name, from the version the
+// build has up, and refuses one below it as add does. The plan shows the
+// version written.
+func TestUpdateOfAGoModuleWithoutALine(t *testing.T) {
+	for _, tc := range []struct{ name, lines, version, has, said string }{
+		{"below", "", "v1.1.0", "", "guget: edit refused: example.com/leaf v1.1.0: example.com/lib v1.0.0 needs v1.2.0, which the build uses already"},
+		{"at", "", "v1.2.0", "example.com/leaf v1.2.0", ""},
+		{"above", "", "v1.3.0", "example.com/leaf v1.3.0", ""},
+		{"at, beside an indirect line", "require example.com/other v1.0.0 // indirect\n", "v1.2.0", "example.com/leaf v1.2.0 // indirect", ""},
+		{"a line, raised", "require example.com/leaf v1.3.0\n", "v1.1.0", "example.com/leaf v1.2.0", "so go.mod gets v1.2.0"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			bubble(func(t *testing.T) {
+				isolateNuGetUser(t)
+				isolateEcosystemHome(t)
+				resetEcosystemsAfter(t)
+				mods := map[string]string{"lib@v1.0.0": "module example.com/lib\n\ngo 1.22\n\nrequire example.com/leaf v1.2.0\n", "other@v1.0.0": "module example.com/other\n\ngo 1.22\n"}
+				for _, v := range []string{"v1.1.0", "v1.2.0", "v1.3.0"} {
+					mods["leaf@"+v] = "module example.com/leaf\n\ngo 1.22\n"
+				}
+				serveGoModules(t, mods, map[string]string{"lib": "v1.0.0", "leaf": "v1.3.0", "other": "v1.0.0"})
+				t.Setenv("GOMODCACHE", t.TempDir())
+				root := t.TempDir()
+				file := filepath.Join(root, "go.mod")
+				before := "module example.com/app\n\ngo 1.22\n\nrequire example.com/lib v1.0.0\n\n" + tc.lines
+				mustWriteFile(t, file, before)
+				code, stdout, stderr := runHermetic(t, "update", "example.com/leaf", "--version", tc.version, "--project", root, "--file", file, "--format", "json")
+				got := readFile(t, file)
+				if tc.has == "" {
+					if code != ExitRefused || got != before {
+						t.Errorf("exit %d:\n%s", code, got)
+					}
+				} else if _, written, _ := strings.Cut(tc.has, " "); code != ExitSuccess || !strings.Contains(got, tc.has) || !strings.Contains(stdout, `"version": "`+strings.Fields(written)[0]+`"`) {
+					t.Errorf("exit %d: %s\n%s\n%s", code, stderr, stdout, got)
+				}
+				if !strings.Contains(stderr, tc.said) {
+					t.Errorf("no %q in %s", tc.said, stderr)
+				}
+			})(t)
+		})
 	}
 }
 

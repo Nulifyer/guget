@@ -1945,6 +1945,36 @@ type HighestTaker interface {
 	BelowNeed(project Project, dep int, kind, needed string) string
 }
 
+// A NeedRaiser is a PackageManager whose tool refuses a manifest that declares
+// a package below the version the rest of the project needs (Go).
+type NeedRaiser interface {
+	PackageManager
+	// RaiseToNeed says, for each of projects, what naming version for the
+	// package name comes to when all of them do. It reads the projects as they
+	// are on disk, and writes nothing.
+	RaiseToNeed(ctx context.Context, projects []Project, name, version string) []Needed
+}
+
+// Needed is what a version named for a package comes to in one project.
+type Needed struct {
+	// Declares is set when the project's manifest can declare the package, and
+	// the rest is about that.
+	Declares bool
+	// Version is the lowest version the tool accepts there, from the one named
+	// up. By is what needs it, "github.com/spf13/cobra v1.8.0", or "" when it
+	// is the version named.
+	Version, By string
+	// Has is the version the manifest declares, or "". Without a declaration,
+	// Selected is the version the project builds with; it is only read when By
+	// is set.
+	Has, Selected string
+	// Used is the higher version that builds in Workspace use all the same,
+	// because UsedBy, another member or what one requires, needs it, or "".
+	Used, UsedBy, Workspace string
+	// Unchecked are what could not be read to tell, and why, by manifest.
+	Unchecked map[string]error
+}
+
 // An OverrideReader is a PackageManager whose projects override packages they
 // do not declare. Overridden is the package name as project's override sets
 // it: its Version is what the override says, a version or a range. ok is

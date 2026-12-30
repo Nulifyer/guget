@@ -149,6 +149,18 @@ func (r *cliRuntime) planEcoUpdateCommand(ctx context.Context, inv *cliInvocatio
 	case len(up.edited) == 0 && len(up.stays) > up.sourceless:
 		return mutationPlan{}, inv.fail(ExitRefused, "edit refused: %s %s", packageID, strings.Join(up.stays, "; "))
 	}
+	if !latest {
+		needsCtx, cancel := metadataContext(ctx, inv)
+		raised, refusal := up.raise(needsCtx, projects)
+		cancel()
+		if ctx.Err() != nil {
+			return mutationPlan{}, ExitInterrupted
+		}
+		if refusal != "" {
+			return mutationPlan{}, inv.fail(ExitRefused, "edit refused: %s", refusal)
+		}
+		warnings = append(warnings, raised...)
+	}
 	for _, note := range slices.Concat(up.stays, up.stops) {
 		warnings = append(warnings, packageID+" "+note)
 	}

@@ -286,7 +286,9 @@ project that builds against a newer version than its own (NU1605); the log
 says so. `Ctrl+U` in one project's view says so in its summary:
 `2 linked projects stay lower`. The version picker writes the version you pick
 as it is, also a lower one, and does not look for one that linked projects can
-share. Its warning also names linked projects left higher: `M.csproj is linked
+share. Only a Go version below what another module needs is
+[raised](ecosystems/go.md#name-a-version-below-what-another-module-needs) to
+it. Its warning also names linked projects left higher: `M.csproj is linked
 and stays at 2.0.0; U in the version picker updates it too`. A version you pick, or the `stable` setting,
 can require newer frameworks. Restore and test each affected project.
 When a project uses a version its frameworks cannot use, the detail panel adds

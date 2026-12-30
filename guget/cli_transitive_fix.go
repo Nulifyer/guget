@@ -82,10 +82,10 @@ func (r *cliRuntime) planTransitiveFixCommand(ctx context.Context, inv *cliInvoc
 		return mutationPlan{}, ExitInterrupted
 	}
 	warnings := f.warnings
-	if len(f.unpublished) > 0 {
+	if len(f.unwritten) > 0 {
 		r.emitWarnings(warnings)
 		doc.Warnings = append(doc.Warnings, redactAll(warnings)...)
-		return mutationPlan{}, inv.fail(ExitRefused, "edit refused: %s", strings.Join(f.unpublished, "; "))
+		return mutationPlan{}, inv.fail(ExitRefused, "edit refused: %s", strings.Join(f.unwritten, "; "))
 	}
 	var refusals []string
 	for _, refused := range f.refused {

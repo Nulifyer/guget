@@ -260,7 +260,7 @@ func exactCases() []exactCase {
 			serveGoModules(t, mods, map[string]string{"lib": "v1.0.0", "leaf": "v1.3.0"})
 			t.Setenv("GOMODCACHE", t.TempDir())
 			return map[string]string{"go.mod": "module example.com/app\n\ngo 1.22\n\nrequire example.com/lib v1.0.0\n", "main.go": "package main\n\nimport _ \"example.com/lib\"\n\nfunc main() {}\n"}
-		}, lowerNo: "example.com/lib v1.0.0 needs example.com/leaf v1.2.0, and the highest version asked for wins", upper: "go.mod", upperHas: "example.com/leaf v1.3.0"},
+		}, lowerNo: "example.com/lib v1.0.0 needs v1.2.0, which the build uses already", upper: "go.mod", upperHas: "example.com/leaf v1.3.0"},
 		{name: "nuget", leaf: "Leaf", project: "App.csproj", files: func(t *testing.T, root string, _ bool) map[string]string {
 			isolateNuGetUser(t)
 			feed := newGoldenFeed(t, []goldenFeedPackage{nugetPackage("Lib", "1.0.0"), nugetPackage("Leaf", exactVersions...)}, false)
@@ -523,11 +523,18 @@ func TestUpdateTransitiveWritesExactlyTheVersion(t *testing.T) {
 	}
 }
 
-// Asked for the version it has, a package is left alone.
+// Asked for the version it has, a package is left alone. Go requires it at that
+// version, as go get does.
 func TestUpdateTransitiveToItsOwnVersionChangesNothing(t *testing.T) {
 	for _, c := range exactCases() {
 		t.Run(c.name, func(t *testing.T) {
 			code, doc, stderr, before, after := exactRun(t, c, false, "1.2.0")
+			if c.name == "go" {
+				if code != ExitSuccess || len(doc.Changes) != 1 || !strings.Contains(after["go.mod"], "example.com/leaf v1.2.0") {
+					t.Errorf("code %d, changes %+v: %s", code, doc.Changes, stderr)
+				}
+				return
+			}
 			if code != ExitSuccess || !maps.Equal(before, after) || len(doc.Changes) != 0 || !strings.Contains(stderr, alreadyThere) {
 				t.Errorf("code %d, changes %+v: %s", code, doc.Changes, stderr)
 			}

@@ -164,6 +164,8 @@ func (r *cliRuntime) planEcoAddCommand(ctx context.Context, inv *cliInvocation, 
 		if _, reads := first.adapter.(ecosystem.AddChecker); !reads {
 			(&addLimits{ctx: needsCtx, targets: targets}).read(projects)
 		}
+		warnings = append(warnings, req.raise(needsCtx, version, projects)...)
+		targets = req.targets
 		warnings = append(warnings, req.unmet(needsCtx, version, projects)...)
 		cancel()
 		if ctx.Err() != nil {
@@ -172,7 +174,7 @@ func (r *cliRuntime) planEcoAddCommand(ctx context.Context, inv *cliInvocation, 
 	}
 	var marked versionMarks
 	for i, p := range targets {
-		marked.add(req.infos[i], p, name, version)
+		marked.add(req.infos[i], p, name, req.versionIn(p, version))
 	}
 	warnings = append(warnings, marked...)
 
