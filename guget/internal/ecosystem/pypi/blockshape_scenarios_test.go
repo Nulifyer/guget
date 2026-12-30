@@ -92,6 +92,7 @@ func nameScenarios(deps func(deps ...string) string) []lockScenario {
 		{"names as published", []string{"user"}},
 		{"names as published under markers", []string{"marked"}},
 		{"names as published with extras", []string{"extras"}},
+		{"summaries with quotes", []string{"plainly", "quoted"}},
 	} {
 		var before, after []string
 		var moves []ecosystem.LockMove

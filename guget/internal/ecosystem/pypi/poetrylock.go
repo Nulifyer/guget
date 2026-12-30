@@ -1167,8 +1167,9 @@ func (w *poetryWriter) write() (string, error) {
 		if why := w.pythonFits(q.name, f.python); why != "" {
 			return why, nil
 		}
-		if !plainTOML(f.summary) {
-			return q.name + " has a summary guget does not write as Poetry does", nil
+		summary, ok := tomlText(f.summary)
+		if !ok {
+			return q.name + " has a summary with a control character", nil
 		}
 		files, why := poetryFiles(q.name, w.pages[q.name], v)
 		if why != "" {
@@ -1180,7 +1181,7 @@ func (w *poetryWriter) write() (string, error) {
 		}
 		var b strings.Builder
 		b.WriteString("[[package]]\n")
-		fmt.Fprintf(&b, "name = %s\nversion = %s\ndescription = %s\n", tomlString(q.name), tomlString(v.String()), tomlString(f.summary))
+		fmt.Fprintf(&b, "name = %s\nversion = %s\ndescription = %s\n", tomlString(q.name), tomlString(v.String()), summary)
 		if w.lock.v1 && w.lock.minor < 5 {
 			category := "dev"
 			if q.group == "main" {
@@ -1290,11 +1291,17 @@ func poetryPython(s string) string {
 // replaceLine swaps the value of a "key = " line from old to new. why is
 // set when the line does not hold old or new cannot be written plainly.
 func replaceLine(text, key, old, new string) (string, string) {
-	from := "\n" + key + tomlString(old) + "\n"
-	if !plainTOML(old) || !plainTOML(new) || !strings.Contains(text, from) {
-		return text, "a " + strings.TrimSuffix(key, " = ") + " guget does not write as Poetry does"
+	what := strings.TrimSuffix(key, " = ")
+	was, okWas := tomlText(old)
+	is, okIs := tomlText(new)
+	if !okWas || !okIs {
+		return text, "its " + what + " has a control character"
 	}
-	return strings.Replace(text, from, "\n"+key+tomlString(new)+"\n", 1), ""
+	from := "\n" + key + was + "\n"
+	if !strings.Contains(text, from) {
+		return text, "its " + what + " in poetry.lock is not what the index says"
+	}
+	return strings.Replace(text, from, "\n"+key+is+"\n", 1), ""
 }
 
 // blockEnd is where a new last section of a block goes: before the blank

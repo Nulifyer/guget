@@ -135,7 +135,7 @@ func poetry1Scenarios(poetry string) []lockScenario {
 				sc.refuse = "extras 2.0 requires other packages than 1.0: with-extras requires a package under a marker"
 			}
 			// Poetry before 1.3 searches in an order guget does not follow.
-			if name := strings.TrimSuffix(sc.name, " from PyPI"); poetry > "1.3" || sc.name == name && (name == "blocks gain extras" || name == "blocks lose extras") {
+			if name := strings.TrimSuffix(sc.name, " from PyPI"); poetry > "1.3" || sc.name == name && (name == "blocks gain extras" || name == "blocks lose extras" || name == "summaries with quotes") {
 				out = append(out, sc)
 			}
 		}

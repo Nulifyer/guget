@@ -1,0 +1,38 @@
+[[package]]
+name = "plainly"
+version = "1.0"
+description = "The plainly package"
+category = "main"
+optional = false
+python-versions = "*"
+
+[package.source]
+type = "legacy"
+url = "http://127.0.0.1:38917/simple"
+reference = "fake"
+
+[[package]]
+name = "quoted"
+version = "1.0"
+description = "Finds \"user data\" in C:\\dirs"
+category = "main"
+optional = false
+python-versions = "*"
+
+[package.source]
+type = "legacy"
+url = "http://127.0.0.1:38917/simple"
+reference = "fake"
+
+[metadata]
+lock-version = "1.1"
+python-versions = "^3.9"
+content-hash = "3daf016051bf2c63a12a18a39163c6b3038ff4b31163e0a32963fd30d59f15ea"
+
+[metadata.files]
+plainly = [
+    {file = "plainly-1.0-py3-none-any.whl", hash = "sha256:7af5b5d7f3108ab8a7c6699be082eb2f7e48d25d71662f92605b21ea8ed87bcb"},
+]
+quoted = [
+    {file = "quoted-1.0-py3-none-any.whl", hash = "sha256:c86c0a73feac2a37209ffc0f8ba2da7298501b1c43bc9614730596edcbe44246"},
+]

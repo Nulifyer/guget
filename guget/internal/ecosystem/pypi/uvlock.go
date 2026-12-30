@@ -810,6 +810,14 @@ func tomlKey(s string) string {
 	return s
 }
 
+// tomlText is s as tomlkit, which Poetry and PDM write with, puts it in a
+// basic string. ok is false for a control character: its releases write
+// some in different ways.
+func tomlText(s string) (out string, ok bool) {
+	bare := strings.NewReplacer(`\`, "", `"`, "").Replace(s)
+	return tomlString(strings.NewReplacer(`\`, `\\`, `"`, `\"`).Replace(s)), plainTOML(bare)
+}
+
 // plainTOML reports whether s is written the same as a basic string by
 // every TOML writer: no quote, backslash, or control character.
 func plainTOML(s string) bool {

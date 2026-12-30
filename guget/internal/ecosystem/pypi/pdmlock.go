@@ -898,15 +898,20 @@ func (w *pdmWriter) write() (string, error) {
 		if oldPy != "" {
 			head += "requires_python = " + tomlString(oldPy) + "\n"
 		}
-		head += "summary = " + tomlString(old.summary) + "\n"
-		if !strings.HasPrefix(text, head) || !plainTOML(oldPy) || !plainTOML(newPy) || !plainTOML(m.summary) {
-			return b.name + " has an entry guget does not write as PDM does", nil
+		was, okWas := tomlText(old.summary)
+		is, okIs := tomlText(m.summary)
+		if !okWas || !okIs {
+			return b.name + " has a summary with a control character", nil
+		}
+		head += "summary = " + was + "\n"
+		if !strings.HasPrefix(text, head) || !plainTOML(oldPy) || !plainTOML(newPy) {
+			return b.name + " has a summary or a requires_python in pdm.lock other than the index says", nil
 		}
 		newHead := "[[package]]\nname = " + tomlString(b.name) + "\nversion = " + tomlString(nv.String()) + "\n"
 		if newPy != "" {
 			newHead += "requires_python = " + tomlString(newPy) + "\n"
 		}
-		newHead += "summary = " + tomlString(m.summary) + "\n"
+		newHead += "summary = " + is + "\n"
 		text = newHead + text[len(head):]
 		start, end, ok := filesSection(text)
 		if !ok {
@@ -914,12 +919,12 @@ func (w *pdmWriter) write() (string, error) {
 		}
 		// The old version's files, listed as guget lists them or as an
 		// older PDM listed them, must be what the lockfile has.
-		was, why := pdmFiles(b.name, w.pages[b.name], ov, python, false)
+		listed, why := pdmFiles(b.name, w.pages[b.name], ov, python, false)
 		if why != "" {
 			return why, nil
 		}
 		oldStart, oldEnd, _ := filesSection(b.text)
-		if had := b.text[oldStart:oldEnd]; had != was {
+		if had := b.text[oldStart:oldEnd]; had != listed {
 			if every, _ := pdmFiles(b.name, w.pages[b.name], ov, python, true); had != every {
 				return b.name + " has files guget does not list as PDM does", nil
 			}
@@ -940,8 +945,12 @@ func (w *pdmWriter) write() (string, error) {
 		if why := w.pythonFits(q.name, py, python); why != "" {
 			return why, nil
 		}
-		if !plainTOML(m.summary) || !plainTOML(py) {
-			return q.name + " has a summary guget does not write as PDM does", nil
+		summary, ok := tomlText(m.summary)
+		if !ok {
+			return q.name + " has a summary with a control character", nil
+		}
+		if !plainTOML(py) {
+			return q.name + " has a requires_python with a quote or a control character", nil
 		}
 		files, why := pdmFiles(q.name, w.pages[q.name], v, python, false)
 		if why != "" {
@@ -952,7 +961,7 @@ func (w *pdmWriter) write() (string, error) {
 		if py != "" {
 			fmt.Fprintf(&b, "requires_python = %s\n", tomlString(py))
 		}
-		fmt.Fprintf(&b, "summary = %s\ngroups = [%s]\n", tomlString(m.summary), tomlString(q.group))
+		fmt.Fprintf(&b, "summary = %s\ngroups = [%s]\n", summary, tomlString(q.group))
 		b.WriteString(files)
 		text, ok := pdmDependencies(b.String(), nil, m.requires)
 		if !ok {
