@@ -44,8 +44,8 @@ func (a limitAdapter) Blockers(p ecosystem.Project, at int, to ecosystem.Publish
 }
 
 // One update of everything leaves packages that limit one another at versions
-// that work together, and nothing for a second one. Where two limit each other,
-// which every third case here allows, some still leave something.
+// that work together, and nothing for a second one. In every third case two can
+// limit each other.
 func TestSettleLeavesVersionsWithinTheirLimits(t *testing.T) {
 	for seed := range uint64(3000) {
 		r := rand.New(rand.NewPCG(seed, 2))
@@ -102,7 +102,7 @@ func TestSettleLeavesVersionsWithinTheirLimits(t *testing.T) {
 		if !works(once) {
 			t.Errorf("seed %d: %v goes to %v, with %v", seed, at, once, a.below)
 		}
-		if twice := run(once); !mutual && !maps.Equal(once, twice) {
+		if twice := run(once); !maps.Equal(once, twice) {
 			t.Errorf("seed %d: %v, then %v, then %v, with %v", seed, at, once, twice, a.below)
 		}
 	}

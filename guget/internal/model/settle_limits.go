@@ -162,6 +162,13 @@ func (l *limiting) settle(s Settlement) Settlement {
 			return first.stopped(by)
 		}
 		m.Own, m.Why, m.By, m.With, m.Package = was.Own, WhyNeeds, by, Ref{}, ""
+		v := m.Ref.Project.Adapter.Versioning()
+		if ecosystem.Newer(v, by.Asks, m.Own) {
+			m.Own = by.Asks // which another move let it reach
+		}
+		if m.To != "" && ecosystem.Newer(v, m.To, m.Own) {
+			m.Own, m.Why, m.By = m.To, WhyNothing, nil // it went past the one refused
+		}
 	}
 	return s
 }
@@ -315,18 +322,18 @@ func (l *limiting) refuse(t *coupling, set moveSet, o overLimit) bool {
 			}
 		}
 	}
-	if by.Project == nil || l.stay[by] {
+	if by.Project == nil {
 		return false
 	}
 	to := set[placeOf(by.Project, by.Dependency().Name)]
 	if to == "" {
-		for _, user := range t.consumers(o.ref) {
-			l.refused = append(l.refused, tooNew{ref: user, versions: []string{o.at}, by: o.by})
-		}
-		return o.at != CurrentVersion(o.ref)
+		return o.at != CurrentVersion(o.ref) && l.leaveOut(t.consumers(o.ref), []string{o.at}, o.by)
+	}
+	if l.stay[by] {
+		return false
 	}
 	if l.why == nil {
-		l.why, l.stay = map[Ref]*Blocker{}, map[Ref]bool{}
+		l.why = map[Ref]*Blocker{}
 	}
 	why := &Blocker{Name: o.ref.Dependency().Name, Requested: o.at, Limit: o.by.Limit, Asks: o.by.Requested, Project: o.ref.Project.Manifest}
 	if at := CurrentVersion(o.ref); !l.tried[o] {
@@ -341,10 +348,7 @@ func (l *limiting) refuse(t *coupling, set moveSet, o overLimit) bool {
 		lowers = lowers && updates.PolicyOrDefault(string(user.Project.Policy)).ChecksCompatibility()
 	}
 	if !lowers {
-		for _, user := range users {
-			l.stay[user] = true
-		}
-		return true
+		return l.keep(users)
 	}
 	fits := func(version string) bool {
 		only := moveSet{}
@@ -366,8 +370,33 @@ func (l *limiting) refuse(t *coupling, set moveSet, o overLimit) bool {
 			versions = append(versions, pv.Version)
 		}
 	}
+	return l.leaveOut(users, versions, *why)
+}
+
+// leaveOut refuses versions of users, the declarations of one version. When it
+// already did and one of them moves there all the same, they stay. It reports
+// whether that is new.
+func (l *limiting) leaveOut(users []Ref, versions []string, by Blocker) bool {
+	added := false
 	for _, user := range users {
-		l.refused = append(l.refused, tooNew{ref: user, versions: versions, by: *why})
+		p := tooNew{ref: user, versions: slices.DeleteFunc(slices.Clone(versions), func(version string) bool {
+			return slices.ContainsFunc(l.refused, func(p tooNew) bool { return p.ref == user && slices.Contains(p.versions, version) })
+		}), by: by}
+		if len(p.versions) > 0 {
+			l.refused, added = append(l.refused, p), true
+		}
 	}
-	return true
+	return added || l.keep(users)
+}
+
+// keep makes users stay, and reports whether one of them did not yet.
+func (l *limiting) keep(users []Ref) (added bool) {
+	if l.stay == nil {
+		l.stay = map[Ref]bool{}
+	}
+	for _, user := range users {
+		added = added || !l.stay[user]
+		l.stay[user] = true
+	}
+	return added
 }

@@ -1,6 +1,7 @@
 package model_test
 
 import (
+	"cmp"
 	"fmt"
 	"maps"
 	"math/rand/v2"
@@ -52,6 +53,62 @@ func (a peerAdapter) Blockers(p ecosystem.Project, at int, to ecosystem.Publishe
 	return out
 }
 
+// boundAdapter is an adapter whose versions need others from some version up and
+// allow them only below another, as NuGet's do. Like NuGet's it knows what is
+// installed from the files it read, whatever an update does.
+type boundAdapter struct {
+	fakeAdapter
+	peers map[string]map[string]string // ">=2.0.0", "<4.0.0" or ">=2.0.0 <4.0.0"
+	files map[string]string            // the version of each manifest and name
+}
+
+func bounds(want string) (from, below string) {
+	for _, bound := range strings.Fields(want) {
+		if version, ok := strings.CutPrefix(bound, "<"); ok {
+			below = version
+		} else {
+			from = bound
+		}
+	}
+	return from, below
+}
+
+func (a boundAdapter) UpperBounded(p ecosystem.Project, at int, to ecosystem.PublishedVersion) []string {
+	var out []string
+	for other, want := range a.peers[p.Dependencies[at].Name+" "+to.Version] {
+		if _, below := bounds(want); below != "" {
+			out = append(out, other)
+		}
+	}
+	return out
+}
+
+func (a boundAdapter) Limits(p ecosystem.Project, at int, to ecosystem.PublishedVersion) []ecosystem.Blocker {
+	var out []ecosystem.Blocker
+	name := p.Dependencies[at].Name
+	for i, d := range p.Dependencies {
+		version := a.files[p.Manifest+" "+d.Name]
+		if p.Moved != nil {
+			version = cmp.Or(p.Moved.To(p.Manifest, d.Name), version)
+		}
+		if _, below := bounds(a.peers[d.Name+" "+version][name]); i != at && below != "" && !ecosystem.Newer(a.v, below, to.Version) {
+			out = append(out, ecosystem.Blocker{Dep: i, Requested: version, Limit: name + " <" + below})
+		}
+	}
+	return out
+}
+
+func (a boundAdapter) Blockers(p ecosystem.Project, at int, to ecosystem.PublishedVersion) []ecosystem.Blocker {
+	var out []ecosystem.Blocker
+	for i, d := range p.Dependencies {
+		version := a.files[p.Manifest+" "+d.Name]
+		if from, _ := bounds(a.peers[p.Dependencies[at].Name+" "+to.Version][d.Name]); from != "" && !model.MeetsMinimum(a.v, version, from) {
+			out = append(out, ecosystem.Blocker{Dep: i, Requested: version, Minimum: from})
+		}
+	}
+	return append(out, a.Limits(p, at, to)...)
+}
+
 // peerShape is how entangled the workspaces of a draw are.
 type peerShape struct {
 	name string
@@ -63,11 +120,16 @@ type peerShape struct {
 	// catalog, in place of one project.
 	shared bool
 	// linked is set for shared ones of which some reference others or take
-	// any stable version. What they say of a version that linked projects
-	// share is not checked.
+	// any stable version.
 	linked bool
-	// seeds are how many are drawn, a tenth under the race detector, and found those that once left something
-	// for a second run.
+	// property is set for shared ones of which some give the first two
+	// packages one version.
+	property bool
+	// limits is set for versions with needs and upper limits (boundAdapter) in
+	// place of peers.
+	limits bool
+	// seeds are how many are drawn, a tenth under the race detector, and found
+	// those that once left something for a second run or gave a false reason, or went on without end (440).
 	seeds uint64
 	found []uint64
 }
@@ -84,7 +146,15 @@ var peerShapes = []peerShape{
 	{name: "shared", fewest: 2, most: 4, majors: 5, skip: 1, of: 2, shared: true, seeds: 1000,
 		found: []uint64{1262, 2043, 2942, 3236, 3962, 4160, 4574, 5502, 5608, 6242, 7083, 7132, 21376, 54936, 56727}},
 	{name: "linked", fewest: 2, most: 4, majors: 5, skip: 1, of: 2, shared: true, linked: true, seeds: 1000,
-		found: []uint64{255, 414, 790, 1810, 2754, 3746, 5578, 5684, 6523, 6534, 6748, 7965}},
+		found: []uint64{255, 414, 790, 1810, 2754, 3746, 5578, 5684, 6523, 6534, 6748, 7965, 100076}},
+	{name: "property", fewest: 2, most: 4, majors: 5, skip: 1, of: 2, shared: true, property: true, seeds: 1000,
+		found: []uint64{1404, 1669, 2099, 2143, 2959, 1501725}},
+	{name: "limits", fewest: 2, most: 5, majors: 5, skip: 1, of: 2, limits: true, seeds: 1000,
+		found: []uint64{1390, 1425, 1550, 1840, 1938}},
+	{name: "limits shared", fewest: 2, most: 4, majors: 5, skip: 1, of: 2, shared: true, limits: true, seeds: 1000,
+		found: []uint64{1524, 1892, 1027895, 1028969}},
+	{name: "limits linked", fewest: 2, most: 4, majors: 5, skip: 1, of: 2, shared: true, linked: true, limits: true, seeds: 1000,
+		found: []uint64{440, 101863, 101899, 102371, 102692, 104740, 107658, 109097, 222647, 1017872, 1018648}},
 }
 
 // randomPeers are a few packages that ask for one another, whose oldest
@@ -106,6 +176,11 @@ func randomPeers(r *rand.Rand, shape peerShape) (peerAdapter, []string) {
 				if version == "1.0.0" {
 					low = 1
 				}
+				if shape.limits {
+					high := low + 1 + r.IntN(shape.majors)
+					asks[other] = []string{fmt.Sprintf(">=%d.0.0", low), fmt.Sprintf("<%d.0.0", high), fmt.Sprintf(">=%d.0.0 <%d.0.0", low, high)}[r.IntN(3)]
+					continue
+				}
 				asks[other] = []string{fmt.Sprintf(">=%d.0.0", low), fmt.Sprintf("^%d.0.0", low), fmt.Sprintf("%d.0.0 - %d.0.0", low, low+1)}[r.IntN(3)]
 			}
 			a.peers[name+" "+version] = asks
@@ -120,12 +195,16 @@ type peerProject struct {
 	name       string
 	names      []string
 	catalog    map[string]bool
+	property   bool // of a and b
 	references []string
 	policy     updates.Policy
 }
 
 // entry is what gives name its version in p.
 func (p peerProject) entry(name string) string {
+	if p.property && (name == "a" || name == "b") {
+		return "property"
+	}
 	if p.catalog[name] {
 		return "catalog " + name
 	}
@@ -145,6 +224,7 @@ func randomProjects(r *rand.Rand, shape peerShape, names []string) []peerProject
 				p.catalog[name] = r.IntN(2) == 0
 			}
 		}
+		p.property = shape.property && r.IntN(2) == 0
 		if shape.linked {
 			for _, before := range out {
 				if r.IntN(2) == 0 {
@@ -199,16 +279,24 @@ func settleTwice(t *testing.T, shape peerShape, seed uint64) {
 	run := func(at map[string]string) (map[string]string, []string) {
 		var projects []*model.Project
 		of := map[*model.Project]peerProject{}
+		var adapter ecosystem.Adapter = a
+		files := map[string]string{}
+		if shape.limits {
+			adapter = boundAdapter{a.fakeAdapter, a.peers, files}
+		}
 		for _, p := range drawn {
 			var deps []offering
 			for _, name := range p.names {
+				files["/w/"+p.name+"/manifest "+name] = at[p.entry(name)]
 				o := offer(name, at[p.entry(name)], a.listed[name]...)
-				if p.catalog[name] {
+				if p.entry(name) == "property" {
+					o = o.from("/w/property", ecosystem.ViaProperty, "v")
+				} else if p.catalog[name] {
 					o = o.from("/w/catalog", ecosystem.ViaCatalog, name)
 				}
 				deps = append(deps, o)
 			}
-			project := settleProject(a, p.name, deps...)
+			project := settleProject(adapter, p.name, deps...)
 			project.References, project.Policy = p.references, p.policy
 			projects, of[project] = append(projects, project), p
 		}
@@ -222,23 +310,51 @@ func settleTwice(t *testing.T, shape peerShape, seed uint64) {
 				}
 				after[entry] = m.To
 			}
-			if !shape.linked && m.To != m.Own && m.Why == model.WhyNothing {
-				wrong = append(wrong, entry+" does not say why")
+			if m.To != m.Own && m.Why == model.WhyNothing {
+				wrong = append(wrong, entry+" does not say WHY")
 			}
 		}
+		entryIn := func(manifest, name string) string {
+			at := slices.IndexFunc(drawn, func(p peerProject) bool { return manifest == "/w/"+p.name+"/manifest" })
+			return drawn[at].entry(name)
+		}
+		// References reports whether manifest's project references one that
+		// takes a version from entry.
+		references := func(manifest, entry string) bool {
+			from := drawn[slices.IndexFunc(drawn, func(p peerProject) bool { return manifest == "/w/"+p.name+"/manifest" })]
+			return slices.ContainsFunc(drawn, func(p peerProject) bool {
+				return slices.Contains(from.references, "/w/"+p.name+"/manifest") && slices.ContainsFunc(p.names, func(name string) bool { return p.entry(name) == entry })
+			})
+		}
+		excludes := func(name, version, other, at string) bool {
+			want := a.peers[name+" "+version][other]
+			return want != "" && !model.MeetsMinimum(a.v, at, want)
+		}
 		for _, m := range s.Moves {
+			name, own := m.Ref.Dependency().Name, of[m.Ref.Project]
+			for _, by := range m.Limits {
+				if at := after[own.entry(by.Name)]; by.Requested != at || !excludes(by.Name, at, name, m.Over) {
+					wrong = append(wrong, fmt.Sprintf("LIMITS %s is said to be below %s for %s %s: %s, and the run leaves it at %s", name, m.Over, by.Name, by.Requested, by.Limit, at))
+				}
+			}
+			if by := m.By; by != nil && by.Limit != "" && !(by.Asks != "" && excludes(name, by.Asks, by.Name, by.Requested) && excludes(name, by.Asks, by.Name, after[entryIn(by.Project, by.Name)]) || by.Asks == "" && slices.ContainsFunc(names, func(o string) bool {
+				return (o == name || own.entry(o) == own.entry(name)) && excludes(by.Name, by.Requested, o, m.Own)
+			})) {
+				wrong = append(wrong, fmt.Sprintf("LIMIT %s is kept below %s by %s %s, which allows it: %s", name, m.Own, by.Name, by.Requested, by.Limit))
+			}
+			switch at := after[own.entry(name)]; {
+			case m.Why == model.WhyEntry && of[m.With.Project].entry(name) != own.entry(name),
+				m.Why == model.WhyLinked && !ecosystem.Newer(a.v, m.Own, after[of[m.Cap.By.Project].entry(name)]),
+				m.Why == model.WhyShared && (m.By == nil && own.entry(m.Package) != own.entry(name) || m.By != nil && own.entry(m.By.Name) != own.entry(name)):
+				wrong = append(wrong, fmt.Sprintf("REASON %s %s ends at %s and not %s because of one that does not keep it there (%v)", own.name, name, at, m.Own, m.Why))
+			}
 			by := m.By
-			if shape.linked || by == nil || m.Why != model.WhyNeeds {
+			if by == nil || m.Why != model.WhyNeeds {
 				continue
 			}
-			for _, p := range drawn {
-				if by.Project != "/w/"+p.name+"/manifest" {
-					continue
-				}
-				at := after[p.entry(by.Name)]
-				if by.Requested != at || by.Minimum != "" && model.MeetsMinimum(a.v, at, by.Minimum) {
-					wrong = append(wrong, fmt.Sprintf("%s waits for %s %s to be %s%s, and the run leaves it at %s", m.Ref.Dependency().Name, by.Name, by.Requested, by.Minimum, by.Limit, at))
-				}
+			at := after[entryIn(by.Project, by.Name)]
+			if by.Requested != at && by.Asks == "" && !by.Shares || by.Stays && !references(by.Project, own.entry(name)) || by.Minimum != "" && model.MeetsMinimum(a.v, at, by.Minimum) {
+				wrong = append(wrong, "REASON "+m.Ref.Project.Name+" "+fmt.Sprintf("%s waits for %s %s to be %s%s, and the run leaves it at %s", m.Ref.Dependency().Name, by.Name, by.Requested, by.Minimum, by.Limit, at))
 			}
 		}
 		return after, lines

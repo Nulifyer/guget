@@ -43,6 +43,8 @@ type Project struct {
 	// Policy is the update-target policy the project was loaded under.
 	// Empty uses the policy Build is given.
 	Policy updates.Policy
+	// made are the moves an update already made here when it settles again.
+	made *ecosystem.Moves
 }
 
 // assessment is dependency i's current assessment, or nil while it loads
