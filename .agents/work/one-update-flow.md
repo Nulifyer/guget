@@ -27,10 +27,10 @@ Out: how adapters read registries (Assess); lockfile writers' own resolution; re
 
 ## Current state
 Phase: every command of every ecosystem is on the shared path and every 2026-12-29 decision is built. v2.0.0-rc.26 is released from 1587a33e (the owner's word, 2026-12-30): it has what the owner wanted closed after rc.25 (items 1 to 9 of the supervisor's proposal), three faults the Windows look found and the rule that no project ends newer than one that references it. What is left before 2.0 stable is the owner's decisions below and the open findings
-Plan: steps 1 to 7, the owner's 2026-12-29 decisions and items 1 to 9 after rc.25 are done and released in rc.26. Item 10 of that proposal (NuGet floors in referencing projects) is closed with nothing to build (Findings, open updates row). Not decided: whether the npm stale-lockfile rule stands (Decisions; the owner asked on 2026-12-30 how npm can refuse an edit, and the answer was that guget's own lockfile build finds the conflict and runs no npm).
+Plan: steps 1 to 7, the owner's 2026-12-29 decisions and items 1 to 9 after rc.25 are done and released in rc.26. Item 10 of that proposal (NuGet floors in referencing projects) is closed with nothing to build (Findings, open updates row). The owner confirmed the npm stale-lockfile rule on 2026-12-30 and expects it of every lockfile writer; three workers check the others against the real tools (pnpm, yarn, bun and deno; uv, Poetry, PDM and pip-tools; Cargo, NuGet, Gradle and Go).
 Dependencies: none.
 Integration: workers (Opus, medium effort) build each step in a worktree; the supervisor reviews, runs the full checks of TESTING.md, and fast-forwards local main. The tag v2.0.0-rc.26 is at 1587a33e, where CI and Integration are green on Linux, macOS and Windows and the Release run published seven assets as a pre-release. Local main is one records commit ahead of origin/main. A push or tag needs a new word.
-Next action: ask the owner what 2.0 stable still needs: the two decisions in Plan, and which of the open findings to close first.
+Next action: review what the three stale-lockfile workers return, merge bounded fixes and record the rest; then ask the owner which of the open findings 2.0 stable still needs.
 
 ## Decisions
 | Decision | Reason | Evidence |
@@ -40,7 +40,7 @@ Next action: ask the owner what 2.0 stable still needs: the two decisions in Pla
 | `Ctrl+A`, `a`, `A` and `--latest-stable` are removed everywhere | Owner, 2026-12-28 | DECISIONS.md 2026-12-28-no-latest-stable-action |
 | A newer stable version an update will not take is still shown (the `⇑` marker, the Available column), and the user can pick any version by hand; the picker keeps marking vulnerable and unusable versions | Owner, 2026-12-28: "we can continue to indicate when there is a newer stable version that we won't target automatically"; "users can always manually select whatever version" | |
 | The prerelease rule stays | Owner, 2026-12-28: "that can stay" | DECISIONS.md 2026-12-04-prerelease-rule |
-| When npm refuses an edit only because of the old lockfile (ERESOLVE), guget writes the lockfile npm writes after `npm uninstall` and `npm install` of the edited packages; a lockfile build that does not settle is left to restore | The supervisor's call after the Windows look, 2026-12-29: the owner's goal is `u` or `Ctrl+U`, then a restore, without a second look. The owner can overrule it (alternative: only explain npm's refusal) | 977c6316, 0d19bcde |
+| When npm refuses an edit only because of the old lockfile (ERESOLVE), guget writes the lockfile npm writes after `npm uninstall` and `npm install` of the edited packages; a lockfile build that does not settle is left to restore | The supervisor's call after the Windows look, 2026-12-29, confirmed by the owner on 2026-12-30 for every ecosystem (DECISIONS.md 2026-12-30-stale-lock-entries): the goal is `u` or `Ctrl+U`, then a restore, without a second look | 977c6316, 0d19bcde |
 
 ## Findings
 | Finding | Evidence | Status |
