@@ -131,6 +131,10 @@ func (m *App) settleRows() {
 		return
 	}
 	projects, jobs := m.settleJobs(rows, all)
+	originals := make(map[*ecoProject]*ecoProject, len(projects))
+	for i, p := range projects {
+		originals[p] = m.eco.projects[i]
+	}
 	ctx, cancel := context.WithCancel(m.ecoContext())
 	s.cancel = cancel
 	run, every, send := s.run, m.updatesEveryProject(scopeSelected), m.send
@@ -146,13 +150,20 @@ func (m *App) settleRows() {
 				continue
 			}
 			if row, ok := settleRow(projects, j.refs, keyRequest(every, j.pastHold), j.pastHold); ok {
-				msg.rows[j.key] = row
+				msg.rows[j.key] = row.among(originals)
 			}
 		}
 		if ctx.Err() == nil {
 			send(msg)
 		}
 	}()
+}
+
+// among is the row with what u does in to's projects.
+func (s settledRow) among(to map[*ecoProject]*ecoProject) settledRow {
+	up := s.up.among(to)
+	s.up = &up
+	return s
 }
 
 // settleJob is a row to settle off the event loop, on copies of its projects.

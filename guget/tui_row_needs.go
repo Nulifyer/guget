@@ -98,6 +98,9 @@ func (m *App) readRowNeeds() {
 		}
 		msg.read(ctx, projects, jobs, every, prereleases)
 		if ctx.Err() == nil {
+			for key, row := range msg.rows {
+				msg.rows[key] = row.among(originals)
+			}
 			send(msg)
 		}
 	}()

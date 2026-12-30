@@ -490,6 +490,12 @@ func (m *App) settleDetail(e *ecoRow, picked string) *ecoUpdate {
 		return up
 	}
 	refs := m.ecoScopeRefs(e, scopeSelected)
+	if s := m.packages.settled.known[settledKey{e.refs[0], m.selectedEco() == nil}]; picked == "" && s.up != nil && len(refs) == len(e.refs) {
+		// The row was settled off the event loop already.
+		up := singleUpdate{ecoUpdate: *s.up}.withoutFollowers(refs).ecoUpdate
+		m.detailUpdates[picked] = &up
+		return &up
+	}
 	req := m.keyRequest(e.judged(), refs, scopeSelected)
 	if picked != "" {
 		req = m.pickRequest(e.judged(), refs, scopeSelected, picked)
