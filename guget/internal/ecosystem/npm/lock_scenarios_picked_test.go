@@ -64,6 +64,38 @@ var pickedScenarios = []lockScenario{
 	},
 }
 
+// memberScenarios: an edit while the lockfile lacks a workspace, or lists
+// one whose folder is gone.
+var memberScenarios = []lockScenario{
+	{
+		name:     "workspace-member-added",
+		registry: pickedPkgs,
+		files: map[string]string{
+			"package.json":            `{"name":"root","version":"1.0.0","private":true,"workspaces":["packages/*"]}` + "\n",
+			"packages/x/package.json": `{"name":"x","version":"1.0.0","dependencies":{"a":"~1.0.0"}}` + "\n",
+		},
+		after: map[string]string{
+			"packages/x/package.json": `{"name":"x","version":"1.0.0","dependencies":{"a":"^1.2.0"}}` + "\n",
+			"packages/y/package.json": `{"name":"y","version":"1.0.0","dependencies":{"b":"^1.0.0","c":"^1.0.0"}}` + "\n",
+		},
+		moves: []ecosystem.LockMove{pin("a", "1.2.0")},
+	},
+	{
+		name:     "workspace-member-gone",
+		registry: pickedPkgs,
+		files: map[string]string{
+			"package.json":            `{"name":"root","version":"1.0.0","private":true,"workspaces":["packages/*"]}` + "\n",
+			"packages/x/package.json": `{"name":"x","version":"1.0.0","dependencies":{"a":"~1.0.0"}}` + "\n",
+			"packages/y/package.json": `{"name":"y","version":"1.0.0","dependencies":{"b":"~1.1.0","c":"^1.0.0"}}` + "\n",
+		},
+		after: map[string]string{
+			"packages/x/package.json": `{"name":"x","version":"1.0.0","dependencies":{"a":"^1.2.0"}}` + "\n",
+			"packages/y/package.json": "",
+		},
+		moves: []ecosystem.LockMove{pin("a", "1.2.0")},
+	},
+}
+
 // pickedWorkspaces: the workspace the version is not picked for keeps its
 // own.
 var pickedWorkspaces = []lockScenario{

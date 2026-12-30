@@ -779,10 +779,10 @@ func denoScenarios() []lockScenario {
 
 // lockScenarioSets are the scenarios by tool.
 var lockScenarioSets = map[string][]lockScenario{
-	"yarn1":      slices.Concat(yarnScenarios, pickedScenarios, pickedWorkspaces, yarn1Scenarios, yarn1ResolutionScenarios),
-	"berry":      withPackageManager(slices.Concat(yarnScenarios, pickedScenarios, pickedWorkspaces, berryScenarios, berryProbes, berryCompressed, berryOverrideScenarios, berryWorkspaceBins), berryVersions["berry"]),
-	"berry-4.14": withPackageManager(slices.Concat(yarnScenarios, pickedScenarios, pickedWorkspaces, berryScenarios, berryCompressed, berryOverrideScenarios, berryWorkspaceBins), berryVersions["berry-4.14"]),
-	"berry-4.9":  withPackageManager(slices.Concat(yarnScenarios, pickedScenarios, pickedWorkspaces, berryScenarios, berryCompressed, berryOverrideScenarios, berryWorkspaceBins), berryVersions["berry-4.9"]),
+	"yarn1":      slices.Concat(yarnScenarios, pickedScenarios, pickedWorkspaces, memberScenarios, yarn1Scenarios, yarn1ResolutionScenarios),
+	"berry":      withPackageManager(slices.Concat(yarnScenarios, pickedScenarios, pickedWorkspaces, memberScenarios, berryScenarios, berryProbes, berryCompressed, berryOverrideScenarios, berryWorkspaceBins), berryVersions["berry"]),
+	"berry-4.14": withPackageManager(slices.Concat(yarnScenarios, pickedScenarios, pickedWorkspaces, memberScenarios, berryScenarios, berryCompressed, berryOverrideScenarios, berryWorkspaceBins), berryVersions["berry-4.14"]),
+	"berry-4.9":  withPackageManager(slices.Concat(yarnScenarios, pickedScenarios, pickedWorkspaces, memberScenarios, berryScenarios, berryCompressed, berryOverrideScenarios, berryWorkspaceBins), berryVersions["berry-4.9"]),
 	"deno":       withLockfile(denoScenarios(), "deno.lock"),
 	"deno-2.2":   withLockfile(deno22Scenarios(), "deno.lock"),
 	"deno-v4":    withLockfile(denoV4Probes, "deno.lock"),

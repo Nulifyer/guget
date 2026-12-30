@@ -416,6 +416,7 @@ func buildBerryLock(ctx context.Context, a *Adapter, lockfile string, data []byt
 	}
 
 	entries := map[string]*berryEntry{} // by locator
+	paths := map[string]bool{}          // the workspaces' folders
 	workspaceByName := map[string]string{}
 	workspaceVersion := map[string]string{}
 	type edge struct {
@@ -434,10 +435,8 @@ func buildBerryLock(ctx context.Context, a *Adapter, lockfile string, data []byt
 			path = "."
 		}
 		locator := ws.m.Name + "@workspace:" + path
-		if !lockedWorkspaces[locator] {
-			return nil, nil, refuse("yarn.lock does not list workspace %s", locator)
-		}
 		delete(lockedWorkspaces, locator)
+		paths[path] = true
 		node, deps, err := berryWorkspaceNode(ws, locator)
 		if err != nil {
 			return nil, nil, err
@@ -453,8 +452,12 @@ func buildBerryLock(ctx context.Context, a *Adapter, lockfile string, data []byt
 			queue = append(queue, edge{descriptor: d.descriptor, top: true, optional: d.optional, parent: ws.m.Name})
 		}
 	}
-	if len(lockedWorkspaces) > 0 {
-		return nil, nil, refuse("yarn.lock lists a workspace that is gone")
+	// yarn drops a workspace that is gone or has another name.
+	for locator := range lockedWorkspaces {
+		_, at, _ := strings.Cut(locator, "@workspace:")
+		if !paths[at] && fileExists(filepath.Join(dir, filepath.FromSlash(at), "package.json")) {
+			return nil, nil, refuse("yarn.lock lists workspace %s, which guget does not find", locator)
+		}
 	}
 
 	root := ecosystem.Project{Tool: "yarn", Manifest: filepath.Join(dir, "package.json"), Lockfile: lockfile}

@@ -464,6 +464,13 @@ func replayLockScenario(t *testing.T, golden string, sc lockScenario, env map[st
 	for _, name := range slices.Sorted(maps.Keys(sc.after)) {
 		p := filepath.Join(dir, filepath.FromSlash(name))
 		before, _ := os.ReadFile(p)
+		if sc.after[name] == "" && filepath.Base(p) == "package.json" {
+			// A workspace that is gone, before guget edits the rest.
+			if err := os.Remove(p); err != nil {
+				t.Fatal(err)
+			}
+			continue
+		}
 		if sc.after[name] == "" {
 			changes = append(changes, edit.Change{Path: p, Before: before, Delete: true})
 			continue

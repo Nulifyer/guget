@@ -160,7 +160,7 @@ func TestYarnLockRefusals(t *testing.T) {
 		{"berry up under resolutions", map[string]string{"package.json": berryPkg(`,"resolutions":{"a":"1.0.0"}`), "yarn.lock": berryLock0}, []ecosystem.LockMove{{Name: "a", Version: "1.0.0", Refresh: true}}, "resolutions decide a"},
 		{"berry typescript", map[string]string{"package.json": berryPkg(`,"devDependencies":{"typescript":"^5.0.0"}`), "yarn.lock": berryLock0}, nil, "yarn patches typescript itself"},
 		{"berry patch", map[string]string{"package.json": berryPkg(`,"dependencies":{"a":"patch:a@npm%3A1.0.0#./a.patch"}`), "yarn.lock": berryLock0}, nil, "a@patch:a@npm%3A1.0.0#./a.patch is not from the registry"},
-		{"berry new workspace", map[string]string{"package.json": berryPkg(`,"workspaces":["p/*"]`), "p/x/package.json": `{"name":"x"}`, "yarn.lock": berryLock0}, nil, "yarn.lock does not list workspace x@workspace:p/x"},
+		{"berry workspace guget does not find", map[string]string{"package.json": berryPkg(`,"workspaces":["{p,q}/*"]`), "p/x/package.json": `{"name":"x"}`, "yarn.lock": strings.ReplaceAll(berryLock0, "app@workspace:.", "x@workspace:p/x")}, nil, "yarn.lock lists workspace x@workspace:p/x, which guget does not find"},
 		{"berry extensions", map[string]string{"package.json": berryPkg(""), ".yarnrc.yml": "packageExtensions:\n  a@*:\n    dependencies:\n      b: 1\n", "yarn.lock": berryLock0}, nil, ".yarnrc.yml sets packageExtensions"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
