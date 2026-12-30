@@ -275,6 +275,10 @@ func TestANamedGradleVersionBelowWhatAnotherModuleNeeds(t *testing.T) {
 		{"add, above an enforced platform", "add", "2.0.0", set("", enforced), "build.gradle", leaf, "", "com.example:leaf 2.0.0: bom/build.gradle sets com.example:leaf 1.2.0 in app; Gradle installs 1.2.0"},
 		{"update, a constraint below an enforced platform", "update", "1.1.0", set(constraint(leaf), enforced), "", "", sets, ""},
 		{"update, a constraint above an enforced platform", "update", "2.0.0", set(constraint(lowered), enforced), "", "", strings.Replace(sets, "1.1.0", "2.0.0", 1), ""},
+		{"update, with a resolution rule", "update", "1.2.0", func(files map[string]string) {
+			declared(leaf)(files)
+			files["build.gradle"] += "configurations.all { resolutionStrategy.force 'com.example:leaf:1.1.0' }\n"
+		}, "build.gradle", "leaf:1.2.0'", "", "could not check what else asks for com.example:leaf in app: guget does not read the resolutionStrategy at build.gradle:"},
 		{"update, with Spring's plugin", "update", "1.1.0", managed(leaf, ""), "build.gradle", lowered, "", ""},
 		{"update, a constraint and a dependencyManagement entry", "update", "1.1.0", managed(constraint(leaf), "dependencyManagement { dependencies { dependency 'com.example:leaf:2.0.0' } }\n"), "build.gradle", "dependency 'com.example:leaf:1.1.0'", "", ""},
 		{"update, a linked project's own", "update", "1.1.0", func(files map[string]string) {

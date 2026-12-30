@@ -368,6 +368,7 @@ func (a *Adapter) loadGradle(root string, files []string, warnings *[]string) []
 				graphIn.boms = append(graphIn.boms, a.mavenBoms(b, gp, s, own)...)
 			}
 			graphIn.own = len(graphIn.deps)
+			graphIn.unread = append(graphIn.unread, gp.script.rules(func(at int) bool { return gp.script.reach(at).root })...)
 			if gp.path != ":" && b.rootScript != nil {
 				graphIn.inherit(a, b, gp.path)
 			}
@@ -789,7 +790,32 @@ func (in *gradleGraphInput) inherit(a *Adapter, b *gradleBuild, path string) {
 	takes := func(at int) bool { return s.reach(at).takes(path) }
 	in.projectDeps = append(in.projectDeps, s.projectDeps(takes)...)
 	in.plugins = append(in.plugins, s.pluginsWhere(takes)...)
+	in.unread = append(in.unread, s.rules(func(at int) bool { return takes(at) || s.reach(at).unread != "" })...)
 	in.boms = append(in.boms, a.mavenBoms(b, b.projects[0], s, takes)...)
+}
+
+// rules are the first resolutionStrategy and the first applied script among the
+// statements takes picks. Both can set any version, and guget reads neither.
+func (s *script) rules(takes func(at int) bool) (out []gradleUnread) {
+	if s == nil {
+		return nil
+	}
+	seen := map[string]bool{}
+	for i, t := range s.toks {
+		what := ""
+		switch {
+		case t.kind != tIdent || s.underBlock(i, "buildscript"):
+		case t.text == "resolutionStrategy":
+			what = "the resolutionStrategy at "
+		case t.text == "apply" && (s.isIdent(i+1, "from") || s.isPunct(i+1, "(") && s.isIdent(i+2, "from")):
+			what = "the script applied at "
+		}
+		if what != "" && !seen[what] && takes(i) {
+			seen[what] = true
+			out = append(out, gradleUnread{"", "guget does not read " + what + s.place(i)})
+		}
+	}
+	return out
 }
 
 // notApplied reports whether the plugin declaration at token i ends in apply

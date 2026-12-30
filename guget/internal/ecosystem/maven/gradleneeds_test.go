@@ -262,6 +262,13 @@ func TestGradleNeedGraphsSaysWhatItCannotRead(t *testing.T) {
 		{"a platform for others", "", "dependencies {\n" + codec + "annotationProcessor platform(boms.spring)\n}\n", "core", ""},
 		{"a configuration", "", "dependencies { kapt 'g:codec:1.10' }\n", "core", "guget does not know what configuration kapt extends"},
 		{"another's projects", "configure(subprojects.findAll { it.name == 'x' }) {\n dependencies { " + h + " }\n}\n", "dependencies { " + codec + " }\n", "core", "guget cannot tell which projects build.gradle:2 is for"},
+		{"a rule", "", "dependencies {\n" + codec + "}\nconfigurations.all { resolutionStrategy { force 'g:codec:1.11' } }\n", "core", "guget does not read the resolutionStrategy at build.gradle:4"},
+		{"a rule from the root", "subprojects { configurations.all { resolutionStrategy.force 'g:codec:1.11' } }\n", "dependencies { " + codec + " }\n", "core", "guget does not read the resolutionStrategy at build.gradle:1"},
+		{"a rule for another", "configurations.all { resolutionStrategy.force 'g:codec:1.11' }\n", "dependencies { " + codec + " }\n", "core", ""},
+		{"a rule for build plugins", "", "buildscript { configurations.all { resolutionStrategy.force 'g:codec:1.11' } }\ndependencies { " + codec + " }\n", "core", ""},
+		{"an applied script", "", "apply from: 'more.gradle'\ndependencies { " + codec + " }\n", "core", "guget does not read the script applied at build.gradle:1"},
+		{"an applied script from the root", "allprojects { apply(from: rootProject.file('more.gradle')) }\n", "dependencies { " + codec + " }\n", "core", "guget does not read the script applied at build.gradle:1"},
+		{"an applied plugin", "", "apply plugin: 'java'\ndependencies { " + codec + " }\n", "core", ""},
 		{"its projects", "configure(subprojects.findAll { it.name == 'x' }) {\n dependencies { " + codec + " }\n}\n", "", "root", "guget cannot tell which projects build.gradle:2 is for"},
 		{"a subproject's own subprojects", "", "subprojects { dependencies { " + codec + " } }\n", "core", "guget cannot tell which projects build.gradle:1 is for"},
 	} {

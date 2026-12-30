@@ -518,8 +518,10 @@ count too.
 
 Guget does not run the script. It writes the version and warns `could not
 check` when the script picks the projects with code, such as
-`subprojects.findAll { ... }`, when a platform is an expression, or when
-the declaration is in a configuration Guget does not know, such as `kapt`.
+`subprojects.findAll { ... }`, when a platform is an expression, when the
+declaration is in a configuration Guget does not know, such as `kapt`, or when
+the project's script, or a root script's block for it, has a
+`resolutionStrategy` or applies another script with `apply from`.
 
 These can change the version too, and Guget gives no warning about them:
 `buildSrc`, convention plugins, and what other plugins add. The `classpath`
