@@ -64,7 +64,7 @@ func (a *Adapter) companionState(prereleases bool) (companionState, bool) {
 // to needs above it, in any restore the move reaches (Ceilings.Limits).
 // Like Blockers, it reads only metadata already read.
 func (a *Adapter) Companions(project ecosystem.Project, dep int, to ecosystem.PublishedVersion, prereleases bool) []ecosystem.Blocker {
-	if dep < 0 || dep >= len(project.Dependencies) || to.Version == "" {
+	if dep < 0 || dep >= len(project.Dependencies) || to.Version == "" || InPackagesConfig(project.Dependencies[dep]) {
 		return nil
 	}
 	s, ok := a.companionState(prereleases)
@@ -116,6 +116,9 @@ func (a *Adapter) unread(moves []ecosystem.PlannedMove, prereleases bool) []depe
 			continue
 		}
 		d := move.Project.Dependencies[move.Dep]
+		if InPackagesConfig(d) {
+			continue
+		}
 		for _, sharer := range a.sharers(s.graph, s.workspace, p, move.Project, d) {
 			out = a.addUnread(out, s, sharer, d.Name, nugetversion.ParseSemVer(move.To))
 		}

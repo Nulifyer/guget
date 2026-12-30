@@ -180,12 +180,12 @@ func nameAmong(projects []*ecoProject, name, manifest string) string {
 	return name
 }
 
-// nugetProjects are the workspace's NuGet projects, without the imported
+// nugetProjects are the workspace's NuGet projects that restore, without the imported
 // files that only hold versions for them.
 func (m *App) nugetProjects() []*ecoProject {
 	var out []*ecoProject
 	for _, p := range m.eco.projects {
-		if workspaceRestore(p) && !p.project.Imported {
+		if workspaceRestore(p) && canRestore(p) && !p.project.Imported {
 			out = append(out, p)
 		}
 	}

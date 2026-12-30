@@ -276,7 +276,11 @@ func (a *Adapter) Load(root string, files []string) ([]ecosystem.Project, []stri
 	projects := make([]ecosystem.Project, 0, len(parsed)+len(imported))
 	for _, project := range parsed {
 		p := a.project(project, sources, err == nil)
-		p.References = references[project.FilePath]
+		if !project.UsesPackagesConfig() {
+			// Restore gives a packages.config project nothing from the
+			// projects it references, so their versions need not match.
+			p.References = references[project.FilePath]
+		}
 		projects = append(projects, p)
 	}
 	for _, file := range imported {
@@ -605,6 +609,7 @@ func (a *Adapter) project(p *msbuild.ParsedProject, sources nugetconfig.Workspac
 		}
 		out.Dependencies = append(out.Dependencies, dep)
 	}
+	out.Dependencies = append(out.Dependencies, ConfigDependencies(p)...)
 	if configured {
 		for i := range out.Dependencies {
 			out.Dependencies[i].Source, out.Dependencies[i].SourceName = onlySourceFor(sources.Mapping, sources.Sources, []string{p.FilePath}, out.Dependencies[i].Name)
@@ -975,7 +980,7 @@ func (a *Adapter) editVersion(ctx context.Context, pending []edit.Change, projec
 		return nil, fmt.Errorf("no dependency %d in %s", dep, project.Manifest)
 	}
 	d := project.Dependencies[dep]
-	if d.Role == ecosystem.RoleDownload {
+	if d.Role == ecosystem.RoleDownload || InPackagesConfig(d) {
 		return nil, errors.New(d.Edit.Reason)
 	}
 	parsed, err := a.planReading(project, pending, false)
@@ -1119,7 +1124,7 @@ func (a *Adapter) UpdateVersions(ctx context.Context, pending []edit.Change, pro
 		} else if !strings.EqualFold(name, d.Name) {
 			return ecosystem.Update{}, fmt.Errorf("%s and %s are not one package", name, d.Name)
 		}
-		if d.Role == ecosystem.RoleDownload {
+		if d.Role == ecosystem.RoleDownload || InPackagesConfig(d) {
 			return ecosystem.Update{}, errors.New(d.Edit.Reason)
 		}
 		frameworks := declarationFrameworks(parsed, d)

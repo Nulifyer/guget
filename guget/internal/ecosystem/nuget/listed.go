@@ -177,7 +177,7 @@ func (a *Adapter) Frameworks(project ecosystem.Project, dep ecosystem.Dependency
 	if p == nil {
 		return nil, nil
 	}
-	if reads = declarationFrameworks(p, dep); reads == nil {
+	if reads = declarationFrameworks(p, dep); reads == nil && !InPackagesConfig(dep) {
 		reads = onlyFrameworks(p, dep.Name)
 	}
 	for _, sharer := range a.sharers(graph, workspace, p, project, dep) {

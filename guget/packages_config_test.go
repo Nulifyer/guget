@@ -1,0 +1,305 @@
+package main
+
+import (
+	"cmp"
+	"encoding/json"
+	"fmt"
+	"io/fs"
+	"maps"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+)
+
+// packagesConfigFeed has what the packages.config tests list: Core.Lib with a
+// vulnerable version and a newest one that net48 cannot use, Held.Lib and
+// Old.Lib, which need it, and Dev.Tool.
+func packagesConfigFeed(t *testing.T) *goldenFeed {
+	t.Helper()
+	net45, modern := []string{".NETFramework4.5"}, []string{"net10.0"}
+	return newGoldenFeed(t, []goldenFeedPackage{
+		{id: "Core.Lib", description: "The base.", authors: "Fake", versions: []goldenFeedVersion{
+			{version: "1.0.0", frameworks: net45, vulnerable: 3},
+			{version: "1.5.0", frameworks: net45},
+			{version: "2.0.0", frameworks: modern},
+		}},
+		{id: "Held.Lib", description: "Held back.", authors: "Fake", versions: []goldenFeedVersion{
+			{version: "1.0.5", frameworks: net45, deps: map[string]string{"Core.Lib": "1.0.0", "Not.Listed": "1.0.0"}},
+			{version: "1.1.0", frameworks: net45, deps: map[string]string{"Core.Lib": "1.0.0"}},
+			{version: "2.0.0", frameworks: net45},
+		}},
+		{id: "Old.Lib", description: "Deprecated.", authors: "Fake", versions: []goldenFeedVersion{
+			{version: "3.0.0", frameworks: net45, deprecation: "Use Core.Lib.", deps: map[string]string{"Held.Lib": "1.0.0"}},
+		}},
+		{id: "Dev.Tool", description: "A build tool.", authors: "Fake", versions: []goldenFeedVersion{
+			{version: "4.0.0"}, {version: "4.1.0"},
+		}},
+	}, false)
+}
+
+const packagesConfigText = `<?xml version="1.0" encoding="utf-8"?>
+<packages>
+  <package id="Core.Lib" version="1.0.0" targetFramework="net45" />
+  <package id="Dev.Tool" version="4.0.0" targetFramework="net48" developmentDependency="true" />
+  <package id="Held.Lib" version="1.0.5" targetFramework="net48" allowedVersions="[1.0,2.0)" />
+  <package id="Old.Lib" version="3.0.0" targetFramework="net48" />
+</packages>
+`
+
+const oldStyleProject = `<?xml version="1.0" encoding="utf-8"?>
+<Project ToolsVersion="15.0" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
+  <PropertyGroup><TargetFrameworkVersion>v4.8</TargetFrameworkVersion></PropertyGroup>
+  <ItemGroup>
+    <Reference Include="Core.Lib"><HintPath>..\packages\Core.Lib.1.0.0\lib\net45\Core.Lib.dll</HintPath></Reference>
+    <None Include="packages.config" />
+  </ItemGroup>
+</Project>
+`
+
+// packagesConfigWorkspace is Web.csproj with its packages in packages.config
+// and its source in NuGet.Config.
+func packagesConfigWorkspace(t *testing.T) (root, project string) {
+	t.Helper()
+	root = nugetWorkspace(t, packagesConfigFeed(t).indexURL())
+	project = writeCLIProject(t, root, "Web", oldStyleProject)
+	mustWriteFile(t, filepath.Join(root, "Web", "packages.config"), packagesConfigText)
+	return root, project
+}
+
+func nugetWorkspace(t *testing.T, feedIndex string) string {
+	t.Helper()
+	home := t.TempDir()
+	t.Setenv("DOTNET_CLI_HOME", home)
+	t.Setenv("APPDATA", filepath.Join(home, ".nuget"))
+	t.Setenv("NUGET_COMMON_APPLICATION_DATA", filepath.Join(home, "machine"))
+	t.Setenv("ProgramFiles(x86)", filepath.Join(home, "machine"))
+	root := t.TempDir()
+	mustWriteFile(t, filepath.Join(root, "NuGet.Config"), `<configuration><packageSources><clear/><add key="fake" value="`+feedIndex+`"/></packageSources></configuration>`)
+	return root
+}
+
+// nothingWritten fails when a file of the workspace is not as it was.
+func nothingWritten(t *testing.T, root string) func() {
+	t.Helper()
+	read := func() map[string]string {
+		files := map[string]string{}
+		err := filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
+			if err == nil && !d.IsDir() {
+				files[path] = readText(t, path)
+			}
+			return err
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return files
+	}
+	before := read()
+	return func() {
+		t.Helper()
+		if after := read(); !maps.Equal(before, after) {
+			t.Fatalf("the workspace changed:\n%v", after)
+		}
+	}
+}
+
+func listsRows(t *testing.T, want ExitCode, args ...string) (listDocument, string) {
+	t.Helper()
+	code, stdout, stderr := runHermetic(t, append(args, "--format", "json")...)
+	var doc listDocument
+	if err := json.Unmarshal([]byte(stdout), &doc); err != nil || code != want {
+		t.Fatalf("%v: code %d, want %d, %v\n%s\n%s", args, code, want, err, stdout, stderr)
+	}
+	return doc, stderr
+}
+
+func TestListShowsPackagesConfig(t *testing.T) {
+	root, project := packagesConfigWorkspace(t)
+	doc, stderr := listsRows(t, ExitSuccess, "list", "--metadata", "--project", root)
+	if stderr != "" || len(doc.Warnings) != 0 {
+		t.Errorf("warnings %q, stderr %q", doc.Warnings, stderr)
+	}
+	config := filepath.Join(root, "Web", "packages.config")
+	want := map[string]string{
+		// requested, resolved, update target, latest stable, held, role, vulnerable, deprecated
+		"Core.Lib": "1.0.0 1.0.0 1.5.0 2.0.0 false - true false",
+		"Dev.Tool": "4.0.0 4.0.0 4.1.0 4.1.0 false dev false false",
+		"Held.Lib": "1.0.5 1.0.5 1.1.0 2.0.0 true - false false",
+		"Old.Lib":  "3.0.0 3.0.0 - 3.0.0 false - false true",
+	}
+	if len(doc.Packages) != len(want) {
+		t.Fatalf("packages = %+v", doc.Packages)
+	}
+	for _, row := range doc.Packages {
+		or := func(s *string) string { return cmp.Or(deref(s), "-") }
+		got := fmt.Sprint(or(row.RequestedExpression), " ", or(row.ResolvedVersion), " ", or(row.UpdateTarget), " ", or(row.LatestStable), " ",
+			row.Held, " ", or(row.Role), " ", *row.Vulnerable, " ", *row.Deprecated)
+		if got != want[row.Package] {
+			t.Errorf("%s: %s, want %s", row.Package, got, want[row.Package])
+		}
+		if !row.Direct || row.EditSupported || !strings.Contains(deref(row.EditReason), "packages.config") || deref(row.Kind) != "packages.config" ||
+			row.ProjectPath != project || deref(row.VersionOwner) != config || deref(row.TargetFramework) != "net48" {
+			t.Errorf("%s: %+v", row.Package, row)
+		}
+	}
+	doc, _ = listsRows(t, ExitSuccess, "show", "Held.Lib", "--project", root)
+	if len(doc.Packages) != 1 || doc.Packages[0].Package != "Held.Lib" {
+		t.Errorf("show = %+v", doc.Packages)
+	}
+}
+
+func TestWhyAndGraphReadPackagesConfig(t *testing.T) {
+	root, _ := packagesConfigWorkspace(t)
+	code, stdout, stderr := runHermetic(t, "why", "Core.Lib", "--project", root)
+	for _, path := range []string{"\tCore.Lib 1.0.0\n", "\tHeld.Lib 1.0.5 > Core.Lib 1.0.0\n", "\tOld.Lib 3.0.0 > Held.Lib 1.0.5 > Core.Lib 1.0.0\n"} {
+		if code != ExitSuccess || !strings.Contains(stdout, path) {
+			t.Errorf("why: code %d lacks %q:\n%s%s", code, path, stdout, stderr)
+		}
+	}
+	code, stdout, stderr = runHermetic(t, "graph", "--project", root)
+	if code != ExitSuccess || strings.Count(stdout, "\tdirect\t") != 4 || strings.Contains(stdout, "Not.Listed") {
+		t.Errorf("graph: code %d\n%s%s", code, stdout, stderr)
+	}
+}
+
+func TestPackagesConfigEditsAreRefused(t *testing.T) {
+	root, _ := packagesConfigWorkspace(t)
+	unchanged := nothingWritten(t, root)
+	for _, args := range [][]string{
+		{"update", "Core.Lib"},
+		{"update", "Core.Lib", "--version", "1.5.0"},
+		{"update", "Held.Lib", "--include-pinned"},
+		{"add", "Old.Lib"},
+		{"add", "New.Lib", "--version", "1.0.0", "--file", "Web/Web.csproj"},
+		{"remove", "Core.Lib"},
+		{"remove", "Core.Lib", "--all"},
+		{"restore"},
+		{"restore", "--file", "Web/Web.csproj"},
+	} {
+		code, stdout, stderr := runHermetic(t, append(args, "--project", root)...)
+		if code != ExitRefused || !strings.Contains(stderr, "packages.config") {
+			t.Errorf("%v: code %d\n%s%s", args, code, stdout, stderr)
+		}
+	}
+	code, _, stderr := runHermetic(t, "update", "--project", root)
+	if code != ExitSuccess || !strings.Contains(stderr, "3 outdated read-only declaration(s)") || !strings.Contains(stderr, "packages.config") {
+		t.Errorf("update: code %d, %s", code, stderr)
+	}
+	unchanged()
+}
+
+// A project with PackageReference items is restored from those, whatever file
+// is beside it: both sets are listed, and the references stay editable.
+func TestPackagesConfigBesidePackageReferences(t *testing.T) {
+	root, _ := packagesConfigWorkspace(t)
+	mixed := writeCLIProject(t, root, "Mixed", `<Project><PropertyGroup><TargetFrameworkVersion>v4.8</TargetFrameworkVersion></PropertyGroup><ItemGroup><PackageReference Include="Core.Lib" Version="1.0.0" /></ItemGroup></Project>`)
+	mustWriteFile(t, filepath.Join(root, "Mixed", "packages.Mixed.config"), `<packages><package id="Core.Lib" version="1.0.0" /><package id="Dev.Tool" version="4.0.0" /></packages>`)
+	doc, _ := listsRows(t, ExitPartial, "list", "--metadata", "--project", root) // not restored
+	var got []string
+	for _, row := range doc.Packages {
+		if row.ProjectPath == mixed {
+			got = append(got, fmt.Sprint(row.Package, " ", filepath.Base(deref(row.VersionOwner)), " ", row.EditSupported, " ", deref(row.UpdateTarget)))
+		}
+	}
+	slices.Sort(got)
+	if want := []string{"Core.Lib Mixed.csproj true 1.5.0", "Core.Lib packages.Mixed.config false 1.5.0", "Dev.Tool packages.Mixed.config false 4.1.0"}; !slices.Equal(got, want) {
+		t.Fatalf("rows = %q", got)
+	}
+	// Without --file, add goes to the project that can take the package.
+	code, _, stderr := runHermetic(t, "add", "Dev.Tool", "--project", root)
+	if text := readText(t, mixed); code != ExitSuccess || !strings.Contains(text, `Include="Dev.Tool" Version="4.1.0"`) {
+		t.Fatalf("add: code %d %s\n%s", code, stderr, text)
+	}
+	code, _, stderr = runHermetic(t, "update", "Core.Lib", "--project", root)
+	if text := readText(t, mixed); code != ExitSuccess || !strings.Contains(text, `Include="Core.Lib" Version="1.5.0"`) || !strings.Contains(stderr, "2 read-only declaration(s)") {
+		t.Fatalf("update: code %d %s\n%s", code, stderr, text)
+	}
+	// restore leaves Web.csproj to other tools and says so.
+	_, stdout, stderr := runHermetic(t, "restore", "--project", root)
+	if strings.Contains(stdout, "Web.csproj") || !strings.Contains(stdout, "Mixed.csproj") || !strings.Contains(stderr, "Web.csproj: dotnet restore does not restore packages.config") {
+		t.Fatalf("restore:\n%s%s", stdout, stderr)
+	}
+}
+
+// Restore gives a packages.config project nothing from the projects it
+// references, so its versions do not hold theirs back.
+func TestPackagesConfigDoesNotHoldLinkedProjects(t *testing.T) {
+	root, project := packagesConfigWorkspace(t)
+	mustWriteFile(t, project, strings.Replace(oldStyleProject, "<ItemGroup>", `<ItemGroup><ProjectReference Include="..\Lib\Lib.csproj" />`, 1))
+	lib := writeCLIProject(t, root, "Lib", `<Project><PropertyGroup><TargetFramework>net48</TargetFramework></PropertyGroup><ItemGroup><PackageReference Include="Core.Lib" Version="1.0.0" /></ItemGroup></Project>`)
+	code, _, stderr := runHermetic(t, "update", "Core.Lib", "--project", root)
+	if text := readText(t, lib); code != ExitSuccess || !strings.Contains(text, `Version="1.5.0"`) {
+		t.Fatalf("code %d %s\n%s", code, stderr, text)
+	}
+}
+
+func TestPackagesConfigWarnings(t *testing.T) {
+	root, _ := packagesConfigWorkspace(t)
+	mustWriteFile(t, filepath.Join(root, "tools", "packages.config"), `<packages />`)
+	doc, _ := listsRows(t, ExitSuccess, "list", "--project", root)
+	if len(doc.Warnings) != 1 || !strings.HasSuffix(filepath.ToSlash(doc.Warnings[0]), "/tools/packages.config: no project here uses it; not read") {
+		t.Errorf("warnings = %q", doc.Warnings)
+	}
+	mustWriteFile(t, filepath.Join(root, "Web", "packages.config"), `<packages><package id="Core.Lib" version="x" /><package id="Dev.Tool" version="4.0.0" /></packages>`)
+	doc, _ = listsRows(t, ExitPartial, "list", "--project", root)
+	if len(doc.Packages) != 1 || !strings.Contains(strings.Join(doc.Warnings, "\n"), `not all read: Core.Lib has no valid version: "x"`) {
+		t.Errorf("packages %+v, warnings %q", doc.Packages, doc.Warnings)
+	}
+}
+
+func TestPackagesConfigFramesGolden(t *testing.T) {
+	for _, f := range []struct {
+		name string
+		keys []string
+		pkg  string
+	}{
+		{"packages-config-vulnerable-140x40", nil, "Core.Lib"},
+		{"packages-config-held-140x40", nil, "Held.Lib"},
+		{"packages-config-update-refused-140x40", []string{"u"}, "Dev.Tool"},
+		{"packages-config-graph-140x40", []string{"T"}, "Core.Lib"},
+		{"packages-config-search-140x40", []string{"/", "text:Lib"}, "Core.Lib"},
+	} {
+		t.Run(f.name, func(t *testing.T) {
+			root, _ := packagesConfigWorkspace(t)
+			g := newGoldenApp(t, root, 140, 40)
+			g.selectProject("Web.csproj")
+			g.selectPackage(f.pkg)
+			g.press(f.keys...)
+			assertGolden(t, "nuget-state-frames/"+f.name+".ans", g.frame(), stripFrame)
+		})
+	}
+}
+
+func TestPackagesConfigKeysAreRefused(t *testing.T) {
+	root, _ := packagesConfigWorkspace(t)
+	g := newGoldenApp(t, root, 140, 40)
+	g.selectProject("Web.csproj")
+	g.selectPackage("Core.Lib")
+	for _, step := range []struct{ key, want string }{
+		{"u", "Not updated: read-only, guget does not edit packages.config; edit Web/packages.config"},
+		{"U", "Not updated: read-only"},
+		{"v", "No version picker: read-only"},
+		{"d", "Not removed: read-only"},
+		{"r", "Not restored: Web.csproj: dotnet restore does not restore packages.config"},
+		{"R", "Not restored"},
+		{"ctrl+u", "skipped: 3 read-only"},
+	} {
+		g.press(step.key)
+		if status := filepath.ToSlash(g.m.ctx.StatusLine); g.m.activeOverlay() != nil || !strings.Contains(status, step.want) {
+			t.Errorf("%s: status %q lacks %q", step.key, status, step.want)
+		}
+	}
+	// A package it does not have yet cannot be added, from either view.
+	mustWriteFile(t, filepath.Join(root, "Web", "packages.config"), `<packages><package id="Dev.Tool" version="4.0.0" /></packages>`)
+	unchanged := nothingWritten(t, root)
+	g.press("ctrl+r")
+	for _, view := range []string{"Web.csproj", "All Projects"} {
+		g.selectProject(view)
+		g.press("/", "text:Core", "enter")
+		if status := g.m.ctx.StatusLine; g.m.activeOverlay() != nil || !strings.Contains(status, "Not added: guget does not edit packages.config") {
+			t.Errorf("/ in %s: status %q", view, status)
+		}
+	}
+	unchanged()
+}

@@ -324,7 +324,9 @@ func (r *cliRuntime) noteFailedWrite(doc *planDocument, rolledBack, conflicting,
 
 // referencesPackage reports whether the project declares packageID.
 func referencesPackage(project *msbuild.ParsedProject, packageID string) bool {
-	return nuget.ReferencesPackage(project, packageID)
+	return nuget.ReferencesPackage(project, packageID) || slices.ContainsFunc(nuget.ConfigDependencies(project), func(dep ecosystem.Dependency) bool {
+		return strings.EqualFold(dep.Name, packageID)
+	})
 }
 
 // mutationTargets resolves --file paths to discovered projects. With --all it

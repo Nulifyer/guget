@@ -19,9 +19,13 @@ import (
 // or whose restore is out of date, guget resolves one from the project
 // files as they are (estimateGraph). When that fails too, a restore that is
 // out of date is shown as it was (Graph.Outdated), and a project without
-// one is a NotRestoredError with why.
+// one is a NotRestoredError with why. A packages.config project's is the
+// packages its file lists (configRequires).
 func (a *Adapter) Graph(ctx context.Context, project ecosystem.Project) (ecosystem.Graph, error) {
 	graph, err := a.RestoredGraph(ctx, project)
+	if parsed, _ := a.parsedProject(project); err == nil && parsed != nil && parsed.UsesPackagesConfig() {
+		return a.configRequires(ctx, project, parsed, graph)
+	}
 	var notRestored *NotRestoredError
 	if !errors.As(err, &notRestored) {
 		return graph, err
@@ -134,7 +138,7 @@ func (a *Adapter) estimateGraph(ctx context.Context, project ecosystem.Project) 
 		}
 	}
 	a.fillGraphSources(project, &graph)
-	return graph, nil
+	return a.withConfigPackages(project, parsed, graph), nil
 }
 
 // assetsRanges are deps as a library in project.assets.json lists them: a

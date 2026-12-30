@@ -1155,10 +1155,16 @@ func (m *App) handleEcoPlaces(msg ecoPlacesMsg) ui.Effect {
 // them (awaitAdd). The search stays open when nothing is asked.
 func (m *App) chooseAddTargets(name, source string, id ecosystem.ID) ui.Effect {
 	if selected := m.selectedEco(); selected != nil {
+		if err := addRefusal(selected); err != nil {
+			m.search.fetchingVersion = false
+			m.search.closeOverlay()
+			return m.refusalStatus("Not added", err.Error())
+		}
 		return m.awaitAdd(name, source, []*ecoProject{selected})
 	}
 	var candidates, open []*ecoProject
 	var items []ecoChoiceItem
+	var refused error
 	for _, p := range m.eco.projects {
 		// Imported files hold versions for projects, not references; a
 		// LibMan library list can share its folder's .NET project file.
@@ -1169,6 +1175,9 @@ func (m *App) chooseAddTargets(name, source string, id ecosystem.ID) ui.Effect {
 		if _, err := chooseSource(p, m.eco.addFrom); err != nil {
 			item.disabled = true
 			item.note = "no " + m.eco.addFrom + " source"
+		} else if err := addRefusal(p); err != nil {
+			refused, item.disabled = err, true
+			item.note = "packages.config"
 		} else {
 			open = append(open, p)
 			if declares(p, name) {
@@ -1183,6 +1192,9 @@ func (m *App) chooseAddTargets(name, source string, id ecosystem.ID) ui.Effect {
 	case 0:
 		m.search.fetchingVersion = false
 		m.search.closeOverlay()
+		if refused != nil {
+			return m.refusalStatus("Not added", refused.Error())
+		}
 		return m.errorStatus("▲ no " + m.ecosystemName(id) + " project has a " + m.eco.addFrom + " source")
 	case 1:
 		return m.awaitAdd(name, source, open)

@@ -913,7 +913,7 @@ type cliPackageRow struct {
 	Download bool `json:"download"`
 	// Kind is the section that declares the dependency in its ecosystem's
 	// own words (devDependencies, dev-dependencies, testImplementation);
-	// null for NuGet.
+	// null for NuGet, but for an entry of a packages.config.
 	Kind *string `json:"kind"`
 	// Role is what the dependency is for (dev, build, peer, ...), or null
 	// for a runtime dependency. Via and VersionRef say where a version from
@@ -1229,12 +1229,29 @@ func (r *cliRuntime) packageRows(ctx context.Context, snapshot *workspaceSnapsho
 				rows = append(rows, row)
 			}
 		}
+		for _, dep := range nuget.ConfigDependencies(project) {
+			if !matches(dep.Name) {
+				continue
+			}
+			for _, framework := range frameworks {
+				row := newPackageRow(project, dep.Name, framework)
+				row.RequestedExpression, row.ResolvedVersion = stringPtr(dep.Spec), stringPtr(dep.Resolved)
+				row.setOwners(paths.show(dep.ReferenceOwner), paths.show(dep.VersionOwner))
+				row.Direct, row.EditReason = true, stringPtr(dep.Edit.Reason)
+				row.Locked, row.Held = dep.Pinned, dep.Held
+				row.Kind, row.Role = stringPtr(dep.Kind), stringPtr(string(dep.Role))
+				rows = append(rows, row)
+			}
+		}
 		if restored {
 			rows = append(rows, restoredOnlyRows(project, g, frameworks, matches)...)
 		}
 		if project.FrameworksUnknown != "" && len(rows) > before {
 			partial = true
 			warnings = append(warnings, frameworkUnknownWarning(project))
+		}
+		if config := project.PackagesConfig; config != nil && config.Problem != "" {
+			partial = true // the workspace's warning says what
 		}
 		for _, download := range project.Downloads {
 			if !matches(download.Name) {
@@ -2203,6 +2220,18 @@ func (r *cliRuntime) runRestore(ctx context.Context, inv *cliInvocation) ExitCod
 	} else if len(rest) > 0 {
 		return inv.fail(ExitUsage, "--file target is not a project of the selected ecosystems: %s", rest[0])
 	}
+	refusal := ""
+	targets = slices.DeleteFunc(targets, func(p *msbuild.ParsedProject) bool {
+		if !p.UsesPackagesConfig() {
+			return false
+		}
+		refusal = cmp.Or(refusal, p.FileName+": "+nuget.PackagesConfigRestore)
+		warnings = append(warnings, p.FileName+": "+nuget.PackagesConfigRestore)
+		return true
+	})
+	if refusal != "" && !all {
+		return inv.fail(ExitRefused, "%s", refusal)
+	}
 	// NuGet's steps run first, then the other ecosystems' in the order of
 	// their targets.
 	steps := planNuGetRestore(snapshot, targets, r.restoreChanged)
@@ -2210,6 +2239,9 @@ func (r *cliRuntime) runRestore(ctx context.Context, inv *cliInvocation) ExitCod
 	if len(steps) == 0 {
 		if all && len(unread) > 0 && r.restored == nil {
 			return r.failUnread(inv, &doc.Warnings, warnings, unread[0].warning)
+		}
+		if refusal != "" {
+			return inv.fail(ExitRefused, "nothing to restore: %s", refusal)
 		}
 		return inv.fail(ExitRefused, "nothing to restore: this workspace has no project guget can restore")
 	}

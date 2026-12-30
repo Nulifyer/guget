@@ -19,6 +19,7 @@ var _ ecosystem.Restorer = (*Adapter)(nil)
 // Lock-file existence comes from the last Load, as in PlanRestore. Each
 // step's Recheck looks again just before it runs, so a lock file an earlier
 // step created gets --force-evaluate too (RestoreStep.WithCurrentLockFile).
+// A packages.config project has no step.
 func (a *Adapter) Restore(req ecosystem.RestoreRequest) []ecosystem.RestoreStep {
 	workspace := make([]*msbuild.ParsedProject, 0, len(req.Projects))
 	parsed := make([]*msbuild.ParsedProject, len(req.Projects))
@@ -26,6 +27,9 @@ func (a *Adapter) Restore(req ecosystem.RestoreRequest) []ecosystem.RestoreStep 
 		p, err := a.parsedProject(project)
 		if err != nil {
 			continue
+		}
+		if p.UsesPackagesConfig() {
+			continue // dotnet restore leaves its packages out
 		}
 		parsed[i] = p
 		if !project.Imported {

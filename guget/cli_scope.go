@@ -197,8 +197,13 @@ func addManifests(scope cliEcosystemScope, projects []*ecoProject, dotnet []*msb
 		}
 	}
 	if scope.wants(ecosystem.NuGet) {
+		// A packages.config project is not where the package goes when
+		// another can take it.
+		reads := func(p *msbuild.ParsedProject) bool { return !p.UsesPackagesConfig() }
 		for _, p := range dotnet {
-			take(p.FilePath)
+			if reads(p) || !slices.ContainsFunc(dotnet, reads) {
+				take(p.FilePath)
+			}
 		}
 	}
 	for _, p := range projects {

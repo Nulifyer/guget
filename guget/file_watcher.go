@@ -167,7 +167,14 @@ func isWatchedWorkspaceFile(path string) bool {
 	case ".csproj", ".fsproj", ".vbproj", ".props", ".targets":
 		return true
 	}
-	return strings.EqualFold(name, "nuget.config")
+	return strings.EqualFold(name, "nuget.config") || isPackagesConfig(path)
+}
+
+// isPackagesConfig reports whether path has the name of a packages.config, or
+// of the packages.<ProjectName>.config of one project.
+func isPackagesConfig(path string) bool {
+	name := strings.ToLower(filepath.Base(path))
+	return strings.HasPrefix(name, "packages.") && strings.HasSuffix(name, ".config")
 }
 
 func readWatchedFileState(path string) (watchedFileState, bool, error) {

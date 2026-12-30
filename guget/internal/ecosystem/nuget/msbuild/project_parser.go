@@ -291,8 +291,10 @@ type ParsedProject struct {
 	// only gets transitively.
 	CentralTransitivePinning bool
 	Downloads                []PackageDownload
-	ProjectReferences        []string // absolute paths of ProjectReference items
-	LockFile                 LockFileSettings
+	// PackagesConfig is the packages.config beside the project, or nil.
+	PackagesConfig    *PackagesConfig
+	ProjectReferences []string // absolute paths of ProjectReference items
+	LockFile          LockFileSettings
 	// AssetsFile is where restore writes the project's project.assets.json
 	// (AssetsFilePath).
 	AssetsFile string
@@ -527,6 +529,13 @@ func parseCsprojWith(filePath string, options Options) (*ParsedProject, error) {
 	}
 	for _, download := range evaluation.Downloads {
 		result.Downloads = append(result.Downloads, PackageDownload{Name: download.ID, Requested: download.Version, Owner: owner(download.Owner)})
+	}
+	read := options.ReadFile
+	if read == nil {
+		read = os.ReadFile
+	}
+	if err := readPackagesConfig(result, evaluation, read); err != nil {
+		return nil, fmt.Errorf("%s: %w", filePath, err)
 	}
 	if text, known, _ := evaluation.Property("CentralPackageFloatingVersionsEnabled"); known && strings.EqualFold(text, "true") {
 		result.CentralFloatingVersions = true

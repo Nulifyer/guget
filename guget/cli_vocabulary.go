@@ -105,7 +105,7 @@ type ecosystemHelpRow struct {
 // in step.
 var verbEcosystemHelp = map[string][]ecosystemHelpRow{
 	"list": {
-		{"NuGet", "PackageReference items of .csproj, .fsproj, and .vbproj projects, with Directory.Packages.props, Directory.Build.props, and the MSBuild SDK packages they use, read without running dotnet. Transitive packages come from the project.assets.json restore writes, or guget resolves them. Like dotnet package list."},
+		{"NuGet", "PackageReference items of .csproj, .fsproj, and .vbproj projects, with Directory.Packages.props, Directory.Build.props, and the MSBuild SDK packages they use, read without running dotnet; and the packages.config beside a project, read-only. Transitive packages come from the project.assets.json restore writes, or guget resolves them. Like dotnet package list."},
 		{"npm", "package.json and its lockfile (package-lock.json, pnpm-lock.yaml, yarn.lock, bun.lock). Like npm ls --depth=0."},
 		{"LibMan", "libman.json libraries. LibMan has no lockfile and no transitive packages."},
 		{"Go", "go.mod require lines; transitive packages from the module graph, which guget builds from go.mod files as go mod graph does. Like go list -m all."},
@@ -114,7 +114,7 @@ var verbEcosystemHelp = map[string][]ecosystemHelpRow{
 		{"Maven/Gradle", "pom.xml, build.gradle(.kts), and version catalogs; transitive packages from gradle.lockfile, or a graph guget builds from POM files and the build script."},
 	},
 	"show": {
-		{"NuGet", "every PackageReference, PackageVersion, GlobalPackageReference, and PackageDownload of PACKAGE; --versions asks the project's NuGet sources."},
+		{"NuGet", "every PackageReference, PackageVersion, GlobalPackageReference, PackageDownload, and packages.config entry of PACKAGE; --versions asks the project's NuGet sources."},
 		{"npm", "every package.json declaration of PACKAGE; --versions asks the registry .npmrc names. Like npm view PACKAGE versions."},
 		{"LibMan", "every libman.json library named PACKAGE; --versions asks its provider (cdnjs, jsDelivr, unpkg)."},
 		{"Go", "every go.mod require of the module; --versions asks GOPROXY. Like go list -m -versions."},
@@ -168,7 +168,7 @@ var verbEcosystemHelp = map[string][]ecosystemHelpRow{
 		{"Maven/Gradle", "the pom.xml dependency or build.gradle line; a catalog entry or property other declarations use stays."},
 	},
 	"restore": {
-		{"NuGet", "dotnet restore for each project, with --force-evaluate when a locked packages.lock.json must be regenerated."},
+		{"NuGet", "dotnet restore for each project, with --force-evaluate when a locked packages.lock.json must be regenerated. It does not restore packages.config."},
 		{"npm", "npm install --no-audit --no-fund, pnpm install, yarn install, or bun install, once at a workspace root: it fills node_modules, updates the lockfile when the manifests changed, and runs the packages' install scripts. A Deno project has no restore."},
 		{"LibMan", "libman restore, which downloads the library files; LibMan keeps no lockfile."},
 		{"Go", "go mod tidy, go get for a newly added module the code does not import yet, then go mod download, which fills the module cache; go mod vendor or go work vendor instead when the module vendors. No code runs."},

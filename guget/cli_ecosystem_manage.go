@@ -88,6 +88,9 @@ func (r *cliRuntime) planEcoAddCommand(ctx context.Context, inv *cliInvocation, 
 			return mutationPlan{}, inv.fail(ExitRefused, "edit refused: %v", err)
 		}
 	}
+	if err := addRefusal(first); err != nil && !slices.ContainsFunc(targets, func(p *ecoProject) bool { return addRefusal(p) == nil }) {
+		return mutationPlan{}, inv.fail(ExitRefused, "edit refused: %v", err)
+	}
 	newSections := req.place()
 	if targets = req.targets; len(targets) == 0 {
 		return mutationPlan{}, inv.fail(ExitUsage, "invalid --kind: %v", req.left[0].err)

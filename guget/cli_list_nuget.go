@@ -74,7 +74,13 @@ func placeNuGetRows(rows []cliPackageRow, projects []*ecoProject, policy UpdateT
 func declarationFor(p *ecoProject, row cliPackageRow) int {
 	adapter, ok := p.adapter.(*nuget.Adapter)
 	return slices.IndexFunc(p.project.Dependencies, func(dep ecosystem.Dependency) bool {
-		if !ok || dep.Role != "" || !strings.EqualFold(dep.Name, row.Package) {
+		if !ok || !strings.EqualFold(dep.Name, row.Package) || nuget.InPackagesConfig(dep) != (row.Kind != nil) {
+			return false
+		}
+		if nuget.InPackagesConfig(dep) {
+			return true
+		}
+		if dep.Role != "" {
 			return false
 		}
 		if dep.Condition == "" {

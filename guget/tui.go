@@ -966,7 +966,7 @@ func (m *App) handleKey(msg ui.KeyEvent) ui.Effect {
 		}
 
 	case "r":
-		if eco := m.selectedEco(); eco != nil && workspaceRestore(eco) {
+		if eco := m.selectedEco(); eco != nil && workspaceRestore(eco) && canRestore(eco) {
 			if !m.ctx.Restoring {
 				return m.restore(scopeSelected)
 			}

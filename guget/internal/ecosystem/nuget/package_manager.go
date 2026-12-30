@@ -369,6 +369,9 @@ func (a *Adapter) RestoredGraph(ctx context.Context, project ecosystem.Project) 
 	if err != nil {
 		return ecosystem.Graph{}, err
 	}
+	if parsed.UsesPackagesConfig() {
+		return a.withConfigPackages(project, parsed, ecosystem.Graph{}), nil
+	}
 	path := AssetsFile(parsed)
 	data, err := os.ReadFile(path)
 	if err != nil {
@@ -381,6 +384,7 @@ func (a *Adapter) RestoredGraph(ctx context.Context, project ecosystem.Project) 
 	graph, err := assetsGraph(project.Manifest, path, data)
 	if err == nil {
 		a.fillGraphSources(project, &graph)
+		graph = a.withConfigPackages(project, parsed, graph)
 	}
 	if stale != "" {
 		return graph, &NotRestoredError{Problems: fmt.Sprintf("the restore of %s is out of date: %s", parsed.FileName, stale)}
@@ -447,10 +451,10 @@ func (a *Adapter) Registries(project ecosystem.Project) []ecosystem.Registry {
 // place is Directory.Packages.props, which takes the PackageVersion while
 // the project takes the reference. An imported file of its own takes a
 // PackageReference, unless it is a central package file, whose projects
-// must each reference the package.
+// must each reference the package. A packages.config project has none.
 func (a *Adapter) AddPlaces(project ecosystem.Project) []ecosystem.AddPlace {
 	parsed, err := a.parsedProject(project)
-	if err != nil {
+	if err != nil || parsed.UsesPackagesConfig() {
 		return nil
 	}
 	if project.Imported {
@@ -509,6 +513,9 @@ func (a *Adapter) AddDependency(ctx context.Context, pending []edit.Change, proj
 	disk, parsed, err := readOn(pending, project)
 	if err != nil {
 		return nil, err
+	}
+	if parsed.UsesPackagesConfig() {
+		return nil, errors.New(PackagesConfigReason)
 	}
 	reference, referenced := findReference(parsed, name)
 	if _, ok := findReference(disk, name); ok && referenced {
@@ -660,7 +667,7 @@ func (a *Adapter) RemoveDependency(ctx context.Context, pending []edit.Change, p
 }
 
 // RemoveRefusal is why RemoveDependency refuses the declaration before
-// reading any file: a PackageDownload, a project's GlobalPackageReference,
+// reading any file: a PackageDownload, a packages.config entry, a project's GlobalPackageReference,
 // which is removed from the file that declares it, or a row of an imported
 // file (such as Directory.Packages.props) that only sets the package's
 // version for projects that reference it themselves.
@@ -671,6 +678,9 @@ func (a *Adapter) RemoveRefusal(project ecosystem.Project, dep int) string {
 	d := project.Dependencies[dep]
 	if d.Role == ecosystem.RoleDownload {
 		return fmt.Sprintf("%s is a PackageDownload in %s; guget does not edit it", d.Name, filepath.Base(d.VersionOwner))
+	}
+	if InPackagesConfig(d) {
+		return d.Edit.Reason
 	}
 	if !project.Imported && d.Kind == globalKind && d.ReferenceOwner != "" {
 		return fmt.Sprintf("%s is a GlobalPackageReference in %s; remove it from all projects", d.Name, filepath.Base(d.ReferenceOwner))

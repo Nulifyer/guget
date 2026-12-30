@@ -456,7 +456,7 @@ func (a *Adapter) indirectNeeds(graph *ProjectGraph, gen uint64, sources nugetco
 // change before its declaration dep can move to to (Indirect.LinkedNeeds).
 // Like Blockers, it reads only metadata already read.
 func (a *Adapter) LinkedBlockers(project ecosystem.Project, dep int, to ecosystem.PublishedVersion) []ecosystem.Blocker {
-	if dep < 0 || dep >= len(project.Dependencies) || to.Version == "" {
+	if dep < 0 || dep >= len(project.Dependencies) || to.Version == "" || InPackagesConfig(project.Dependencies[dep]) {
 		return nil
 	}
 	a.mu.Lock()
@@ -554,6 +554,9 @@ func (a *Adapter) unreadIndirect(out []dependencyRequest, moves []ecosystem.Plan
 			continue
 		}
 		d, to := move.Project.Dependencies[move.Dep], nugetversion.ParseSemVer(move.To)
+		if InPackagesConfig(d) {
+			continue
+		}
 		for _, sharer := range a.sharers(graph, workspace, p, move.Project, d) {
 			steps = append(steps, step{sharer, d.Name, to, move.Linked})
 		}

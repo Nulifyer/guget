@@ -49,6 +49,9 @@ func (a *Adapter) Blockers(project ecosystem.Project, dep int, to ecosystem.Publ
 		return nil
 	}
 	d := project.Dependencies[dep]
+	if InPackagesConfig(d) {
+		return nil
+	}
 	sharers := a.sharers(graph, workspace, p, project, d)
 	paths := make([]string, len(sharers))
 	for i, sharer := range sharers {
@@ -90,7 +93,7 @@ func (a *Adapter) Limits(project ecosystem.Project, dep int, to ecosystem.Publis
 	workspace, graph, sources, err, gen := a.workspace, a.graph, a.sources, a.sourcesErr, a.metadataGen
 	a.mu.Unlock()
 	d := project.Dependencies[dep]
-	if p == nil || err != nil || p.TargetFrameworks.Len() == 0 && len(d.PinsFor) == 0 {
+	if p == nil || err != nil || p.TargetFrameworks.Len() == 0 && len(d.PinsFor) == 0 || InPackagesConfig(d) {
 		return nil
 	}
 	var out []ecosystem.Blocker
@@ -107,7 +110,7 @@ func (a *Adapter) UpperBounded(project ecosystem.Project, dep int, to ecosystem.
 	a.mu.Lock()
 	p, sources, err := a.parsed[project.Manifest], a.sources, a.sourcesErr
 	a.mu.Unlock()
-	if p == nil || err != nil {
+	if p == nil || err != nil || InPackagesConfig(project.Dependencies[dep]) {
 		return nil
 	}
 	info, want := a.cachedInfo(sources)(p, project.Dependencies[dep].Name), nugetversion.ParseSemVer(to.Version)

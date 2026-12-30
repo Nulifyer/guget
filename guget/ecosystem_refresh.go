@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/nulifyer/guget/internal/ecosystem"
+	"github.com/nulifyer/guget/internal/ecosystem/nuget"
 	"github.com/nulifyer/guget/internal/toolrun"
 )
 
@@ -360,6 +361,9 @@ func (r lockfileRefresh) restoreStep() ecosystem.RestoreStep {
 
 // ecoRefreshRefusal explains why r cannot restore p, or is empty.
 func ecoRefreshRefusal(p *ecoProject) string {
+	if refusal := restoreRefusal(p); refusal != "" {
+		return refusal
+	}
 	if len(restoreRefreshes([]*ecoProject{p}, nil, nil)) > 0 {
 		return ""
 	}
@@ -373,7 +377,26 @@ func ecoRefreshRefusal(p *ecoProject) string {
 }
 
 // canRestore reports whether guget restore, --restore, and r restore p.
-func canRestore(p *ecoProject) bool { return workspaceRestore(p) || ecoRefreshRefusal(p) == "" }
+func canRestore(p *ecoProject) bool {
+	return workspaceRestore(p) && restoreRefusal(p) == "" || ecoRefreshRefusal(p) == ""
+}
+
+// restoreRefusal is why the tool that restores p's ecosystem does not restore
+// p, or is empty: dotnet restore on a packages.config project.
+func restoreRefusal(p *ecoProject) string {
+	if adapter, ok := p.adapter.(*nuget.Adapter); ok && adapter.UsesPackagesConfig(p.project) {
+		return ecoProjectName(p) + ": " + nuget.PackagesConfigRestore
+	}
+	return ""
+}
+
+// addRefusal is why p takes no new package, or nil.
+func addRefusal(p *ecoProject) error {
+	if adapter, ok := p.adapter.(*nuget.Adapter); ok && adapter.UsesPackagesConfig(p.project) {
+		return errors.New(nuget.PackagesConfigReason)
+	}
+	return nil
+}
 
 // restoreHint ends warning, about p, with the command that restores p from
 // root, when there is one that can.

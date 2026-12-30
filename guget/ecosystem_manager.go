@@ -231,6 +231,9 @@ func (a *addRequest) place() map[*ecoProject]string {
 	a.kinds = slices.Clone(a.kinds)
 	a.leave(func(i int) error {
 		p := a.targets[i]
+		if err := addRefusal(p); err != nil {
+			return err
+		}
 		pm, err := packageManagerOf(p.adapter)
 		if err != nil {
 			return err

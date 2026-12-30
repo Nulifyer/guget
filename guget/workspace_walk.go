@@ -73,13 +73,14 @@ func isProjectFile(name string) bool {
 	return false
 }
 
+// unsupportedArtifactReason is why guget leaves out the package file path,
+// or "". The scan takes back a packages.config that a project it reads owns
+// (unreadArtifacts).
 func unsupportedArtifactReason(path string) string {
 	name := filepath.Base(path)
 	switch {
-	case strings.EqualFold(name, "packages.config"):
-		return "packages.config mutation is not supported"
-	case projectPackagesConfig(path):
-		return "packages.config mutation is not supported"
+	case strings.EqualFold(name, "packages.config"), projectPackagesConfig(path):
+		return "no project here uses it; not read"
 	case strings.EqualFold(name, "dotnet-tools.json") && strings.EqualFold(filepath.Base(filepath.Dir(path)), ".config"):
 		return ".NET tool manifests are outside project package management"
 	}

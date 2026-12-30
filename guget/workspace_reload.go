@@ -410,9 +410,9 @@ func scanWorkspaceOnce(fullProjectPath string, tree *workspaceTree, parse func(s
 		}
 	}
 	logging.Debug("Found %d .props file(s) with packages", len(propsProjects))
-	unsupported := tree.Unsupported
+	unsupported := unreadArtifacts(tree.Unsupported, parsedProjects)
 	for _, artifact := range unsupported {
-		logging.Warn("Read-only package artifact %s: %s", artifact.Path, artifact.Reason)
+		logging.Warn("Skipped package file %s: %s", artifact.Path, artifact.Reason)
 	}
 
 	detected, err := resolveWorkspaceSourcesReading(parsedProjects, reads.fileReader())
@@ -449,6 +449,32 @@ func scanWorkspaceOnce(fullProjectPath string, tree *workspaceTree, parse func(s
 		GitIgnored:         tree.GitIgnored,
 	}
 	return snapshot, consumed, nil
+}
+
+// unreadArtifacts are those of artifacts that guget did not read all of: a
+// packages.config of one of projects is not among them, unless it has
+// something guget cannot read. With NuGet off, every packages.config is out
+// of scope as the projects are.
+func unreadArtifacts(artifacts []unsupportedPackageArtifact, projects []*msbuild.ParsedProject) []unsupportedPackageArtifact {
+	var out []unsupportedPackageArtifact
+	for _, artifact := range artifacts {
+		if isPackagesConfig(artifact.Path) {
+			if !ecosystemEnabled(ecosystem.NuGet) {
+				continue
+			}
+			at := slices.IndexFunc(projects, func(p *msbuild.ParsedProject) bool {
+				return p.PackagesConfig != nil && samePath(p.PackagesConfig.Path, artifact.Path)
+			})
+			if at >= 0 && projects[at].PackagesConfig.Problem == "" {
+				continue
+			}
+			if at >= 0 {
+				artifact.Reason = "not all read: " + projects[at].PackagesConfig.Problem
+			}
+		}
+		out = append(out, artifact)
+	}
+	return out
 }
 
 // validateConsumedInputRevisions checks the bytes a scan parse consumed against

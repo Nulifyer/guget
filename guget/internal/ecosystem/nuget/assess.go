@@ -215,6 +215,9 @@ func sharersOf(workspace []*msbuild.ParsedProject, p *msbuild.ParsedProject, pro
 // same sharers, each with itself first: known keeps them by entry, for the
 // next project of workspace that is asked about.
 func sharersKnowing(known map[string][]*msbuild.ParsedProject, workspace []*msbuild.ParsedProject, p *msbuild.ParsedProject, project ecosystem.Project, dep ecosystem.Dependency) []*msbuild.ParsedProject {
+	if InPackagesConfig(dep) {
+		return []*msbuild.ParsedProject{p}
+	}
 	frameworks := declarationFrameworks(p, dep)
 	if project.Imported {
 		var out []*msbuild.ParsedProject

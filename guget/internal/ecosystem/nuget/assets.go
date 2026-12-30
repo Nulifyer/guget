@@ -404,6 +404,9 @@ func RestoredReferences(project *msbuild.ParsedProject) (map[string][]RestoredRe
 // version in project an MSBuild expression computes that static evaluation
 // cannot, or "": the lowest one when the target frameworks differ.
 func restoredRequest(project *msbuild.ParsedProject, dep ecosystem.Dependency) string {
+	if InPackagesConfig(dep) {
+		return ""
+	}
 	if _, readable := nugetversion.ParseVersionRange(dep.Spec); readable || project.Versions[strings.ToLower(dep.Name)].Unwritten == "" {
 		return ""
 	}
