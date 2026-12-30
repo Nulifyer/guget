@@ -36,7 +36,7 @@ For the extension, run [its checks](../CONTRIBUTING.md#check-extension-changes) 
 - The full race run takes about 4 minutes.
 - Real package managers and code from other repositories run only in containers.
 - The host suites need a display, and a PATH without an installed guget: the install-offer suite fails otherwise.
-- Windows checks beyond CI use the owner's disposable VM `guget-win11`.
+- Windows checks beyond CI use the owner's disposable VM `guget-win11`. The suite there needs the whole repository, not `guget/` alone: tests read `test-dotnet`, `.goreleaser.yaml` and `vscode-guget/package.json`.
 
 ## Known gaps
 - The extension is not tried by hand on Windows, in a multi-root workspace, or in VS Code's Agents window.
