@@ -147,7 +147,7 @@ var peerShapes = []peerShape{
 	{name: "shared", fewest: 2, most: 4, majors: 5, skip: 1, of: 2, shared: true, seeds: 1000,
 		found: []uint64{1262, 2043, 2942, 3236, 3962, 4160, 4574, 5502, 5608, 6242, 7083, 7132, 21376, 54936, 56727}},
 	{name: "linked", fewest: 2, most: 4, majors: 5, skip: 1, of: 2, shared: true, linked: true, seeds: 1000,
-		found: []uint64{255, 414, 790, 1810, 2754, 3746, 5578, 5684, 6523, 6534, 6748, 7965, 48468, 100076, 1036381}},
+		found: []uint64{255, 414, 790, 1810, 2754, 3746, 5578, 5684, 6523, 6534, 6748, 7965, 16932, 33233, 48468, 100076, 1036381}},
 	{name: "property", fewest: 2, most: 4, majors: 5, skip: 1, of: 2, shared: true, property: true, seeds: 1000,
 		found: []uint64{1404, 1669, 2099, 2143, 2959, 1501725}},
 	{name: "limits", fewest: 2, most: 5, majors: 5, skip: 1, of: 2, limits: true, seeds: 1000,
@@ -329,13 +329,10 @@ func settleTwice(t *testing.T, shape peerShape, seed uint64) {
 			at := slices.IndexFunc(drawn, func(p peerProject) bool { return manifest == "/w/"+p.name+"/manifest" })
 			return drawn[at].entry(name)
 		}
-		// References reports whether manifest's project references one that
-		// takes a version from entry.
-		references := func(manifest, entry string) bool {
+		// References reports whether manifest's project references project.
+		references := func(manifest, project string) bool {
 			from := drawn[slices.IndexFunc(drawn, func(p peerProject) bool { return manifest == "/w/"+p.name+"/manifest" })]
-			return slices.ContainsFunc(drawn, func(p peerProject) bool {
-				return slices.Contains(from.references, "/w/"+p.name+"/manifest") && slices.ContainsFunc(p.names, func(name string) bool { return p.entry(name) == entry })
-			})
+			return slices.Contains(from.references, "/w/"+project+"/manifest")
 		}
 		excludes := func(name, version, other, at string) bool {
 			want := a.peers[name+" "+version][other]
@@ -354,7 +351,7 @@ func settleTwice(t *testing.T, shape peerShape, seed uint64) {
 				wrong = append(wrong, fmt.Sprintf("LIMIT %s is kept below %s by %s %s, which allows it: %s", name, m.Own, by.Name, by.Requested, by.Limit))
 			}
 			switch at := after[own.entry(name)]; {
-			case m.Why == model.WhyEntry && of[m.With.Project].entry(name) != own.entry(name),
+			case m.Why == model.WhyEntry && (m.Own == "" || of[m.With.Project].entry(name) != own.entry(name)),
 				m.Why == model.WhyLinked && !ecosystem.Newer(a.v, m.Own, after[of[m.Cap.By.Project].entry(name)]),
 				m.Why == model.WhyShared && (m.By == nil && own.entry(m.Package) != own.entry(name) || m.By != nil && own.entry(m.By.Name) != own.entry(name)):
 				wrong = append(wrong, fmt.Sprintf("REASON %s %s ends at %s and not %s because of one that does not keep it there (%v)", own.name, name, at, m.Own, m.Why))
@@ -364,7 +361,7 @@ func settleTwice(t *testing.T, shape peerShape, seed uint64) {
 				continue
 			}
 			at := after[entryIn(by.Project, by.Name)]
-			if by.Requested != at && by.Asks == "" && !by.Shares || by.Stays && !references(by.Project, own.entry(name)) || by.Minimum != "" && model.MeetsMinimum(a.v, at, by.Minimum) {
+			if by.Requested != at && by.Asks == "" && !by.Shares || by.Stays && !references(by.Project, own.name) || by.Minimum != "" && model.MeetsMinimum(a.v, at, by.Minimum) {
 				wrong = append(wrong, "REASON "+m.Ref.Project.Name+" "+fmt.Sprintf("%s waits for %s %s to be %s%s, and the run leaves it at %s", m.Ref.Dependency().Name, by.Name, by.Requested, by.Minimum, by.Limit, at))
 			}
 		}

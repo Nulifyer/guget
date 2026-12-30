@@ -64,6 +64,26 @@ func (s *Settlement) reasonsAfter(ws *Workspace, req SettleRequest) {
 			r.stopsWith(m, own)
 		}
 	}
+	for i := range s.Moves {
+		if m := &s.Moves[i]; m.Why == WhyNeeds && m.By.Stays {
+			r.referencedUser(m)
+		}
+	}
+}
+
+// referencedUser names, for m that a project referencing another user of its
+// entry keeps back, that user: the project does not reference m's.
+func (r *reasons) referencedUser(m *SettledMove) {
+	at := slices.IndexFunc(r.ws.Projects, func(p *Project) bool { return p.Manifest == m.By.Project })
+	if at < 0 || slices.Contains(r.ws.Projects[at].References, m.Ref.Project.Manifest) {
+		return
+	}
+	for _, u := range r.consumers(m.Ref) {
+		if SharesEntry(m.Ref, u) && slices.Contains(r.ws.Projects[at].References, u.Project.Manifest) {
+			m.Why, m.By, m.With = WhyEntry, nil, u
+			return
+		}
+	}
 }
 
 // sharingWith is the package that takes its version from the definition the
