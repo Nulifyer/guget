@@ -179,7 +179,7 @@ func (m *App) detailKeys(row packageRow, w int) []string {
 			add("v", lowest, shortVersion(lowest), styleText, ecosystem.UpdateType(v, e.Current, lowest), true, styleSubtle.Render("lowest"))
 		}
 	}
-	if len(rows) == 0 && row.statusIcon() == "✓" {
+	if len(rows) == 0 && row.statusIcon() == "✓" && len(m.detailStops(e)) == 0 {
 		return []string{styleGreen.Render("✓") + " " + styleSubtle.Render("up to date")}
 	}
 	// The key, the version, its size, and the fixes stay; notes give way.
@@ -496,11 +496,26 @@ func (m *App) settleDetail(e *ecoRow, picked string) *ecoUpdate {
 	return &up
 }
 
+// currentButShared reports whether the row has nothing newer while a .NET
+// project takes its version from another file: the sources of a project that
+// shares it can be what keeps it, which only the settlement says (noteSources).
+func (r *ecoRow) currentButShared() bool {
+	return r.Status() == model.StatusCurrent && r.Update == "" && r.PastHold == "" && r.Stable == "" && r.Withheld == "" && !allReadOnly(r.refs) &&
+		slices.ContainsFunc(r.Refs, func(ref model.Ref) bool {
+			d := ref.Dependency()
+			return r.Ecosystem == ecosystem.NuGet && d.VersionOwner != "" && d.VersionOwner != ref.Project.Manifest
+		})
+}
+
 // detailStops says why u writes less than the package's own target, or
 // nothing, as its status line does; nil when it writes that, or when the row
 // has a problem of its own that the panel names.
 func (m *App) detailStops(e *ecoRow) []string {
-	if own := e.judged(); !own.settles() || own.State == model.Failed {
+	own := e.judged()
+	if own.currentButShared() {
+		return m.settleDetail(e, "").stays
+	}
+	if !own.settles() || own.State == model.Failed {
 		return nil
 	}
 	up := m.settleDetail(e, "")

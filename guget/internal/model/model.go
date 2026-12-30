@@ -245,6 +245,10 @@ type Row struct {
 	// newest offered version were published; zero when unknown. The
 	// Current and Available sorts use them.
 	CurrentPublished, TargetPublished time.Time
+	// EachCurrent is set for a row in state NoCommonVersion when every
+	// declaration is current in its own project: u has nothing to write in any
+	// of them, so the row is current too.
+	EachCurrent bool
 	// HeldBack is set for a row with an update of its own that is not
 	// written, as another package or project keeps it from every version it
 	// could take (Settled). Stable is set then.
@@ -877,8 +881,10 @@ func (r *Row) splitUpdate(policy updates.Policy) (shown string) {
 		}
 	}
 	linked, shared := plan.targets, plan.shared
+	r.EachCurrent = r.State == NoCommonVersion
 	for i, ref := range r.Refs {
 		own := NewRow([]Ref{ref}, policy)
+		r.EachCurrent = r.EachCurrent && own.Status() == StatusCurrent
 		// A linked project's own newest is not on offer: it takes its
 		// group's version.
 		if own.Target != "" && !shared[i] && (newestTarget == "" || ecosystem.Newer(v, own.Target, newestTarget)) {

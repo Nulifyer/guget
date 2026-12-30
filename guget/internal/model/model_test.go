@@ -373,7 +373,18 @@ func TestMergedRowIntersectsVersions(t *testing.T) {
 	modern.Assessments = []ecosystem.Assessment{{Versions: versions(v, "2.0")}}
 	r = model.Build(&model.Workspace{Projects: []*model.Project{modern, apart}}, model.View{}, "")[0]
 	if r.State != model.NoCommonVersion || r.Update != "" || r.Status() != model.StatusUnchecked {
-		t.Errorf("nothing newer: state %d update %q status %s", r.State, r.Update, r.Status())
+		t.Errorf("a version no source lists: state %d update %q status %s", r.State, r.Update, r.Status())
+	}
+	older := project(pypiAdapter, "older", dep("pkg", ">=1.0", "1.0", "https://pypi.org/simple/"))
+	for _, c := range []struct {
+		listed []ecosystem.PublishedVersion
+		want   model.Status
+	}{{versions(v, "1.0"), model.StatusCurrent}, {nil, model.StatusUnchecked}} {
+		older.Assessments = []ecosystem.Assessment{{Versions: c.listed}}
+		r = model.Build(&model.Workspace{Projects: []*model.Project{modern, older}}, model.View{}, "")[0]
+		if r.State != model.NoCommonVersion || r.Update != "" || r.Status() != c.want {
+			t.Errorf("%d listed: state %d update %q status %s, want %s", len(c.listed), r.State, r.Update, r.Status(), c.want)
+		}
 	}
 }
 

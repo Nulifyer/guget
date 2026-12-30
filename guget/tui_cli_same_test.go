@@ -60,6 +60,50 @@ func TestUSaysWhoseSourcesKeepACentralVersion(t *testing.T) {
 	}, (*singleCase).serveNuGet)
 }
 
+// The detail panel says what u says of a package with nothing to write, and
+// the row has the marker for it.
+func TestRowAndPanelSayWhatUSaysWhenNothingIsWritten(t *testing.T) {
+	central := map[string]string{"one/NuGet.Config": nugetConfig, "two/NuGet.Config": strings.ReplaceAll(nugetConfig, "FEED:feed", "FEED:old"),
+		"NuGet.Config": "<configuration/>", "Directory.Packages.props": strings.Replace(nugetCentral, "1.0.0", "1.5.0", 1),
+		"one/one.csproj": shapeProject(shapeCentralReference), "two/two.csproj": shapeProject(shapeCentralReference)}
+	apart := map[string]ecosystem.Assessment{"one a": listing("2.0.0", "1.0.0"), "two a": listing("1.6.0", "1.5.0")}
+	const kept, current = "stays in one.csproj, not 2.0.0: it shares its version with two.csproj", "up to date"
+	for _, tc := range []singleCase{
+		{pkg: "A", says: kept, bulkCase: bulkCase{name: "central version, the project it is kept in", files: central, file: "one/one.csproj"}},
+		{pkg: "A", says: kept, bulkCase: bulkCase{name: "central version, All Projects", files: central}},
+		{pkg: "A", says: current, bulkCase: bulkCase{name: "central version, the project whose sources lack the newer one", files: central, file: "two/two.csproj"}},
+		{pkg: "a", says: current, bulkCase: bulkCase{name: "sources that share no version", files: cratesOf("2.0.0", "1.6.0"), answers: apart}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if tc.pkg == "A" {
+				tc.serveNuGet(t)
+			} else {
+				tc.serve(t)
+			}
+			root := tc.write(t)
+			g := newGoldenApp(t, root, 200, 40)
+			if tc.file == "" {
+				g.selectProject("All Projects")
+			} else {
+				selectProjectFile(t, g.m, filepath.Join(root, filepath.FromSlash(tc.file)))
+			}
+			g.m.focus = focusPackages
+			g.selectPackage(tc.pkg)
+			g.settle()
+			row := selectedRow(g.m)
+			panel := strings.Join(strings.Fields(text.Strip(g.m.renderEcoDetail(row))), " ")
+			if row.statusIcon() != "✓" || !strings.Contains(panel, tc.says) || strings.Contains(panel, current) != (tc.says == current) {
+				t.Errorf("the row shows %s, the panel %q, want %q", row.statusIcon(), panel, tc.says)
+			}
+			g.press("u")
+			g.settle()
+			if said := g.m.ctx.StatusLine; !strings.Contains(said, tc.says) {
+				t.Errorf("u says %q, want %q", said, tc.says)
+			}
+		})
+	}
+}
+
 // A row nothing can edit shows its newer version as one no key writes.
 func TestAReadOnlyRowShowsThatItStays(t *testing.T) {
 	bubble(func(t *testing.T) {

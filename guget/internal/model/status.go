@@ -27,8 +27,8 @@ const (
 	StatusUnusable
 	// StatusUnchecked (?): nothing says whether the row is current:
 	// vendored files guget cannot check, no version listed, a version in
-	// use that no source lists, references whose lists share no version,
-	// or a source that did not answer while another one did.
+	// use that no source lists, references whose lists share no version
+	// and that are not each current, or a source that did not answer while another one did.
 	StatusUnchecked
 	// StatusNothingToCompare (-): a workspace member, a path or git
 	// dependency, or a declaration with no version of its own.
@@ -92,9 +92,10 @@ func (r *Row) Status() Status {
 	case r.Target == "" && (!FromRegistry(r.Dep) || r.Current == ""):
 		// ✓ would claim it was checked.
 		return StatusNothingToCompare
-	case r.State == NoCommonVersion || (r.State == Assessed && r.Target == "" && r.Offer.Latest == ""):
+	case r.State == NoCommonVersion && !r.EachCurrent || (r.State == Assessed && r.Target == "" && r.Offer.Latest == ""):
 		// No registry listed a version (a build with no repositories),
-		// or the references share none: nothing says the row is current.
+		// or the references share none and are not each known to be
+		// current: nothing says the row is.
 		return StatusUnchecked
 	}
 	return StatusCurrent
