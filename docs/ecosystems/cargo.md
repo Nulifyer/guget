@@ -438,8 +438,10 @@ the requirement is `cargo update -p serde@1.0.193 --precise 1.0.200`, and
 changes only `Cargo.lock`. Cargo's cache waits for `r`.
 
 When entries of the old `Cargo.lock` conflict with the edit, Guget moves them
-as Cargo does. The log names the crates that moved: `Cargo.lock: old entries
-removed to resolve: c`.
+as Cargo does. Updates that only fit together, such as two crates that share
+an exact dependency, move together as `cargo update a b` moves them. The log
+names the other crates that moved: `Cargo.lock: old entries removed to
+resolve: c`. A crate the others hold back stays, and a warning says so.
 
 A version you pick with `v` or `--version` goes into the requirement as you
 name it, also inside the requirement: with `log = "0.4.20"`, `guget update log

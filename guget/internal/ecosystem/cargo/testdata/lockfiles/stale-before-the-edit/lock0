@@ -31,6 +31,15 @@ name = "e"
 version = "1.0.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "4088214e0f3cb8930f8342f9ecb5f436957fe394767aa4298262efb8813a63c1"
+dependencies = [
+ "f",
+]
+
+[[package]]
+name = "f"
+version = "1.0.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "dc324d3283fcc6001494b4ebc560caed7576d5ad426ea3826349d0d37ae82930"
 
 [[package]]
 name = "one"

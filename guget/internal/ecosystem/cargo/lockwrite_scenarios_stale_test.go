@@ -13,7 +13,7 @@ func heldTogether() []lsCrate {
 		crate("a 1.0.0", "c =1.0.0"), crate("a 1.1.0 late", "c =1.1.0"), crate("a 2.0.0 late", "c =1.1.0"),
 		crate("b 1.0.0", "c =1.0.0"), crate("b 1.1.0 late", "c =1.1.0"),
 		crate("c 1.0.0"), crate("c 1.1.0 late"),
-		crate("e 1.0.0"),
+		crate("e 1.0.0", "f =1.0.0"), crate("e 1.1.0 late", "f =1.1.0"), crate("f 1.0.0"), crate("f 1.1.0 late"),
 	}
 }
 
@@ -31,6 +31,23 @@ func staleSpace(members, one, two string) map[string]string {
 }
 
 var staleLockScenarios = []lockScenario{
+	{
+		// The locked c holds each move alone, and neither together.
+		name:   "stale-moves-together",
+		crates: heldTogether(),
+		files:  staleToml("a = \"1\"\nb = \"1\"\n"),
+		moves:  append(refresh("a", "1.1.0"), refresh("b", "1.1.0")...),
+		cargo:  []string{"update", "a", "b"},
+	},
+	{
+		// The manifest pins f, so e cannot move and a and b still do.
+		name:   "stale-moves-one-stays",
+		crates: heldTogether(),
+		files:  staleToml("a = \"1\"\nb = \"1\"\ne = \"1\"\nf = \"=1.0.0\"\n"),
+		moves:  append(append(refresh("a", "1.1.0"), refresh("b", "1.1.0")...), refresh("e", "1.1.0")...),
+		cargo:  []string{"update", "a", "b", "e"},
+		stays:  "e stays at 1.0.0 in Cargo.lock: 1.1.0 does not fit the other locked crates",
+	},
 	{
 		// b moves inside its requirement to let the edited a have its c.
 		name:   "stale-companion-moves",

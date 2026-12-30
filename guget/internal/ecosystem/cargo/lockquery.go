@@ -21,7 +21,7 @@ type lockQueryer struct {
 	locked map[string][]*prevPkg
 	keep   map[*prevPkg]bool
 	prefer map[string]bool
-	move   *preciseMove
+	moves  []*preciseMove
 	rust   rustWeight
 	// summaries are the index's versions as summaries, by package ID.
 	summaries map[string]*pkgSummary
@@ -35,9 +35,9 @@ type lockQueryer struct {
 	leaves map[*pkgSummary]error
 }
 
-func (w *lockWriter) newQueryer(prev *lockPrev, keepPrev func(*prevPkg) bool, move *preciseMove) *lockQueryer {
+func (w *lockWriter) newQueryer(prev *lockPrev, keepPrev func(*prevPkg) bool, moves []*preciseMove) *lockQueryer {
 	q := &lockQueryer{w: w, byDir: map[string]*pkgSummary{}, locked: map[string][]*prevPkg{}, keep: map[*prevPkg]bool{},
-		prefer: map[string]bool{}, move: move, summaries: map[string]*pkgSummary{}, queries: map[*resolveDep][]*pkgSummary{},
+		prefer: map[string]bool{}, moves: moves, summaries: map[string]*pkgSummary{}, queries: map[*resolveDep][]*pkgSummary{},
 		prev: prev, byID: map[string]*prevPkg{}, leaves: map[*pkgSummary]error{}}
 	for _, p := range prev.pkgs {
 		q.byID[p.id()] = p
@@ -199,7 +199,7 @@ func (q *lockQueryer) query(dep *resolveDep) ([]*pkgSummary, error) {
 		q.missing[key] = true
 		return nil, errPending
 	}
-	precise := q.move != nil && q.move.source == dep.source && q.move.name == dep.pkgName && q.preciseApplies(dep)
+	move := q.moveFor(dep)
 	for i := range file {
 		iv := &file[i]
 		if iv.name != dep.pkgName || iv.schema > 2 {
@@ -212,14 +212,14 @@ func (q *lockQueryer) query(dep *resolveDep) ([]*pkgSummary, error) {
 		if err != nil {
 			return nil, refuse("the index lists %s %q", iv.name, iv.raw)
 		}
-		if precise && !(compareVersions(v, q.move.toV) == 0 && (build == q.move.toBuild || q.move.toBuild == "")) {
+		if move != nil && !move.takes(v, build) {
 			continue
 		}
 		if !dep.matchesVersion(iv.raw, v) {
 			continue
 		}
 		id := dep.source + " " + iv.name + " " + iv.raw
-		if iv.yanked && !(precise && iv.raw == q.move.to) && !q.prefer[id] {
+		if iv.yanked && !(move != nil && !move.upTo && iv.raw == move.to) && !q.prefer[id] {
 			continue
 		}
 		s, err := q.summary(dep.source, iv, v, build)
@@ -263,14 +263,18 @@ func (q *lockQueryer) query(dep *resolveDep) ([]*pkgSummary, error) {
 	return out, nil
 }
 
-// preciseApplies is the registry's --precise rule: a requirement that
-// matches the version locked before takes the precise one instead.
-func (q *lockQueryer) preciseApplies(dep *resolveDep) bool {
-	cur, _, err := splitBuild(q.move.current)
-	if err != nil {
-		return false
+// moveFor is the registry's --precise rule: the move a requirement that
+// matches the version locked before takes, or nil.
+func (q *lockQueryer) moveFor(dep *resolveDep) *preciseMove {
+	for _, m := range q.moves {
+		if m.source != dep.source || m.name != dep.pkgName {
+			continue
+		}
+		if cur, _, err := splitBuild(m.current); err == nil && dep.matchesVersion(m.current, cur) {
+			return m
+		}
 	}
-	return dep.matchesVersion(q.move.current, cur)
+	return nil
 }
 
 // pick refuses a choice that hangs on the toolchain's Rust version,

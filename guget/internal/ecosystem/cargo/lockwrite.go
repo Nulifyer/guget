@@ -76,11 +76,12 @@ func (a *Adapter) WriteLock(ctx context.Context, lockfile string, changes []edit
 
 // writeCargoLock is Cargo.lock after the manifests read returns and
 // moves. Each Refresh move is one cargo update -p name@locked --precise
-// version, run in order on the lockfile the previous one left; without
-// one, it is Cargo's own resolution of the edited manifests, which keeps
-// every locked version it can (cargo update --workspace), and then cargo
-// update --precise for each version the user picked. held says which moves
-// stay short, and gaveWay which crates' old entries gave way.
+// version, run in order on the lockfile the previous one left, and those
+// that way refused are made together, as cargo update names them all;
+// without one, it is Cargo's own resolution of the edited manifests, which
+// keeps every locked version it can (cargo update --workspace), and then
+// cargo update --precise for each version the user picked. held says which
+// moves stay short, and gaveWay which crates' old entries gave way.
 func (a *Adapter) writeCargoLock(ctx context.Context, lockfile string, read readFunc, moves []ecosystem.LockMove) (_ []byte, held, gaveWay []string, _ error) {
 	lockData, err := read(lockfile)
 	if err != nil {
@@ -100,13 +101,26 @@ func (a *Adapter) writeCargoLock(ctx context.Context, lockfile string, read read
 		return nil, nil, nil, err
 	}
 	prev := first
+	var stays []string
+	var refused []ecosystem.LockMove
 	ran := false
 	for _, m := range moves {
 		if !m.Refresh {
 			continue
 		}
 		ran = true
-		if prev, err = w.precise(ctx, prev, m.Name, m.Version); err != nil {
+		next, err := w.precise(ctx, prev, m.Name, m.Version)
+		if errors.Is(err, errNoFit) {
+			refused = append(refused, m)
+			continue
+		}
+		if err != nil {
+			return nil, nil, nil, err
+		}
+		prev = next
+	}
+	if len(refused) > 0 {
+		if prev, stays, err = w.together(ctx, prev, refused); err != nil {
 			return nil, nil, nil, err
 		}
 	}
@@ -115,7 +129,6 @@ func (a *Adapter) writeCargoLock(ctx context.Context, lockfile string, read read
 			return nil, nil, nil, err
 		}
 	}
-	var stays []string
 	for _, m := range moves {
 		if m.Refresh || m.Picked == "" {
 			continue
@@ -138,6 +151,44 @@ func (a *Adapter) writeCargoLock(ctx context.Context, lockfile string, read read
 		return nil, nil, nil, err
 	}
 	return out, append(stays, w.held(prev, moves)...), rebuilt(first, prev, moves), nil
+}
+
+// together makes moves one at a time cannot make: the crates move at once,
+// each to the newest version up to the one asked for that fits, as cargo
+// update name name does. stays says which end below it.
+func (w *lockWriter) together(ctx context.Context, prev *lockPrev, moves []ecosystem.LockMove) (_ *lockPrev, stays []string, _ error) {
+	avoid := map[*prevPkg]bool{}
+	var limits []*preciseMove
+	for _, m := range moves {
+		move, cur, err := w.moveOf(prev, m.Name, m.Version)
+		if err != nil {
+			return nil, nil, err
+		}
+		if cur.version == m.Version {
+			continue
+		}
+		move.upTo = true
+		avoid[cur] = true
+		limits = append(limits, move)
+	}
+	next, err := w.run(ctx, prev, avoid, limits, w.own)
+	if err != nil {
+		return nil, nil, err
+	}
+	for _, m := range limits {
+		probe := (&pkgSummary{name: m.name, v: m.toV}).slot()
+		for _, p := range next.pkgs {
+			if p.name != m.name || p.source != m.source || (&pkgSummary{name: m.name, v: p.v}).slot() != probe || p.version == m.to {
+				continue
+			}
+			note := w.heldBy(next, ecosystem.LockMove{Name: m.name, Version: m.to})
+			if note == "" {
+				note = fmt.Sprintf("%s stays at %s in Cargo.lock: %s does not fit the other locked crates", m.name, p.version, m.to)
+			}
+			stays = append(stays, note)
+		}
+	}
+	return next, stays, nil
 }
 
 // rebuilt names the crates whose locked version gave way to another one
@@ -496,9 +547,21 @@ func (w *lockWriter) previous(doc *lockDoc) (*lockPrev, error) {
 
 // precise is cargo update -p name@locked --precise version on prev.
 func (w *lockWriter) precise(ctx context.Context, prev *lockPrev, name, to string) (*lockPrev, error) {
+	move, cur, err := w.moveOf(prev, name, to)
+	if err != nil {
+		return nil, err
+	}
+	if cur.version == to {
+		return prev, nil
+	}
+	return w.run(ctx, prev, map[*prevPkg]bool{cur: true}, []*preciseMove{move}, w.own)
+}
+
+// moveOf is the move of name to version to, and the locked package it moves.
+func (w *lockWriter) moveOf(prev *lockPrev, name, to string) (*preciseMove, *prevPkg, error) {
 	toV, toBuild, err := splitBuild(to)
 	if err != nil {
-		return nil, refuse("%q is not a version", to)
+		return nil, nil, refuse("%q is not a version", to)
 	}
 	var locked []*prevPkg
 	for _, p := range prev.pkgs {
@@ -509,7 +572,7 @@ func (w *lockWriter) precise(ctx context.Context, prev *lockPrev, name, to strin
 	var cur *prevPkg
 	switch len(locked) {
 	case 0:
-		return nil, refuse("Cargo.lock does not lock %s", name)
+		return nil, nil, refuse("Cargo.lock does not lock %s", name)
 	case 1:
 		cur = locked[0]
 	default:
@@ -520,28 +583,33 @@ func (w *lockWriter) precise(ctx context.Context, prev *lockPrev, name, to strin
 			}
 		}
 		if cur == nil {
-			return nil, refuse("Cargo.lock locks %s more than once", name)
+			return nil, nil, refuse("Cargo.lock locks %s more than once", name)
 		}
 	}
-	if cur.version == to {
-		return prev, nil
-	}
-	return w.run(ctx, prev, cur, &preciseMove{source: cur.source, name: name, current: cur.version, to: to, toV: toV, toBuild: toBuild}, w.own)
+	return &preciseMove{source: cur.source, name: name, current: cur.version, to: to, toV: toV, toBuild: toBuild}, cur, nil
 }
 
 // preciseMove is --precise: requirements on name from source that match
-// current take exactly to.
+// current take exactly to, or with upTo any version up to it.
 type preciseMove struct {
 	source, name, current, to string
 	toV                       version
 	toBuild                   string
+	upTo                      bool
+}
+
+// takes reports whether the move leaves version v, with its build
+// metadata, to a requirement it applies to.
+func (m *preciseMove) takes(v version, build string) bool {
+	c := compareVersions(v, m.toV)
+	return m.upTo && c < 0 || c == 0 && (build == m.toBuild || m.toBuild == "")
 }
 
 // run is one resolution with prev as the previous lockfile: every
-// package of it kept but avoid (the package cargo update names).
-func (w *lockWriter) run(ctx context.Context, prev *lockPrev, avoid *prevPkg, move *preciseMove, rust rustWeight) (*lockPrev, error) {
-	keep := func(p *prevPkg) bool { return p != avoid }
-	q := w.newQueryer(prev, keep, move)
+// package of it kept but avoid (the packages cargo update names).
+func (w *lockWriter) run(ctx context.Context, prev *lockPrev, avoid map[*prevPkg]bool, moves []*preciseMove, rust rustWeight) (*lockPrev, error) {
+	keep := func(p *prevPkg) bool { return !avoid[p] }
+	q := w.newQueryer(prev, keep, moves)
 	q.rust = rust
 	if err := w.prefetch(ctx, prev); err != nil {
 		return nil, err

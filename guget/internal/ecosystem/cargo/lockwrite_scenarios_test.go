@@ -30,7 +30,9 @@ type lockScenario struct {
 	// held the note guget gives when Cargo refuses it.
 	precise []string
 	held    string
-	env     []string
+	// stays is the note for a crate cargo update leaves below its move.
+	stays string
+	env   []string
 	// restoreEnv is set for the recorded cargo alone: the restore guget
 	// leaves to Cargo runs with it (restoreEnv), guget's process does not.
 	restoreEnv []string
@@ -124,6 +126,9 @@ func replayScenario(t *testing.T, sc lockScenario) {
 	}
 	if got := strings.Join(held, "\n"); sc.precise != nil && got != sc.held {
 		t.Errorf("held %q, want %q", got, sc.held)
+	}
+	if got := strings.Join(held, "\n"); sc.precise == nil && got != sc.stays {
+		t.Errorf("held %q, want %q", got, sc.stays)
 	}
 	got := unplace(lock0)
 	if change.Path != "" {
