@@ -302,9 +302,11 @@ fits`, and the picker opens on the newest. You can still choose any version.
 The status line then says what the project's tool would refuse, as
 [`add --version`](cli.md#add-a-package) does: `X 2.0.0: it needs Y >=3.0.0,
 declared as 2.1.0 (App.csproj); restore may fail`.
-From All Projects, that status line checks every project you add to. The
-picker opens before you choose them, so its target and its line cover only the
-project the search found the package for.
+When you add to several projects, the target, the marks, and that line cover
+all of them. A version that one of them cannot use is marked `✗` and names it:
+`two: needs Node.js 22`, or `two: not published` when that project's registries
+do not have it. A project that no version fits gets a line of its own. It still
+gets the version you pick. Go back and clear it to leave it out.
 
 A shared file such as `Directory.Packages.props` can hold the version for
 projects with different NuGet sources. Guget then refuses a version that the
@@ -595,19 +597,23 @@ to fix the files and press `Ctrl+R`.
 
 ## Add a package
 
-1. Select the destination project and press `/`.
+1. Select the destination project, or All Projects, and press `/`.
 2. Type a package name and wait for results.
 3. Select a result and press `Enter`.
-4. Choose a version and press `Enter` or click Add.
-5. If prompted, choose the project file or shared props location.
-6. Restore the affected project with `r`.
+4. From All Projects, choose the projects and press `Enter`.
+5. Choose a version and press `Enter` or click Add.
+6. If prompted, choose the section, project file, or shared props location.
+7. Restore the affected projects with `r`.
+
+`Esc` goes back one step, and from the search it closes the add. `q` or `[×]`
+closes the add from any step after the search.
 
 To add a package of another ecosystem, see [Add, remove, and inspect packages
 in another ecosystem](#add-remove-and-inspect-packages-in-another-ecosystem).
 
-When starting from All Projects, a project picker lets you choose destinations.
-Use `Space` to toggle a project, `a` to toggle all, and `Enter` to confirm. A
-project that has the package is marked `declares Serilog`.
+In the project list, use `Space` to toggle a project, `a` to toggle all, and
+`Enter` to go on. A project that has the package is marked `declares Serilog`.
+When only one project can take the package, Guget skips the list.
 
 `/` also takes a package the project already has, for another place in the same
 project, as `guget add --kind` does. In an npm project it moves the package to
@@ -1471,7 +1477,7 @@ the results.
 
 | Key | On another ecosystem's project or row |
 | --- | --- |
-| `/` | Searches the selected project's registries. Choose a result, a version, the section to add it to when the project has more than one (`dependencies` or `devDependencies`, for example), and, from All Projects, the projects. Guget writes the declaration the way the package manager would and reports `✓ Added left-pad 1.3.0 (2 files); r restores`. A package the project has in another section [moves or is declared twice](#add-a-package), by ecosystem. |
+| `/` | Searches the selected project's registries. Choose a result, the projects when you start from All Projects, a version, and the section when the project has more than one (`dependencies` or `devDependencies`, for example). Guget writes the declaration the way the package manager would and reports `✓ Added left-pad 1.3.0 (2 files); r restores`. A package the project has in another section [moves or is declared twice](#add-a-package), by ecosystem. |
 | `v` | Lists the versions the registry publishes, newest first, with `pre` for prereleases, `~` for deprecated, yanked, retracted, or unlisted versions and Go's `+incompatible` ones that `go get` passes over (the legend says which the list has), `current` for the installed one, and the publication age. `Enter` or `u` writes the chosen version into the selected project's declarations, in every section, `U` into every declaration of the package in that ecosystem. The range keeps its style: `^18.2.0` becomes `^19.0.0`. |
 | `d` | Asks for confirmation, then deletes the selected row's declaration from the selected project, leaving its other sections, or from every project of that ecosystem in All Projects. Shared entries, such as a catalog entry or a version property, stay while other declarations use them. |
 | `t` | Shows what the installed version declares, grouped by section, with conditions such as markers or targets. |

@@ -797,7 +797,7 @@ func TestAddToSeveralProjectsUsesEachProjectsPlace(t *testing.T) {
 	if len(places) != 1 || places[0].Kind != "Directory.Packages.props" {
 		t.Fatalf("App.csproj places = %+v", places)
 	}
-	executeActionCmd(t, m, m.chooseEcoTargets("C", "2.0.0", &addPlace{kind: places[0].Kind, isDefault: true}, central, []*ecoProject{central, plain}))
+	executeActionCmd(t, m, m.addInPlaces("C", "2.0.0", addPlace{kind: places[0].Kind, isDefault: true}, []*ecoProject{central, plain}))
 	finishActionReload(t, m, messages)
 	if strings.Contains(m.ctx.StatusLine, "not added") || m.ctx.StatusIsErr {
 		t.Fatalf("status = %q", m.ctx.StatusLine)

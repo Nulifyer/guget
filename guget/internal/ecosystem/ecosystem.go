@@ -1572,6 +1572,9 @@ type PackageInfo struct {
 	// "4.1.1: it needs typescript >=5.6.0, declared as ~5.1.3
 	// (package.json)", or empty.
 	AddLimit string `json:"-"`
+	// AddLeft are the projects AddVersion is not for, among several the
+	// package is added to, each with the reason.
+	AddLeft []string `json:"-"`
 	// Unserved are newer versions Source does not serve yet, newest first.
 	Unserved []UnservedVersion `json:"-"`
 	// Unanswered are the sources that failed while another one answered.

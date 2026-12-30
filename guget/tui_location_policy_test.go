@@ -37,7 +37,7 @@ func TestCentralVersionsViewAsksForReferenceProject(t *testing.T) {
 	central := filepath.Join(root, "Directory.Packages.props")
 	selectProjectFile(t, m, central)
 	before := readFile(t, central)
-	executeActionCmd(t, m, m.chooseEcoKind("C", "2.0.0", m.selectedEco(), []*ecoProject{m.selectedEco()}))
+	executeActionCmd(t, m, m.chooseEcoKind("C", "2.0.0", []*ecoProject{m.selectedEco()}, nil))
 	if m.ctx.Saving || !m.ctx.StatusIsErr || !strings.Contains(m.ctx.StatusLine, "Not added") {
 		t.Fatalf("central view did not refuse the add: %q", m.ctx.StatusLine)
 	}

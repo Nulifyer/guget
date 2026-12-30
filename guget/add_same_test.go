@@ -37,9 +37,9 @@ func serveAdds(t *testing.T, wrap func(*fakeManager) ecosystem.Adapter, packages
 	})
 }
 
-// versionsToAdd opens the version picker of / for name, with project, or All
+// resultToAdd searches name in / and chooses it, with project, or All
 // Projects, selected.
-func versionsToAdd(t *testing.T, root, project, name, policy string) *goldenApp {
+func resultToAdd(t *testing.T, root, project, name, policy string) *goldenApp {
 	t.Helper()
 	g := newGoldenAppWith(t, root, 200, 40, nil, BuiltFlags{NoUpdateCheck: true, NoMouse: true, UpdateTarget: policy})
 	if project == "" {
@@ -53,6 +53,30 @@ func versionsToAdd(t *testing.T, root, project, name, policy string) *goldenApp 
 	g.settle()
 	g.press("enter")
 	g.settle()
+	return g
+}
+
+// chooseProjects takes every project the open list of / offers, or those
+// named.
+func (g *goldenApp) chooseProjects(names ...string) {
+	g.t.Helper()
+	if !g.m.ecoChoice.active || !g.m.ecoChoice.multi {
+		return
+	}
+	for i := range g.m.ecoChoice.items {
+		item := &g.m.ecoChoice.items[i]
+		item.selected = !item.disabled && (len(names) == 0 || slices.Contains(names, item.label))
+	}
+	g.press("enter")
+	g.settle()
+}
+
+// versionsToAdd opens the version picker of / for name, with project, or All
+// Projects and every project offered, selected.
+func versionsToAdd(t *testing.T, root, project, name, policy string) *goldenApp {
+	t.Helper()
+	g := resultToAdd(t, root, project, name, policy)
+	g.chooseProjects()
 	if !g.m.ecoPicker.active {
 		t.Fatalf("no version picker for %s: %v %s", name, g.m.search.err, g.m.ctx.StatusLine)
 	}
@@ -94,7 +118,7 @@ func testThePickerStartsOnTheVersionAddWrites(t *testing.T) {
 	}
 }
 
-// addsTo picks version of name in /, then every project offered, and returns
+// addsTo picks every project offered in /, then version of name, and returns
 // what the log says.
 func addsTo(t *testing.T, root, name, version, section string) string {
 	t.Helper()
@@ -107,15 +131,7 @@ func addsTo(t *testing.T, root, name, version, section string) string {
 	}
 	g.press("enter")
 	g.settle()
-	for range 3 {
-		if !g.m.ecoChoice.active {
-			break
-		}
-		if g.m.ecoChoice.multi {
-			for i := range g.m.ecoChoice.items {
-				g.m.ecoChoice.items[i].selected = true
-			}
-		}
+	if g.m.ecoChoice.active {
 		for i, item := range g.m.ecoChoice.items {
 			if item.label == section {
 				g.m.ecoChoice.cursor = i

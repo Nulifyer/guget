@@ -524,7 +524,7 @@ func TestAddPlacesNameTheirFileAndDescription(t *testing.T) {
 		{File: manifest, Kind: "dependencies"},
 		{File: filepath.Join(root, "ClientApp", "requirements-dev.txt"), Kind: "dev", Description: "development tools"},
 	}
-	follow(t, m, m.chooseEcoKind("left-pad", "1.3.0", m.selectedEco(), nil))
+	follow(t, m, m.chooseEcoKind("left-pad", "1.3.0", []*ecoProject{m.selectedEco()}, nil))
 	if !m.ecoChoice.active || len(m.ecoChoice.items) != 2 {
 		t.Fatalf("chooser active %v items %+v status %q", m.ecoChoice.active, m.ecoChoice.items, m.ctx.StatusLine)
 	}

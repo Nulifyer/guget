@@ -115,7 +115,9 @@ func TestNuGetStateFramesGolden(t *testing.T) {
 		{name: "search-results-140x40", width: 140, height: 40, steps: inApp("Vuln.Pkg", "/", "text:Golden")},
 		{name: "search-add-version-picker-140x40", width: 140, height: 40, steps: inApp("Vuln.Pkg", "/", "text:Golden", "enter")},
 		{name: "location-picker-140x40", width: 140, height: 40, steps: inApp("Vuln.Pkg", "/", "text:Golden", "enter", "enter")},
-		{name: "project-picker-140x40", width: 140, height: 40, steps: in("All Projects", "Shared.Pkg", "/", "text:Golden", "enter", "enter")},
+		// On All Projects the projects come before the version.
+		{name: "project-picker-140x40", width: 140, height: 40, steps: in("All Projects", "Shared.Pkg", "/", "text:Golden", "enter")},
+		{name: "all-projects-add-version-picker-140x40", width: 140, height: 40, steps: in("All Projects", "Shared.Pkg", "/", "text:Golden", "enter", "a", "enter")},
 	}
 	for _, f := range frames {
 		t.Run(f.name, bubble(func(t *testing.T) {

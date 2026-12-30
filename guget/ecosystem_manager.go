@@ -17,6 +17,7 @@ import (
 	"github.com/nulifyer/guget/internal/edit"
 	"github.com/nulifyer/guget/internal/logging"
 	"github.com/nulifyer/guget/internal/model"
+	"github.com/nulifyer/guget/internal/parallel"
 	"github.com/nulifyer/guget/internal/updates"
 )
 
@@ -341,6 +342,17 @@ func (a *addRequest) leaveUnfit(limits *addLimits, policy updates.Policy) bool {
 	a.leave(func(i int) error { return unfit[i] })
 	limits.targets, limits.kinds, limits.reasons, limits.limited = a.targets, a.kinds, nil, false
 	return true
+}
+
+// choose is the version policy picks for every target, as limits, read for
+// them, has it (addLimits.choose). Where none fits them all, it leaves out the
+// targets that none fits alone (leaveUnfit).
+func (a *addRequest) choose(limits *addLimits, policy updates.Policy) (offer updates.Offer, passed, reason string) {
+	offer, passed, reason = limits.choose(a.infos, policy)
+	if offer.Update == "" && reason != "" && a.leaveUnfit(limits, policy) {
+		offer, passed, reason = limits.choose(a.infos, policy)
+	}
+	return offer, passed, reason
 }
 
 // unmet warns of what version, which the user named or picked, needs that a
@@ -717,19 +729,95 @@ func packageFrom(ctx context.Context, p *ecoProject, source, name string) (ecosy
 	return pm.Package(ctx, p.project, name)
 }
 
-// packageForAdd is packageJudged with the version add writes into p when none
-// is named, and what keeps a newer one out (addLimits.choose).
-func packageForAdd(ctx context.Context, p *ecoProject, source, name, kind string) (ecosystem.PackageInfo, error) {
-	info, err := packageJudged(ctx, p, source, name, kind)
-	if err != nil {
-		return info, err
+// newAddRequest is an add of name to targets, each in its default place.
+func newAddRequest(name, source string, targets []*ecoProject) addRequest {
+	return addRequest{name: name, source: source, targets: targets, kinds: make([]string, len(targets))}
+}
+
+// packageForAdd is what the registries of req's targets have, as one package
+// (everyTarget), with the version add writes when none is named and what keeps
+// a newer one out (addRequest.choose). asked is req with what each target's
+// registries answered. projects are the workspace's.
+func packageForAdd(ctx context.Context, req addRequest, projects []*ecoProject) (info ecosystem.PackageInfo, asked addRequest, err error) {
+	policy := req.targets[0].updateTarget
+	req.place()
+	if len(req.targets) == 0 {
+		return info, req, req.left[0].err
 	}
-	limits := addLimits{ctx: ctx, name: name, targets: []*ecoProject{p}, kinds: []string{kind}, prereleases: p.updateTarget.AlwaysPrerelease()}
-	offer, passed, reason := limits.choose([]ecosystem.PackageInfo{info}, p.updateTarget)
+	if _, err := req.read(ctx, ""); err != nil {
+		return info, req, err
+	}
+	asked = req
+	info = asked.everyTarget()
+	limits := addLimits{ctx: ctx, name: req.name, targets: req.targets, kinds: req.kinds, projects: projects, prereleases: policy.AlwaysPrerelease()}
+	offer, passed, reason := req.choose(&limits, policy)
 	if info.AddVersion = offer.Update; reason != "" {
 		info.AddLimit = passed + ": " + reason
 	}
-	return info, nil
+	for _, left := range req.left {
+		info.AddLeft = append(info.AddLeft, ecoProjectName(left.project)+": "+strings.TrimPrefix(left.err.Error(), ecoProjectName(left.project)+" "))
+	}
+	return info, asked, nil
+}
+
+// everyTarget is a.infos as one package: every version one of them has, marked
+// with what any target has against it.
+func (a *addRequest) everyTarget() ecosystem.PackageInfo {
+	info := a.infos[0]
+	if len(a.infos) == 1 {
+		return info
+	}
+	lists := make([][]ecosystem.PublishedVersion, len(a.infos))
+	info.Unanswered, info.AdvisoryErr = nil, ""
+	for i, of := range a.infos {
+		lists[i] = of.Versions
+		info.AdvisoryErr = cmp.Or(info.AdvisoryErr, of.AdvisoryErr)
+		for _, u := range of.Unanswered {
+			if !slices.ContainsFunc(info.Unanswered, func(known ecosystem.SourceProblem) bool { return known.Source == u.Source }) {
+				info.Unanswered = append(info.Unanswered, u)
+			}
+		}
+	}
+	info.Versions = model.EveryVersion(a.targets[0].adapter.Versioning(), lists, func(i int, pv *ecosystem.PublishedVersion) string {
+		name := ecoProjectName(a.targets[i])
+		if pv == nil {
+			return name + ": not published"
+		}
+		return strings.TrimSuffix(name+": "+unusableWords(*pv), ": ")
+	})
+	info.Unserved = slices.DeleteFunc(slices.Clone(info.Unserved), func(u ecosystem.UnservedVersion) bool {
+		return versionPublished(info, a.targets[0], u.Version)
+	})
+	return info
+}
+
+// marked is everyTarget with what marker finds against the versions
+// (ecosystem.VersionMarker), asked once for the targets that share registries
+// and platforms.
+func (a addRequest) marked(ctx context.Context, marker ecosystem.VersionMarker, dep ecosystem.Dependency) ecosystem.PackageInfo {
+	var first []int // of each group
+	group := make([]int, len(a.targets))
+	groups := map[string]int{}
+	for i, p := range a.targets {
+		key := registriesKey(p.project.Ecosystem, marker.Registries(p.project)) + "\x00" + strings.Join(p.project.Platforms, ",")
+		at, ok := groups[key]
+		if !ok {
+			at = len(first)
+			groups[key], first = at, append(first, i)
+		}
+		group[i] = at
+	}
+	answers := make([]ecosystem.PackageInfo, len(first))
+	parallel.For(len(first), func(k int) {
+		own, info := dep, a.infos[first[k]]
+		own.Source = cmp.Or(own.Source, info.Source)
+		answers[k] = marker.MarkVersions(ctx, a.targets[first[k]].project, own, info)
+	})
+	a.infos = slices.Clone(a.infos)
+	for i := range a.infos {
+		a.infos[i] = answers[group[i]]
+	}
+	return a.everyTarget()
 }
 
 // packageJudged is packageFrom for a new declaration of name in kind in p,

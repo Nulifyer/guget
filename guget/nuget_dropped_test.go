@@ -309,7 +309,7 @@ func TestAddPassesOverDroppedVersions(t *testing.T) {
 			t.Errorf("add %s does not say why:\n%s", id, stderr)
 		}
 		m, _, _ := newActionTestAppFiles(t, files, feed)
-		info, err := packageForAdd(t.Context(), m.eco.projects[0], "", id, "")
+		info, _, err := packageForAdd(t.Context(), newAddRequest(id, "", m.eco.projects[:1]), m.eco.projects)
 		if err != nil || info.AddVersion != "9.0.0" {
 			t.Errorf("the picker starts at %s of %s: %v", info.AddVersion, id, err)
 		}

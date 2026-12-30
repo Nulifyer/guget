@@ -26,7 +26,9 @@ import (
 
 // ecoPackageEntry is what the registries said about one package.
 type ecoPackageEntry struct {
-	info    *ecosystem.PackageInfo
+	info *ecosystem.PackageInfo
+	// add is what each target's registries answered, for an add.
+	add     addRequest
 	err     error
 	loading bool
 }
@@ -37,6 +39,7 @@ type ecoAwait struct {
 	action    string // "versions" (v), "notes" (n), or "add" (/)
 	row       packageRow
 	project   *ecoProject
+	targets   []*ecoProject // an add's projects
 	// key is the package's in the cache.
 	key string
 }
@@ -54,6 +57,7 @@ type ecoMarksMsg struct {
 type ecoPackageMsg struct {
 	key       string
 	info      ecosystem.PackageInfo
+	add       addRequest // ecoPackageEntry.add
 	err       error
 	requestID int
 }
@@ -121,17 +125,9 @@ func (m *App) cachedEcoPackage(key string) *ecosystem.PackageInfo {
 }
 
 // fetchEcoPackageCmd asks p's registries about name.
-// from is a source the project's manifest can name, or empty for the
-// default. forAdd judges each version for a new declaration in p.
-func fetchEcoPackageCmd(ctx context.Context, p *ecoProject, from, name, key string, requestID int, forAdd bool) ui.Effect {
+func fetchEcoPackageCmd(ctx context.Context, p *ecoProject, name, key string, requestID int) ui.Effect {
 	return func() ui.Event {
-		var info ecosystem.PackageInfo
-		var err error
-		if forAdd {
-			info, err = packageForAdd(ctx, p, from, name, "")
-		} else {
-			info, err = packageFrom(ctx, p, from, name)
-		}
+		info, err := packageFrom(ctx, p, "", name)
 		return ecoPackageMsg{key: key, info: info, err: err, requestID: requestID}
 	}
 }
@@ -150,41 +146,61 @@ func (m *App) ensureEcoPackage(p *ecoProject, dep ecosystem.Dependency) {
 		m.eco.packages = map[string]*ecoPackageEntry{}
 	}
 	m.eco.packages[key] = &ecoPackageEntry{loading: true}
-	fetch, send := fetchEcoPackageCmd(m.ecoContext(), p, "", dep.Name, key, 0, false), m.send
+	fetch, send := fetchEcoPackageCmd(m.ecoContext(), p, dep.Name, key, 0), m.send
 	go func() { send(fetch()) }()
 }
 
 // awaitEcoPackage runs action with the package's registry data: now when
 // cached, or once it arrives.
 func (m *App) awaitEcoPackage(action string, row packageRow, p *ecoProject, source, name string) ui.Effect {
-	from := ""
-	if action == "add" {
-		from = m.eco.addFrom
-	}
 	key := ecoPackageKey(p, source, name)
-	if from != "" {
-		key = ecoPackageKey(p, strings.TrimSpace("from "+from+" "+source), name)
-	}
-	if action == "add" {
-		// What this project can use and add writes, which the package's plain
-		// data lacks.
-		key += " (add)"
-	}
 	if info := m.cachedEcoPackage(key); info != nil {
 		return m.continueEcoAction(ecoAwait{action: action, row: row, project: p, key: key}, *info)
 	}
 	m.eco.awaiting = ecoAwait{requestID: m.nextRequestID(), action: action, row: row, project: p, key: key}
-	if action != "add" {
-		m.noticeStatus("Loading " + name + " from its registry...")
+	m.noticeStatus("Loading " + name + " from its registry...")
+	return fetchEcoPackageCmd(m.ecoContext(), p, name, key, m.eco.awaiting.requestID)
+}
+
+// awaitAdd opens the version picker for an add of name, found on source, to
+// targets: now when its versions were judged for them before, or once they are
+// (packageForAdd). The search or the project list stays open until then.
+func (m *App) awaitAdd(name, source string, targets []*ecoProject) ui.Effect {
+	from, sourceName := m.eco.addFrom, m.eco.addSourceName
+	if from != "" {
+		source = strings.TrimSpace("from " + from + " " + source)
 	}
-	return fetchEcoPackageCmd(m.ecoContext(), p, from, name, key, m.eco.awaiting.requestID, action == "add")
+	// What these projects can use and add writes, which the package's plain
+	// data lacks.
+	key := ecoPackageKey(targets[0], source, name) + " (add)"
+	for _, p := range targets[1:] {
+		key += " " + p.project.Manifest
+	}
+	await := ecoAwait{action: "add", targets: targets, key: key}
+	if entry := m.eco.packages[key]; entry != nil && entry.info != nil {
+		return m.finishAddAwait(await, entry)
+	}
+	await.requestID = m.nextRequestID()
+	m.eco.awaiting = await
+	ctx, source, projects := m.ecoContext(), m.eco.addSource, m.eco.projects
+	return func() ui.Event {
+		msg := ecoPackageMsg{key: key, requestID: await.requestID}
+		req := newAddRequest(name, from, targets)
+		req.leave(func(i int) error { return ecoAddSourceProblem(targets[i], source, sourceName, name, "") })
+		if len(req.targets) == 0 {
+			msg.err = req.left[0].err
+			return msg
+		}
+		msg.info, msg.add, msg.err = packageForAdd(ctx, req, projects)
+		return msg
+	}
 }
 
 func (m *App) handleEcoPackage(msg ecoPackageMsg) ui.Effect {
 	if m.eco.packages == nil {
 		m.eco.packages = map[string]*ecoPackageEntry{}
 	}
-	entry := &ecoPackageEntry{err: msg.err}
+	entry := &ecoPackageEntry{err: msg.err, add: msg.add}
 	if msg.err == nil {
 		info := msg.info
 		entry.info = &info
@@ -207,17 +223,7 @@ func (m *App) handleEcoPackage(msg ecoPackageMsg) ui.Effect {
 
 func (m *App) finishEcoAwait(await ecoAwait, entry *ecoPackageEntry) ui.Effect {
 	if await.action == "add" {
-		if !m.search.active || !m.search.fetchingVersion {
-			return nil
-		}
-		m.search.fetchingVersion = false
-		if entry.err != nil {
-			m.search.err = fmt.Errorf("%s", logging.RedactCredentials(entry.err.Error()))
-			return nil
-		}
-		m.search.closeOverlay()
-		m.search.input.Blur()
-		return m.continueEcoAction(await, *entry.info)
+		return m.finishAddAwait(await, entry)
 	}
 	// The row may be gone after a reload; then the answer only fills the
 	// cache.
@@ -238,46 +244,80 @@ func (m *App) continueEcoAction(await ecoAwait, info ecosystem.PackageInfo) ui.E
 		if refused := m.openEcoVersionPicker(await.row, info); !m.ecoPicker.active {
 			return refused
 		}
-		return m.markEcoPicker(await, await.row.eco.Dep)
+		one := addRequest{targets: []*ecoProject{await.project}, infos: []ecosystem.PackageInfo{info}}
+		return m.markEcoPicker(await.key, one, await.row.eco.Dep)
 	case "notes":
 		return m.openEcoReleaseNotesWith(await.row, info)
-	case "add":
-		if m.search.active {
-			m.search.fetchingVersion = false
-			m.search.closeOverlay()
-			m.search.input.Blur()
-		}
-		var targets []*ecoProject
-		if selected := m.selectedEco(); selected != nil {
-			targets = []*ecoProject{selected}
-		}
-		m.ecoPicker = newEcoVersionPicker(m, info, await.project)
-		m.ecoPicker.addMode, m.ecoPicker.targets = true, targets
-		return m.markEcoPicker(await, ecosystem.Dependency{Name: info.Name, Source: info.Source})
 	}
 	return nil
 }
 
+// finishAddAwait opens the version picker of an add over the overlay that
+// waited for its versions, the search or the project list, unless that was
+// closed. esc goes back to it.
+func (m *App) finishAddAwait(await ecoAwait, entry *ecoPackageEntry) ui.Effect {
+	problem := ""
+	if entry.err != nil {
+		problem = logging.RedactCredentials(entry.err.Error())
+	}
+	var back func() ui.Effect
+	switch {
+	case m.search.active && m.search.fetchingVersion:
+		m.search.fetchingVersion = false
+		if problem != "" {
+			m.search.err = errors.New(problem)
+			return nil
+		}
+		m.search.closeOverlay()
+		back = m.reopenSearch
+	case m.ecoChoice.active && m.ecoChoice.fetching:
+		m.ecoChoice.fetching = false
+		if m.ecoChoice.problem = problem; problem != "" {
+			return nil
+		}
+		projects := m.ecoChoice
+		m.ecoChoice.closeOverlay()
+		back = func() ui.Effect {
+			m.ecoChoice = projects
+			return nil
+		}
+	default:
+		return nil
+	}
+	info := *entry.info
+	m.ecoPicker = newEcoVersionPicker(m, info, await.targets[0])
+	m.ecoPicker.addMode, m.ecoPicker.targets, m.ecoPicker.back = true, await.targets, back
+	m.ecoPicker.askMarks = func() ui.Effect {
+		return m.markEcoPicker(await.key, entry.add, ecosystem.Dependency{Name: info.Name})
+	}
+	return m.ecoPicker.askMarks()
+}
+
 // markEcoPicker fills the open version picker with what is known against
 // each version (ecosystem.VersionMarker): now when it was looked up before,
-// or in the background while the picker is in use. dep is what the picker
-// changes or adds.
-func (m *App) markEcoPicker(await ecoAwait, dep ecosystem.Dependency) ui.Effect {
-	p, s := await.project, &m.ecoPicker
-	marker, ok := p.adapter.(ecosystem.VersionMarker)
+// or in the background while the picker is in use. req has the projects the
+// picker is for and what their registries answered, key names that answer, and
+// dep is what the picker changes or adds.
+func (m *App) markEcoPicker(key string, req addRequest, dep ecosystem.Dependency) ui.Effect {
+	s := &m.ecoPicker
+	marker, ok := req.targets[0].adapter.(ecosystem.VersionMarker)
 	if !ok {
 		return nil
 	}
-	// The project's platforms are part of the answer.
-	key := await.key + " (marks " + strings.Join(p.project.Platforms, ",") + ")"
+	// The projects' platforms are part of the answer.
+	platforms := make([]string, len(req.targets))
+	for i, p := range req.targets {
+		platforms[i] = strings.Join(p.project.Platforms, ",")
+	}
+	key += " (marks " + strings.Join(platforms, ";") + ")"
 	if info := m.cachedEcoPackage(key); info != nil {
 		s.mark(*info)
 		return nil
 	}
 	s.marking = true
-	ctx, info, id := m.ecoContext(), s.info, s.requestID
+	ctx, id := m.ecoContext(), s.requestID
 	return func() ui.Event {
-		return ecoMarksMsg{key: key, info: marker.MarkVersions(ctx, p.project, dep, info), requestID: id}
+		return ecoMarksMsg{key: key, info: req.marked(ctx, marker, dep), requestID: id}
 	}
 }
 
@@ -931,13 +971,13 @@ func movedTo(targets []*ecoProject, kinds []string, changes []edit.Change, name 
 // not take name from source, the registry the search found it on, which
 // the configuration calls sourceName (ecosystem.SourceGate). Search from
 // All Projects offers what any project may use, so each target is checked.
-// It reads configuration only.
+// It reads configuration only. version is empty before one is chosen.
 func ecoAddSourceProblem(p *ecoProject, source, sourceName, name, version string) error {
 	gate, ok := p.adapter.(ecosystem.SourceGate)
 	if source == "" || !ok || gate.MaySupply(p.project, source, name) {
 		return nil
 	}
-	return fmt.Errorf("%s may not use source %s for %s %s; see its %s configuration", ecoProjectName(p), cmp.Or(sourceName, logging.RedactURL(source)), name, version, p.adapter.Info().DisplayName)
+	return fmt.Errorf("%s may not use source %s for %s; see its %s configuration", ecoProjectName(p), cmp.Or(sourceName, logging.RedactURL(source)), strings.TrimSpace(name+" "+version), p.adapter.Info().DisplayName)
 }
 
 // addName records a dependency guget declared in manifest, for the next
@@ -949,27 +989,19 @@ func (c pendingChanges) addName(manifest, name, kind string) {
 	c[manifest][pendingKey(ecosystem.Dependency{Name: name, Kind: kind})] = true
 }
 
-// chooseEcoKind continues an add once its version is chosen: the place to
-// add to, when the project offers more than one, then the projects. An
-// adapter's AddPlaces may read the manifest (pyproject.toml groups, a
-// Gradle script), so it runs in an effect while the status line says so.
-func (m *App) chooseEcoKind(name, version string, source *ecoProject, targets []*ecoProject) ui.Effect {
-	if len(targets) == 0 && m.selectedEco() == nil {
-		// In All Projects the projects come first, so the kinds offered are
-		// those of a project that gets the package.
-		return m.chooseEcoTargets(name, version, nil, source, nil)
-	}
-	kindProject := source
-	if len(targets) > 0 {
-		kindProject = targets[0]
-	}
-	pm, err := packageManagerOf(kindProject.adapter)
+// chooseEcoKind continues an add once its projects and version are chosen: the
+// place to add to, when the first project offers more than one, then the write.
+// An adapter's AddPlaces may read the manifest (pyproject.toml groups, a
+// Gradle script), so it runs in an effect while the status line says so. back
+// is where esc goes from the places.
+func (m *App) chooseEcoKind(name, version string, targets []*ecoProject, back func() ui.Effect) ui.Effect {
+	pm, err := packageManagerOf(targets[0].adapter)
 	if err != nil {
 		return m.refusalStatus("Not added", err.Error())
 	}
 	m.eco.placesRequest = m.nextRequestID()
-	msg := ecoPlacesMsg{requestID: m.eco.placesRequest, name: name, version: version, source: source, targets: targets, kindProject: kindProject}
-	project := kindProject.project
+	msg := ecoPlacesMsg{requestID: m.eco.placesRequest, name: name, version: version, targets: targets, back: back}
+	project := targets[0].project
 	m.setStatus("Finding where "+name+" can be added...", false)
 	return func() ui.Event {
 		msg.places = pm.AddPlaces(project)
@@ -983,10 +1015,9 @@ func (m *App) chooseEcoKind(name, version string, source *ecoProject, targets []
 type ecoPlacesMsg struct {
 	requestID     int
 	name, version string
-	source        *ecoProject
 	targets       []*ecoProject
-	kindProject   *ecoProject
-	places        []ecosystem.AddPlace
+	places        []ecosystem.AddPlace // the first target's
+	back          func() ui.Effect
 	chosen        *addPlace
 	targetPlaces  [][]ecosystem.AddPlace
 	// declared is the search result chosen when the selected project already
@@ -1071,15 +1102,15 @@ func (m *App) handleEcoPlaces(msg ecoPlacesMsg) ui.Effect {
 		return m.search.versionsOf(*msg.declared)
 	}
 	m.ctx.StatusLine, m.ctx.StatusIsErr = "", false
-	name, version, source, targets, places := msg.name, msg.version, msg.source, msg.targets, msg.places
+	name, version, targets, places := msg.name, msg.version, msg.targets, msg.places
 	if msg.chosen != nil {
 		return m.addEcoPackageKinds(name, version, addKinds(*msg.chosen, msg.targetPlaces), targets)
 	}
 	if len(places) == 0 {
-		return m.refusalStatus("Not added", ecoProjectName(msg.kindProject)+" offers no section to add a package to")
+		return m.refusalStatus("Not added", ecoProjectName(targets[0])+" offers no section to add a package to")
 	}
 	if len(places) == 1 {
-		return m.chooseEcoTargets(name, version, &addPlace{kind: places[0].Kind, isDefault: true}, source, targets)
+		return m.addInPlaces(name, version, addPlace{kind: places[0].Kind, isDefault: true}, targets)
 	}
 	items := make([]ecoChoiceItem, len(places))
 	for i, place := range places {
@@ -1087,10 +1118,10 @@ func (m *App) handleEcoPlaces(msg ecoPlacesMsg) ui.Effect {
 		if i == 0 {
 			notes = append(notes, "default")
 		}
-		if declaresIn(msg.kindProject, name, place.Kind) {
+		if declaresIn(targets[0], name, place.Kind) {
 			notes = append(notes, "declares "+name)
 		}
-		if place.File != "" && place.File != msg.kindProject.project.Manifest {
+		if place.File != "" && place.File != targets[0].project.Manifest {
 			notes = append(notes, m.relativePath(place.File))
 		}
 		if place.Description != "" {
@@ -1099,28 +1130,20 @@ func (m *App) handleEcoPlaces(msg ecoPlacesMsg) ui.Effect {
 		items[i] = ecoChoiceItem{label: place.Kind, note: strings.Join(notes, " · ")}
 	}
 	m.ecoChoice = newEcoChooser(m, "Add as", name+" "+version, items, false, func(chosen []int) ui.Effect {
-		return m.chooseEcoTargets(name, version, &addPlace{kind: places[chosen[0]].Kind, isDefault: chosen[0] == 0}, source, targets)
+		return m.addInPlaces(name, version, addPlace{kind: places[chosen[0]].Kind, isDefault: chosen[0] == 0}, targets)
 	})
+	m.ecoChoice.back = msg.back
 	return nil
 }
 
-// chooseEcoTargets asks which projects of the ecosystem get the package,
-// unless the targets are known.
-//
-// A nil place is not chosen yet: the kind is asked for next, among the
-// places the first chosen project offers.
-func (m *App) chooseEcoTargets(name, version string, place *addPlace, source *ecoProject, targets []*ecoProject) ui.Effect {
-	add := func(targets []*ecoProject) ui.Effect {
-		if place == nil {
-			return m.chooseEcoKind(name, version, source, targets)
-		}
-		return m.addInPlaces(name, version, *place, targets)
+// chooseAddTargets continues an add of the search result name, of ecosystem
+// id: which projects get it, when several can take it, then its versions for
+// them (awaitAdd). The search stays open when nothing is asked.
+func (m *App) chooseAddTargets(name, source string, id ecosystem.ID) ui.Effect {
+	if selected := m.selectedEco(); selected != nil {
+		return m.awaitAdd(name, source, []*ecoProject{selected})
 	}
-	if len(targets) > 0 {
-		return add(targets)
-	}
-	id := source.project.Ecosystem
-	var candidates []*ecoProject
+	var candidates, open []*ecoProject
 	var items []ecoChoiceItem
 	for _, p := range m.eco.projects {
 		// Imported files hold versions for projects, not references; a
@@ -1132,38 +1155,34 @@ func (m *App) chooseEcoTargets(name, version string, place *addPlace, source *ec
 		if _, err := chooseSource(p, m.eco.addFrom); err != nil {
 			item.disabled = true
 			item.note = "no " + m.eco.addFrom + " source"
-		} else if declares(p, name) {
-			// It may take the package in another section, as add --kind does.
-			item.note = "declares " + name
+		} else {
+			open = append(open, p)
+			if declares(p, name) {
+				// It may take the package in another section, as add --kind does.
+				item.note = "declares " + name
+			}
 		}
 		candidates = append(candidates, p)
 		items = append(items, item)
 	}
-	enabled := 0
-	last := -1
-	for i, item := range items {
-		if !item.disabled {
-			enabled++
-			last = i
-		}
-	}
-	switch {
-	case enabled == 0:
+	switch len(open) {
+	case 0:
+		m.search.fetchingVersion = false
+		m.search.closeOverlay()
 		return m.errorStatus("▲ no " + m.ecosystemName(id) + " project has a " + m.eco.addFrom + " source")
-	case len(items) == 1:
-		return add([]*ecoProject{candidates[last]})
+	case 1:
+		return m.awaitAdd(name, source, open)
 	}
-	subtitle := name + " " + version
-	if place != nil {
-		subtitle += " · " + place.kind
-	}
-	m.ecoChoice = newEcoChooser(m, "Add to projects", subtitle, items, true, func(chosen []int) ui.Effect {
+	m.search.fetchingVersion = false
+	m.search.closeOverlay()
+	m.ecoChoice = newEcoChooser(m, "Add to projects", name, items, true, func(chosen []int) ui.Effect {
 		var picked []*ecoProject
 		for _, i := range chosen {
 			picked = append(picked, candidates[i])
 		}
-		return add(picked)
+		return m.awaitAdd(name, source, picked)
 	})
+	m.ecoChoice.waits, m.ecoChoice.back = true, m.reopenSearch
 	return nil
 }
 

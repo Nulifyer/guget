@@ -10,7 +10,7 @@ import (
 )
 
 // addInSection chooses name in / with project, or All Projects, selected,
-// then version, every project offered, and section, and returns the status.
+// then every project offered, version, and section, and returns the status.
 func addInSection(t *testing.T, root, project, name, version, section string) string {
 	t.Helper()
 	g := newGoldenAppWith(t, root, 200, 40, nil, BuiltFlags{NoUpdateCheck: true, NoMouse: true})
@@ -25,6 +25,7 @@ func addInSection(t *testing.T, root, project, name, version, section string) st
 	g.m.search.ecoResults = []ecoSearchResult{{SearchResult: ecosystem.SearchResult{Name: name}, project: from}}
 	g.press("enter")
 	g.settle()
+	g.chooseProjects()
 	if !g.m.ecoPicker.active {
 		return g.m.ctx.StatusLine
 	}
@@ -35,13 +36,8 @@ func addInSection(t *testing.T, root, project, name, version, section string) st
 	g.m.ecoPicker.cursor = at
 	g.press("enter")
 	g.settle()
-	for g.m.ecoChoice.active {
-		choice := &g.m.ecoChoice
-		if choice.multi {
-			for i := range choice.items {
-				choice.items[i].selected = !choice.items[i].disabled
-			}
-		} else if choice.cursor = slices.IndexFunc(choice.items, func(item ecoChoiceItem) bool { return item.label == section }); choice.cursor < 0 {
+	if choice := &g.m.ecoChoice; choice.active {
+		if choice.cursor = slices.IndexFunc(choice.items, func(item ecoChoiceItem) bool { return item.label == section }); choice.cursor < 0 {
 			t.Fatalf("no section %s: %+v", section, choice.items)
 		}
 		g.press("enter")

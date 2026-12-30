@@ -1,6 +1,7 @@
 package model
 
 import (
+	"cmp"
 	"net/url"
 	"slices"
 
@@ -135,6 +136,92 @@ func commonVersions(v ecosystem.Versioning, assessments []*ecosystem.Assessment)
 		}
 	}
 	return kept
+}
+
+// EveryVersion is every version one of lists has, newest first, for adding a
+// package to several projects: each list is what one project's registries have,
+// judged for it. A version is as usable as the project that takes it worst can
+// use it, and Incompatible when a list lacks it. reason is why the project of
+// list i cannot use its pv, nil when the list lacks it; a reason all of them
+// share stays as it is.
+func EveryVersion(v ecosystem.Versioning, lists [][]ecosystem.PublishedVersion, reason func(i int, pv *ecosystem.PublishedVersion) string) []ecosystem.PublishedVersion {
+	if len(lists) == 1 {
+		return lists[0]
+	}
+	out := slices.Clone(lists[0])
+	at := make(map[string]int, len(out))
+	for i, pv := range out {
+		at[pv.Version] = i
+	}
+	// in[i][j] is where lists[j] has out[i].
+	in := make([][]*ecosystem.PublishedVersion, len(out))
+	for i := range out {
+		in[i] = make([]*ecosystem.PublishedVersion, len(lists))
+	}
+	for j, list := range lists {
+		for k := range list {
+			i, ok := at[list[k].Version]
+			if !ok {
+				i = slices.IndexFunc(out, func(pv ecosystem.PublishedVersion) bool { return sameVersion(v, pv.Version, list[k].Version) })
+			}
+			if i < 0 {
+				i = len(out)
+				out, in = append(out, list[k]), append(in, make([]*ecosystem.PublishedVersion, len(lists)))
+			}
+			at[list[k].Version] = i
+			if in[i][j] == nil {
+				in[i][j] = &list[k]
+			}
+		}
+	}
+	for i := range out {
+		mergeEverywhere(&out[i], in[i], reason)
+	}
+	if len(out) > len(lists[0]) {
+		slices.SortStableFunc(out, func(a, b ecosystem.PublishedVersion) int {
+			c, _ := v.Compare(b.Version, a.Version)
+			return c
+		})
+	}
+	return out
+}
+
+// mergeEverywhere makes pv what all of in, the same version in each list, are
+// together.
+func mergeEverywhere(pv *ecosystem.PublishedVersion, in []*ecosystem.PublishedVersion, reason func(int, *ecosystem.PublishedVersion) string) {
+	compat := func(p *ecosystem.PublishedVersion) ecosystem.Compatibility {
+		if p == nil {
+			return ecosystem.Incompatible
+		}
+		return p.Compat
+	}
+	worst := compat(in[0])
+	for _, p := range in[1:] {
+		worst = worseCompat(worst, compat(p))
+	}
+	first, shared, warns := -1, true, true
+	var advisories []ecosystem.Advisory
+	for i, p := range in {
+		if p != nil {
+			pv.Unlisted = pv.Unlisted || p.Unlisted
+			pv.Deprecated = cmp.Or(pv.Deprecated, p.Deprecated)
+			advisories = appendAdvisories(advisories, p.Advisories)
+		}
+		if compat(p) == worst {
+			warns = warns && p != nil && p.WarnOnly
+			if first < 0 {
+				first = i
+			}
+		}
+		shared = shared && p != nil && in[0] != nil && p.Compat == in[0].Compat && p.Reason == in[0].Reason
+	}
+	pv.Compat, pv.WarnOnly, pv.Advisories = worst, worst == ecosystem.Incompatible && warns, advisories
+	if !shared {
+		pv.Reason = ""
+		if worst.Disqualifies() || worst == ecosystem.Dropped {
+			pv.Reason = reason(first, in[first])
+		}
+	}
 }
 
 // unionSorted is a and b's members, sorted, in a new slice.

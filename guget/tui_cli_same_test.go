@@ -221,9 +221,7 @@ func TestAddOffersNoProjectThatCannotTakeTheName(t *testing.T) {
 		if code, _, stderr := runHermetic(t, "add", "zod", "--ecosystem", "maven", "--project", root); code == ExitSuccess || strings.Contains(stderr, "no project here") {
 			t.Errorf("--ecosystem maven: code %d: %s", code, stderr)
 		}
-		g := versionsToAdd(t, root, "", "zod", "")
-		g.press("enter")
-		g.settle()
+		g := resultToAdd(t, root, "", "zod", "")
 		var offered []string
 		for _, item := range g.m.ecoChoice.items {
 			offered = append(offered, filepath.ToSlash(item.note))

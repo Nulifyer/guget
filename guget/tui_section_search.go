@@ -32,10 +32,22 @@ func (m *App) openSearch() ui.Effect {
 		// them; ctrl+t changes that for this search.
 		prerelease: m.updateTarget.AlwaysPrerelease(),
 	}
+	m.eco.placesRequest = 0 // an add still looking for its places ends
 	m.search.input.Reset()
 	m.search.active = true
 	m.ctx.StatusLine = ""
 	return m.search.input.Focus()
+}
+
+// reopenSearch goes back to the search that an add came from, with what it
+// found. Sources that had not answered when it closed are asked again.
+func (m *App) reopenSearch() ui.Effect {
+	s := &m.search
+	s.active, s.fetchingVersion = true, false
+	if len(s.pending) > 0 {
+		return ui.Batch(s.input.Focus(), s.researchQuery())
+	}
+	return s.input.Focus()
 }
 
 func (s *packageSearch) closeOverlay() {
@@ -190,7 +202,8 @@ func (s *packageSearch) cycleEcosystem(delta int) ui.Effect {
 
 func (s *packageSearch) resultCount() int { return len(s.ecoResults) }
 
-// chooseEcoResult adds the result under the cursor: its versions next. When
+// chooseEcoResult adds the result under the cursor: its projects or its
+// versions next (chooseAddTargets). When
 // the selected project has the package, it can only go to another section, so
 // the project's places come first. AddPlaces may read the manifest, so it runs
 // in an effect.
@@ -223,11 +236,11 @@ func (s *packageSearch) alreadyInProject(name string) ui.Effect {
 	return s.app.errorStatus("▲ " + name + " is in project")
 }
 
-// versionsOf opens the version picker for a chosen result.
+// versionsOf goes on to the projects and versions of a chosen result.
 func (s *packageSearch) versionsOf(selected ecoSearchResult) ui.Effect {
 	s.app.eco.addFrom = s.chosenSource()
 	s.app.eco.addSource, s.app.eco.addSourceName = selected.Source, selected.SourceName
-	return s.app.awaitEcoPackage("add", packageRow{}, selected.project, selected.Source, selected.Name)
+	return s.app.chooseAddTargets(selected.Name, selected.Source, selected.project.project.Ecosystem)
 }
 
 func (s *packageSearch) HandleKey(msg ui.KeyEvent) ui.Effect {

@@ -222,5 +222,8 @@ matching that text.
 - `Esc` no longer quits. It closes a view, stops a running command, or clears
   the status row. `q` and `Ctrl+C` quit.
 - `Ctrl+U` updates every outdated package the list shows, after one question.
+- `/` on All Projects asks for the projects before the version, so the version
+  list fits all of them. In v1.12.0 the version came first. `Esc` goes back one
+  step.
 - `a` and `A` do nothing. Press `v` to pick a version past the update target.
 - `T` draws the [package graph](tui.md#browse-dependencies-and-release-notes).

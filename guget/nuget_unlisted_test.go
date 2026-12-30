@@ -44,7 +44,7 @@ func TestNothingChoosesAnUnlistedVersion(t *testing.T) {
 		t.Errorf("u offers %q", to)
 	}
 	for id, want := range map[string]string{"New": "1.5.0", "Pre": "1.0.0-beta", "Gone": ""} {
-		info, err := packageForAdd(t.Context(), m.eco.projects[0], "", id, "")
+		info, _, err := packageForAdd(t.Context(), newAddRequest(id, "", m.eco.projects[:1]), m.eco.projects)
 		if err != nil {
 			t.Fatal(err)
 		}

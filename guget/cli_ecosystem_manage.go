@@ -124,11 +124,8 @@ func (r *cliRuntime) planEcoAddCommand(ctx context.Context, inv *cliInvocation, 
 		if policy.ChecksCompatibility() {
 			limits.read(projects)
 		}
-		offer, passed, reason := limits.choose(infos, policy)
-		if offer.Update == "" && reason != "" && req.leaveUnfit(&limits, policy) {
-			targets, infos = req.targets, req.infos
-			offer, passed, reason = limits.choose(infos, policy)
-		}
+		offer, passed, reason := req.choose(&limits, policy)
+		targets, infos = req.targets, req.infos
 		version = offer.Update
 		switch {
 		case ctx.Err() != nil:

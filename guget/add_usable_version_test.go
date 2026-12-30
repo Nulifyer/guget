@@ -327,7 +327,7 @@ func TestAddLeavesAVersionWhoseDependencyIsMissing(t *testing.T) {
 			}
 			root = work.write(t)
 			g := newGoldenApp(t, root, 200, 40)
-			info, err := packageForAdd(t.Context(), g.m.eco.projects[0], "", tc.pkg, "")
+			info, _, err := packageForAdd(t.Context(), newAddRequest(tc.pkg, "", g.m.eco.projects[:1]), g.m.eco.projects)
 			if err != nil || info.AddVersion != tc.want {
 				t.Errorf("/ opens on %q: %v", info.AddVersion, err)
 			}

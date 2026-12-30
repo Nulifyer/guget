@@ -72,3 +72,36 @@ func BenchmarkCommonVersions(b *testing.B) {
 		commonVersions(v, assessments)
 	}
 }
+
+func TestEveryVersionMergesWhatEachListSays(t *testing.T) {
+	v := npm.Versioning{}
+	pv := func(version string, compat ecosystem.Compatibility, reason string) ecosystem.PublishedVersion {
+		return ecosystem.PublishedVersion{Version: version, Compat: compat, Reason: reason}
+	}
+	advisory := ecosystem.Advisory{ID: "GHSA-1"}
+	one := []ecosystem.PublishedVersion{pv("3.0.0", ecosystem.Incompatible, "same"), pv("2.0.0", ecosystem.Compatible, ""), pv("1.0.0", ecosystem.Compatible, "")}
+	two := []ecosystem.PublishedVersion{pv("3.0.0", ecosystem.Incompatible, "same"), pv("2.5.0", ecosystem.Compatible, ""), pv("2.0.0", ecosystem.Incompatible, "why"), pv("1.0.0", ecosystem.Compatible, "")}
+	two[2].WarnOnly, two[3].Advisories, two[3].Deprecated = true, []ecosystem.Advisory{advisory}, "old"
+	got := EveryVersion(v, [][]ecosystem.PublishedVersion{one, two}, func(i int, pv *ecosystem.PublishedVersion) string {
+		if pv == nil {
+			return fmt.Sprintf("%d lacks it", i)
+		}
+		return fmt.Sprintf("%d: %s", i, pv.Reason)
+	})
+	var said []string
+	for _, pv := range got {
+		said = append(said, fmt.Sprintf("%s %s %q %t %d %q", pv.Version, pv.Compat, pv.Reason, pv.WarnOnly, len(pv.Advisories), pv.Deprecated))
+	}
+	want := []string{
+		`3.0.0 incompatible "same" false 0 ""`,
+		`2.5.0 incompatible "0 lacks it" false 0 ""`,
+		`2.0.0 incompatible "1: why" true 0 ""`,
+		`1.0.0 compatible "" false 1 "old"`,
+	}
+	if !slices.Equal(said, want) {
+		t.Errorf("got\n%s\nwant\n%s", strings.Join(said, "\n"), strings.Join(want, "\n"))
+	}
+	if one[1].Compat != ecosystem.Compatible || len(one[2].Advisories) != 0 {
+		t.Error("the lists changed")
+	}
+}

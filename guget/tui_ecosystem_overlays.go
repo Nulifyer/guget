@@ -2,6 +2,7 @@ package main
 
 import (
 	"cmp"
+	"fmt"
 	"slices"
 	"strings"
 	"time"
@@ -18,14 +19,17 @@ type ecoVersionPicker struct {
 	info        ecosystem.PackageInfo
 	versioning  ecosystem.Versioning
 	cursor      int
-	// row is the package v changes; addMode adds instead, from source's
-	// registries to targets (nil: choose the projects).
+	// row is the package v changes; addMode adds instead, to targets.
 	row     packageRow
 	addMode bool
 	source  *ecoProject
 	targets []*ecoProject
-	// marking is set while the versions' advisories are looked up.
-	marking bool
+	// marking is set while the versions' advisories are looked up, which
+	// askMarks starts for an add.
+	marking  bool
+	askMarks func() ui.Effect
+	// back opens the step before this one of an add (esc).
+	back func() ui.Effect
 }
 
 func newEcoVersionPicker(m *App, info ecosystem.PackageInfo, source *ecoProject) ecoVersionPicker {
@@ -92,7 +96,7 @@ func unusableWords(v ecosystem.PublishedVersion) string {
 
 func (s *ecoVersionPicker) FooterKeys() []kv {
 	if s.addMode {
-		return []kv{{"↑↓", "nav"}, {"enter", "add"}, {"esc", "close"}}
+		return []kv{{"↑↓", "nav"}, {"enter", "add"}, {"esc", "back"}}
 	}
 	return []kv{{"↑↓", "nav"}, {"enter", "select"}, {"u/U", "update/all"}, {"esc", "close"}}
 }
@@ -106,7 +110,9 @@ func (s *ecoVersionPicker) HandleKey(msg ui.KeyEvent) ui.Effect {
 		s.Resize(-4)
 	case "]":
 		s.Resize(4)
-	case "esc", "q":
+	case "esc":
+		return goBack(s.closeOverlay, s.back)
+	case "q":
 		s.closeOverlay()
 	case "up", "k":
 		if s.cursor > 0 {
@@ -132,6 +138,23 @@ func (s *ecoVersionPicker) HandleKey(msg ui.KeyEvent) ui.Effect {
 	return nil
 }
 
+// goBack closes an overlay and opens the step of an add before it, if any.
+func goBack(closeOverlay func(), back func() ui.Effect) ui.Effect {
+	closeOverlay()
+	if back == nil {
+		return nil
+	}
+	return back()
+}
+
+// stepCloseRegion is overlayCloseRegion for a step of an add: [×] ends the
+// add, as q does, where esc goes back a step.
+func stepCloseRegion(outerW int, handle func(ui.KeyEvent) ui.Effect) mouseRegion {
+	region := overlayCloseRegion(outerW, handle)
+	region.click = keyMouseHandler(handle, 'q')
+	return region
+}
+
 func (s *ecoVersionPicker) choose(scope actionScope) ui.Effect {
 	m := s.app
 	if !m.canMutate() {
@@ -141,12 +164,18 @@ func (s *ecoVersionPicker) choose(scope actionScope) ui.Effect {
 		return nil
 	}
 	version := s.info.Versions[s.cursor].Version
-	addMode, row, source, targets, name := s.addMode, s.row, s.source, s.targets, s.info.Name
+	was := *s
 	s.closeOverlay()
-	if addMode {
-		return m.chooseEcoKind(name, version, source, targets)
+	if !was.addMode {
+		return m.applyEcoVersion(was.row, version, scope)
 	}
-	return m.applyEcoVersion(row, version, scope)
+	return m.chooseEcoKind(was.info.Name, version, was.targets, func() ui.Effect {
+		m.ecoPicker = was
+		if was.marking {
+			return was.askMarks() // their answer may have come meanwhile
+		}
+		return nil
+	})
 }
 
 // rows are the lines of the list: an index into info.Versions, or ^i for
@@ -214,10 +243,14 @@ func (s *ecoVersionPicker) tildeWords() []string {
 	return words
 }
 
+// maxAddLeft is how many of the projects an add's version is not for the
+// picker names.
+const maxAddLeft = 2
+
 func (s *ecoVersionPicker) Render() string {
 	w := s.Width()
 	innerW := w - 6
-	regions := []mouseRegion{overlayCloseRegion(w, s.HandleKey)}
+	regions := []mouseRegion{stepCloseRegion(w, s.HandleKey)}
 	versions := s.info.Versions
 	name := s.info.Name
 	if name == "" && s.row.eco != nil {
@@ -242,6 +275,12 @@ func (s *ecoVersionPicker) Render() string {
 			limit = "no version fits; " + limit
 		}
 		lines = append(lines, detailMarked(styleYellow.Render("!"), styleYellow.Render(limit), innerW)...)
+	}
+	for _, left := range s.info.AddLeft[:min(maxAddLeft, len(s.info.AddLeft))] {
+		lines = append(lines, detailMarked(styleYellow.Render("!"), styleYellow.Render(left), innerW)...)
+	}
+	if more := len(s.info.AddLeft) - maxAddLeft; more > 0 {
+		lines = append(lines, styleMuted.Render(fmt.Sprintf("  and %s", plural(more, "other project"))))
 	}
 	if len(s.info.Unanswered) > 0 {
 		lines = append(lines, truncateStyled(styleYellow.Render("? "+unansweredHead(s.info.Unanswered))+styleMuted.Render("  versions may be missing"), innerW))
@@ -351,12 +390,15 @@ func (s *ecoVersionPicker) Render() string {
 	if !compact {
 		lines = append(append(append(lines, ""), legend...), "")
 	}
-	action := "Apply"
+	action, cancel := "Apply", "Cancel"
 	if s.addMode {
 		action = "Add"
 	}
+	if s.back != nil {
+		cancel = "Back"
+	}
 	buttonLine, buttonRegions := renderOverlayButtons(innerW, len(lines), s.HandleKey,
-		overlayButton{label: "Cancel", code: ui.KeyEscape},
+		overlayButton{label: cancel, code: ui.KeyEscape},
 		overlayButton{label: action, code: ui.KeyEnter},
 	)
 	lines = append(lines, buttonLine)
@@ -381,6 +423,12 @@ type ecoChooser struct {
 	// picker does; otherwise enter chooses the one under the cursor.
 	multi  bool
 	choose func(chosen []int) ui.Effect
+	// back opens the step before this one (esc).
+	back func() ui.Effect
+	// waits keeps the list open, fetching, until what choose looks up for the
+	// next step is there, or problem says why it is not.
+	waits, fetching bool
+	problem         string
 }
 
 type ecoChoiceItem struct {
@@ -404,19 +452,32 @@ func newEcoChooser(m *App, title, subtitle string, items []ecoChoiceItem, multi 
 }
 
 func (s *ecoChooser) FooterKeys() []kv {
-	if s.multi {
-		return []kv{{"↑↓", "nav"}, {"space", "toggle"}, {"a", "all"}, {"enter", "confirm"}, {"esc", "cancel"}}
+	esc := kv{"esc", "cancel"}
+	if s.back != nil {
+		esc = kv{"esc", "back"}
 	}
-	return []kv{{"↑↓", "nav"}, {"enter", "select"}, {"esc", "cancel"}}
+	if s.multi {
+		return []kv{{"↑↓", "nav"}, {"space", "toggle"}, {"a", "all"}, {"enter", "confirm"}, esc}
+	}
+	return []kv{{"↑↓", "nav"}, {"enter", "select"}, esc}
 }
 
 func (s *ecoChooser) HandleKey(msg ui.KeyEvent) ui.Effect {
+	if s.fetching && !slices.Contains([]string{"[", "]", "esc", "q"}, msg.String()) {
+		return nil
+	}
 	switch msg.String() {
 	case "[":
 		s.Resize(-4)
 	case "]":
 		s.Resize(4)
-	case "esc", "q":
+	case "esc":
+		if s.fetching {
+			s.fetching, s.app.eco.awaiting = false, ecoAwait{}
+			return nil
+		}
+		return goBack(s.closeOverlay, s.back)
+	case "q":
 		s.closeOverlay()
 	case "up", "k":
 		if s.cursor > 0 {
@@ -452,6 +513,10 @@ func (s *ecoChooser) HandleKey(msg ui.KeyEvent) ui.Effect {
 			chosen = []int{s.cursor}
 		}
 		choose := s.choose
+		if s.waits && len(chosen) > 0 {
+			s.fetching, s.problem = true, ""
+			return choose(chosen)
+		}
 		s.closeOverlay()
 		if len(chosen) == 0 {
 			return s.app.errorStatus("Nothing selected")
@@ -464,7 +529,7 @@ func (s *ecoChooser) HandleKey(msg ui.KeyEvent) ui.Effect {
 func (s *ecoChooser) Render() string {
 	w := s.Width()
 	innerW := w - 6
-	regions := []mouseRegion{overlayCloseRegion(w, s.HandleKey)}
+	regions := []mouseRegion{stepCloseRegion(w, s.HandleKey)}
 	lines := []string{
 		overlayTitleLine(s.title, innerW),
 		styleSubtle.Render(truncate(s.subtitle, innerW)),
@@ -479,9 +544,20 @@ func (s *ecoChooser) Render() string {
 		lines = append(lines, styleBorder.Render(strings.Repeat("─", innerW)))
 	}
 	rowStart := len(lines)
-	maxVisible := max(1, min(16, s.app.overlayHeight()-rowStart-trailingLines-4))
+	var below []string
+	if s.problem != "" {
+		below = detailMarked(styleRed.Render(glyph("✗")), styleRed.Render(s.problem), innerW)
+		if len(below) > 3 {
+			below = cutLines(below, 3, innerW)
+		}
+	}
+	maxVisible := max(1, min(16, s.app.overlayHeight()-rowStart-trailingLines-len(below)-4))
 	start := max(0, s.cursor-maxVisible+1)
 	end := min(len(s.items), start+maxVisible)
+	if s.fetching {
+		end = start
+		below = []string{s.app.ctx.Spinner.View() + " " + styleAccent.Render("Fetching package info...")}
+	}
 	for i := start; i < end; i++ {
 		item := s.items[i]
 		prefix := "  "
@@ -519,15 +595,19 @@ func (s *ecoChooser) Render() string {
 			},
 		})
 	}
+	lines = append(lines, below...)
 	if !compact {
 		lines = append(lines, "")
 	}
-	label := "Select"
-	if s.multi {
+	label, cancel := "Select", "Cancel"
+	if s.multi && !s.waits {
 		label = "Add"
 	}
+	if s.back != nil {
+		cancel = "Back"
+	}
 	buttonLine, buttonRegions := renderOverlayButtons(innerW, len(lines), s.HandleKey,
-		overlayButton{label: "Cancel", code: ui.KeyEscape},
+		overlayButton{label: cancel, code: ui.KeyEscape},
 		overlayButton{label: label, code: ui.KeyEnter},
 	)
 	lines = append(lines, buttonLine)
