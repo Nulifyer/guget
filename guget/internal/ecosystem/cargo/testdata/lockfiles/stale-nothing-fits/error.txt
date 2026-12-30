@@ -1,0 +1,13 @@
+    Updating `fake` index
+error: failed to select a version for `c`.
+    ... required by package `b v1.0.0`
+    ... which satisfies dependency `b = "=1.0.0"` of package `app v0.1.0 (/work)`
+versions that meet the requirements `=1.0.0` are: 1.0.0
+
+all possible versions conflict with previously selected packages
+
+  previously selected package `c v1.1.0`
+    ... which satisfies dependency `c = "=1.1.0"` of package `a v2.0.0`
+    ... which satisfies dependency `a = "^2.0.0"` of package `app v0.1.0 (/work)`
+
+failed to select a version for `c` which could resolve this conflict

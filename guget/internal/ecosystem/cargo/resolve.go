@@ -11,9 +11,8 @@ import (
 // (resolver/mod.rs, dep_cache.rs, context.rs, version_prefs.rs and
 // ops/resolve.rs at cargo 0.101.0), for registry and workspace packages:
 // the same order of work, the same candidates in the same order, and the
-// same features. Where Cargo would backtrack, the resolver stops
-// (errBacktrack): the result would depend on Cargo's search, which it
-// does not repeat.
+// same features. Where Cargo would backtrack, resolve stops
+// (errBacktrack), and the write goes on with Cargo's search (search.go).
 
 // pkgSummary is one package as the resolver sees it: a workspace member,
 // or one version from a registry index.
@@ -157,6 +156,8 @@ type depsFrame struct {
 	siblings []depInfo
 	next     int
 	time     int
+	// by is the search's decision that asked for these dependencies.
+	by int
 }
 
 func (f *depsFrame) minCandidates() int {
@@ -192,6 +193,8 @@ type resolution struct {
 	// was picked from.
 	lax     *laxity
 	choices map[*pkgSummary][]*pkgSummary
+	// search is set for Cargo's search, which takes steps back.
+	search *search
 }
 
 // resolve activates every member with all its features, then their
@@ -199,22 +202,16 @@ type resolution struct {
 // does. pending is set when an index file was missing: the result is then
 // incomplete and the caller fetches what it lacked and resolves again.
 func resolve(q queryer, members []*pkgSummary, lax *laxity) (*resolution, error) {
-	r := &resolution{q: q, lax: lax, choices: map[*pkgSummary][]*pkgSummary{}, activations: map[string]*pkgSummary{}, features: map[string]map[string]bool{},
-		links: map[string]string{}, edges: map[*pkgSummary][]*pkgSummary{}}
-	for _, m := range members {
-		frame, err := r.activate(nil, nil, m, nil, true)
-		if err != nil {
-			return r, err
-		}
-		if frame != nil {
-			r.push(frame)
-		}
+	r := newResolution(q, lax)
+	if err := r.activateMembers(members); err != nil {
+		return r, err
 	}
 	for {
-		parent, info, ok := r.popMostConstrained()
+		from, info, ok := r.popMostConstrained()
 		if !ok {
 			return r, nil
 		}
+		parent := from.parent
 		activated := false
 		for _, cand := range info.candidates {
 			if r.lax.rejects(cand) {
@@ -264,6 +261,25 @@ func resolve(q queryer, members []*pkgSummary, lax *laxity) (*resolution, error)
 	}
 }
 
+func newResolution(q queryer, lax *laxity) *resolution {
+	return &resolution{q: q, lax: lax, choices: map[*pkgSummary][]*pkgSummary{}, activations: map[string]*pkgSummary{}, features: map[string]map[string]bool{},
+		links: map[string]string{}, edges: map[*pkgSummary][]*pkgSummary{}}
+}
+
+func (r *resolution) activateMembers(members []*pkgSummary) error {
+	for _, m := range members {
+		frame, err := r.activate(nil, nil, m, nil, true)
+		if err != nil {
+			return err
+		}
+		if frame != nil {
+			frame.by = noDecision
+			r.push(frame)
+		}
+	}
+	return nil
+}
+
 // errConflict is a candidate Cargo would skip at activation: it lacks a
 // feature asked of it.
 var errConflict = errors.New("conflict")
@@ -277,7 +293,7 @@ func (r *resolution) push(f *depsFrame) {
 // popMostConstrained takes the next dependency of the frame whose next
 // dependency has the fewest candidates, the oldest frame first among
 // equals; frames with nothing left are dropped.
-func (r *resolution) popMostConstrained() (*pkgSummary, depInfo, bool) {
+func (r *resolution) popMostConstrained() (*depsFrame, depInfo, bool) {
 	for {
 		best := -1
 		for i, f := range r.frames {
@@ -300,7 +316,7 @@ func (r *resolution) popMostConstrained() (*pkgSummary, depInfo, bool) {
 		}
 		info := f.siblings[f.next]
 		f.next++
-		return f.parent, info, true
+		return f, info, true
 	}
 }
 
@@ -358,6 +374,13 @@ func (r *resolution) activate(parent *pkgSummary, dep *resolveDep, cand *pkgSumm
 		}
 		r.activations[cand.slot()] = cand
 		r.order = append(r.order, cand)
+		r.search.onUndo(func() {
+			if r.links[cand.links] == cand.id() {
+				delete(r.links, cand.links)
+			}
+			delete(r.activations, cand.slot())
+			r.order = r.order[:len(r.order)-1]
+		})
 	}
 	r.link(parent, cand)
 	if len(used) > 0 {
@@ -367,7 +390,10 @@ func (r *resolution) activate(parent *pkgSummary, dep *resolveDep, cand *pkgSumm
 			r.features[cand.id()] = have
 		}
 		for f := range used {
-			have[f] = true
+			if !have[f] {
+				have[f] = true
+				r.search.onUndo(func() { delete(have, f) })
+			}
 		}
 	}
 	return frame, nil
@@ -383,6 +409,7 @@ func (r *resolution) link(parent, child *pkgSummary) {
 		}
 	}
 	r.edges[parent] = append(r.edges[parent], child)
+	r.search.onUndo(func() { r.edges[parent] = r.edges[parent][:len(r.edges[parent])-1] })
 }
 
 // resolveFeatures is Cargo's resolve_features: the features s turns on

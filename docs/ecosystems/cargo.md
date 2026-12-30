@@ -437,6 +437,10 @@ their versions; crates nothing needs any more are dropped. An update inside
 the requirement is `cargo update -p serde@1.0.193 --precise 1.0.200`, and
 changes only `Cargo.lock`. Cargo's cache waits for `r`.
 
+When entries of the old `Cargo.lock` conflict with the edit, Guget moves them
+as Cargo does. The log names the crates that moved: `Cargo.lock: old entries
+removed to resolve: c`.
+
 A version you pick with `v` or `--version` goes into the requirement as you
 name it, also inside the requirement: with `log = "0.4.20"`, `guget update log
 --version 0.4.25` writes `log = "0.4.25"` and locks 0.4.25. A requirement that
@@ -466,7 +470,8 @@ Guget leaves `Cargo.lock` to the restore when:
   it;
 - a registry, or what replaces crates.io, is not a sparse index;
 - a `min-publish-age` is set;
-- the resolution needs Cargo's backtracking;
+- no versions fit together, which Cargo refuses too, or Guget finds none
+  among the first 50,000 it tries;
 - a new version needs a Rust newer than Guget knows the toolchain has.
   Setting `rust-version` tells it.
 

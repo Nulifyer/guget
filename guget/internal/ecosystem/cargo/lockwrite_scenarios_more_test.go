@@ -291,10 +291,9 @@ winapi = "0.3"
 			crate("c 1.0.0"), crate("c 1.1.0 late"), crate("c 1.2.0 late"),
 			crate("d 1.0.0", "c =1.0.0"), crate("d 1.1.0 late", "c ^1.1"),
 		},
-		files:  map[string]string{"Cargo.toml": pkgToml("app", "0.1.0", "\n[dependencies]\na = \"1\"\nb = \"1\"\n")},
-		edits:  map[string]string{"Cargo.toml": pkgToml("app", "0.1.0", "\n[dependencies]\na = \"1\"\nb = \"1.1.0\"\n")},
-		moves:  pin("b", "1.1.0"),
-		refuse: "backtracking",
+		files: map[string]string{"Cargo.toml": pkgToml("app", "0.1.0", "\n[dependencies]\na = \"1\"\nb = \"1\"\n")},
+		edits: map[string]string{"Cargo.toml": pkgToml("app", "0.1.0", "\n[dependencies]\na = \"1\"\nb = \"1.1.0\"\n")},
+		moves: pin("b", "1.1.0"),
 	},
 	{
 		name:   "precise-outside-requirement",

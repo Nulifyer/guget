@@ -103,7 +103,7 @@ var pickedScenarios = []lockScenario{
 		edits:   map[string]string{"Cargo.toml": logToml("app", "0.4.20", "lib = \"1\"\n")},
 		moves:   picked("log", "0.4.20"),
 		precise: precise("log", "0.4.20"),
-		refuse:  "backtracking",
+		refuse:  "no versions fit together",
 	},
 	{
 		name:    "picked-lower-two-series",

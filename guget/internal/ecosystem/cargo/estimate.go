@@ -21,8 +21,8 @@ import (
 // or no longer fits, with the resolver that writes Cargo.lock
 // (resolve.go). Nothing is written, so where a write stops, an estimate
 // settles for less: a package guget cannot look up is as Cargo.lock has
-// it, or has no version, and a conflict is settled by trying the other
-// versions rather than by Cargo's own search.
+// it, or has no version, and a conflict Cargo's search finds no way out of
+// is settled for the versions closest to fitting.
 
 // estimateFetches bounds an estimate's simultaneous index requests: it
 // asks for every crate the lockfile names, and shows nothing until then.
@@ -155,6 +155,12 @@ func (w *lockWriter) estimate(ctx context.Context, prev *lockPrev) (*resolution,
 		}
 		q.missing = map[string]bool{}
 		res, err := resolve(q, q.members, lax)
+		if errors.Is(err, errRetry) && tries == 0 && len(q.missing) == 0 {
+			// Cargo's own answer, where there is one.
+			if found, err := resolveSearching(q, q.members); err == nil && len(q.missing) == 0 {
+				return found, q, nil
+			}
+		}
 		switch {
 		case len(q.missing) > 0:
 			if err := w.fetch(ctx, q.missing); err != nil {

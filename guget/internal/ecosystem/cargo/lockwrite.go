@@ -14,6 +14,7 @@ import (
 
 	"github.com/nulifyer/guget/internal/ecosystem"
 	"github.com/nulifyer/guget/internal/edit"
+	"github.com/nulifyer/guget/internal/logging"
 )
 
 var _ ecosystem.LockWriter = (*Adapter)(nil)
@@ -45,7 +46,7 @@ func (a *Adapter) WriteLock(ctx context.Context, lockfile string, changes []edit
 		}
 		return os.ReadFile(path)
 	}
-	after, held, err := a.writeCargoLock(ctx, lockfile, read, moves)
+	after, held, gaveWay, err := a.writeCargoLock(ctx, lockfile, read, moves)
 	var refused *errLockRefused
 	var format *errLockFormat
 	switch {
@@ -53,10 +54,15 @@ func (a *Adapter) WriteLock(ctx context.Context, lockfile string, changes []edit
 		return edit.Change{}, nil, false, refused.why, nil
 	case errors.As(err, &format):
 		return edit.Change{}, nil, false, format.why, nil
+	case errors.Is(err, errNoFit):
+		return edit.Change{}, nil, false, err.Error(), nil
 	case errors.Is(err, errBacktrack):
-		return edit.Change{}, nil, false, "the resolution needs Cargo's backtracking", nil
+		return edit.Change{}, nil, false, fmt.Sprintf("no versions that fit together among the first %d tried", searchSteps), nil
 	case err != nil:
 		return edit.Change{}, nil, false, "", err
+	}
+	if len(gaveWay) > 0 {
+		logging.Info("%s: old entries removed to resolve: %s", filepath.Base(lockfile), strings.Join(gaveWay, ", "))
 	}
 	if string(after) == string(before) {
 		return edit.Change{}, held, true, "", nil
@@ -73,25 +79,27 @@ func (a *Adapter) WriteLock(ctx context.Context, lockfile string, changes []edit
 // version, run in order on the lockfile the previous one left; without
 // one, it is Cargo's own resolution of the edited manifests, which keeps
 // every locked version it can (cargo update --workspace), and then cargo
-// update --precise for each version the user picked.
-func (a *Adapter) writeCargoLock(ctx context.Context, lockfile string, read readFunc, moves []ecosystem.LockMove) ([]byte, []string, error) {
+// update --precise for each version the user picked. held says which moves
+// stay short, and gaveWay which crates' old entries gave way.
+func (a *Adapter) writeCargoLock(ctx context.Context, lockfile string, read readFunc, moves []ecosystem.LockMove) (_ []byte, held, gaveWay []string, _ error) {
 	lockData, err := read(lockfile)
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, nil, err
 	}
 	doc, err := parseLock(lockData)
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, nil, err
 	}
 	dir := filepath.Dir(lockfile)
 	w, err := a.newLockWriter(dir, read, false)
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, nil, err
 	}
-	prev, err := w.previous(doc)
+	first, err := w.previous(doc)
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, nil, err
 	}
+	prev := first
 	ran := false
 	for _, m := range moves {
 		if !m.Refresh {
@@ -99,12 +107,12 @@ func (a *Adapter) writeCargoLock(ctx context.Context, lockfile string, read read
 		}
 		ran = true
 		if prev, err = w.precise(ctx, prev, m.Name, m.Version); err != nil {
-			return nil, nil, err
+			return nil, nil, nil, err
 		}
 	}
 	if !ran {
 		if prev, err = w.run(ctx, prev, nil, nil, w.restore); err != nil {
-			return nil, nil, err
+			return nil, nil, nil, err
 		}
 	}
 	var stays []string
@@ -113,7 +121,7 @@ func (a *Adapter) writeCargoLock(ctx context.Context, lockfile string, read read
 			continue
 		}
 		next, err := w.precise(ctx, prev, m.Name, m.Version)
-		if errors.Is(err, errBacktrack) {
+		if errors.Is(err, errNoFit) {
 			// Cargo refuses a version another requirement leaves out.
 			if note := w.heldBy(prev, m); note != "" {
 				stays = append(stays, note)
@@ -121,15 +129,42 @@ func (a *Adapter) writeCargoLock(ctx context.Context, lockfile string, read read
 			}
 		}
 		if err != nil {
-			return nil, nil, err
+			return nil, nil, nil, err
 		}
 		prev = next
 	}
 	out, err := w.encode(doc, lockData, prev)
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, nil, err
 	}
-	return out, append(stays, w.held(prev, moves)...), nil
+	return out, append(stays, w.held(prev, moves)...), rebuilt(first, prev, moves), nil
+}
+
+// rebuilt names the crates whose locked version gave way to another one
+// though no move asked for it.
+func rebuilt(before, after *lockPrev, moves []ecosystem.LockMove) []string {
+	was, is, skip := map[string]bool{}, map[string]bool{}, map[string]bool{}
+	for _, m := range moves {
+		skip[m.Name] = true
+	}
+	for _, p := range before.pkgs {
+		was[p.id()] = true
+	}
+	fresh := map[string]bool{} // crates locked at a version they did not have
+	for _, p := range after.pkgs {
+		is[p.id()] = true
+		if !was[p.id()] {
+			fresh[p.name] = true
+		}
+	}
+	var out []string
+	for _, p := range before.pkgs {
+		if p.member == nil && !is[p.id()] && fresh[p.name] && !skip[p.name] {
+			skip[p.name] = true
+			out = append(out, p.name)
+		}
+	}
+	return out
 }
 
 // heldBy says which requirement keeps the crate m names at the version prev
@@ -433,12 +468,10 @@ func (w *lockWriter) previous(doc *lockDoc) (*lockPrev, error) {
 					p.member = m
 				}
 			}
-			if p.member == nil && w.lax {
+			if p.member == nil {
+				// Cargo drops it, and what only it needed.
 				gone[p] = true
 				continue
-			}
-			if p.member == nil {
-				return nil, refuse("Cargo.lock lists %s, which is not a path package of the workspace", e.name)
 			}
 			p.source = p.member.source
 		case w.lax:
@@ -519,13 +552,19 @@ func (w *lockWriter) run(ctx context.Context, prev *lockPrev, avoid *prevPkg, mo
 		}
 		q.missing = map[string]bool{}
 		res, err := resolve(q, q.members, nil)
+		if len(q.missing) == 0 && errors.Is(err, errBacktrack) {
+			why := err
+			if res, err = resolveSearching(q, q.members); errors.Is(err, errNoFit) {
+				err = fmt.Errorf("%w: %s", errNoFit, strings.TrimPrefix(why.Error(), errBacktrack.Error()+": "))
+			}
+		}
 		if len(q.missing) == 0 {
 			if err != nil {
 				return nil, err
 			}
 			return w.result(prev, res)
 		}
-		if pass > 64 {
+		if pass > 256 {
 			return nil, refuse("the resolution did not settle")
 		}
 		if err := w.fetch(ctx, q.missing); err != nil {

@@ -17,7 +17,9 @@ import (
 
 // estimateDiffers are the comparisons where guget knowingly shows
 // something else than Cargo resolved, and why.
-var estimateDiffers = map[string]string{}
+var estimateDiffers = map[string]string{
+	"stale-other-member-keeps/outdated": "two's own requirements still fit Cargo.lock, so its graph is the lockfile's",
+}
 
 // TestEstimateMatchesCargo compares the graph guget resolves in memory
 // with the one Cargo wrote, over the recorded lockfile scenarios: for the
