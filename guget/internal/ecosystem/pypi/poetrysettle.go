@@ -212,10 +212,10 @@ func cappedSpec(spec string) bool {
 	})
 }
 
-// poetryRespec is a block's text once the version ranges in its
+// respec is a block's text once the version ranges in its
 // [package.dependencies] are now's instead of old's. ok is false when more
 // than the ranges differ, or a line is not as Poetry writes it.
-func poetryRespec(text string, old, now []string) (string, bool) {
+func (l *poetryLockFile) respec(text string, old, now []string) (string, bool) {
 	pairs, ok := respecs(pdmPlainRequires(old), pdmPlainRequires(now))
 	if !ok {
 		return text, false
@@ -229,8 +229,8 @@ func poetryRespec(text string, old, now []string) (string, bool) {
 	end := start + strings.Index(text[start:]+"\n\n", "\n\n")
 	section := "\n" + text[start:end]
 	for _, p := range pairs {
-		from, okFrom := poetryRange(p[0].spec)
-		to, okTo := poetryRange(p[1].spec)
+		from, okFrom := l.dependencyRange(p[0].spec)
+		to, okTo := l.dependencyRange(p[1].spec)
 		if okFrom && okTo && from == to {
 			continue
 		}
@@ -247,12 +247,15 @@ func poetryRespec(text string, old, now []string) (string, bool) {
 	return text[:start] + section[1:] + text[end:], true
 }
 
-// poetryRange is poetrySpec, with "*" for any version.
-func poetryRange(spec string) (string, bool) {
+// dependencyRange is spec as a dependency has it: "*" for any version, and
+// one version alone. ok is false for "!=" before Poetry 2.5, which wrote the
+// ranges around it.
+func (l *poetryLockFile) dependencyRange(spec string) (string, bool) {
 	if strings.TrimSpace(spec) == "" {
 		return "*", true
 	}
-	return poetrySpec(spec)
+	out, ok := l.spec(spec)
+	return strings.TrimPrefix(out, "=="), ok && (l.at(5) || !strings.Contains(out, "!="))
 }
 
 // newDependencies is the [package.dependencies] of the new package q. ok is
@@ -268,7 +271,7 @@ func (w *poetryWriter) newDependencies(q poetryReq, requires []string) (string, 
 		if err != nil || r.url != "" || r.marker != "" || len(r.extras) > 0 || b == nil || w.removed[dep] || lines[dep] != "" {
 			return "", false
 		}
-		spec, ok := poetryRange(r.spec)
+		spec, ok := w.lock.dependencyRange(r.spec)
 		if !ok || strings.Contains(b.text, "\nmarkers = ") || strings.Contains(b.text, "\noptional = true\n") || !w.inGroup(b, q.group) || strings.Contains(r.name, ".") {
 			return "", false
 		}

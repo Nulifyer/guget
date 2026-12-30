@@ -1077,7 +1077,7 @@ func (w *poetryWriter) write() (string, error) {
 			f := metas[b.name]
 			respec := !sameStrings(pdmPlainRequires(f.requires), pdmPlainRequires(f.requiresOld))
 			if respec && w.settled {
-				if swapped, ok := poetryRespec(text, f.requiresOld, f.requires); ok {
+				if swapped, ok := w.lock.respec(text, f.requiresOld, f.requires); ok {
 					text, respec = swapped, false
 				}
 			}
@@ -1276,7 +1276,7 @@ func (w *poetryWriter) replaceExtras(text string, requires []string) (string, bo
 		if !extraOnly(r) {
 			continue
 		}
-		extra, item, marker, ok := poetryExtra(r)
+		extra, item, marker, ok := w.lock.extra(r)
 		// Lock version 1.1 has an extra's name as written from Poetry 1.1,
 		// normalized from 1.2.
 		if !ok || w.lock.v1 && w.lock.minor < 3 && normalize(extra) != extra {
@@ -1323,10 +1323,10 @@ func (w *poetryWriter) replaceExtras(text string, requires []string) (string, bo
 // in, with at most one condition on the platform before it.
 var poetryExtraMarker = regexp.MustCompile(`^(?:\(?((?:platform_python_implementation|platform_system|sys_platform|os_name) (?:==|!=) "[A-Za-z0-9_]+")\)? and )?extra == "([A-Za-z0-9._-]+)"$`)
 
-// poetryExtra is requirement r as Poetry lists it for its extra:
+// extra is requirement r as Poetry lists it for its extra:
 // "h2 (>=4,<5)", and its marker without the extra. ok is false for a form
 // Poetry rewrites.
-func poetryExtra(r string) (extra, item, marker string, ok bool) {
+func (l *poetryLockFile) extra(r string) (extra, item, marker string, ok bool) {
 	q, err := parseRequirement(r)
 	if err != nil || q.url != "" || len(q.extras) > 0 {
 		return "", "", "", false
@@ -1337,7 +1337,7 @@ func poetryExtra(r string) (extra, item, marker string, ok bool) {
 	}
 	item = q.name
 	if q.spec != "" {
-		spec, ok := poetrySpec(q.spec)
+		spec, ok := l.spec(q.spec)
 		if !ok {
 			return "", "", "", false
 		}
@@ -1346,9 +1346,13 @@ func poetryExtra(r string) (extra, item, marker string, ok bool) {
 	return m[2], item, m[1], true
 }
 
-// poetrySpec is a specifier as Poetry writes it: its clauses by version,
-// without spaces. ok is false for a form Poetry rewrites.
-func poetrySpec(spec string) (string, bool) {
+// at reports whether Poetry 2.minor or later wrote the lock.
+func (l *poetryLockFile) at(minor int) bool { return !l.v1 && l.minor >= minor }
+
+// spec is a specifier as Poetry writes it: its clauses by version, without
+// spaces. Poetry 2.3 and later normalize each version (2.0a.0 is 2.0a0), and
+// 2.5 writes <3.0.dev0 as <3.0. ok is false for a form Poetry rewrites.
+func (l *poetryLockFile) spec(spec string) (string, bool) {
 	type clause struct {
 		text string
 		v    Version
@@ -1360,7 +1364,17 @@ func poetrySpec(spec string) (string, bool) {
 		if err != nil {
 			return "", false
 		}
+		if l.at(3) {
+			op := strings.TrimSuffix(c, strings.TrimLeft(c, "<>=!~"))
+			c = op + v.String()
+			if op == "<" && v.hasDev && v.dev == 0 && v.preL == "" && l.at(5) {
+				c = strings.TrimSuffix(c, ".dev0")
+			}
+		}
 		cs = append(cs, clause{c, v})
+	}
+	if len(cs) == 1 && strings.HasPrefix(cs[0].text, "==") && !strings.HasPrefix(cs[0].text, "===") {
+		return cs[0].text, true
 	}
 	sort.SliceStable(cs, func(i, j int) bool { return CompareVersions(cs[i].v, cs[j].v) < 0 })
 	texts := make([]string, len(cs))
