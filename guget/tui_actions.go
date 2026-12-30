@@ -84,6 +84,9 @@ func blockerConflict(b model.Blocker) string {
 	if b.Ceiling != "" {
 		return fmt.Sprintf("it needs %s %s, kept at %s (%s)", b.Name, b.Minimum, b.Ceiling, filepath.Base(b.Project))
 	}
+	if b.Asks != "" {
+		return fmt.Sprintf("%s allows %s only, installed %s (%s)", b.Asks, b.Limit, b.Requested, filepath.Base(b.Project))
+	}
 	if b.Minimum == "" && b.Limit != "" {
 		return fmt.Sprintf("%s %s allows %s only (%s)", b.Name, b.Requested, b.Limit, filepath.Base(b.Project))
 	}
@@ -122,7 +125,7 @@ func conflictIn(projects []*ecoProject, b model.Blocker) string {
 // stopConflict is conflictIn for a line that does not name the package that
 // would move, name, elsewhere.
 func stopConflict(projects []*ecoProject, name string, b model.Blocker) string {
-	if b.Lack != "" {
+	if b.Lack != "" || b.Asks != "" {
 		return name + " " + conflictIn(projects, b)
 	}
 	return conflictIn(projects, b)

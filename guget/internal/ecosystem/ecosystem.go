@@ -1032,6 +1032,16 @@ type UpdateLimiter interface {
 	Limits(project Project, dep int, to PublishedVersion) []Blocker
 }
 
+// UpperBounder is an UpdateLimiter that can say, from what it has read, which
+// packages a version of one allows only up to some version of theirs. Few do,
+// so it tells quickly that an update brings no limit.
+type UpperBounder interface {
+	UpdateLimiter
+	// UpperBounded are the names of the packages to of
+	// project.Dependencies[dep] may limit.
+	UpperBounded(project Project, dep int, to PublishedVersion) []string
+}
+
 // CompanionLimiter is an UpdateBlockers adapter that can also tell the
 // declarations u itself keeps below what another update needs, because
 // their newer versions are Dropped for the project. The compatible policies

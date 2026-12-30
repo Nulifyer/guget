@@ -34,12 +34,13 @@ type tooNew struct {
 func Settle(ws *Workspace, req SettleRequest) Settlement {
 	rows := rowMemo{}
 	s := settleLower(ws, req, rows)
-	if req.Needs == HoldBack {
-		s = liftLimits(ws, req, rows, s)
-		s.reasonsAfter(ws, req)
-	}
 	if req.Needs != IgnoreNeeds {
-		s.limitsAfter(ws, rows)
+		lim := &limiting{ws: ws, req: req, rows: rows}
+		s = lim.settle(s)
+		if req.Needs == HoldBack {
+			s.reasonsAfter(ws, req)
+		}
+		s.limitsAfter(ws, rows, lim.judged)
 	}
 	if !req.EveryProject && req.Needs == HoldBack {
 		s.passLinked(ws, req)

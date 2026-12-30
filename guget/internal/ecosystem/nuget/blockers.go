@@ -102,6 +102,25 @@ func (a *Adapter) Limits(project ecosystem.Project, dep int, to ecosystem.Publis
 	return out
 }
 
+// UpperBounded are the packages a dependency group of to bounds from above.
+func (a *Adapter) UpperBounded(project ecosystem.Project, dep int, to ecosystem.PublishedVersion) []string {
+	a.mu.Lock()
+	p, sources, err := a.parsed[project.Manifest], a.sources, a.sourcesErr
+	a.mu.Unlock()
+	if p == nil || err != nil {
+		return nil
+	}
+	info, want := a.cachedInfo(sources)(p, project.Dependencies[dep].Name), nugetversion.ParseSemVer(to.Version)
+	if info == nil {
+		return nil
+	}
+	at := slices.IndexFunc(info.Versions, func(v feed.PackageVersion) bool { return v.SemVer.Equal(want) })
+	if at < 0 {
+		return nil
+	}
+	return upperBoundedBy(&info.Versions[at])
+}
+
 // limitBlockers are the installed packages whose own dependencies cap the
 // move of packageID to want in every restore it reaches from the projects
 // sharing the declaration's version (ProjectGraph.Limits): a reference of
@@ -630,6 +649,9 @@ func limitsIn(p *msbuild.ParsedProject, frameworks []framework.TargetFramework, 
 			continue
 		}
 		need := Need{Name: ref.Name, Requested: requested, Limit: packageID + " " + limit, Project: p.FilePath}
+		if moved != nil && moved.To(p.FilePath, ref.Name) != "" {
+			at = 0 // the update leaves it there, whatever a newer one allows
+		}
 		for i := at - 1; i >= 0; i-- { // newest first: the oldest newer one first
 			v := info.Versions[i]
 			if v.Unlisted || v.SemVer.IsPreRelease() && !installed.IsPreRelease() {

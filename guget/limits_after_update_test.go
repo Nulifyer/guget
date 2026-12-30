@@ -247,3 +247,147 @@ func TestARangeTheUpdateMovesPastLimitsNothing(t *testing.T) {
 		})
 	}
 }
+
+// A package whose new version allows less than its installed one leaves versions
+// that work together: the one it limits stops below, or, installed past the new
+// limit, keeps the first from moving there. A second update moves nothing.
+func TestANewVersionThatAllowsLess(t *testing.T) {
+	both := func(sub string) map[string]string {
+		return map[string]string{"one/one.csproj": netProject("Auto", "1.0.0", "Sub", sub)}
+	}
+	linked := func(sub string) map[string]string {
+		return map[string]string{"lib/lib.csproj": netProject("Sub", sub),
+			"app/app.csproj": shapeProject(`<ItemGroup><ProjectReference Include="../lib/lib.csproj"/><PackageReference Include="Auto" Version="1.0.0"/></ItemGroup>`)}
+	}
+	auto := func(versions ...string) goldenFeedPackage {
+		return nugetPackage("Auto", append([]string{"1.0.0 Sub=[1.0.0,3.0.0)"}, versions...)...)
+	}
+	sub := nugetPackage("Sub", "1.0.0", "1.5.0", "2.2.0", "2.5.0")
+	less := auto("1.6.0 Sub=[1.0.0,2.0.0)")
+	for _, c := range []struct {
+		bulkCase
+		note string
+	}{
+		{bulkCase{name: "the other one stops below", files: both("1.0.0"), feeds: oneFeed(less, sub),
+			moves: []string{"one.csproj Auto 1.6.0", "one.csproj Sub 1.5.0"}}, "stops at 1.5.0 in one.csproj, not 2.5.0: Auto 1.6.0 allows Sub < 2.0.0 only (one.csproj)"},
+		{bulkCase{name: "nothing newer below", files: both("1.5.0"), feeds: oneFeed(less, sub),
+			moves: []string{"one.csproj Auto 1.6.0"}}, " in one.csproj: Auto 1.6.0 allows Sub < 2.0.0 only (one.csproj)"},
+		{bulkCase{name: "under stable", policy: "stable", files: both("1.0.0"), feeds: oneFeed(less, sub),
+			moves: []string{"one.csproj Auto 1.6.0"}}, " in one.csproj: Auto 1.6.0 allows Sub < 2.0.0 only (one.csproj)"},
+		{bulkCase{name: "in a linked project", files: linked("1.0.0"), feeds: oneFeed(less, sub),
+			moves: []string{"app.csproj Auto 1.6.0", "lib.csproj Sub 1.5.0"}}, "stops at 1.5.0 in lib.csproj, not 2.5.0: Auto 1.6.0 allows Sub < 2.0.0 only (app.csproj)"},
+		{bulkCase{name: "installed past it", files: both("2.5.0"), feeds: oneFeed(less, sub)}, " in one.csproj: 1.6.0 allows Sub < 2.0.0 only, installed 2.5.0 (one.csproj)"},
+		{bulkCase{name: "installed past it, and moves", files: both("2.2.0"), feeds: oneFeed(less, sub),
+			moves: []string{"one.csproj Sub 2.5.0"}}, " in one.csproj: 1.6.0 allows Sub < 2.0.0 only, installed 2.2.0 (one.csproj)"},
+		{bulkCase{name: "installed past it under stable", policy: "stable", files: both("2.5.0"), feeds: oneFeed(less, sub)}, " in one.csproj: 1.6.0 allows Sub < 2.0.0 only, installed 2.5.0 (one.csproj)"},
+		{bulkCase{name: "installed past it in a linked project", files: linked("2.5.0"), feeds: oneFeed(less, sub)}, " in app.csproj: 1.6.0 allows Sub < 2.0.0 only, installed 2.5.0 (lib.csproj)"},
+		{bulkCase{name: "a version between allows it", files: both("2.5.0"), feeds: oneFeed(auto("1.4.0 Sub=[1.0.0,2.6.0)", "1.5.0 Sub=[1.0.0,2.4.0)", "1.6.0 Sub=[1.0.0,2.0.0)"), sub),
+			moves: []string{"one.csproj Auto 1.4.0"}}, "stops at 1.4.0 in one.csproj, not 1.6.0: 1.6.0 allows Sub < 2.0.0 only, installed 2.5.0 (one.csproj)"},
+		{bulkCase{name: "a pin stays", files: both("[2.2.0]"), feeds: oneFeed(less, sub)}, " in one.csproj: 1.6.0 allows Sub < 2.0.0 only, installed 2.2.0 (one.csproj)"},
+		{bulkCase{name: "a version it cannot use allows more", files: both("1.0.0"), feeds: oneFeed(auto("1.6.0 Sub=[1.0.0,2.0.0)", "2.0.0 net10.0 Sub=[1.0.0,)"), sub),
+			moves: []string{"one.csproj Auto 1.6.0", "one.csproj Sub 1.5.0"}}, "stops at 1.5.0 in one.csproj, not 2.5.0: Auto 1.6.0 allows Sub < 2.0.0 only (one.csproj)"},
+	} {
+		t.Run(c.name, bubble(func(t *testing.T) {
+			c.serve(t)
+			c.saysAfter(t, c.note)
+			c.repeats(t, "nuget")
+		}))
+	}
+}
+
+// repeats checks that a dry run says what the update does, in its text and its
+// JSON, and that a second update moves nothing.
+func (tc bulkCase) repeats(t *testing.T, id string) {
+	t.Helper()
+	root := tc.write(t)
+	args := []string{"update", "--all", "--project", root, "--format", "json"}
+	if tc.policy != "" {
+		args = append(args, "--update-target", tc.policy)
+	}
+	limits := func(extra ...string) []string {
+		code, stdout, stderr := runHermetic(t, append(slices.Clone(args), extra...)...)
+		if code != ExitSuccess {
+			t.Fatalf("%q: code %d\n%s", extra, code, stderr)
+		}
+		return slices.DeleteFunc(decodePlan(t, stdout).Warnings, func(w string) bool { return !strings.Contains(w, " allows ") })
+	}
+	dry := limits("--dry-run")
+	if wet := limits(); len(dry) != 1 || !slices.Equal(dry, wet) {
+		t.Errorf("a dry run says %q, and the update %q", dry, wet)
+	}
+	before := declaredIn(t, root)
+	if limits(); !slices.Equal(before, declaredIn(t, root)) {
+		t.Errorf("a second update changes %q to %q", before, declaredIn(t, root))
+	}
+}
+
+// The same for uv, Poetry and PDM.
+func TestANewPythonVersionThatAllowsLess(t *testing.T) {
+	index := requiringPyPI{versions: map[string][]string{"theme": {"3.0.2", "3.1.0", "3.2.0"}, "docutils": {"0.20", "0.21.5", "0.22"}},
+		requires: map[string][]string{"theme 3.0.2": {"docutils<0.23"}, "theme 3.1.0": {"docutils<0.22.1"}, "theme 3.2.0": {"docutils<0.22"}}}
+	none := requiringPyPI{versions: map[string][]string{"theme": {"3.0.2", "3.2.0"}, "docutils": index.versions["docutils"]}, requires: index.requires}
+	for _, tool := range []string{"uv", "poetry", "pdm"} {
+		for _, c := range []struct {
+			name, policy, docutils string
+			index                  requiringPyPI
+			moves                  []string
+			note                   string
+		}{
+			{"the other one stops below", "", "0.20", index, []string{"docutils 0.21.5", "theme 3.2.0"}, "stops at 0.21.5 in app, not 0.22: theme 3.2.0 allows docutils <0.22 only (pyproject.toml)"},
+			{"under stable", "stable", "0.20", index, []string{"theme 3.2.0"}, " in app: theme 3.2.0 allows docutils <0.22 only (pyproject.toml)"},
+			{"installed past it", "", "0.22", none, nil, " in app: 3.2.0 allows docutils <0.22 only, installed 0.22 (pyproject.toml)"},
+			{"a version between allows it", "", "0.22", index, []string{"theme 3.1.0"}, "stops at 3.1.0 in app, not 3.2.0: 3.2.0 allows docutils <0.22 only, installed 0.22 (pyproject.toml)"},
+		} {
+			t.Run(tool+", "+c.name, bubble(func(t *testing.T) {
+				tc := bulkCase{files: pythonProject(t, tool, c.index, map[string][2]string{"theme": {">=3.0", "3.0.2"}, "docutils": {">=0.20", c.docutils}}), policy: c.policy}
+				for by, run := range map[string]func(*testing.T) ([]string, string){"ctrl+u": tc.ctrlUMoves, "update": tc.updateMoves} {
+					moves, said := run(t)
+					if strings.Count(said, c.note) != 1 || strings.Count(said, " allows ") != 1 {
+						t.Errorf("%s: want %q once:\n%s", by, c.note, said)
+					}
+					var to []string
+					for _, move := range moves {
+						to = append(to, strings.NewReplacer("waits ", "", "app ", "", ">=", "").Replace(move))
+					}
+					if slices.Sort(to); !slices.Equal(to, c.moves) {
+						t.Errorf("%s moves %q, want %q", by, to, c.moves)
+					}
+				}
+			}))
+		}
+	}
+}
+
+// An update of the limiting package alone moves no other one down: it takes the
+// newest version that works with it, or stops as for any need nothing meets.
+func TestUpdateOfOnePackageThatAllowsLess(t *testing.T) {
+	bubble(func(t *testing.T) {
+		sub := nugetPackage("Sub", "1.0.0", "2.5.0")
+		tc := bulkCase{files: map[string]string{"one/one.csproj": netProject("Auto", "1.0.0", "Sub", "2.5.0")},
+			feeds: oneFeed(nugetPackage("Auto", "1.0.0 Sub=[1.0.0,3.0.0)", "1.6.0 Sub=[1.0.0,2.0.0)"), sub)}
+		tc.serve(t)
+		const why = "1.6.0 allows Sub < 2.0.0 only, installed 2.5.0 (one.csproj)"
+		root := tc.write(t)
+		before := declaredIn(t, root)
+		for _, extra := range [][]string{nil, {"--dry-run"}, {"--include-needed"}} {
+			code, _, stderr := runHermetic(t, append([]string{"update", "Auto", "--project", root}, extra...)...)
+			if code != ExitRefused || !strings.Contains(stderr, "edit refused: Auto "+why) || !slices.Equal(before, declaredIn(t, root)) {
+				t.Errorf("%q: code %d\n%s", extra, code, stderr)
+			}
+		}
+		if code, _, stderr := runHermetic(t, "update", "Auto", "--project", root, "--version", "1.6.0"); code != ExitSuccess || slices.Equal(before, declaredIn(t, root)) {
+			t.Errorf("--version: code %d\n%s", code, stderr)
+		}
+		root = tc.write(t)
+		g := newGoldenApp(t, root, 200, 40)
+		g.selectProject("All Projects")
+		g.m.focus = focusPackages
+		g.selectPackage("Auto")
+		g.settle()
+		g.press("u")
+		g.settle()
+		if status := g.m.ctx.StatusLine; !strings.Contains(status, "Auto "+why) || !slices.Equal(before, declaredIn(t, root)) {
+			t.Errorf("u says %q", status)
+		}
+	})(t)
+}

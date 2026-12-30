@@ -475,6 +475,9 @@ func waitReason(b model.Blocker) string {
 	if b.Lack != "" {
 		return "needs " + b.Name + " " + b.Minimum + ", " + b.Lack
 	}
+	if b.Asks != "" {
+		return b.Asks + " allows " + b.Limit + " only"
+	}
 	if b.Minimum == "" && b.Limit != "" {
 		return b.Name + " allows " + b.Limit + " only"
 	}

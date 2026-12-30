@@ -108,6 +108,9 @@ type Blocker struct {
 	// move, when it caps the update and no version of Name is known to
 	// allow more (ecosystem.Blocker.Limit); Minimum is then empty.
 	Limit string
+	// Asks is set when it is the package that would move whose version, Asks,
+	// allows Name only as Limit says, and Name is at Requested, past that.
+	Asks string
 	// Ceiling is the version u stops Name at, when Minimum is above it
 	// (ecosystem.Blocker.Ceiling): updating Name first with u cannot help.
 	Ceiling string

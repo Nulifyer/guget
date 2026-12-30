@@ -26,7 +26,7 @@ const (
 
 var (
 	_ ecosystem.UpdateBlockers = (*Adapter)(nil)
-	_ ecosystem.UpdateLimiter  = (*Adapter)(nil)
+	_ ecosystem.UpperBounder   = (*Adapter)(nil)
 	_ ecosystem.Followup       = (*Adapter)(nil)
 )
 
@@ -99,6 +99,14 @@ func (a *Adapter) Blockers(project ecosystem.Project, dep int, to ecosystem.Publ
 	}
 	a.mu.Lock()
 	limits := a.limits[project.Manifest]
+	var among []*projectLimits // what was read for the others of the workspace
+	if limits != nil && project.Moved != nil {
+		for _, in := range limits.siblings {
+			if l := a.limits[in.Manifest]; l != nil {
+				among = append(among, l)
+			}
+		}
+	}
 	a.mu.Unlock()
 	if limits == nil {
 		return nil
@@ -108,15 +116,16 @@ func (a *Adapter) Blockers(project ecosystem.Project, dep int, to ecosystem.Publ
 		return nil
 	}
 	d := project.Dependencies[dep]
-	project, limits = limits.after(project, dep)
+	project, limits = limits.after(project, dep, among)
 	out := append(limits.required(project, d, v), limits.capped(project, d, v)...)
 	return append(out, limits.declaredElsewhere(project, dep, v)...)
 }
 
 // after are project and l once an update has made the moves of project.Moved.
 // One inside a declaration's requirement changes the lockfile alone. dep is the
-// declaration asked about, which stays as it is.
-func (l *projectLimits) after(project ecosystem.Project, dep int) (ecosystem.Project, *projectLimits) {
+// declaration asked about, which stays as it is, and among is what is known of
+// the siblings' packages.
+func (l *projectLimits) after(project ecosystem.Project, dep int, among []*projectLimits) (ecosystem.Project, *projectLimits) {
 	if project.Moved == nil {
 		return project, l
 	}
@@ -148,6 +157,8 @@ func (l *projectLimits) after(project ecosystem.Project, dep int) (ecosystem.Pro
 			next.caps[name] = append(next.caps[name], l.capAfter(project, name, c))
 		}
 	}
+	name := normalize(project.Dependencies[dep].Name)
+	next.caps[name] = append(next.caps[name], l.newCaps(project, name, among)...)
 	return moved(project, dep), &next
 }
 
@@ -169,15 +180,83 @@ func (l *projectLimits) capAfter(project ecosystem.Project, name string, c lockC
 	if err != nil {
 		return c
 	}
-	walked := l.walked[normalize(c.name)]
-	at := slices.IndexFunc(walked, func(w walkedVersion) bool { return CompareVersions(w.version, v) == 0 })
-	if at < 0 || walked[at].all == nil {
+	walked, ok := l.walkedAt(normalize(c.name), v)
+	if !ok || walked.all == nil {
 		return c
 	}
-	if spec, err := capSpecOf(onlySpec(walked[at].all, name, l.python)); err == nil {
+	if spec, err := capSpecOf(onlySpec(walked.all, name, l.python)); err == nil {
 		c.version, c.newestVersion, c.at, c.newest = to, to, spec, spec
 	}
 	return c
+}
+
+// newCaps are the packages project.Moved takes to a version that requires the
+// one with the normalized name, and that l.caps does not have: the version
+// locked allows every newer one of it.
+func (l *projectLimits) newCaps(project ecosystem.Project, name string, among []*projectLimits) []lockCap {
+	var out []lockCap
+	if l.skip[name] {
+		return nil
+	}
+	seen := map[string]bool{name: true}
+	for _, c := range l.caps[name] {
+		seen[normalize(c.name)] = true
+	}
+	for _, in := range append([]ecosystem.Project{project}, l.siblings...) {
+		for _, d := range in.Dependencies {
+			by := normalize(d.Name)
+			to := project.Moved.To(in.Manifest, d.Name)
+			v, err := ParseVersion(to)
+			if to == "" || err != nil || seen[by] || l.skip[by] || resolvedApart(d) {
+				continue
+			}
+			for _, known := range append([]*projectLimits{l}, among...) {
+				walked, ok := known.walkedAt(by, v)
+				if !ok {
+					continue
+				}
+				seen[by] = true
+				if spec, err := capSpecOf(onlySpec(walked.requires, name, l.python)); err == nil && spec.spec != "" {
+					out = append(out, lockCap{name: d.Name, version: to, newestVersion: to, at: spec, newest: spec})
+				}
+				break
+			}
+		}
+	}
+	return out
+}
+
+// walkedAt is what version v of the package with the normalized name requires.
+// The versions a walk that found none that fits did not read count as its last.
+func (l *projectLimits) walkedAt(name string, v Version) (walkedVersion, bool) {
+	walked := l.walked[name]
+	at := slices.IndexFunc(walked, func(w walkedVersion) bool { return CompareVersions(w.version, v) == 0 })
+	if last := len(walked) - 1; at < 0 && last+1 >= maxLimitWalk && CompareVersions(v, walked[last].version) < 0 {
+		at = last
+	}
+	if at < 0 {
+		return walkedVersion{}, false
+	}
+	return walked[at], true
+}
+
+// UpperBounded are the packages the requirements of to name.
+func (a *Adapter) UpperBounded(project ecosystem.Project, dep int, to ecosystem.PublishedVersion) []string {
+	a.mu.Lock()
+	l := a.limits[project.Manifest]
+	a.mu.Unlock()
+	v, err := ParseVersion(to.Version)
+	if l == nil || err != nil {
+		return nil
+	}
+	walked, _ := l.walkedAt(normalize(project.Dependencies[dep].Name), v)
+	var out []string
+	for _, r := range walked.requires {
+		if r.spec != "" {
+			out = append(out, r.name)
+		}
+	}
+	return out
 }
 
 // resolvedApart reports whether d is a [build-system] requirement, which
@@ -489,8 +568,10 @@ func (a *Adapter) limitsFor(ctx context.Context, read *requirementReader, projec
 	if err != nil {
 		return nil
 	}
+	at := map[string]string{}
 	locked := map[string]int{}
 	for _, p := range packages {
+		at[normalize(p.name)] = p.version
 		if locked[normalize(p.name)]++; locked[normalize(p.name)] > 1 {
 			l.skip[normalize(p.name)] = true
 		}
@@ -529,7 +610,7 @@ func (a *Adapter) limitsFor(ctx context.Context, read *requirementReader, projec
 			walked := a.walk(ctx, read, project, d, newer, func(w walkedVersion) bool {
 				mu.Lock()
 				defer mu.Unlock()
-				return slices.ContainsFunc(l.clashes(project, w.requires), func(b ecosystem.Blocker) bool { return b.Limit != "" })
+				return slices.ContainsFunc(l.clashes(project, w.requires), func(b ecosystem.Blocker) bool { return b.Limit != "" }) || l.leavesOut(project, w.requires, at)
 			}, listed)
 			mu.Lock()
 			defer mu.Unlock()
@@ -558,6 +639,23 @@ func (a *Adapter) limitsFor(ctx context.Context, read *requirementReader, projec
 		slices.SortFunc(caps, func(a, b lockCap) int { return strings.Compare(a.name, b.name) })
 	}
 	return l
+}
+
+// leavesOut reports whether requires does not allow the version, in locked, of
+// a package project or a sibling declares: an update goes no lower than that.
+func (l *projectLimits) leavesOut(project ecosystem.Project, requires []requirement, locked map[string]string) bool {
+	return slices.ContainsFunc(requires, func(r requirement) bool {
+		name := normalize(r.name)
+		at, err := ParseVersion(locked[name])
+		if err != nil || r.spec == "" || l.skip[name] {
+			return false
+		}
+		want, err := parseConstraint(r.spec)
+		// One it requires newer moves up with it.
+		return err == nil && !want.allows(at) && slices.ContainsFunc(append([]ecosystem.Project{project}, l.siblings...), func(in ecosystem.Project) bool {
+			return slices.ContainsFunc(in.Dependencies, func(d ecosystem.Dependency) bool { return normalize(d.Name) == name && !resolvedApart(d) })
+		}) && !slices.ContainsFunc(l.versions[name], func(v Version) bool { return CompareVersions(v, at) > 0 && want.allows(v) })
+	})
 }
 
 // siblingsOf are the other projects that resolve into project's lockfile.
