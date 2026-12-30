@@ -12,14 +12,14 @@ func init() {
 // pickedFamily is one project whose lib depends on others that share
 // packages with it, with lib picked at version.
 func pickedFamily(i int, version string) scenario {
-	refused := ""
+	var refused map[string]string
 	if i == 0 || i == 1 || i == 5 {
 		// Two versions of util fit a package that is new.
-		refused = "bun dedupes"
+		refused = map[string]string{"1.3": "bun 1.3 dedupes"}
 	}
 	return scenario{
-		refused: refused,
-		name:    fmt.Sprintf("picked-family-%d", i),
+		refusedFor: refused,
+		name:       fmt.Sprintf("picked-family-%d", i),
 		registry: []fakePackage{
 			pkg("lib", v("1.0.0", 0).with("core", "1.0.0", "util", "^1.0.0"), v("1.1.0", 0).with("core", "1.1.0", "util", "^1.0.0", "x", "^1.0.0"),
 				v("1.4.0", 0).with("core", "1.1.0", "util", "^2.0.0"), v("2.0.0", 0).with("core", "2.0.0", "util", "^2.0.0").peers("host", "^1.0.0"),

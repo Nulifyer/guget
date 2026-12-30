@@ -73,6 +73,33 @@ func Members(lock []byte) ([]string, error) {
 	return out, nil
 }
 
+// join adds the workspaces of members that bun.lock does not list, without
+// their dependencies yet, and reports whether there were any.
+func (l *Lockfile) join(members map[string][]byte) (bool, error) {
+	joined := false
+	for _, path := range slices.Sorted(maps.Keys(members)) {
+		if slices.ContainsFunc(l.Workspaces, func(w *WorkspaceEntry) bool { return w.Path == path }) {
+			continue
+		}
+		m, err := arbor.ParseObject(members[path])
+		if err != nil {
+			return false, fmt.Errorf("%s/package.json: %w", path, err)
+		}
+		name := m.String("name")
+		if name == "" || l.Packages[name] != nil || m.Has("bin") {
+			return false, unsupported("bun.lock does not list workspace %s", path)
+		}
+		l.Workspaces = append(l.Workspaces, &WorkspaceEntry{Path: path, Name: name, Version: m.String("version")})
+		l.Packages[name] = &Package{Name: name, Version: path, Workspace: true}
+		l.Keys = append(l.Keys, name)
+		joined = true
+	}
+	if joined {
+		slices.SortFunc(l.Workspaces, func(a, b *WorkspaceEntry) int { return strings.Compare(a.Path, b.Path) })
+	}
+	return joined, nil
+}
+
 // node is one package of bun's graph: the root, a workspace, or a
 // registry package at a version.
 type node struct {
@@ -378,7 +405,8 @@ func manifestDeps(o *arbor.Object, what string, root bool) ([]Dep, error) {
 		if obj == nil {
 			continue
 		}
-		for _, k := range obj.Keys() {
+		// bun sorts a project's dependencies before it resolves them.
+		for _, k := range slices.Sorted(slices.Values(obj.Keys())) {
 			s, ok := obj.Get(k).(string)
 			if !ok {
 				return nil, unsupported("%s %s.%s is not a string", what, g.key, k)
@@ -935,6 +963,10 @@ func build(ctx context.Context, reg Registry, in Input, held heldFunc, rel relea
 	if err != nil {
 		return nil, err
 	}
+	joined, err := l.join(in.Members)
+	if err != nil {
+		return nil, err
+	}
 	for _, w := range l.Workspaces {
 		if w.Deps, err = l.Catalogs.apply(w.Deps, "bun.lock"); err != nil {
 			return nil, err
@@ -1057,10 +1089,13 @@ func build(ctx context.Context, reg Registry, in Input, held heldFunc, rel relea
 		d Dep
 		n *node
 	}
-	type moved struct{ old, new *node }
+	type moved struct {
+		old, new *node
+		by       *WorkspaceEntry
+	}
 	var pairs []moved
 	var queue []*node
-	changed := false
+	changed := joined
 	var direct []Dep
 	for _, p := range projects {
 		old := map[string]Dep{}
@@ -1119,7 +1154,7 @@ func build(ctx context.Context, reg Registry, in Input, held heldFunc, rel relea
 				return nil, err
 			}
 			if ok && was.d.Behavior == d.Behavior && was.n != nil && was.n != n && was.n.pkg.Name == n.pkg.Name && !n.pkg.Workspace {
-				pairs = append(pairs, moved{was.n, n})
+				pairs = append(pairs, moved{was.n, n, p.ws})
 			}
 			if !n.loaded && n.res != nil && slices.Contains(g.appended, n) {
 				queue = append(queue, n)
@@ -1133,6 +1168,26 @@ func build(ctx context.Context, reg Registry, in Input, held heldFunc, rel relea
 		p.n.deps = append(workspaceDeps, deps...)
 		p.n.res = append(workspaceRes, res...)
 		p.ws.Deps = deps
+	}
+	if rel == bun13 {
+		// bun 1.3 moves a workspace's unchanged dependency along with that
+		// of the root or a workspace named before it to a higher version
+		// when their paths are at most two characters long, and leaves it
+		// when they are longer.
+		short := func(w *WorkspaceEntry) bool { return w.Path != "" && len(w.Path) <= 2 }
+		for _, m := range pairs {
+			for _, p := range projects {
+				after := p.ws.Path != "" && (m.by.Path == "" || p.ws.Name > m.by.Name)
+				if !after || !short(p.ws) && !short(m.by) || npmsemver.Compare(m.new.semver, m.old.semver) < 0 {
+					continue
+				}
+				for i, d := range p.n.deps {
+					if r, ok := parseRange(g.want(d)); p.n.res[i] == m.old && ok && r.Satisfies(m.new.semver) {
+						return nil, unsupported("bun 1.3 moves %s's %s too", p.n.label(), d.Name)
+					}
+				}
+			}
+		}
 	}
 	if !changed && !in.rehoist {
 		return &Result{Lockfile: in.Lock, Held: held.notes(g, was)}, nil
@@ -1205,7 +1260,11 @@ func build(ctx context.Context, reg Registry, in Input, held heldFunc, rel relea
 	if err := g.bindPeers(); err != nil {
 		return nil, err
 	}
-	if err := g.checkDedupe(); err != nil {
+	if rel == bun14 {
+		if g.dedupe() && len(l.Patched) > 0 {
+			return nil, unsupported("bun dedupes the new packages, and keeps patched ones apart")
+		}
+	} else if err := g.checkDedupe(); err != nil {
 		return nil, err
 	}
 
@@ -1308,16 +1367,17 @@ func (g *graph) all() []*node {
 	return out
 }
 
-// checkDedupe refuses a graph where bun's dedupe of new packages could
-// move one: a dependency of a package resolved in this build that more
-// than one version of its name satisfies, or a name resolved in this
-// build at more than one version.
+// checkDedupe refuses, for bun 1.3, a graph where a new package's
+// dependency binds to whichever version bun resolved first, which depends
+// on the order the registry answers in: a dependency that more than one
+// version of its name satisfies, or a name resolved in this build at more
+// than one version.
 func (g *graph) checkDedupe() error {
 	count := map[string]int{}
 	for _, n := range g.appended {
 		count[n.pkg.Name]++
 		if count[n.pkg.Name] > 1 {
-			return unsupported("bun dedupes the new versions of %s", n.pkg.Name)
+			return unsupported("bun 1.3 dedupes the new versions of %s", n.pkg.Name)
 		}
 	}
 	for _, n := range g.appended {
@@ -1336,7 +1396,7 @@ func (g *graph) checkDedupe() error {
 				}
 			}
 			if sat > 1 {
-				return unsupported("bun dedupes %s's dependency on %s", n.pkg.id(), d.Name)
+				return unsupported("bun 1.3 dedupes %s's dependency on %s", n.pkg.id(), d.Name)
 			}
 		}
 	}

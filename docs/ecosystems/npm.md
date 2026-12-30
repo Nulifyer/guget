@@ -720,7 +720,8 @@ restore when:
 When an edit rules out the version `pnpm-lock.yaml` has for a missing peer,
 Guget picks it again as pnpm does and logs its name. Projects the lockfile
 does not list yet are added, and those that are gone are dropped, in yarn 4's
-`yarn.lock` too.
+`yarn.lock` too. `bun.lock` gets new projects as well, and Guget leaves it to the
+restore when a project it lists is gone, because `bun install` fails then.
 
 Guget follows the bun that `packageManager` names; bun 1.5 and later 1.x
 write as 1.4 does, and bun before 1.3 is left to the restore. Without one, a version 2 `bun.lock` is bun 1.4's, and a version 1
@@ -731,12 +732,19 @@ later write it. Guget leaves
 
 - a peer bound to a workspace, or one bun would install because no copy
   in the tree fits it;
-- under bun 1.3, a peer the package's folder does not reach, which bun 1.3
+- under bun 1.3, a new package whose dependency more than one version in
+  the tree fits, because bun 1.3 takes the one the registry answers with
+  first; a peer the package's folder does not reach, which bun 1.3
   lists as optional, a new package's peer installed for the peer alone, a
   package that only an optional peer keeps in `bun.lock`, and dist-tag
   dependencies (`latest`) on one name that the projects hold at two
-  versions, which bun 1.3 may resolve again;
+  versions, which bun 1.3 may resolve again; and a dependency of a workspace whose
+  path has at most two characters, when an edit elsewhere moves the package
+  and the workspace's range allows it;
 - an optional peer dependency that `package.json` adds or changes;
+- patched dependencies, when bun would move the new packages' dependencies
+  onto fewer versions;
+- a new project with a `bin`, or with no name or one the lockfile already has;
 - overrides other than a package name to a version range, overrides of a
   peer, and overrides that `package.json` changes;
 - bundled dependencies in `package.json`; catalogs and

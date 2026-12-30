@@ -83,6 +83,19 @@ func writeBunLock(ctx context.Context, a *Adapter, lockfile string, read func(st
 		}
 		in.Members[p] = data
 	}
+	root, err := parseManifest(filepath.Join(dir, "package.json"), rootData)
+	if err != nil {
+		return nil, nil, false, "", fmt.Errorf("package.json: %w", err)
+	}
+	for _, manifest := range expandWorkspaceGlobs(dir, root.workspaces().Packages) {
+		rel, err := filepath.Rel(dir, filepath.Dir(manifest))
+		if err != nil || rel == "." || in.Members[filepath.ToSlash(rel)] != nil {
+			continue
+		}
+		if in.Members[filepath.ToSlash(rel)], err = read(manifest); err != nil {
+			return nil, nil, false, "", err
+		}
+	}
 	for _, m := range moves {
 		in.Pins[m.Name] = m.Version
 		if at, ok := pickedDir(dir, m); ok {

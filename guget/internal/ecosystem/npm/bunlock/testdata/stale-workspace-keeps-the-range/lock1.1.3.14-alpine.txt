@@ -1,0 +1,47 @@
+{
+  "lockfileVersion": 1,
+  "configVersion": 1,
+  "workspaces": {
+    "": {
+      "name": "root",
+    },
+    "packages/one": {
+      "name": "one",
+      "version": "1.0.0",
+      "dependencies": {
+        "a": "^1.1.0",
+      },
+    },
+    "packages/six": {
+      "name": "six",
+      "version": "1.0.0",
+      "dependencies": {
+        "c": "^1.0.0",
+      },
+    },
+    "packages/two": {
+      "name": "two",
+      "version": "1.0.0",
+      "dependencies": {
+        "a": "^1.0.0",
+      },
+    },
+  },
+  "packages": {
+    "a": ["a@1.1.0", "http://registry.test/a/-/a-1.1.0.tgz", { "dependencies": { "t": "^1.0.0" } }, "sha512-EbgsGONmWY3y7Ko7HQkGRS1fGTGmFsgsrSpFbi6svlNAXyfenBLkmCd9Hd3fUbQHZ4oRu2mvM5gabdJwUdAx+A=="],
+
+    "c": ["c@1.0.0", "http://registry.test/c/-/c-1.0.0.tgz", { "dependencies": { "a": "^1.0.0" } }, "sha512-ObXzerp5P7Wsp/SBKNv5K74UM23XjAQTnx6tx+bCxo0e8Fop2acX9hA+JvCu0V+YMPPj2/2nYy1TEnV5Z55lsg=="],
+
+    "one": ["one@workspace:packages/one"],
+
+    "six": ["six@workspace:packages/six"],
+
+    "t": ["t@1.0.0", "http://registry.test/t/-/t-1.0.0.tgz", {}, "sha512-u1Foytewv+PqJ0ZOfgF0l4DQzKI8aoJquRwJ8eaEByaSIZc5W3e/uRzGYliUvyQMl/SeTyIXwsVMkZzRwCNJOQ=="],
+
+    "two": ["two@workspace:packages/two"],
+
+    "c/a": ["a@1.0.0", "http://registry.test/a/-/a-1.0.0.tgz", { "dependencies": { "t": "^1.0.0" } }, "sha512-BoNad5L/AoiQ5aOjDnUAY0ryCxN8zOi6YSuUHEMhVvvYo75DCXXfcPVm5+zH4S5OLhTBSy6pzl7nRPif5HJ+zg=="],
+
+    "two/a": ["a@1.0.0", "http://registry.test/a/-/a-1.0.0.tgz", { "dependencies": { "t": "^1.0.0" } }, "sha512-BoNad5L/AoiQ5aOjDnUAY0ryCxN8zOi6YSuUHEMhVvvYo75DCXXfcPVm5+zH4S5OLhTBSy6pzl7nRPif5HJ+zg=="],
+  }
+}

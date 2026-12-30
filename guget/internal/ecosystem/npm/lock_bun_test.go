@@ -122,6 +122,35 @@ func TestWriteBunLockFollowsManifestEdits(t *testing.T) {
 	}
 }
 
+// A workspace that package.json declares and bun.lock does not list yet is
+// written into it.
+func TestWriteBunLockAddsWorkspaces(t *testing.T) {
+	var accept atomic.Value
+	srv := bunRegistryServer(t, &accept)
+	lockfile := bunProject(t)
+	dir := filepath.Dir(lockfile)
+	for path, text := range map[string]string{
+		"package.json":        `{"name":"web","workspaces":["apps/*"],"dependencies":{"left-pad":"^1.0.0"}}`,
+		"apps/a/package.json": `{"name":"a","version":"1.0.0","dependencies":{"left-pad":"^1.0.0"}}`,
+	} {
+		if err := os.MkdirAll(filepath.Dir(filepath.Join(dir, path)), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, path), []byte(text), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	change, _, ok, why, err := bunAdapter(t, srv.URL).WriteLock(context.Background(), lockfile, []edit.Change{bunEdit(t, lockfile, "^1.1.0")}, []ecosystem.LockMove{{Name: "left-pad", Version: "1.1.0"}})
+	if err != nil || !ok {
+		t.Fatalf("ok %v, why %q, err %v", ok, why, err)
+	}
+	for _, want := range []string{`"apps/a": {`, `"a": ["a@workspace:apps/a"]`, `"left-pad": ["left-pad@1.1.0"`} {
+		if !strings.Contains(string(change.After), want) {
+			t.Errorf("no %s in:\n%s", want, change.After)
+		}
+	}
+}
+
 // What guget does not write as bun does is left to bun with its reason:
 // a missing lockfile (no reason: guget never creates one), bun.lockb,
 // a bunfig.toml setting guget does not follow, a release-age gate that

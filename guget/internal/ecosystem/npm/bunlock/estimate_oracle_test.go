@@ -11,6 +11,7 @@ func TestEstimateMatchesBun(t *testing.T) {
 	const (
 		older  = "bun 1.3 resolves it otherwise than 1.4, which guget follows"
 		copies = "two copies of one version resolve their peers apart; guget shows the package once"
+		dedupe = "bun binds the new packages to the fewest new versions once all are resolved; the lockfile guget writes has it"
 	)
 	estimatetest.Run(t, bunlock.RecordedLocks(t, estimatetest.Document), map[string]string{
 		"workspaces/1.3*/outdated":                      older,
@@ -22,6 +23,9 @@ func TestEstimateMatchesBun(t *testing.T) {
 		"workspace-peer-moves/1.3*/outdated":            older,
 		"peer-copies-upper-range/1.3*/*":                older,
 		"workspaces-peer-copies/*/no-lockfile":          "without a lockfile guget resolves a project apart from the others of its workspace",
+		"stale-dedupe-*/*/outdated":                     dedupe,
+		"stale-order-by-name/*/outdated":                "bun resolves by name and keeps the version it finds first; the lockfile guget writes has it",
+		"stale-workspace-keeps-the-range*/*/outdated":   "bun moves what depends on a package a project moved; the lockfile guget writes has it",
 		"bundle-peer-on-a-prerelease/*/*":               copies,
 		"peer-copies-upper-range-both-sides/*/*":        copies,
 	})

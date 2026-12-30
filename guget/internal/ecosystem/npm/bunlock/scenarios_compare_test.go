@@ -64,10 +64,12 @@ var bunImageTags = []string{"1.3.14-alpine", "1.5.0-alpine"}
 func members(sc scenario, after bool) map[string][]byte {
 	out := map[string][]byte{}
 	for dir, text := range sc.workspaces {
-		if w, ok := sc.afterWorkspace[dir]; ok && after {
-			text = w
-		}
 		out[dir] = []byte(text)
+	}
+	for dir, text := range sc.afterWorkspace {
+		if after {
+			out[dir] = []byte(text)
+		}
 	}
 	return out
 }
