@@ -29,6 +29,8 @@ import (
 type ecoUpdate struct {
 	edited   []ecoRef // the declarations the update moves
 	versions []string // versions[i] is the version edited[i] moves to
+	// settled is how model.Settle settled each of them, but for those of with.
+	settled map[ecoRef]model.SettledMove
 	// sharers are the workspace's projects: a lockfile guget writes
 	// moves with a file the update writes that its project takes the
 	// version from too (a shared Directory.Packages.props). Nil writes

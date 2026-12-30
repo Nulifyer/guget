@@ -32,9 +32,13 @@ type tooNew struct {
 // need for it (Settlement.Passed); what the versions picked need is for the
 // caller to say.
 func Settle(ws *Workspace, req SettleRequest) Settlement {
-	s := settleLower(ws, req)
+	rows := rowMemo{}
+	s := settleLower(ws, req, rows)
 	if req.Needs == HoldBack {
 		s.reasonsAfter(ws, req)
+	}
+	if req.Needs != IgnoreNeeds {
+		s.limitsAfter(ws, rows)
 	}
 	if !req.EveryProject && req.Needs == HoldBack {
 		s.passLinked(ws, req)
@@ -74,7 +78,7 @@ func (s *Settlement) reasonsAfter(ws *Workspace, req SettleRequest) {
 			t.set(set, m.Ref, m.To)
 		}
 	}
-	after := map[*Project]ecosystem.Project{}
+	after, moves := map[*Project]ecosystem.Project{}, map[ecosystem.ID]*ecosystem.Moves{}
 	for i := range s.Moves {
 		m := &s.Moves[i]
 		if m.Why != WhyNeeds || m.By == nil || m.By.Stays || m.Own == "" {
@@ -91,13 +95,22 @@ func (s *Settlement) reasonsAfter(ws *Workspace, req SettleRequest) {
 			if _, known := after[project]; !known {
 				after[project] = t.after(project, set)
 			}
-			for _, b := range needsOf(project, after[project], user.Dep, publishedAs(user, m.Own), req.EveryProject) {
+			left := after[project]
+			if _, limits := project.Adapter.(ecosystem.UpdateLimiter); limits && m.By.Limit != "" {
+				if moves[id] == nil {
+					moves[id] = set.movesIn(id)
+				}
+				left.Moved = moves[id]
+			}
+			for _, b := range needsOf(project, left, user.Dep, publishedAs(user, m.Own), req.EveryProject) {
 				need, ok := blockerOf(user, b)
 				to := goes(need)
 				if !ok || need.Minimum != "" && MeetsMinimum(project.Adapter.Versioning(), to, need.Minimum) {
 					continue
 				}
-				need.Requested = cmp.Or(to, need.Requested)
+				if need.Limit == "" || left.Moved == nil {
+					need.Requested = cmp.Or(to, need.Requested)
+				}
 				if now == nil || SamePackage(id, need.Name, m.By.Name) && !SamePackage(id, now.Name, m.By.Name) {
 					now = &need
 				}
@@ -120,8 +133,7 @@ func (b Blocker) isAsDeclared(ws *Workspace, id ecosystem.ID) bool {
 }
 
 // settleLower is Settle without what linked projects need.
-func settleLower(ws *Workspace, req SettleRequest) Settlement {
-	rows := rowMemo{}
+func settleLower(ws *Workspace, req SettleRequest, rows rowMemo) Settlement {
 	first := settleOnce(ws, req, rows)
 	s, past := lowerFrom(ws, req, rows, first, nil)
 	if req.Needs == HoldBack && len(past) > 0 {

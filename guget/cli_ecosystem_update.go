@@ -269,7 +269,7 @@ func updateLimitNotes(projects []*ecoProject, up ecoUpdate) []string {
 		for _, l := range ecoListRows([]*ecoProject{ref.project}, ref.project.project.Dependencies[ref.index].Name, true) {
 			if l.declared == ref && l.model != nil {
 				row := *l.model
-				row.Update = up.versions[i]
+				row.Update, row.Limits, row.Offer.Capped = up.versions[i], up.settled[ref].Limits, up.settled[ref].Over
 				l.model = &row
 				moving = append(moving, l)
 			}

@@ -221,6 +221,9 @@ type settledRow struct {
 	// target and how its project takes to.
 	why    []model.Why
 	compat []ecosystem.Compatibility
+	// limits are the row's (model.Row.Limits) once u has written it, when that
+	// moves other packages too; nil leaves the row its own.
+	limits []model.Blocker
 	// unanswered is what a source said that failed; nothing is written then.
 	unanswered string
 	// reads are the moves u reads the needs of before it writes (toRead).
@@ -245,6 +248,11 @@ func settleRow(projects []*ecoProject, refs []ecoRef, req model.SettleRequest, p
 	}
 	for i, move := range s.Moves {
 		row.to[i], row.compat[i] = move.To, move.Compat()
+		for _, limit := range move.Limits {
+			if len(up.with) > 0 && !slices.Contains(row.limits, limit) {
+				row.limits = append(row.limits, limit)
+			}
+		}
 	}
 	if len(up.with) > 0 {
 		own := model.NewRow(s.of(s.Moves), "")
@@ -461,13 +469,13 @@ func (s bulkSettlement) project(ref model.Ref) string {
 
 // update is what moves, those of one package, write.
 func (s bulkSettlement) update(moves []model.SettledMove) ecoUpdate {
-	var up ecoUpdate
+	up := ecoUpdate{settled: map[ecoRef]model.SettledMove{}}
 	for _, move := range moves {
 		ref, dep := s.ref(move), move.Ref.Dependency()
 		switch {
 		case move.Along:
 		case move.To != "":
-			up.edited, up.versions = append(up.edited, ref), append(up.versions, move.To)
+			up.edited, up.versions, up.settled[ref] = append(up.edited, ref), append(up.versions, move.To), move
 			if !slices.Contains(up.targets, move.To) {
 				up.targets = append(up.targets, move.To)
 			}
@@ -610,11 +618,10 @@ func (s bulkSettlement) stayNotes() []leveledNote {
 func (s bulkSettlement) limitNotes(moves []model.SettledMove) []leveledNote {
 	var stops limitedStops
 	for _, move := range moves {
-		row := newEcoPackageRow(s.owners[move.Ref.Project], move.Ref.Dep).eco
-		if move.By != nil || !move.Ref.Dependency().Edit.Supported || row.Offer.Capped == "" || len(row.Limits) == 0 {
+		if move.By != nil || !move.Ref.Dependency().Edit.Supported || move.Over == "" || len(move.Limits) == 0 {
 			continue
 		}
-		stops.add(limitedStop{by: row.Limits[0], project: s.project(move.Ref), manifest: move.Ref.Project.Manifest})
+		stops.add(limitedStop{by: move.Limits[0], project: s.project(move.Ref), manifest: move.Ref.Project.Manifest})
 	}
 	notes := make([]leveledNote, len(stops))
 	for i, stop := range stops {

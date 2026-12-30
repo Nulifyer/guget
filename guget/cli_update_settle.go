@@ -154,13 +154,17 @@ func settleEcoUpdate(s bulkSettlement, projects, targets []*ecoProject, listed [
 		if l.model == nil {
 			continue
 		}
-		move := byRef[ecoRef{owners[l.row.Ecosystem+"\x00"+l.row.ProjectPath], l.ref.Dep}]
-		if move.To == "" && move.By == nil {
+		move, ok := byRef[ecoRef{owners[l.row.Ecosystem+"\x00"+l.row.ProjectPath], l.ref.Dep}]
+		if !ok {
 			continue
 		}
 		row := *l.model
-		row.Update = move.To
+		row.Limits, row.Offer.Capped = move.Limits, move.Over
 		limited[i].model = &row
+		if move.To == "" && move.By == nil {
+			continue
+		}
+		row.Update = move.To
 		moving, held = append(moving, limited[i]), append(held, move.By)
 	}
 	out.warnings = append(out.warnings, ecoLimitNotes(projects, limited, moving, held)...)

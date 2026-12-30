@@ -130,6 +130,11 @@ type SettledMove struct {
 	Bound bool
 	// Lacks is set for a sharer whose source does not list To (IgnoreNeeds).
 	Lacks bool
+	// Limits are what keeps it, once the update is made, below Over, the
+	// version its target takes without them (Row.Limits, Offer.Capped): what
+	// the other packages allow at the versions the update leaves them at.
+	Limits []Blocker
+	Over   string
 }
 
 // NeedsYes reports whether the move takes an exact pin along, or goes past a

@@ -104,7 +104,7 @@ func TestLimitsFollowProjectReferences(t *testing.T) {
 			// The adapter reads only the references that bound Sub, and
 			// finds the same limits.
 			graph := NewProjectGraph(projects, nil)
-			remembered := New(Options{}).graphLimits(graph, 0, mover, "Sub", to, infoFor)
+			remembered := New(Options{}).graphLimits(graph, 0, nil, mover, "Sub", to, infoFor)
 			if all := graph.Limits(mover, "Sub", to, infoFor); !reflect.DeepEqual(remembered, all) {
 				t.Fatalf("remembered limits %+v, want %+v", remembered, all)
 			}
@@ -139,17 +139,17 @@ func TestRememberedLimitsFollowTheMetadata(t *testing.T) {
 	graph := NewProjectGraph([]*msbuild.ParsedProject{p}, nil)
 	a := New(Options{})
 	to := nugetversion.ParseSemVer("2.0.0")
-	if got := a.graphLimits(graph, 0, p, "Sub", to, infoFor); len(got) != 0 {
+	if got := a.graphLimits(graph, 0, nil, p, "Sub", to, infoFor); len(got) != 0 {
 		t.Fatalf("limits before Auto's metadata: %+v", got)
 	}
 	known = true
-	if got := a.graphLimits(graph, 1, p, "Sub", to, infoFor); len(got) != 1 || got[0].Name != "Auto" || got[0].Limit != "Sub < 2.0.0" {
+	if got := a.graphLimits(graph, 1, nil, p, "Sub", to, infoFor); len(got) != 1 || got[0].Name != "Auto" || got[0].Limit != "Sub < 2.0.0" {
 		t.Fatalf("limits once Auto's metadata is known: %+v", got)
 	}
-	if got := a.graphLimits(graph, 1, p, "Sub", nugetversion.ParseSemVer("1.5.0"), infoFor); len(got) != 0 {
+	if got := a.graphLimits(graph, 1, nil, p, "Sub", nugetversion.ParseSemVer("1.5.0"), infoFor); len(got) != 0 {
 		t.Fatalf("1.5.0 is under the limit: %+v", got)
 	}
-	if got := a.graphLimits(graph, 1, p, "Other", to, infoFor); len(got) != 0 {
+	if got := a.graphLimits(graph, 1, nil, p, "Other", to, infoFor); len(got) != 0 {
 		t.Fatalf("Other has no upper bound: %+v", got)
 	}
 }
@@ -183,7 +183,7 @@ func TestRememberedLimitsTellFrameworksApart(t *testing.T) {
 		frameworks []string
 		want       int
 	}{{[]string{"net6.0"}, 1}, {[]string{"net8.0"}, 0}, {nil, 1}} {
-		if got := a.graphLimits(graph, 0, withFrameworks(p, tc.frameworks), "Sub", to, infoFor); len(got) != tc.want {
+		if got := a.graphLimits(graph, 0, nil, withFrameworks(p, tc.frameworks), "Sub", to, infoFor); len(got) != tc.want {
 			t.Errorf("%v: limits %+v, want %d", tc.frameworks, got, tc.want)
 		}
 	}

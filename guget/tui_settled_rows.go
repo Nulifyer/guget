@@ -68,15 +68,22 @@ func (r *ecoRow) settles() bool {
 
 // settled shows what u writes in a row, and reports whether the row changed.
 func (r *ecoRow) settled(s settledRow) bool {
-	if r.own != nil && slices.Equal(r.writes, s.to) && slices.Equal(r.Blockers, s.needs) {
+	if r.own != nil && slices.Equal(r.writes, s.to) && slices.Equal(r.Blockers, s.needs) && (s.limits == nil || slices.Equal(r.Limits, s.limits)) {
 		return false
 	}
 	own, was := r.judged().Row, r.own
+	limits := s.limits
+	if limits == nil {
+		limits = own.Limits
+	}
 	shown, changed := own.Settled(s.to, s.needs)
 	if !changed {
+		again := was != nil || !slices.Equal(own.Limits, limits)
 		r.own, r.Row = nil, own
-		return was != nil
+		r.Limits = limits
+		return again
 	}
+	shown.Limits = limits
 	// The column keeps the width the row's own target gave it.
 	r.ownWidth = style.Width(availableText(&own))
 	r.own, r.Row, r.writes = &own, shown, s.to

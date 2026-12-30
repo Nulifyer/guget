@@ -50,10 +50,11 @@ type projectLimits struct {
 	siblings []ecosystem.Project
 }
 
-// walkedVersion is one version and what it always requires.
+// walkedVersion is one version and what it always requires; all are its
+// requirements as published, or nil when they could not be read.
 type walkedVersion struct {
-	version  Version
-	requires []requirement
+	version       Version
+	requires, all []requirement
 }
 
 // lockCap is a locked package whose requirement on a declared one may cap
@@ -107,8 +108,76 @@ func (a *Adapter) Blockers(project ecosystem.Project, dep int, to ecosystem.Publ
 		return nil
 	}
 	d := project.Dependencies[dep]
+	project, limits = limits.after(project, dep)
 	out := append(limits.required(project, d, v), limits.capped(project, d, v)...)
 	return append(out, limits.declaredElsewhere(project, dep, v)...)
+}
+
+// after are project and l once an update has made the moves of project.Moved.
+// One inside a declaration's requirement changes the lockfile alone. dep is the
+// declaration asked about, which stays as it is.
+func (l *projectLimits) after(project ecosystem.Project, dep int) (ecosystem.Project, *projectLimits) {
+	if project.Moved == nil {
+		return project, l
+	}
+	moved := func(in ecosystem.Project, except int) ecosystem.Project {
+		in.Dependencies = slices.Clone(in.Dependencies)
+		for i := range in.Dependencies {
+			d := &in.Dependencies[i]
+			to := project.Moved.To(in.Manifest, d.Name)
+			if to == "" || i == except || resolvedApart(*d) {
+				continue
+			}
+			if m, ok := (Versioning{}).Matches(d.EffectiveSpec, to); !ok || !m {
+				if spec, ok := (Versioning{}).Rewrite(d.EffectiveSpec, to); ok {
+					d.EffectiveSpec = spec
+				}
+			}
+			d.Resolved = to
+		}
+		return in
+	}
+	next := *l
+	next.siblings = make([]ecosystem.Project, len(l.siblings))
+	for i, in := range l.siblings {
+		next.siblings[i] = moved(in, -1)
+	}
+	next.caps = make(map[string][]lockCap, len(l.caps))
+	for name, caps := range l.caps {
+		for _, c := range caps {
+			next.caps[name] = append(next.caps[name], l.capAfter(project, name, c))
+		}
+	}
+	return moved(project, dep), &next
+}
+
+// capAfter is c, on the package with the normalized name, at the version
+// project.Moved takes it to, when what that one requires was read.
+func (l *projectLimits) capAfter(project ecosystem.Project, name string, c lockCap) lockCap {
+	to := ""
+	for _, in := range append([]ecosystem.Project{project}, l.siblings...) {
+		to = cmp.Or(to, project.Moved.To(in.Manifest, c.name))
+	}
+	if to == "" {
+		return c
+	}
+	if to == c.newestVersion {
+		c.version, c.at = to, c.newest
+		return c
+	}
+	v, err := ParseVersion(to)
+	if err != nil {
+		return c
+	}
+	walked := l.walked[normalize(c.name)]
+	at := slices.IndexFunc(walked, func(w walkedVersion) bool { return CompareVersions(w.version, v) == 0 })
+	if at < 0 || walked[at].all == nil {
+		return c
+	}
+	if spec, err := capSpecOf(onlySpec(walked[at].all, name, l.python)); err == nil {
+		c.version, c.newestVersion, c.at, c.newest = to, to, spec, spec
+	}
+	return c
 }
 
 // resolvedApart reports whether d is a [build-system] requirement, which
@@ -675,7 +744,12 @@ func (a *Adapter) walk(ctx context.Context, read *requirementReader, project eco
 	walked := make([]walkedVersion, len(newer))
 	python := a.rulesFor(project).python
 	fetch := func(i int) {
-		walked[i] = walkedVersion{version: newer[i], requires: always(read.of(ctx, project, d.Name, newer[i].raw, a.candidates(project, d)), python)}
+		indexes := a.candidates(project, d)
+		all, err := read.read(ctx, project, d.Name, newer[i].raw, indexes)
+		if err == nil && len(indexes) > 0 && all == nil {
+			all = []requirement{}
+		}
+		walked[i] = walkedVersion{version: newer[i], requires: always(all, python), all: all}
 		listed(walked[i].requires)
 	}
 	if fetch(0); !limited(walked[0]) {

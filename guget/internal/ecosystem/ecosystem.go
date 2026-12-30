@@ -98,12 +98,24 @@ type Project struct {
 	// is restored together, so u gives them one version where it can.
 	// Empty when it has none or the ecosystem does not say.
 	References []string `json:"-"`
+	// Moved, which guget sets and Load does not, are the moves of an update:
+	// an UpdateLimiter then judges what the new versions of the other packages
+	// allow, not the installed ones. Nil when nothing moves.
+	Moved *Moves `json:"-"`
 	// LockIncludes are the manifests of other projects of the workspace
 	// whose packages this project's lockfile resolves too, directly or
 	// through another, as absolute paths: a crate another Cargo workspace
 	// depends on by path. An edit of one changes this lockfile; unlike
 	// References, the projects keep versions of their own.
 	LockIncludes []string `json:"-"`
+}
+
+// Moves are what one update moves. An adapter may remember answers by the
+// pointer.
+type Moves struct {
+	// To is the version the package name moves to in the project of manifest,
+	// or "" where it stays.
+	To func(manifest, name string) string
 }
 
 // Dependency is one declared dependency of a project.

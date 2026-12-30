@@ -422,7 +422,7 @@ func limitStops(projects []*ecoProject, name string, up ecoUpdate) []string {
 	var stops limitedStops
 	for i, ref := range up.edited {
 		row := newEcoPackageRow(ref.project, ref.index).eco
-		passed, limits := row.Offer.Capped, row.Limits
+		passed, limits := up.settled[ref].Over, up.settled[ref].Limits
 		if passed == "" || len(limits) == 0 || i >= len(up.versions) || !ecosystem.Newer(row.Versioning(), passed, up.versions[i]) {
 			continue
 		}

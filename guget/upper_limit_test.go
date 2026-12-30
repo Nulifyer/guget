@@ -308,7 +308,7 @@ func TestBulkWordsALimitAsALimit(t *testing.T) {
 
 // Auto 1.0.0 allows Sub < 2.0.0, and Auto 2.0.0 allows Sub < 3.0.0, so update
 // --all moves Auto to 2.0.0 and Sub to 2.5.0, not 3.0.0, and says so once. The
-// limit it names is the installed Auto's, as Ctrl+U's log does.
+// limit it names is that of the Auto it writes.
 func TestALimitThatMovesWithTheRunIsNotedOnce(t *testing.T) {
 	packages := []goldenFeedPackage{
 		{id: "Auto", versions: []goldenFeedVersion{
@@ -329,7 +329,7 @@ func TestALimitThatMovesWithTheRunIsNotedOnce(t *testing.T) {
 	if got := limitVersionsIn(t, root); got != "Auto 2.0.0, Sub 2.5.0" {
 		t.Fatalf("versions %s\nstderr=%s", got, stderr)
 	}
-	want := "Sub (nuget) stops at 2.5.0 in T.csproj, not 3.0.0: Auto 1.0.0 allows Sub < 2.0.0 only (T.csproj)"
+	want := "Sub (nuget) stops at 2.5.0 in T.csproj, not 3.0.0: Auto 2.0.0 allows Sub < 3.0.0 only (T.csproj)"
 	if strings.Count(stderr, want) != 1 || strings.Count(stderr, "stops at") != 1 {
 		t.Fatalf("want one note %q\nstderr=%s", want, stderr)
 	}
