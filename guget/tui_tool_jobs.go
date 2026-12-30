@@ -154,6 +154,9 @@ func (m *App) stopToolJobs() ui.Effect {
 	// The stop's summary names the queued changes it drops: stopping a
 	// stuck command is the natural way to let them through. Ctrl+U's
 	// packages are counted by its own summary.
+	if m.settles.waiting {
+		m.droppedOnStop = append(m.droppedOnStop, m.actionQueue[0].label)
+	}
 	m.droppedOnStop = append(m.droppedOnStop, m.queuedNames()...)
 	m.clearActionQueue()
 	return nil

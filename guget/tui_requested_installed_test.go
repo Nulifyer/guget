@@ -55,7 +55,7 @@ func TestNuGetVersionNoSourceListsIsUnchecked(t *testing.T) {
 	}
 	// u says the same, never "up to date".
 	m.ctx.StatusLine = ""
-	m.updatePackage(scopeSelected)
+	afterSettle(m, m.updatePackage(scopeSelected))
 	if !strings.Contains(m.ctx.StatusLine, "A 99.0.0 is not listed by any source; v picks a version") {
 		t.Errorf("status %q", m.ctx.StatusLine)
 	}

@@ -300,6 +300,8 @@ type packagePanel struct {
 }
 
 type detailPanel struct {
+	// queued is set while the text says that an action on the row waits.
+	queued      bool
 	sectionBase // baseWidth=50, minWidth=10
 	vp          viewport.Model
 	// head is the rows above vp: the package's name and source, which

@@ -217,7 +217,7 @@ func TestADetailSaysWhichDependencyIsMissing(t *testing.T) {
 	if got, detail := selectedRow(g.m).eco.Update, g.detailText("Ghosted"); got != "" || !strings.Contains(detail, lacksGhost) {
 		t.Errorf("the row has %q before u:\n%s", got, detail)
 	}
-	g.handle(ui.KeyPress(ui.Key{Code: 'u', Text: "u"}))
+	g.run(afterSettle(g.m, g.m.HandleEvent(ui.KeyPress(ui.Key{Code: 'u', Text: "u"}))))
 	g.settle()
 	if got := versionsIn(t, filepath.Join(g.m.projectDir, "one", "one.csproj")); got != "Ghosted 1.0.0" {
 		t.Errorf("u wrote %s", got)

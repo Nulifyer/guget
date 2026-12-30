@@ -103,7 +103,7 @@ func TestLinkedProjectsShareOneVersion(t *testing.T) {
 	})
 	t.Run("ctrl+u", func(t *testing.T) {
 		tui(t, func(m *App) {
-			m.HandleEvent(ctrl('u'))
+			afterSettle(m, m.HandleEvent(ctrl('u')))
 			executeActionCmd(t, m, m.HandleEvent(ui.KeyPress(ui.Key{Code: 'y'})))
 		})
 	})
@@ -212,7 +212,7 @@ func TestLinkedProjectsStayLinkedOnTheNextUpdate(t *testing.T) {
 						if key == "u" {
 							executeActionCmd(t, m, m.HandleEvent(ui.KeyPress(ui.Key{Code: 'u', Text: "u"})))
 						} else {
-							m.HandleEvent(ctrl('u'))
+							afterSettle(m, m.HandleEvent(ctrl('u')))
 							if m.confirmShown.active {
 								executeActionCmd(t, m, m.HandleEvent(ui.KeyPress(ui.Key{Code: 'y'})))
 							}
@@ -280,7 +280,7 @@ func testPinCaps(t *testing.T, pin string) {
 		m.selectProjectByKey("")
 		m.rebuildPackageRows()
 		m.focus = focusPackages
-		m.HandleEvent(ctrl('u'))
+		afterSettle(m, m.HandleEvent(ctrl('u')))
 		executeActionCmd(t, m, m.HandleEvent(ui.KeyPress(ui.Key{Code: 'y'})))
 		finishActionReload(t, m, messages)
 		if got := linkedVersionsOf(t, root); got != want {
@@ -322,7 +322,7 @@ func TestMovedPinTakesTheLinkedVersion(t *testing.T) {
 		m.rebuildPackageRows()
 		m.focus = focusPackages
 		m.selectPackageByName("Db")
-		if effect := m.HandleEvent(ui.KeyPress(ui.Key{Code: 'u', Text: "u"})); effect != nil || !m.confirmUpdate.active {
+		if effect := afterSettle(m, m.HandleEvent(ui.KeyPress(ui.Key{Code: 'u', Text: "u"}))); effect != nil || !m.confirmUpdate.active {
 			t.Fatalf("u did not ask: %q", m.ctx.StatusLine)
 		}
 		if frame := text.Strip(m.confirmUpdate.Render()); !strings.Contains(frame, "Update to [2.0.0] anyway?") {
@@ -410,7 +410,7 @@ func TestUKeepsAHoldsReferencesBelowIt(t *testing.T) {
 	if got := selectedRow(m).eco.RefUpdates; !slices.Equal(got, []string{"", "", "2.0.0", "4.0.0"}) {
 		t.Fatalf("row shows %q", got)
 	}
-	effect := m.HandleEvent(ui.KeyPress(ui.Key{Code: 'u', Text: "u"}))
+	effect := afterSettle(m, m.HandleEvent(ui.KeyPress(ui.Key{Code: 'u', Text: "u"})))
 	if m.confirmUpdate.active {
 		t.Fatalf("u asked:\n%s", text.Strip(m.confirmUpdate.Render()))
 	}
@@ -507,7 +507,7 @@ func TestAHeldMoveKeepsItsReferencesBelowIt(t *testing.T) {
 		m.selectProjectByKey("")
 		m.rebuildPackageRows()
 		m.focus = focusPackages
-		m.HandleEvent(ctrl('u'))
+		afterSettle(m, m.HandleEvent(ctrl('u')))
 		if m.confirmShown.active {
 			executeActionCmd(t, m, m.HandleEvent(ui.KeyPress(ui.Key{Code: 'y'})))
 			finishActionReload(t, m, messages)
@@ -570,7 +570,7 @@ func TestPinCapMovesUpToThePin(t *testing.T) {
 		m.selectProjectByKey("")
 		m.rebuildPackageRows()
 		m.focus = focusPackages
-		m.HandleEvent(ctrl('u'))
+		afterSettle(m, m.HandleEvent(ctrl('u')))
 		executeActionCmd(t, m, m.HandleEvent(ui.KeyPress(ui.Key{Code: 'y'})))
 		finishActionReload(t, m, messages)
 		if got := versions(t, root); got != want {

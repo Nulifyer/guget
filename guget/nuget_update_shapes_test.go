@@ -487,7 +487,7 @@ func selectProjectFile(t *testing.T, m *App, path string) {
 func updateWithoutSDK(t *testing.T, m *App, messages <-chan ui.Event, key rune, asks ...string) {
 	t.Helper()
 	calls := noDotnet(t)
-	cmd := m.HandleEvent(ui.KeyPress(ui.Key{Code: key, Text: string(key)}))
+	cmd := afterSettle(m, m.HandleEvent(ui.KeyPress(ui.Key{Code: key, Text: string(key)})))
 	if len(asks) > 0 {
 		var asked []string
 		for _, pin := range m.confirmUpdate.pins {

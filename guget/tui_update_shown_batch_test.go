@@ -69,7 +69,7 @@ func batchWorkspace(t *testing.T) (*goldenApp, string) {
 // pressShown presses Ctrl+U and confirms it.
 func (g *goldenApp) pressShown() {
 	g.t.Helper()
-	g.handle(ctrl('u'))
+	g.run(afterSettle(g.m, g.m.HandleEvent(ctrl('u'))))
 	if !g.m.confirmShown.active || len(g.m.confirmShown.plan.rows) != 6 {
 		g.t.Fatalf("ctrl+u plan %d rows: %q", len(g.m.confirmShown.plan.rows), g.m.ctx.StatusLine)
 	}
@@ -179,7 +179,7 @@ func TestCtrlUBatchWritesANuGetProjectOnce(t *testing.T) {
 	if a := m.packages.rows[1]; a.name != "A" || len(a.eco.Blockers) == 0 {
 		t.Fatalf("A has no blocker: %+v", a.eco.Blockers)
 	}
-	m.HandleEvent(ctrl('u'))
+	afterSettle(m, m.HandleEvent(ctrl('u')))
 	if !m.confirmShown.active || len(m.confirmShown.plan.rows) != 3 {
 		t.Fatalf("ctrl+u plan: %q", m.ctx.StatusLine)
 	}
@@ -236,7 +236,7 @@ func TestCtrlUWritesOverlappingGoUpdatesInOnePress(t *testing.T) {
 	captureAppLog(t, g)
 	g.selectProject("All Projects")
 	g.m.focus = focusPackages
-	g.handle(ctrl('u'))
+	g.run(afterSettle(g.m, g.m.HandleEvent(ctrl('u'))))
 	if !g.m.confirmShown.active || len(g.m.confirmShown.plan.rows) != 3 {
 		t.Fatalf("ctrl+u plan %d rows: %q", len(g.m.confirmShown.plan.rows), g.m.ctx.StatusLine)
 	}
@@ -264,7 +264,7 @@ func TestCtrlUNamesAPackageSavedInSomeProjectsOnly(t *testing.T) {
 	captureAppLog(t, g)
 	g.selectProject("All Projects")
 	g.m.focus = focusPackages
-	g.handle(ctrl('u'))
+	g.run(afterSettle(g.m, g.m.HandleEvent(ctrl('u'))))
 	g.handle(ui.KeyPress(ui.Key{Code: 'y'}))
 	g.pumpUntil("the run", hangLimit, func() bool { return g.m.shown == nil })
 	g.settle()
@@ -288,7 +288,7 @@ func TestCtrlUKeepsTheWaitingMovesOfAFailedWrite(t *testing.T) {
 		g.m.eco.moves = g.m.eco.moves.add(pendingMove{eco: ecosystem.NPM, name: "alpha", version: "1.0.1",
 			lockfile: filepath.Join(root, dir, "package-lock.json"), manifests: []string{filepath.Join(root, dir, "package.json")}})
 	}
-	g.handle(ctrl('u'))
+	g.run(afterSettle(g.m, g.m.HandleEvent(ctrl('u'))))
 	g.handle(ui.KeyPress(ui.Key{Code: 'y'}))
 	g.pumpUntil("the run", hangLimit, func() bool { return g.m.shown == nil })
 	g.settle()

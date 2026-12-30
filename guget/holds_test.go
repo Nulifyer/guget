@@ -79,7 +79,7 @@ func TestUAsksPastAHoldWithNothingNewerInside(t *testing.T) {
 	if got := currentVersionText(m.packages.rows[m.packages.cursor]); got != "~5.4.2 pin" {
 		t.Errorf("Requested shows %q", got)
 	}
-	if effect := m.HandleEvent(ui.KeyPress(ui.Key{Code: 'u'})); effect != nil || !m.confirmUpdate.active {
+	if effect := afterSettle(m, m.HandleEvent(ui.KeyPress(ui.Key{Code: 'u'}))); effect != nil || !m.confirmUpdate.active {
 		t.Fatalf("u past the hold did not ask: %q", m.ctx.StatusLine)
 	}
 	question := strings.Join(strings.Fields(text.Strip(m.confirmUpdate.Render())), " ")
@@ -92,7 +92,7 @@ func TestUAsksPastAHoldWithNothingNewerInside(t *testing.T) {
 	if data := webManifest(t, root); !strings.Contains(data, `"vite": "~5.4.2"`) {
 		t.Fatalf("Cancel moved the hold:\n%s", data)
 	}
-	m.HandleEvent(ui.KeyPress(ui.Key{Code: 'u'}))
+	afterSettle(m, m.HandleEvent(ui.KeyPress(ui.Key{Code: 'u'})))
 	effect := m.HandleEvent(ui.KeyPress(ui.Key{Code: 'y'}))
 	if effect == nil {
 		t.Fatalf("yes did nothing: %q", m.ctx.StatusLine)
@@ -111,7 +111,7 @@ func TestPickingAVersionPastAHoldAsks(t *testing.T) {
 	files, assessments := holdWorkspace()
 	m, root := newEcoTestApp(t, files, assessments)
 	m.packages.cursor = rowNamed(t, m, "typescript")
-	if effect := m.applyEcoVersion(selectedRow(m), "7.0.2", scopeSelected); effect != nil || !m.confirmUpdate.active {
+	if effect := afterSettle(m, m.applyEcoVersion(selectedRow(m), "7.0.2", scopeSelected)); effect != nil || !m.confirmUpdate.active {
 		t.Fatalf("v past the hold did not ask: %q", m.ctx.StatusLine)
 	}
 	effect := m.HandleEvent(ui.KeyPress(ui.Key{Code: 'y'}))
@@ -130,7 +130,7 @@ func TestUOnAnXRangeWithoutALockfileAsksPastIt(t *testing.T) {
 	files, assessments := holdWorkspace()
 	m, root := newEcoTestApp(t, files, assessments)
 	m.packages.cursor = rowNamed(t, m, "react-dom")
-	if effect := m.HandleEvent(ui.KeyPress(ui.Key{Code: 'u'})); effect != nil || !m.confirmUpdate.active {
+	if effect := afterSettle(m, m.HandleEvent(ui.KeyPress(ui.Key{Code: 'u'}))); effect != nil || !m.confirmUpdate.active {
 		t.Fatalf("u did not ask: %q", m.ctx.StatusLine)
 	}
 	effect := m.HandleEvent(ui.KeyPress(ui.Key{Code: 'y'}))
@@ -150,8 +150,8 @@ func TestGoingPastABoundedRangeIsRefused(t *testing.T) {
 	m, root := newEcoTestApp(t, files, assessments)
 	m.packages.cursor = rowNamed(t, m, "prettier")
 	for key, press := range map[string]func() ui.Effect{
-		"u": func() ui.Effect { return m.HandleEvent(ui.KeyPress(ui.Key{Code: 'u'})) },
-		"v": func() ui.Effect { return m.applyEcoVersion(selectedRow(m), "3.6.0", scopeSelected) },
+		"u": func() ui.Effect { return afterSettle(m, m.HandleEvent(ui.KeyPress(ui.Key{Code: 'u'}))) },
+		"v": func() ui.Effect { return afterSettle(m, m.applyEcoVersion(selectedRow(m), "3.6.0", scopeSelected)) },
 	} {
 		m.ctx.StatusLine = ""
 		if effect := press(); effect != nil || m.confirmUpdate.active {
@@ -173,7 +173,7 @@ func TestCtrlUMovesInsideHoldsAndCountsTheRest(t *testing.T) {
 	files, assessments := holdWorkspace()
 	m, root := newEcoTestApp(t, files, assessments)
 	m.send = nil
-	m.HandleEvent(ctrl('u'))
+	afterSettle(m, m.HandleEvent(ctrl('u')))
 	if !m.confirmShown.active {
 		t.Fatalf("ctrl+u did not ask: %q", m.ctx.StatusLine)
 	}
@@ -217,7 +217,7 @@ func TestUOnACargoTildeHoldMovesTheLockfileOnly(t *testing.T) {
 	m.selectProjectByKey(ecoProjectKey(p))
 	m.rebuildPackageRows()
 	m.focus = focusPackages
-	effect := m.HandleEvent(ui.KeyPress(ui.Key{Code: 'u'}))
+	effect := afterSettle(m, m.HandleEvent(ui.KeyPress(ui.Key{Code: 'u'})))
 	if effect == nil || m.confirmUpdate.active {
 		t.Fatalf("u: question %v, status %q", m.confirmUpdate.active, m.ctx.StatusLine)
 	}
@@ -248,7 +248,7 @@ func TestUStaysInsidePythonHolds(t *testing.T) {
 	}
 	m, _ := newEcoTestApp(t, files, assessments)
 	m.packages.cursor = rowNamed(t, m, "attrs")
-	if effect := m.applyEcoVersion(selectedRow(m), "2.1.0", scopeSelected); effect != nil || !m.confirmUpdate.active {
+	if effect := afterSettle(m, m.applyEcoVersion(selectedRow(m), "2.1.0", scopeSelected)); effect != nil || !m.confirmUpdate.active {
 		t.Fatalf("v past ~= did not ask: %q", m.ctx.StatusLine)
 	}
 }
@@ -259,7 +259,7 @@ func TestUStaysInsidePythonHolds(t *testing.T) {
 func TestNuGetHoldsAskOrRefuse(t *testing.T) {
 	m, messages, path := newActionTestAppFeed(t, netProject("A", "1.*", "B", "[1.0.0,2.0.0)"), []goldenFeedPackage{registrationPackage("A"), registrationPackage("B")})
 	m.selectPackageByName("A")
-	if effect := m.applyEcoVersion(selectedRow(m), "2.0.0", scopeSelected); effect != nil || !m.confirmUpdate.active {
+	if effect := afterSettle(m, m.applyEcoVersion(selectedRow(m), "2.0.0", scopeSelected)); effect != nil || !m.confirmUpdate.active {
 		t.Fatalf("v past 1.* did not ask: %q", m.ctx.StatusLine)
 	}
 	m.HandleEvent(ui.KeyPress(ui.Key{Code: ui.KeyRight}))
@@ -270,14 +270,14 @@ func TestNuGetHoldsAskOrRefuse(t *testing.T) {
 	}
 
 	m.selectPackageByName("B")
-	if effect := m.applyEcoVersion(selectedRow(m), "2.0.0", scopeSelected); effect != nil || m.confirmUpdate.active {
+	if effect := afterSettle(m, m.applyEcoVersion(selectedRow(m), "2.0.0", scopeSelected)); effect != nil || m.confirmUpdate.active {
 		t.Fatalf("v past [1.0.0,2.0.0) went ahead: %q", m.ctx.StatusLine)
 	}
 	if !strings.Contains(m.ctx.StatusLine, "by hand") {
 		t.Errorf("status %q", m.ctx.StatusLine)
 	}
 	m.selectPackageByName("B")
-	cmd := m.HandleEvent(ui.KeyPress(ui.Key{Code: 'u'}))
+	cmd := afterSettle(m, m.HandleEvent(ui.KeyPress(ui.Key{Code: 'u'})))
 	if m.confirmUpdate.active {
 		t.Fatal("u inside the range asked")
 	}
@@ -473,7 +473,7 @@ func TestNuGetPrereleaseFloatIsAHold(t *testing.T) {
 
 	m, messages, _ := newActionTestAppFeed(t, netProject("A", "1.0.*-*"), []goldenFeedPackage{registrationPackage("A")})
 	m.selectPackageByName("A")
-	if effect := m.applyEcoVersion(selectedRow(m), "2.0.0", scopeSelected); effect != nil || !m.confirmUpdate.active {
+	if effect := afterSettle(m, m.applyEcoVersion(selectedRow(m), "2.0.0", scopeSelected)); effect != nil || !m.confirmUpdate.active {
 		t.Fatalf("v past 1.0.*-* did not ask: %q", m.ctx.StatusLine)
 	}
 	m.HandleEvent(ui.KeyPress(ui.Key{Code: ui.KeyRight}))

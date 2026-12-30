@@ -68,7 +68,7 @@ func newPeerApp(t *testing.T, manifestText string, docs peerDocs) (*App, string)
 func pressUOn(t *testing.T, m *App, name string) ui.Effect {
 	t.Helper()
 	m.packages.cursor = rowNamed(t, m, name)
-	return m.HandleEvent(ui.KeyPress(ui.Key{Code: 'u', Text: "u"}))
+	return afterSettle(m, m.HandleEvent(ui.KeyPress(ui.Key{Code: 'u', Text: "u"})))
 }
 
 // askedNeeded is what the open question lists besides the package itself,
@@ -198,7 +198,7 @@ func TestNpmPeerWaitsForItsPackage(t *testing.T) {
 		t.Fatalf("detail lacks what u updates too:\n%s", detail)
 	}
 
-	m.HandleEvent(ctrl('u'))
+	afterSettle(m, m.HandleEvent(ctrl('u')))
 	if !m.confirmShown.active || len(m.confirmShown.plan.rows) != 2 {
 		t.Fatalf("ctrl+u plan: %q", m.ctx.StatusLine)
 	}
@@ -255,7 +255,7 @@ func TestUpdateStopsWhereAPartnerMust(t *testing.T) {
 				t.Fatalf("offers %q, want %q", got, want)
 			}
 			if press == "ctrl+u" {
-				m.HandleEvent(ctrl('u'))
+				afterSettle(m, m.HandleEvent(ctrl('u')))
 			} else if pressUOn(t, m, press); strings.Count(askedNeeded(m), "→ 3.2.7") != 2 {
 				t.Fatalf("asks %q; status %q", askedNeeded(m), m.ctx.StatusLine)
 			}
@@ -278,7 +278,7 @@ func TestUpdateShownMindsTheVersionsItWrites(t *testing.T) {
 		"typescript":        {{"5.3.0", ""}, {"7.1.0", ""}},
 		"typescript-eslint": {{"7.0.0", ""}, {"8.7.0", `"typescript":">=4.8.4 <6.1.0"`}},
 	})
-	m.HandleEvent(ctrl('u'))
+	afterSettle(m, m.HandleEvent(ctrl('u')))
 	if !m.confirmShown.active || len(m.confirmShown.plan.rows) != 1 || m.confirmShown.plan.limited != 1 {
 		t.Fatalf("plan %+v, status %q", m.confirmShown.plan, m.ctx.StatusLine)
 	}

@@ -410,6 +410,10 @@ func TestSpinnerTurnsInEveryBusyState(t *testing.T) {
 		{"lockfile update without a job", func(m *App) { m.eco.refreshing = 1 }, false},
 		{"save", func(m *App) { m.ctx.Saving, m.savingSince = true, m.timeNow().Add(-time.Minute) }, false},
 		{"reload", func(m *App) { m.ctx.Reloading = true }, false},
+		{"settle", func(m *App) {
+			m.HandleEvent(uKey)
+			m.settles.since = m.timeNow().Add(-time.Minute)
+		}, false},
 		{"package metadata", func(m *App) { m.ctx.StatusLine, m.ctx.LoadingTotal, m.ctx.LoadingDone = "", 4, 1 }, false},
 		{"dependency tree", func(m *App) { m.depTree = newDepTreeOverlay(m, "Tree", true) }, true},
 		// The detail panel's text is built when the selection changes;
@@ -612,11 +616,11 @@ func TestEcosystemUpdatePlansOffTheEventLoop(t *testing.T) {
 		}
 	}
 	m.packages.cursor = rowNamed(t, m, "react")
-	effect := m.HandleEvent(ui.KeyPress(ui.Key{Code: 'u'}))
+	effect := afterSettle(m, m.HandleEvent(ui.KeyPress(ui.Key{Code: 'u'})))
 	if effect == nil || !m.ctx.Saving || counting.updates.Load() != 0 {
 		t.Fatalf("effect %v saving %v: the key handler planned %d edits", effect != nil, m.ctx.Saving, counting.updates.Load())
 	}
-	if again := m.HandleEvent(ui.KeyPress(ui.Key{Code: 'u'})); again != nil {
+	if again := afterSettle(m, m.HandleEvent(ui.KeyPress(ui.Key{Code: 'u'}))); again != nil {
 		t.Fatal("a second update started while the first was planned")
 	}
 	result, ok := effect().(writeResultMsg)

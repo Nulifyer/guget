@@ -117,7 +117,7 @@ func TestCtrlUWritesOverlappingUpdatesInOnePress(t *testing.T) {
 	g := newGoldenApp(t, root, 140, 40)
 	g.selectProject("All Projects")
 	g.m.focus = focusPackages
-	g.handle(ctrl('u'))
+	g.run(afterSettle(g.m, g.m.HandleEvent(ctrl('u'))))
 	g.handle(ui.KeyPress(ui.Key{Code: 'y'}))
 	g.pumpUntil("the run", 15*time.Second, func() bool { return g.m.shown == nil })
 	g.settle()
@@ -149,7 +149,7 @@ func TestCtrlUWritesANuGetPackageAmongAnothersPlaces(t *testing.T) {
 		{id: "B", versions: []goldenFeedVersion{{version: "1.0.0"}, {version: "2.3.4"}}},
 	})
 	m.rebuildPackageRows()
-	m.HandleEvent(ctrl('u'))
+	afterSettle(m, m.HandleEvent(ctrl('u')))
 	executeActionCmd(t, m, m.HandleEvent(ui.KeyPress(ui.Key{Code: 'y'})))
 	finishActionReload(t, m, messages)
 	executeActionCmd(t, m, m.settleShown())

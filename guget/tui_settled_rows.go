@@ -166,22 +166,13 @@ type settleJob struct {
 }
 
 // settleJobs are the jobs for rows, and copies of the projects to settle them
-// among: answers are written into the originals as they arrive.
+// among.
 func (m *App) settleJobs(rows []*ecoRow, all bool) ([]*ecoProject, []settleJob) {
-	copies := make(map[*ecoProject]*ecoProject, len(m.eco.projects))
-	projects := make([]*ecoProject, len(m.eco.projects))
-	for i, p := range m.eco.projects {
-		c := *p
-		c.assessments, c.stale = slices.Clone(p.assessments), slices.Clone(p.stale)
-		projects[i], copies[p] = &c, &c
-	}
+	projects, copies := m.projectCopies()
 	jobs := make([]settleJob, len(rows))
 	for i, r := range rows {
-		jobs[i] = settleJob{key: settledKey{r.refs[0], all}, refs: slices.Clone(r.refs), pastHold: r.Update == "",
+		jobs[i] = settleJob{key: settledKey{r.refs[0], all}, refs: refsAmong(r.refs, copies), pastHold: r.Update == "",
 			failed: r.State == model.Failed}
-		for k := range jobs[i].refs {
-			jobs[i].refs[k].project = copies[r.refs[k].project]
-		}
 	}
 	return projects, jobs
 }

@@ -228,7 +228,7 @@ func (tc bulkCase) ctrlUMoves(t *testing.T) (moves []string, said string) {
 		t.Fatalf("the list shows %q, not %q", g.m.eco.filter, tc.only)
 	}
 	g.m.focus = focusPackages
-	g.handle(ctrl('u'))
+	g.run(afterSettle(g.m, g.m.HandleEvent(ctrl('u'))))
 	g.settle()
 	said = g.m.ctx.StatusLine
 	if g.m.confirmShown.active {

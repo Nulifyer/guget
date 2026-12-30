@@ -26,7 +26,7 @@ func TestUAsksBeforeMovingAPythonTripleEquals(t *testing.T) {
 	m, root := newEcoTestApp(t, files, assessments)
 	manifest := filepath.Join(root, "svc", "requirements.txt")
 	m.packages.cursor = rowNamed(t, m, "six")
-	if effect := m.HandleEvent(ui.KeyPress(ui.Key{Code: 'u'})); effect != nil || !m.confirmUpdate.active {
+	if effect := afterSettle(m, m.HandleEvent(ui.KeyPress(ui.Key{Code: 'u'}))); effect != nil || !m.confirmUpdate.active {
 		t.Fatalf("u on six===1.15.0 did not ask: %q", m.ctx.StatusLine)
 	}
 	if data := readFile(t, manifest); !strings.Contains(data, "six===1.15.0\n") {
@@ -49,7 +49,7 @@ func TestBulkUpdatesMoveDoubleEqualsAndSkipTripleEquals(t *testing.T) {
 	files, assessments := pythonWorkspace()
 	m, root := newEcoTestApp(t, files, assessments)
 	m.send = nil
-	m.HandleEvent(ctrl('u'))
+	afterSettle(m, m.HandleEvent(ctrl('u')))
 	if !m.confirmShown.active || m.confirmShown.plan.pinned != 1 {
 		t.Fatalf("ctrl+u plan %+v", m.confirmShown.plan)
 	}

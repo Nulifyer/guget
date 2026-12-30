@@ -52,12 +52,12 @@ func TestQueuedUpdateLeavesTheCursorOnItsPackage(t *testing.T) {
 	if got := m.packages.rows[0].name; got != "A" {
 		t.Fatalf("first row %s, want A", got)
 	}
-	save := m.HandleEvent(ui.KeyPress(ui.Key{Code: 'u', Text: "u"}))
+	save := afterSettle(m, m.HandleEvent(ui.KeyPress(ui.Key{Code: 'u', Text: "u"})))
 	if !m.ctx.Saving {
 		t.Fatalf("u on A did not start: %q", m.ctx.StatusLine)
 	}
 	m.HandleEvent(ui.KeyPress(ui.Key{Code: ui.KeyDown}))
-	m.HandleEvent(ui.KeyPress(ui.Key{Code: 'u', Text: "u"}))
+	afterSettle(m, m.HandleEvent(ui.KeyPress(ui.Key{Code: 'u', Text: "u"})))
 	m.HandleEvent(ui.KeyPress(ui.Key{Code: ui.KeyDown}))
 	if selectedActionPackage(m) != "C" || strings.Join(m.queuedNames(), ",") != "B" {
 		t.Fatalf("selected %s, queue %v", selectedActionPackage(m), m.queuedNames())
@@ -101,7 +101,7 @@ func TestLockfileReloadKeepsTheCursorOnItsPackage(t *testing.T) {
 	// that does not mark repeats.
 	m.ctx.Saving = true
 	m.selectPackageByName("A")
-	if effect := m.HandleEvent(ui.KeyPress(ui.Key{Code: 'u', Text: "u"})); effect != nil || len(m.actionQueue) != 0 {
+	if effect := afterSettle(m, m.HandleEvent(ui.KeyPress(ui.Key{Code: 'u', Text: "u"}))); effect != nil || len(m.actionQueue) != 0 {
 		t.Fatalf("u on the package being updated was queued: %v", m.queuedNames())
 	}
 	if s := m.asyncReloadSelection(); !s.keepRow {
@@ -114,7 +114,7 @@ func TestLockfileReloadKeepsTheCursorOnItsPackage(t *testing.T) {
 		t.Errorf("after down and up: selection %+v, want to follow A", s)
 	}
 	// A marked repeat holds it too.
-	m.HandleEvent(ui.KeyPress(ui.Key{Code: 'u', Text: "u", IsRepeat: true}))
+	afterSettle(m, m.HandleEvent(ui.KeyPress(ui.Key{Code: 'u', Text: "u", IsRepeat: true})))
 	if s := m.asyncReloadSelection(); !s.keepRow {
 		t.Errorf("repeat: selection %+v, want the row kept", s)
 	}

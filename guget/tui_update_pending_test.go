@@ -33,7 +33,7 @@ func TestUpdatingRowShowsTheSpinnerAtOnce(t *testing.T) {
 		t.Fatal("fixture: the idle row already shows the spinner")
 	}
 	t.Setenv("PATH", t.TempDir())
-	cmd := m.HandleEvent(ui.KeyPress(ui.Key{Code: 'u', Text: "u"}))
+	cmd := afterSettle(m, m.HandleEvent(ui.KeyPress(ui.Key{Code: 'u', Text: "u"})))
 	if cmd == nil {
 		t.Fatalf("update did not start: %s", m.ctx.StatusLine)
 	}

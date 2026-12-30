@@ -2,6 +2,7 @@ package main
 
 import (
 	"path/filepath"
+	"slices"
 	"testing"
 	"time"
 
@@ -126,3 +127,38 @@ func reloadActionApp(t *testing.T, m *App, messages <-chan ui.Event) {
 }
 
 func selectedRow(m *App) packageRow { return m.packages.rows[m.packages.cursor] }
+
+// planShownUpdate is what Ctrl+U would update of the rows the list shows.
+func (m *App) planShownUpdate() shownUpdatePlan {
+	return *m.settleShownPlan(m.packages.rows)().plan
+}
+
+// afterSettle ends the settle that effect, of a key press or of a version
+// picked, runs while the action waits for it, and returns the effect of what
+// the action then does.
+func afterSettle(m *App, effect ui.Effect) ui.Effect {
+	effects := ui.Effects{effect}
+	for m.settles.waiting && len(effects) > 0 {
+		first := effects[0]
+		effects = effects[1:]
+		if first == nil {
+			continue
+		}
+		event := first()
+		if batch, ok := event.(ui.Effects); ok {
+			effects = append(slices.Clone(batch), effects...)
+			continue
+		}
+		effects = append(ui.Effects{m.HandleEvent(event)}, effects...)
+	}
+	return ui.Batch(effects...)
+}
+
+// afterQuestion ends the settle that effect, of an update key pressed while
+// another change runs, runs for the question about its pins.
+func afterQuestion(m *App, effect ui.Effect) ui.Effect {
+	if effect == nil {
+		return nil
+	}
+	return m.HandleEvent(effect())
+}

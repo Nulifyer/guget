@@ -60,7 +60,7 @@ func TestHeldUpdatesDoNotWaitForUnrelatedMetadata(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		effect := m.HandleEvent(ui.KeyPress(ui.Key{Code: 'u', Text: "u", IsRepeat: true}))
+		effect := afterSettle(m, m.HandleEvent(ui.KeyPress(ui.Key{Code: 'u', Text: "u", IsRepeat: true})))
 		if effect == nil || !m.ctx.Saving {
 			t.Fatalf("%s: a ready package was blocked by C's pending assessment", name)
 		}
@@ -316,7 +316,7 @@ func TestTinyTerminalDoesNotPanicOrApplyHiddenActions(t *testing.T) {
 			}
 		}
 		if size[0] < minTerminalWidth || size[1] < minTerminalHeight {
-			cmd := m.HandleEvent(ui.KeyPress(ui.Key{Code: 'u'}))
+			cmd := afterSettle(m, m.HandleEvent(ui.KeyPress(ui.Key{Code: 'u'})))
 			if cmd != nil || m.ctx.Saving {
 				t.Fatal("small terminal applied hidden action")
 			}

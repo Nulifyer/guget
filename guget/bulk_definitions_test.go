@@ -116,7 +116,7 @@ func TestCtrlUMovesEveryDefinitionInAFile(t *testing.T) {
 	m.selectProjectByKey("")
 	m.rebuildPackageRows()
 	m.focus = focusPackages
-	m.HandleEvent(ctrl('u'))
+	afterSettle(m, m.HandleEvent(ctrl('u')))
 	executeActionCmd(t, m, m.HandleEvent(ui.KeyPress(ui.Key{Code: 'y'})))
 	finishActionReload(t, m, messages)
 	if got := dbVersionsIn(t, filepath.Join(root, "C", "C.csproj")); got != "3.0.0 9.0.0" {
@@ -181,7 +181,7 @@ func TestConditionalReferenceIsJudgedByItsOwnFrameworks(t *testing.T) {
 		if !slices.ContainsFunc(dep.Notes, func(n ecosystem.Note) bool { return n.Label == "Condition" && n.Text == "net8.0 only" }) {
 			t.Fatalf("notes %+v", dep.Notes)
 		}
-		m.HandleEvent(ctrl('u'))
+		afterSettle(m, m.HandleEvent(ctrl('u')))
 		executeActionCmd(t, m, m.HandleEvent(ui.KeyPress(ui.Key{Code: 'y'})))
 		finishActionReload(t, m, messages)
 		if got := dbVersionsIn(t, filepath.Join(root, "Multi", "Multi.csproj")); got != "9.0.0" {
@@ -199,13 +199,13 @@ func TestSecondCtrlUSkipsMovesThatWait(t *testing.T) {
 	m.selectProjectByKey("")
 	m.rebuildPackageRows()
 	m.focus = focusPackages
-	m.HandleEvent(ctrl('u'))
+	afterSettle(m, m.HandleEvent(ctrl('u')))
 	executeActionCmd(t, m, m.HandleEvent(ui.KeyPress(ui.Key{Code: 'y'})))
 	finishActionReload(t, m, messages)
 	if got := dbVersionsIn(t, filepath.Join(root, "C", "C.csproj")); got != "3.0.0 9.0.0" {
 		t.Fatalf("C: Db %s; status %q", got, m.ctx.StatusLine)
 	}
-	m.HandleEvent(ctrl('u'))
+	afterSettle(m, m.HandleEvent(ctrl('u')))
 	if m.confirmShown.active {
 		t.Fatalf("asks %q", m.confirmShown.plan.question())
 	}
@@ -238,7 +238,7 @@ func TestUMovesEveryDefinitionItCovers(t *testing.T) {
 			m.rebuildPackageRows()
 			m.focus = focusPackages
 			m.selectPackageByName("Db")
-			effect := m.HandleEvent(ui.KeyPress(ui.Key{Code: key, Text: string(key)}))
+			effect := afterSettle(m, m.HandleEvent(ui.KeyPress(ui.Key{Code: key, Text: string(key)})))
 			if m.confirmUpdate.active {
 				effect = m.HandleEvent(ui.KeyPress(ui.Key{Code: 'y'}))
 			}

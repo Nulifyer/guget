@@ -103,7 +103,7 @@ func TestPeerRangeIsShownAsPinned(t *testing.T) {
 		t.Errorf("Requested shows %q", tags)
 	}
 	m.send = nil
-	m.HandleEvent(ctrl('u'))
+	afterSettle(m, m.HandleEvent(ctrl('u')))
 	if plan := m.confirmShown.plan; !m.confirmShown.active || len(plan.rows) != 1 || plan.pinned != 1 {
 		t.Fatalf("ctrl+u plan %+v: %q", m.confirmShown.plan, m.ctx.StatusLine)
 	}

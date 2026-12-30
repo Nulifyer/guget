@@ -28,7 +28,7 @@ func TestConsecutiveSavesToDifferentFilesDoNotReload(t *testing.T) {
 
 	for _, name := range []string{"A", "B"} {
 		m.selectPackageByName(name)
-		executeActionCmd(t, m, m.handleKey(ui.KeyPress(ui.Key{Code: 'u'})))
+		executeActionCmd(t, m, afterSettle(m, m.handleKey(ui.KeyPress(ui.Key{Code: 'u'}))))
 		finishActionReload(t, m, messages)
 		if !strings.Contains(m.ctx.StatusLine, "Updated "+name) {
 			t.Fatalf("update of %s: %q", name, m.ctx.StatusLine)

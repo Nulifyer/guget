@@ -43,7 +43,7 @@ func cargoMoveApp(t *testing.T, mode string) (*App, string) {
 // the event loop runs it.
 func startLockfileMove(t *testing.T, m *App) <-chan lockfilesRefreshedMsg {
 	t.Helper()
-	effect := m.HandleEvent(ui.KeyPress(ui.Key{Code: 'u'}))
+	effect := afterSettle(m, m.HandleEvent(ui.KeyPress(ui.Key{Code: 'u'})))
 	if effect == nil {
 		t.Fatalf("u did nothing: %q", m.ctx.StatusLine)
 	}
@@ -102,7 +102,7 @@ func TestTUILockfileMoveRunsAsAToolJob(t *testing.T) {
 			}
 		}
 		// An edit of the project waits for its restore.
-		m.HandleEvent(ui.KeyPress(ui.Key{Code: 'u'}))
+		afterSettle(m, m.HandleEvent(ui.KeyPress(ui.Key{Code: 'u'})))
 		if len(m.actionQueue) != 1 || m.ctx.Saving {
 			t.Errorf("u did not wait for the restore: %q", m.ctx.StatusLine)
 		}
@@ -213,7 +213,7 @@ func TestARefusedUpdateKeepsTheWaitingMove(t *testing.T) {
 		m.HandleEvent(written)
 		return written
 	}
-	write(m.HandleEvent(ui.KeyPress(ui.Key{Code: 'u'})))
+	write(afterSettle(m, m.HandleEvent(ui.KeyPress(ui.Key{Code: 'u'}))))
 	if len(m.eco.moves) != 1 {
 		t.Fatalf("moves = %+v", m.eco.moves)
 	}
@@ -224,7 +224,7 @@ func TestARefusedUpdateKeepsTheWaitingMove(t *testing.T) {
 		t.Fatal(err)
 	}
 	row := m.packages.rows[rowNamed(t, m, "serde")]
-	if written := write(m.applyEcoVersion(row, "2.0.0", scopeSelected)); written.refused == "" {
+	if written := write(afterSettle(m, m.applyEcoVersion(row, "2.0.0", scopeSelected))); written.refused == "" {
 		t.Fatalf("not refused: %+v", written)
 	}
 	if err := os.WriteFile(manifest, []byte(moveManifest), 0o600); err != nil {
@@ -234,7 +234,7 @@ func TestARefusedUpdateKeepsTheWaitingMove(t *testing.T) {
 		t.Errorf("status %q; the refused update dropped the move: %+v", m.ctx.StatusLine, m.eco.moves)
 	}
 	// An edit that is written takes the package past the move.
-	if written := write(m.applyEcoVersion(row, "2.0.0", scopeSelected)); written.written != 1 {
+	if written := write(afterSettle(m, m.applyEcoVersion(row, "2.0.0", scopeSelected))); written.written != 1 {
 		t.Fatalf("not written: %+v", written)
 	}
 	if len(m.eco.moves) != 0 {
@@ -246,7 +246,7 @@ func TestARefusedUpdateKeepsTheWaitingMove(t *testing.T) {
 // waiting: r still makes it.
 func TestARefusedCtrlUKeepsTheWaitingMove(t *testing.T) {
 	m, root := cargoMoveApp(t, "record")
-	written, ok := m.HandleEvent(ui.KeyPress(ui.Key{Code: 'u'}))().(writeResultMsg)
+	written, ok := afterSettle(m, m.HandleEvent(ui.KeyPress(ui.Key{Code: 'u'})))().(writeResultMsg)
 	if !ok {
 		t.Fatal("no write result")
 	}
@@ -262,7 +262,7 @@ func TestARefusedCtrlUKeepsTheWaitingMove(t *testing.T) {
 	m.rebuildPackageRows()
 	manifest := filepath.Join(root, "Cargo.toml")
 	mustWriteFile(t, manifest, strings.Split(moveManifest, "serde")[0])
-	m.HandleEvent(ctrl('u'))
+	afterSettle(m, m.HandleEvent(ctrl('u')))
 	if !m.confirmShown.active {
 		t.Fatalf("no question: %q", m.ctx.StatusLine)
 	}

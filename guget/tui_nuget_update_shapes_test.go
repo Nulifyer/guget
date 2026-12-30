@@ -195,7 +195,7 @@ func TestReadySharedLiteralUpdateNeedsNoSDKProcess(t *testing.T) {
 					}
 				}
 				m.selectPackageByName("A")
-				if cmd := m.HandleEvent(ui.KeyPress(ui.Key{Code: key, Text: string(key)})); cmd != nil || m.ctx.Saving {
+				if cmd := afterSettle(m, m.HandleEvent(ui.KeyPress(ui.Key{Code: key, Text: string(key)}))); cmd != nil || m.ctx.Saving {
 					t.Fatalf("an update with nothing newer started: %q", m.ctx.StatusLine)
 				}
 			})

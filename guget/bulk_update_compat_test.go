@@ -172,7 +172,7 @@ func TestBulkUpdateLeavesAWorkspaceThatRestores(t *testing.T) {
 		m, messages, root := newActionTestAppFiles(t, compatFiles(), compatFeed())
 		m.projects.cursor = 0 // All Projects
 		m.rebuildPackageRows()
-		m.HandleEvent(ctrl('u'))
+		afterSettle(m, m.HandleEvent(ctrl('u')))
 		if !m.confirmShown.active {
 			t.Fatalf("ctrl+u asked nothing: %q", m.ctx.StatusLine)
 		}
@@ -245,7 +245,7 @@ func TestAllProjectsRowShowsEachProjectsTarget(t *testing.T) {
 
 	// The question names Cache in each project, and one yes moves both
 	// packages to versions every project can use.
-	m.HandleEvent(ui.KeyPress(ui.Key{Code: 'u', Text: "u"}))
+	afterSettle(m, m.HandleEvent(ui.KeyPress(ui.Key{Code: 'u', Text: "u"})))
 	if got := askedNeeded(m); got != "Cache [1.0.0] → [3.0.0] pinned, Cache 1.0.0 → 3.0.0, Cache 1.0.0 → 2.0.0" {
 		t.Fatalf("asks %q", got)
 	}

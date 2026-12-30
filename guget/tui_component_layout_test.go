@@ -19,7 +19,7 @@ func TestCompactLogsRemainReadableAndBlockHiddenPackageActions(t *testing.T) {
 	if !strings.Contains(frame, "Navigation remains available") || m.focus != focusLog {
 		t.Fatalf("logs inaccessible: %q", frame)
 	}
-	if effect := m.handleKey(ui.KeyPress(ui.Key{Code: 'u'})); effect != nil || m.ctx.Saving {
+	if effect := afterSettle(m, m.handleKey(ui.KeyPress(ui.Key{Code: 'u'}))); effect != nil || m.ctx.Saving {
 		t.Fatal("hidden package action ran")
 	}
 	m.handleKey(ui.KeyPress(ui.Key{Code: 'l'}))

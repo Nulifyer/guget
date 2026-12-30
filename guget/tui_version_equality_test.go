@@ -75,7 +75,7 @@ func TestQuickUpdateTreatsShortVersionAsCurrent(t *testing.T) {
 	m, _, path := newActionTestApp(t, netProject("A", "2.0"))
 	m.selectPackageByName("A")
 	before := readFile(t, path)
-	if cmd := m.updatePackage(scopeSelected); cmd != nil {
+	if cmd := afterSettle(m, m.updatePackage(scopeSelected)); cmd != nil {
 		t.Fatal("an update to the version already requested scheduled work")
 	}
 	if !strings.HasPrefix(m.ctx.StatusLine, "Nothing newer for A") {

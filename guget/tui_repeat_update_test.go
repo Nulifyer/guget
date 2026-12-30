@@ -45,7 +45,7 @@ func selectAllProjectsForTest(t *testing.T, m *App) {
 // its place under the cursor, and the next press updates that one.
 func TestRepeatedUpdatePressesWorkDownTheStatusSortedList(t *testing.T) {
 	m, messages, path := newActionTestApp(t, repeatTestProject)
-	press := func() ui.Effect { return m.HandleEvent(ui.KeyPress(ui.Key{Code: 'u', IsRepeat: true})) }
+	press := func() ui.Effect { return afterSettle(m, m.HandleEvent(ui.KeyPress(ui.Key{Code: 'u', IsRepeat: true}))) }
 	for _, name := range []string{"A", "B", "C"} {
 		if m.packages.cursor != 0 || selectedActionPackage(m) != name {
 			t.Fatalf("cursor=%d selected=%s, want %s at row 0", m.packages.cursor, selectedActionPackage(m), name)
@@ -106,7 +106,7 @@ func TestRepeatedUpdatePressesUpdateADependencyBeforeItsDependent(t *testing.T) 
 				if m.packages.cursor != 0 || selectedActionPackage(m) != name {
 					t.Fatalf("cursor=%d selected=%s, want %s at row 0", m.packages.cursor, selectedActionPackage(m), name)
 				}
-				save := m.HandleEvent(ui.KeyPress(ui.Key{Code: 'u', IsRepeat: true}))
+				save := afterSettle(m, m.HandleEvent(ui.KeyPress(ui.Key{Code: 'u', IsRepeat: true})))
 				if save == nil || !m.ctx.Saving {
 					t.Fatalf("press did not start the update of %s: status=%q", name, m.ctx.StatusLine)
 				}
@@ -129,7 +129,7 @@ func TestUpdatePressDuringReloadLeavesTheStatusRow(t *testing.T) {
 	m, _, _ := newActionTestApp(t, repeatTestProject)
 	m.ctx.Reloading = true
 	m.ctx.StatusLine = "last result"
-	if m.HandleEvent(ui.KeyPress(ui.Key{Code: 'u'})) != nil || m.ctx.Saving || m.ctx.StatusLine != "last result" {
+	if afterQuestion(m, m.HandleEvent(ui.KeyPress(ui.Key{Code: 'u'}))) != nil || m.ctx.Saving || m.ctx.StatusLine != "last result" {
 		t.Fatalf("saving=%v status=%q", m.ctx.Saving, m.ctx.StatusLine)
 	}
 	if footer := m.renderFooter(); !strings.Contains(footer, "reloading...") {
@@ -148,7 +148,7 @@ func TestRepeatedUpdatePressesStayOnARowTheyCannotUpdate(t *testing.T) {
 	m, _, path := newActionTestAppFeed(t, repeatTestProject, packages)
 	m.selectPackageByName("A")
 	for range 5 {
-		if m.HandleEvent(ui.KeyPress(ui.Key{Code: 'u', IsRepeat: true})) != nil || m.ctx.Saving || selectedActionPackage(m) != "A" ||
+		if afterSettle(m, m.HandleEvent(ui.KeyPress(ui.Key{Code: 'u', IsRepeat: true}))) != nil || m.ctx.Saving || selectedActionPackage(m) != "A" ||
 			m.ctx.StatusLine != "Nothing newer for A; v shows the versions this project can use · 2 more updates above" {
 			t.Fatalf("selected=%s status=%q", selectedActionPackage(m), m.ctx.StatusLine)
 		}
@@ -163,7 +163,7 @@ func TestUpdatePressAfterAFailedSaveRetriesTheSameRow(t *testing.T) {
 	m, _, _ := newActionTestApp(t, repeatTestProject)
 	m.selectPackageByName("A")
 	for range 2 {
-		if m.HandleEvent(ui.KeyPress(ui.Key{Code: 'u'})) == nil || !m.ctx.Saving {
+		if afterSettle(m, m.HandleEvent(ui.KeyPress(ui.Key{Code: 'u'}))) == nil || !m.ctx.Saving {
 			t.Fatalf("press did not start a save: %q", m.ctx.StatusLine)
 		}
 		m.HandleEvent(writeResultMsg{err: errors.New("boom")})
@@ -183,7 +183,7 @@ func TestRepeatedUpdatePressesNeverConfirmAPin(t *testing.T) {
 	}
 	m.selectPackageByName("A")
 	for range 10 {
-		if m.HandleEvent(ui.KeyPress(ui.Key{Code: 'u', IsRepeat: true})) != nil {
+		if afterSettle(m, m.HandleEvent(ui.KeyPress(ui.Key{Code: 'u', IsRepeat: true}))) != nil {
 			t.Fatal("a press on the pinned row or its dialog scheduled work")
 		}
 		if !m.confirmUpdate.active || m.confirmUpdate.pkgName != "A" || m.ctx.Saving || selectedActionPackage(m) != "A" {
@@ -207,7 +207,7 @@ func TestQuickUpdateAcrossProjectsAsksAboutAPinLeftBehind(t *testing.T) {
 	selectAllProjectsForTest(t, m)
 	m.selectPackageByName("A")
 	for _, key := range []rune{'u', 'U'} {
-		if cmd := m.handleKey(ui.KeyPress(ui.Key{Code: key})); cmd != nil || m.ctx.Saving || !m.confirmUpdate.active {
+		if cmd := afterSettle(m, m.handleKey(ui.KeyPress(ui.Key{Code: key}))); cmd != nil || m.ctx.Saving || !m.confirmUpdate.active {
 			t.Fatalf("%c: status=%q saving=%v", key, m.ctx.StatusLine, m.ctx.Saving)
 		}
 		if pins := m.confirmUpdate.pins; len(pins) != 1 || !samePin(pins[0], pinnedDecl{project: "App.csproj", spec: "[1.0.0]"}) {
@@ -221,7 +221,7 @@ func TestQuickUpdateAcrossProjectsAsksAboutAPinLeftBehind(t *testing.T) {
 	reloadActionApp(t, m, messages)
 	selectAllProjectsForTest(t, m)
 	m.selectPackageByName("A")
-	if cmd := m.handleKey(ui.KeyPress(ui.Key{Code: 'u'})); cmd != nil || m.ctx.StatusLine != "Nothing newer for A; v shows the versions these projects can use" {
+	if cmd := afterSettle(m, m.handleKey(ui.KeyPress(ui.Key{Code: 'u'}))); cmd != nil || m.ctx.StatusLine != "Nothing newer for A; v shows the versions these projects can use" {
 		t.Fatalf("status=%q", m.ctx.StatusLine)
 	}
 }
@@ -243,14 +243,14 @@ func TestUpdateOnAnUpToDateRowCountsTheUpdatesLeft(t *testing.T) {
 		}
 	}
 	m.packages.cursor = rowNamed(t, m, "left-pad")
-	m.HandleEvent(ui.KeyPress(ui.Key{Code: 'u'}))
+	afterSettle(m, m.HandleEvent(ui.KeyPress(ui.Key{Code: 'u'})))
 	if want := "left-pad is up to date · 2 more updates below"; m.ctx.StatusLine != want {
 		t.Fatalf("status %q, want %q", m.ctx.StatusLine, want)
 	}
 	m.packages.sortDir = !m.packages.sortDir
 	m.rebuildPackageRows()
 	m.packages.cursor = rowNamed(t, m, "left-pad")
-	m.HandleEvent(ui.KeyPress(ui.Key{Code: 'u'}))
+	afterSettle(m, m.HandleEvent(ui.KeyPress(ui.Key{Code: 'u'})))
 	if !strings.HasPrefix(m.ctx.StatusLine, "left-pad is up to date · ") || !strings.HasSuffix(m.ctx.StatusLine, "above") {
 		t.Fatalf("status %q", m.ctx.StatusLine)
 	}
@@ -265,7 +265,7 @@ func TestUpToDateNoteKeepsTheCountAt80Columns(t *testing.T) {
 	m.HandleEvent(ui.ResizeEvent{Width: 80, Height: 24})
 	m.focus = focusPackages
 	m.packages.cursor = rowNamed(t, m, long)
-	m.HandleEvent(ui.KeyPress(ui.Key{Code: 'u'}))
+	afterSettle(m, m.HandleEvent(ui.KeyPress(ui.Key{Code: 'u'})))
 	if !strings.HasSuffix(m.ctx.StatusLine, " is up to date · 1 more update below") && !strings.HasSuffix(m.ctx.StatusLine, " is up to date · 1 more update above") {
 		t.Fatalf("status %q", m.ctx.StatusLine)
 	}

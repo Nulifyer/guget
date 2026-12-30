@@ -32,7 +32,7 @@ func TestMutationUsesLifecycleCancellationBeforeWriting(t *testing.T) {
 	}
 	lifecycle, cancel := context.WithCancel(context.Background())
 	m.lifecycle = lifecycle
-	cmd := m.handleKey(ui.KeyPress(ui.Key{Code: 'u'}))
+	cmd := afterSettle(m, m.handleKey(ui.KeyPress(ui.Key{Code: 'u'})))
 	cancel()
 	result := writeResult(t, cmd)
 	if result.err == nil && result.problem == "" || result.written != 0 {
@@ -46,7 +46,7 @@ func TestMutationUsesLifecycleCancellationBeforeWriting(t *testing.T) {
 
 func TestOwnWatcherRevisionIsSkippedButOverlappingExternalRevisionReloads(t *testing.T) {
 	m, messages, path := newActionTestApp(t, "")
-	executeActionCmd(t, m, m.handleKey(ui.KeyPress(ui.Key{Code: 'u'})))
+	executeActionCmd(t, m, afterSettle(m, m.handleKey(ui.KeyPress(ui.Key{Code: 'u'}))))
 	finishActionReload(t, m, messages)
 	state, exists, err := readWatchedFileState(path)
 	if err != nil || !exists {
@@ -81,7 +81,7 @@ func TestIncompleteFullReloadRetainsViewAndBlocksMutationUntilRepaired(t *testin
 	if !m.workspaceStale || m.canMutate() || len(m.eco.projects) != projects || selectedActionPackage(m) == "" {
 		t.Fatal("incomplete discovery did not preserve a read-only prior view")
 	}
-	if cmd := m.handleKey(ui.KeyPress(ui.Key{Code: 'u'})); cmd != nil {
+	if cmd := afterSettle(m, m.handleKey(ui.KeyPress(ui.Key{Code: 'u'}))); cmd != nil {
 		t.Fatal("mutation used incomplete discovery")
 	}
 	executeActionCmd(t, m, m.handleKey(ui.KeyPress(ui.Key{Code: '?'})))
@@ -144,7 +144,7 @@ func TestMutationRejectsExternalEditBeforePlanningAndReloads(t *testing.T) {
 				external = strings.Replace(string(data), "net8.0", "net9.0", 1)
 			}
 			mustWriteFile(t, path, external)
-			result := writeResult(t, m.handleKey(ui.KeyPress(ui.Key{Code: 'u'})))
+			result := writeResult(t, afterSettle(m, m.handleKey(ui.KeyPress(ui.Key{Code: 'u'}))))
 			if result.err == nil && result.problem == "" || result.written != 0 {
 				t.Fatalf("result=%+v", result)
 			}
@@ -175,7 +175,7 @@ func TestConsecutiveSharedBuildPropsUpdatesKeepSourceRevisionsCurrent(t *testing
 		if selectedActionPackage(m) != name {
 			t.Fatalf("%s is not listed", name)
 		}
-		cmd := m.handleKey(ui.KeyPress(ui.Key{Code: 'u'}))
+		cmd := afterSettle(m, m.handleKey(ui.KeyPress(ui.Key{Code: 'u'})))
 		if cmd == nil {
 			t.Fatalf("%s update was unavailable: %s", name, m.ctx.StatusLine)
 		}
@@ -201,7 +201,7 @@ func TestMutationRejectsSourceConfigurationChangedAfterRecommendation(t *testing
 	m.selectPackageByName("A")
 	config := filepath.Join(filepath.Dir(path), "NuGet.Config")
 	mustWriteFile(t, config, `<configuration><packageSources><clear/><add key="changed" value="./other-packages"/></packageSources></configuration>`)
-	result := writeResult(t, m.handleKey(ui.KeyPress(ui.Key{Code: 'u'})))
+	result := writeResult(t, afterSettle(m, m.handleKey(ui.KeyPress(ui.Key{Code: 'u'}))))
 	if result.err == nil && result.problem == "" || result.written != 0 {
 		t.Fatalf("stale source result=%+v", result)
 	}
@@ -237,7 +237,7 @@ func TestAFilePutBackEndsTheStaleWorkspace(t *testing.T) {
 			t.Fatalf("a broken file: stale %v, status %q", m.workspaceStale, m.ctx.StatusLine)
 		}
 		if press {
-			m.handleKey(ui.KeyPress(ui.Key{Code: 'u'}))
+			afterSettle(m, m.handleKey(ui.KeyPress(ui.Key{Code: 'u'})))
 			if m.ctx.StatusLine != staleStatus {
 				t.Fatalf("u: status %q", m.ctx.StatusLine)
 			}

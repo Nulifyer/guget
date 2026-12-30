@@ -185,7 +185,7 @@ func TestTUIUpdateInRangeWaitsForR(t *testing.T) {
 	m.rebuildPackageRows()
 	m.focus = focusPackages
 
-	effect := m.HandleEvent(ui.KeyPress(ui.Key{Code: 'u'}))
+	effect := afterSettle(m, m.HandleEvent(ui.KeyPress(ui.Key{Code: 'u'})))
 	if effect == nil {
 		t.Fatalf("u did nothing: %q", m.ctx.StatusLine)
 	}
@@ -250,7 +250,7 @@ func TestTUIRestoreSaysWhichMoveWasRefused(t *testing.T) {
 	m.selectProjectByKey(ecoProjectKey(p))
 	m.rebuildPackageRows()
 	m.focus = focusPackages
-	m.HandleEvent(m.HandleEvent(ui.KeyPress(ui.Key{Code: 'u'}))())
+	m.HandleEvent(afterSettle(m, m.HandleEvent(ui.KeyPress(ui.Key{Code: 'u'})))())
 	refreshed, ok := firstEvent[lockfilesRefreshedMsg](t, m.HandleEvent(ui.KeyPress(ui.Key{Code: 'r'})))
 	if !ok || refreshed.failed != 0 {
 		t.Fatalf("restore %+v; status %q", refreshed, m.ctx.StatusLine)
@@ -315,7 +315,7 @@ func TestTUIUpdateAsksBeforeMovingAnExactPin(t *testing.T) {
 	m.selectProjectByKey("")
 	m.rebuildPackageRows()
 	m.packages.cursor = rowNamed(t, m, "serde")
-	if effect := m.HandleEvent(ui.KeyPress(ui.Key{Code: 'u'})); effect != nil || !m.confirmUpdate.active {
+	if effect := afterSettle(m, m.HandleEvent(ui.KeyPress(ui.Key{Code: 'u'}))); effect != nil || !m.confirmUpdate.active {
 		t.Fatalf("u from All Projects did not ask: %q", m.ctx.StatusLine)
 	}
 	if pins := m.confirmUpdate.pins; len(pins) != 1 || pins[0].spec != "=1.0.193" || pins[0].project == "" {
@@ -331,7 +331,7 @@ func TestTUIUpdateAsksBeforeMovingAnExactPin(t *testing.T) {
 	m.selectProjectByKey(ecoProjectKey(p))
 	m.rebuildPackageRows()
 	m.packages.cursor = rowNamed(t, m, "serde")
-	if m.HandleEvent(ui.KeyPress(ui.Key{Code: 'u'})) != nil || !m.confirmUpdate.active {
+	if afterSettle(m, m.HandleEvent(ui.KeyPress(ui.Key{Code: 'u'}))) != nil || !m.confirmUpdate.active {
 		t.Fatalf("u in the project did not ask before moving the pin: %q", m.ctx.StatusLine)
 	}
 	effect := m.HandleEvent(ui.KeyPress(ui.Key{Code: 'y'}))
@@ -366,7 +366,7 @@ func TestCtrlURunsNoToolAndLeavesTheMoveForR(t *testing.T) {
 	m.rebuildPackageRows()
 	m.focus = focusPackages
 
-	m.HandleEvent(ui.KeyPress(ui.Key{Code: 'u', Mod: ui.ModCtrl}))
+	afterSettle(m, m.HandleEvent(ui.KeyPress(ui.Key{Code: 'u', Mod: ui.ModCtrl})))
 	written, ok := m.HandleEvent(ui.KeyPress(ui.Key{Code: 'y'}))().(shownWrittenMsg)
 	if !ok || len(written.moves) != 1 || len(written.changed) != 0 {
 		t.Fatalf("write result = %+v", written)

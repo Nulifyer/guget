@@ -54,7 +54,7 @@ func TestPackageActionsAskEverySourceOfAProject(t *testing.T) {
 		t.Errorf("the detail panel has no package information:\n%s", detail)
 	}
 	for _, key := range []rune{'t', 'n'} {
-		executeActionCmd(t, m, m.handleKey(ui.KeyPress(ui.Key{Code: key})))
+		executeActionCmd(t, m, afterSettle(m, m.handleKey(ui.KeyPress(ui.Key{Code: key}))))
 		if strings.Contains(m.ctx.StatusLine, "no registry") {
 			t.Errorf("%c: %s", key, m.ctx.StatusLine)
 		}

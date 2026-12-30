@@ -265,7 +265,7 @@ func TestUpdateKeyChecksDependenciesFirst(t *testing.T) {
 		if to := selectedRow(g.m).eco.Update; to != "11.0.0" {
 			t.Fatalf("the list offers A %s", to)
 		}
-		effect := g.m.HandleEvent(ui.KeyPress(ui.Key{Code: 'u', Text: "u"}))
+		effect := afterSettle(g.m, g.m.HandleEvent(ui.KeyPress(ui.Key{Code: 'u', Text: "u"})))
 		if footer := g.m.renderFooter(); !g.m.readingUpdate || !strings.Contains(footer, "checking dependencies of A") || strings.Contains(footer, "queued") {
 			t.Fatalf("u does not check first: %q", footer)
 		}
@@ -347,12 +347,12 @@ func TestDroppedVersionWording(t *testing.T) {
 		}
 	}
 	m, _ := detail(t, "net8.0", "C 10.0.0", "C")
-	m.HandleEvent(ui.KeyPress(ui.Key{Code: 'u', Text: "u"}))
+	afterSettle(m, m.HandleEvent(ui.KeyPress(ui.Key{Code: 'u', Text: "u"})))
 	if want := "Nothing newer for C; 11.0.0 has no net8.0 build"; !strings.Contains(m.ctx.StatusLine, want) {
 		t.Errorf("u says %q, want %q", m.ctx.StatusLine, want)
 	}
 	m, _ = detail(t, "net8.0", "B 10.0.0,C 10.0.0", "B")
-	m.HandleEvent(ui.KeyPress(ui.Key{Code: 'u', Text: "u"}))
+	afterSettle(m, m.HandleEvent(ui.KeyPress(ui.Key{Code: 'u', Text: "u"})))
 	if want := "Nothing newer that fits C 10.0.0; v can update B to 11.0.0"; !strings.Contains(m.ctx.StatusLine, want) {
 		t.Errorf("u says %q, want %q", m.ctx.StatusLine, want)
 	}
@@ -386,7 +386,7 @@ func TestUnreadDependenciesAreReported(t *testing.T) {
 
 	m, messages, root := newActionTestAppFiles(t, files, feed)
 	m.selectPackageByName("A")
-	effect := m.HandleEvent(ui.KeyPress(ui.Key{Code: 'u', Text: "u"}))
+	effect := afterSettle(m, m.HandleEvent(ui.KeyPress(ui.Key{Code: 'u', Text: "u"})))
 	executeActionCmd(t, m, effect)
 	finishActionReload(t, m, messages)
 	status := m.ctx.StatusLine + m.lastWriteNotice

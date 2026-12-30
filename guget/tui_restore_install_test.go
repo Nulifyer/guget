@@ -153,7 +153,7 @@ func TestCtrlURunsNoToolAndWritesTheLockfiles(t *testing.T) {
 	g.selectProject("All Projects")
 	g.m.focus = focusPackages
 	reloads := g.m.workspaceGeneration
-	g.handle(ctrl('u'))
+	g.run(afterSettle(g.m, g.m.HandleEvent(ctrl('u'))))
 	if !g.m.confirmShown.active {
 		t.Fatalf("ctrl+u did not ask: %q", g.m.ctx.StatusLine)
 	}
@@ -187,7 +187,7 @@ func TestCtrlUWritesOneLockfileForTwoPackages(t *testing.T) {
 	g, calls := installWorkspace(t, "pair")
 	g.selectProject("pair")
 	g.m.focus = focusPackages
-	g.handle(ctrl('u'))
+	g.run(afterSettle(g.m, g.m.HandleEvent(ctrl('u'))))
 	if !g.m.confirmShown.active {
 		t.Fatalf("ctrl+u did not ask: %q", g.m.ctx.StatusLine)
 	}
@@ -211,7 +211,7 @@ func TestCtrlUWritesOneLockfileForTwoPackages(t *testing.T) {
 // NuGet keeps its flow: u edits the project, and nothing restores until r.
 func TestNuGetUpdateRunsNothing(t *testing.T) {
 	m, messages, _ := newActionTestApp(t, repeatTestProject)
-	save := m.HandleEvent(ui.KeyPress(ui.Key{Code: 'u'}))
+	save := afterSettle(m, m.HandleEvent(ui.KeyPress(ui.Key{Code: 'u'})))
 	if save == nil {
 		t.Fatalf("u did nothing: %q", m.ctx.StatusLine)
 	}

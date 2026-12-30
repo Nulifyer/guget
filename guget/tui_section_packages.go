@@ -505,6 +505,7 @@ func (m *App) refreshDetail() {
 		return
 	}
 	row := m.packages.rows[m.packages.cursor]
+	m.detail.queued = m.hasQueued(row)
 	var head []string
 	if row.eco != nil {
 		head = detailHead(row.eco, max(10, m.detail.vp.Width()))

@@ -82,7 +82,7 @@ func TestBulkUpdateOfOneProjectWarnsAboutLinkedProjects(t *testing.T) {
 			}
 			m.rebuildPackageRows()
 			m.focus = focusPackages
-			m.HandleEvent(ctrl('u'))
+			afterSettle(m, m.HandleEvent(ctrl('u')))
 			if !m.confirmShown.active {
 				t.Fatalf("ctrl+u asked nothing: %q", m.ctx.StatusLine)
 			}
@@ -179,7 +179,7 @@ func TestUpdateMovesEveryDefinitionOfALinkedProject(t *testing.T) {
 		m, messages, root := newActionTestAppFiles(t, files, feed)
 		m.selectProjectByKey("")
 		m.rebuildPackageRows()
-		m.HandleEvent(ctrl('u'))
+		afterSettle(m, m.HandleEvent(ctrl('u')))
 		executeActionCmd(t, m, m.HandleEvent(ui.KeyPress(ui.Key{Code: 'y'})))
 		finishActionReload(t, m, messages)
 		check(t, root, m.ctx.StatusLine)

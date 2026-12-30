@@ -172,6 +172,13 @@ type App struct {
 	// that update runs again.
 	readingUpdate bool
 	updateRead    *updateRead
+	// settles are the settles of updates under way (tui_key_settle.go), and
+	// needsReads counts the background reads (readRowNeeds).
+	settles    keySettles
+	needsReads readCount
+	// acting is the Projects panel item a queued action was pressed in, while
+	// it runs: another may be selected by then.
+	acting *string
 	// unreadNote says what the reads could not read, for the status
 	// of the update that goes ahead without it (takeUnreadNote).
 	unreadNote string
@@ -431,6 +438,9 @@ func (m *App) HandleEvent(msg ui.Event) ui.Effect {
 
 	case rowNeedsReadMsg:
 		m.rowNeedsRead(msg)
+
+	case keySettledMsg:
+		cmds = append(cmds, m.keySettled(msg))
 
 	case updateReadMsg:
 		m.updateReadEnded(msg)
@@ -803,7 +813,7 @@ const flashFor = 3 * time.Second
 // busyLine reports whether the status row shows what runs rather than
 // the status: a command, a save, or a reload.
 func (m *App) busyLine() bool {
-	return len(m.toolJobs()) > 0 || m.ctx.Restoring || m.eco.refreshing > 0 || m.ctx.Saving || m.ctx.Reloading || m.readingUpdate
+	return len(m.toolJobs()) > 0 || m.ctx.Restoring || m.eco.refreshing > 0 || m.ctx.Saving || m.ctx.Reloading || m.readingUpdate || m.settles.waiting
 }
 
 // flashText is the status set while a busy line ran, while it lasts.
@@ -1027,6 +1037,8 @@ func (m *App) escape() ui.Effect {
 	case len(m.toolJobs()) > 0:
 		// Stopping clears the queue too; q and ctrl+c also stop them.
 		return m.stopToolJobs()
+	case m.settles.waiting:
+		return m.stopSettling()
 	case len(m.actionQueue) > 0:
 		n := m.clearActionQueue()
 		return m.setStatus("■ Cleared "+plural(n, "queued action"), false)

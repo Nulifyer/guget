@@ -161,6 +161,14 @@ change to an older version, the one `u` writes. If you press `u`, `U`, `v`, or
 `Ctrl+U` before that, the footer can show `checking dependencies of Polly...`
 while Guget reads what that update needs. Only then can `u` write an older
 version than the row showed.
+
+In a large workspace, working out which versions `u`, `U`, `v`, or `Ctrl+U`
+writes can take a second or more. The footer then shows `checking versions for
+Polly...`, and you can keep browsing. The update still applies to the package
+and the view you pressed it in. If the workspace reloads meanwhile, Guget works
+the versions out again. `Esc` stops it before anything is written, and the
+status line says `■ Stopped u Polly`.
+
 A version that needs a package no source has, or a version of it none has, is
 not written: `Contoso.Web needs Contoso.Core >=2.0.0, newest is 1.9.0
 (App.csproj)`. `v` writes it all the same and warns with that reason.
@@ -470,6 +478,10 @@ to the update target, in All Projects
 12 of 25 are major updates · 2 do not support net8.0
 Skipped: 3 pinned, 2 read-only
 ```
+
+If you select another project or change the ecosystem filter before the question
+opens, Guget drops the update and says `ctrl+u dropped: the list changed`. Press
+`Ctrl+U` again for the new list.
 
 Press `y`, or move to `Update` with the arrow keys or `Tab` and press `Enter`.
 Exact pins and read-only rows are skipped, and the log gives the reason for each
@@ -974,7 +986,7 @@ Your terminal may also support a mouse-bypass modifier such as Shift.
 | `s` | Show configured sources. |
 | `?` | Show keyboard help. |
 | `Ctrl+X` | Dismiss the Guget update notice for this release. |
-| `Esc` | Stop every running command and clear queued changes. With nothing running, leave the full-screen log, or go back from a focused package detail to the package list, else clear the status row. Closes an overlay; use `Esc` in search. `Esc` never quits. |
+| `Esc` | Stop every running command or version check, and clear queued changes. With nothing running, leave the full-screen log, or go back from a focused package detail to the package list, else clear the status row. Closes an overlay; use `Esc` in search. `Esc` never quits. |
 | `q` / `Ctrl+C` | Quit, stopping any running command. While queued changes wait for the running command, or lockfile moves wait for `r`, `q` asks first; see [quit while moves wait](#quit-while-moves-wait). `q` also closes most overlays; `Ctrl+C` quits at once from any screen. |
 
 Below 20 terminal rows, the log panel does not fit beside the package panels,

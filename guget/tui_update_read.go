@@ -53,39 +53,7 @@ func (m *App) readForUpdate(ups []ecoUpdate, again queuedAction) (ui.Effect, boo
 	if done.timedOut {
 		return nil, false
 	}
-	type read struct {
-		reader      ecosystem.UpdateReader
-		moves       []ecosystem.PlannedMove
-		prereleases bool
-	}
-	var reads []*read
-	for _, up := range ups {
-		planned := plannedMoves(up)
-		for i, ref := range up.edited {
-			reader, ok := ref.project.adapter.(ecosystem.UpdateReader)
-			if !ok || done.skips(planned[i]) {
-				continue
-			}
-			policy := ref.project.updateTarget
-			var r *read
-			for _, known := range reads {
-				if known.reader == reader && known.prereleases == policy.AlwaysPrerelease() {
-					r = known
-				}
-			}
-			if r == nil {
-				r = &read{reader: reader, prereleases: policy.AlwaysPrerelease()}
-				reads = append(reads, r)
-			}
-			r.moves = append(r.moves, planned[i])
-		}
-	}
-	var unread []*read
-	for _, r := range reads {
-		if r.reader.Unread(r.moves, r.prereleases) {
-			unread = append(unread, r)
-		}
-	}
+	unread := unreadMoves(ups, done)
 	if len(unread) == 0 {
 		return nil, false
 	}

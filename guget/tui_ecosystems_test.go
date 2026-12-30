@@ -162,7 +162,7 @@ func TestNuGetOnlyWorkspaceHasNoEcosystemChrome(t *testing.T) {
 func TestEcosystemUpdateKeepsTheRangeStyle(t *testing.T) {
 	m, root := newMixedEcosystemApp(t)
 	m.packages.cursor = rowNamed(t, m, "react")
-	effect := m.HandleEvent(ui.KeyPress(ui.Key{Code: 'u'}))
+	effect := afterSettle(m, m.HandleEvent(ui.KeyPress(ui.Key{Code: 'u'})))
 	if effect == nil {
 		t.Fatalf("no write (status %q)", m.ctx.StatusLine)
 	}

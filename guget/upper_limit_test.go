@@ -139,7 +139,7 @@ func TestUpperLimitStopsTheMoveBelowIt(t *testing.T) {
 			if !strings.Contains(detail, "! Auto 1.0.0 allows Sub < 2.0.0") || !strings.Contains(strings.Join(strings.Fields(detail), " "), keys) {
 				t.Fatalf("detail lacks %q or the limit: %s", keys, detail)
 			}
-			cmd := m.HandleEvent(ui.KeyPress(ui.Key{Code: 'u', Text: "u"}))
+			cmd := afterSettle(m, m.HandleEvent(ui.KeyPress(ui.Key{Code: 'u', Text: "u"})))
 			if tc.u == "" {
 				if cmd != nil || m.ctx.Saving || !strings.Contains(m.ctx.StatusLine, "Nothing newer that Auto allows; v can update Sub to 2.0.0") {
 					t.Fatalf("u: status %q", m.ctx.StatusLine)
@@ -157,7 +157,7 @@ func TestUpperLimitStopsTheMoveBelowIt(t *testing.T) {
 			m.selectProjectByKey("")
 			m.rebuildPackageRows()
 			m.focus = focusPackages
-			m.HandleEvent(ctrl('u'))
+			afterSettle(m, m.HandleEvent(ctrl('u')))
 			executeActionCmd(t, m, m.HandleEvent(ui.KeyPress(ui.Key{Code: 'y'})))
 			finishActionReload(t, m, messages)
 			if got := limitVersionsIn(t, root); got != tc.want {
@@ -237,7 +237,7 @@ func TestUpperLimitThroughAProjectReference(t *testing.T) {
 			if !strings.Contains(detail, "Auto 1.0.0 allows Sub < 2.0.0") || !strings.Contains(detail, limiter) {
 				t.Fatalf("detail: %s", detail)
 			}
-			m.HandleEvent(ctrl('u'))
+			afterSettle(m, m.HandleEvent(ctrl('u')))
 			executeActionCmd(t, m, m.HandleEvent(ui.KeyPress(ui.Key{Code: 'y'})))
 			finishActionReload(t, m, messages)
 			if got := limitRefVersionsIn(t, root); got != want {
@@ -269,7 +269,7 @@ func TestBulkWordsALimitAsALimit(t *testing.T) {
 		m.selectProjectByKey("")
 		m.rebuildPackageRows()
 		m.focus = focusPackages
-		m.HandleEvent(ctrl('u'))
+		afterSettle(m, m.HandleEvent(ctrl('u')))
 		executeActionCmd(t, m, m.HandleEvent(ui.KeyPress(ui.Key{Code: 'y'})))
 		finishActionReload(t, m, messages)
 		want := map[bool]string{true: "Auto 1.0.0, Sub 1.5.0", false: "Auto 1.0.0, Sub 1.0.0"}[between]
@@ -297,7 +297,7 @@ func TestBulkWordsALimitAsALimit(t *testing.T) {
 	m.selectProjectByKey("")
 	m.rebuildPackageRows()
 	m.focus = focusPackages
-	m.HandleEvent(ctrl('u'))
+	afterSettle(m, m.HandleEvent(ctrl('u')))
 	if m.confirmShown.active {
 		t.Fatalf("asks %q", m.confirmShown.plan.question())
 	}

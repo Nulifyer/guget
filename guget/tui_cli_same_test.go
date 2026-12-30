@@ -338,7 +338,7 @@ func TestPendingRestoreNoteCountsALockfileOutsideNuGet(t *testing.T) {
 		g := newGoldenApp(t, root, 200, 40)
 		g.selectProject("All Projects")
 		g.m.focus = focusPackages
-		g.handle(ctrl('u'))
+		g.run(afterSettle(g.m, g.m.HandleEvent(ctrl('u'))))
 		g.settle()
 		g.handle(ui.KeyPress(ui.Key{Code: 'y'}))
 		g.pumpUntil("the run", hangLimit, func() bool { return g.m.shown == nil })

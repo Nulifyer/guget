@@ -90,7 +90,7 @@ func TestUpdateCoversEverySectionOfAProject(t *testing.T) {
 					_, _, said = runHermetic(t, "update", tc.pkg, "--file", tc.file, "--project", root)
 				} else {
 					g := tc.inSection(t, root, path)
-					g.handle(ui.KeyPress(ui.Key{Code: 'u', Text: "u"}))
+					g.run(afterSettle(g.m, g.m.HandleEvent(ui.KeyPress(ui.Key{Code: 'u', Text: "u"}))))
 					g.settle()
 					said = g.m.ctx.StatusLine
 				}

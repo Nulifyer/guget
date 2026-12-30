@@ -163,16 +163,16 @@ func TestUpdateAsksForPackagesLinkedProjectsDeclare(t *testing.T) {
 }
 
 func keyU(m *App) ui.Effect {
-	return m.HandleEvent(ui.KeyPress(ui.Key{Code: 'u', Text: "u"}))
+	return afterSettle(m, m.HandleEvent(ui.KeyPress(ui.Key{Code: 'u', Text: "u"})))
 }
 
 func keyCtrlU(m *App) ui.Effect {
-	return m.HandleEvent(ui.KeyPress(ui.Key{Code: 'u', Mod: ui.ModCtrl}))
+	return afterSettle(m, m.HandleEvent(ui.KeyPress(ui.Key{Code: 'u', Mod: ui.ModCtrl})))
 }
 
 // pickTwo is v and version 2.0.0.
 func pickTwo(m *App) ui.Effect {
-	return m.applyEcoVersion(selectedRow(m), "2.0.0", scopeSelected)
+	return afterSettle(m, m.applyEcoVersion(selectedRow(m), "2.0.0", scopeSelected))
 }
 
 // A picked version that needs another package of its own project newer, here

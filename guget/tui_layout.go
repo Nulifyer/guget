@@ -421,6 +421,8 @@ func (m *App) renderFooter() string {
 			what = " checking dependencies of " + m.actionQueue[0].label + "..."
 		}
 		statusStr = busyRow(what)
+	} else if text := m.settlingText(); text != "" {
+		statusStr = busyRow(text)
 	} else if line := m.loadingLine(statusW); line != "" {
 		statusStr = line
 	} else if m.ctx.StatusLine != "" {
@@ -436,7 +438,7 @@ func (m *App) renderFooter() string {
 		note = m.pendingRestoreNote()
 	}
 
-	busy := m.ctx.Restoring || m.eco.refreshing > 0 || m.ctx.Saving || m.ctx.Reloading || m.readingUpdate || m.ctx.LoadingDone < m.ctx.LoadingTotal
+	busy := m.ctx.Restoring || m.eco.refreshing > 0 || m.ctx.Saving || m.ctx.Reloading || m.readingUpdate || m.settles.waiting || m.ctx.LoadingDone < m.ctx.LoadingTotal
 	if !busy && m.updateVersion != "" && (m.ctx.StatusLine == "" || !m.ctx.StatusIsErr) {
 		notice := fmt.Sprintf("guget %s available · guget self-update", m.updateVersion)
 		if statusStr == "" {

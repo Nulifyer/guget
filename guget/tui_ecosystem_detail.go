@@ -489,12 +489,12 @@ func (m *App) settleDetail(e *ecoRow, picked string) *ecoUpdate {
 	if up := m.detailUpdates[picked]; up != nil {
 		return up
 	}
-	var up ecoUpdate
+	refs := m.ecoScopeRefs(e, scopeSelected)
+	req := m.keyRequest(e.judged(), refs, scopeSelected)
 	if picked != "" {
-		up = m.settlePick(e.judged(), m.ecoScopeRefs(e, scopeSelected), scopeSelected, picked).ecoUpdate
-	} else {
-		up = m.settleKey(e.judged(), m.ecoScopeRefs(e, scopeSelected), scopeSelected).ecoUpdate
+		req = m.pickRequest(e.judged(), refs, scopeSelected, picked)
 	}
+	up := updateOne(m.eco.projects, req, m.relativePath).withoutFollowers(refs).ecoUpdate
 	m.detailUpdates[picked] = &up
 	return &up
 }

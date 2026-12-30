@@ -86,7 +86,7 @@ func withCompat(list []ecosystem.PublishedVersion, compat ecosystem.Compatibilit
 func pressU(t *testing.T, m *App, name string) {
 	t.Helper()
 	m.packages.cursor = rowNamed(t, m, name)
-	effect := m.HandleEvent(ui.KeyPress(ui.Key{Code: 'u'}))
+	effect := afterSettle(m, m.HandleEvent(ui.KeyPress(ui.Key{Code: 'u'})))
 	if effect == nil {
 		t.Fatalf("u on %s wrote nothing (status %q, question %v)", name, m.ctx.StatusLine, m.confirmUpdate.active)
 	}
@@ -263,7 +263,7 @@ func TestCLIUpdateAllMatchesU(t *testing.T) {
 func TestCtrlUQuestionCountsMajors(t *testing.T) {
 	files, assessments := npmWorkspace()
 	m, _ := newEcoTestApp(t, files, assessments)
-	if effect := m.HandleEvent(ctrl('u')); effect != nil || !m.confirmShown.active {
+	if effect := afterSettle(m, m.HandleEvent(ctrl('u'))); effect != nil || !m.confirmShown.active {
 		t.Fatalf("ctrl+u did not ask: %q", m.ctx.StatusLine)
 	}
 	frame := text.Strip(m.confirmShown.Render())

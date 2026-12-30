@@ -66,12 +66,10 @@ type ecoCount struct {
 	n  int
 }
 
-// planShownUpdate is the plan for the rows the list shows.
-func (m *App) planShownUpdate() shownUpdatePlan {
-	var plan shownUpdatePlan
+// planShown is the plan for the rows shown, as settled.
+func planShown(shown []packageRow, settled bulkSettlement) shownUpdatePlan {
+	plan := shownUpdatePlan{settled: settled}
 	byEco := map[ecosystem.ID]int{}
-	shown, packages := updatePackages(m.packages.rows)
-	plan.settled = settleEcoPackages(m.eco.projects, packages, false, m.updatesEveryProject(scopeSelected))
 	pinned, held := plan.settled.heldBack()
 	plan.pinned = pinned + held
 	for _, move := range plan.settled.withoutFollowers().Moves {
@@ -212,12 +210,35 @@ func (m *App) pressUpdateShown() ui.Effect {
 		return m.errorStatus(staleStatus)
 	case m.shown != nil:
 		return m.noticeStatus(shownUpdateKey + " is already running; esc stops it")
+	case m.settles.waiting && m.actionQueue[0].key == shownUpdateKey:
+		return nil // it is on its way
 	case m.actionBusy() || m.eco.loading || m.refreshJob != nil:
 		return m.noticeStatus(shownUpdateKey + ": wait for the running change to finish, then press it again")
 	}
-	plan := m.planShownUpdate()
+	return m.updateShown(slices.Clone(m.packages.rows), nil)
+}
+
+// updateShown asks before Ctrl+U updates rows, those the list showed, as
+// planned, or nil, which settles the plan first.
+func (m *App) updateShown(rows []packageRow, planned *shownUpdatePlan) ui.Effect {
+	item, filter := m.selectedItemKey(), m.eco.filter
+	// The question says what the list shows: another list needs another press.
+	sameList := func(goOn func(*App) ui.Effect) func(*App) ui.Effect {
+		return func(m *App) ui.Effect {
+			if m.selectedItemKey() != item || m.eco.filter != filter {
+				return m.noticeStatus(shownUpdateKey + " dropped: the list changed")
+			}
+			return goOn(m)
+		}
+	}
+	again := queuedAction{key: shownUpdateKey, name: shownUpdateKey, item: item, run: sameList((*App).pressUpdateShown)}
+	if planned == nil {
+		return m.settleFirst(again, m.settleShownPlan(rows), func(m *App, a keyAnswer) ui.Effect {
+			return sameList(func(m *App) ui.Effect { return m.updateShown(rows, a.plan) })(m)
+		})
+	}
+	plan := *planned
 	reads := plan.settled.toRead()
-	again := queuedAction{key: shownUpdateKey, name: shownUpdateKey, item: m.selectedItemKey(), run: func(m *App) ui.Effect { return m.pressUpdateShown() }}
 	if effect, ok := m.readForUpdate([]ecoUpdate{reads}, again); ok {
 		return effect
 	}

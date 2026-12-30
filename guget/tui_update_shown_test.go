@@ -55,7 +55,7 @@ func TestCtrlUUpdatesEveryOutdatedPackageShown(t *testing.T) {
 	// The clock stands still, so the run takes no time even under -race.
 	now := time.Now()
 	m.clock = func() time.Time { return now }
-	if effect := m.HandleEvent(ctrl('u')); effect != nil || !m.confirmShown.active {
+	if effect := afterSettle(m, m.HandleEvent(ctrl('u'))); effect != nil || !m.confirmShown.active {
 		t.Fatalf("ctrl+u did not ask: %q", m.ctx.StatusLine)
 	}
 	frame := text.Strip(m.confirmShown.Render())
@@ -76,7 +76,7 @@ func TestCtrlUUpdatesEveryOutdatedPackageShown(t *testing.T) {
 		t.Fatalf("cancel wrote:\n%s", before)
 	}
 
-	m.HandleEvent(ctrl('u'))
+	afterSettle(m, m.HandleEvent(ctrl('u')))
 	m.HandleEvent(ui.KeyPress(ui.Key{Code: ui.KeyRight}))
 	executeActionCmd(t, m, m.HandleEvent(ui.KeyPress(ui.Key{Code: ui.KeyEnter})))
 	if m.shown != nil || len(m.actionQueue) != 0 || m.ctx.Saving {
@@ -118,7 +118,7 @@ func TestCtrlUUpdatesEveryOutdatedPackageShown(t *testing.T) {
 func TestCtrlUUnderTheStablePolicy(t *testing.T) {
 	m, root := shownApp(t)
 	setRowPolicy(m, UpdateTargetStable)
-	m.HandleEvent(ctrl('u'))
+	afterSettle(m, m.HandleEvent(ctrl('u')))
 	if !m.confirmShown.active || len(m.confirmShown.plan.rows) != 4 {
 		t.Fatalf("ctrl+u plan %+v", m.confirmShown.plan)
 	}
@@ -161,7 +161,7 @@ func TestCtrlUFollowsTheEcosystemFilter(t *testing.T) {
 			t.Fatal("no npm filter")
 		}
 	}
-	m.HandleEvent(ctrl('u'))
+	afterSettle(m, m.HandleEvent(ctrl('u')))
 	if plan := m.confirmShown.plan; len(plan.rows) != 2 || plan.pinned != 0 || m.countsText(plan.counts) != "npm 2" {
 		t.Fatalf("plan with npm shown: %d rows, %d pinned, %q", len(plan.rows), plan.pinned, m.countsText(plan.counts))
 	}
@@ -175,7 +175,7 @@ func TestCtrlUFollowsTheEcosystemFilter(t *testing.T) {
 // them: a lockfile move waits for r.
 func TestEscStopsCtrlU(t *testing.T) {
 	m, root := shownApp(t)
-	m.HandleEvent(ctrl('u'))
+	afterSettle(m, m.HandleEvent(ctrl('u')))
 	effect := m.HandleEvent(ui.KeyPress(ui.Key{Code: 'y'}))
 	if !m.ctx.Saving || m.shown == nil || !m.shown.writing {
 		t.Fatalf("saving %v shown %v", m.ctx.Saving, m.shown)
@@ -205,7 +205,7 @@ func TestEscStopsCtrlU(t *testing.T) {
 	m.selectProjectByKey("")
 	m.rebuildPackageRows()
 	m.focus = focusPackages
-	m.HandleEvent(ctrl('u'))
+	afterSettle(m, m.HandleEvent(ctrl('u')))
 	effect = m.HandleEvent(ui.KeyPress(ui.Key{Code: 'y'}))
 	m.HandleEvent(ui.KeyPress(ui.Key{Code: ui.KeyEscape}))
 	executeActionCmd(t, m, effect)

@@ -415,7 +415,7 @@ func registryWord(id ecosystem.ID) string {
 // out the read-only ones.
 func (m *App) ecoScopeRefs(e *ecoRow, scope actionScope) []ecoRef {
 	if scope != scopeAll {
-		if m.selectedEco() == nil || allReadOnly(e.refs) {
+		if m.actingEco() == nil || allReadOnly(e.refs) {
 			return e.refs
 		}
 		refs := slices.Clone(e.refs)
@@ -446,6 +446,12 @@ func (m *App) ecoScopeRefs(e *ecoRow, scope actionScope) []ecoRef {
 // applyEcoVersion writes version into the row's declarations (u, enter) or
 // every declaration of the package (U), each in its spec's own style.
 func (m *App) applyEcoVersion(row packageRow, version string, scope actionScope) ui.Effect {
+	return m.applyEcoVersionSettled(row, version, scope, nil)
+}
+
+// applyEcoVersionSettled is applyEcoVersion with what it writes, or nil, which
+// settles that first.
+func (m *App) applyEcoVersionSettled(row packageRow, version string, scope actionScope, one *singleUpdate) ui.Effect {
 	e := row.eco
 	refs := m.ecoScopeRefs(e, scope)
 	if allReadOnly(refs) {
@@ -462,7 +468,15 @@ func (m *App) applyEcoVersion(row packageRow, version string, scope actionScope)
 	if !m.canMutate() {
 		return m.noticeStatus("Wait for the save or workspace reload to finish")
 	}
-	one := m.settlePick(e, refs, scope, version)
+	if one == nil {
+		again := m.pickAction(row, version, scope)
+		if m.settles.waiting {
+			return m.queueAction(again)
+		}
+		return m.settleFirst(again, m.settleOne(m.pickRequest(e, refs, scope, version)), func(m *App, a keyAnswer) ui.Effect {
+			return m.applyEcoVersionSettled(row, version, scope, a.one)
+		})
+	}
 	up := one.ecoUpdate
 	if one.refusal != "" {
 		return m.refusalStatus("Not updated", one.refusal)

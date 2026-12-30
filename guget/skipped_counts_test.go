@@ -25,7 +25,7 @@ func TestSkippedCountsAgree(t *testing.T) {
 	g := newGoldenApp(t, tc.write(t), 160, 40)
 	g.selectProject("All Projects")
 	g.m.focus = focusPackages
-	g.handle(ctrl('u'))
+	g.run(afterSettle(g.m, g.m.HandleEvent(ctrl('u'))))
 	g.settle()
 	if !g.m.confirmShown.active {
 		t.Fatalf("ctrl+u did not ask: %q", g.m.ctx.StatusLine)

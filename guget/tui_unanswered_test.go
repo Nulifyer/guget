@@ -91,7 +91,7 @@ func TestUnansweredSourceShows(t *testing.T) {
 		t.Errorf("reported twice: %q", m.ctx.StatusLine)
 	}
 	// u does not call it up to date.
-	m.updateEcoPackage(row, scopeSelected)
+	afterSettle(m, m.updateEcoPackage(row, scopeSelected))
 	if want := "Acme.Json may not be up to date: corp did not answer"; !strings.Contains(m.ctx.StatusLine, want) {
 		t.Errorf("u says %q", m.ctx.StatusLine)
 	}
@@ -108,7 +108,7 @@ func TestUnansweredSourceAsksBeforeAnUpdate(t *testing.T) {
 	m := g.m
 	m.selectPackageByName("Acme.Core")
 	before, _ := os.ReadFile(project)
-	m.updateEcoPackage(selectedRow(m), scopeSelected)
+	afterSettle(m, m.updateEcoPackage(selectedRow(m), scopeSelected))
 	if !m.confirmUpdate.active || m.confirmUpdate.focus != 0 {
 		t.Fatalf("no question with Cancel focused; status %q", m.ctx.StatusLine)
 	}
@@ -126,7 +126,7 @@ func TestUnansweredSourceAsksBeforeAnUpdate(t *testing.T) {
 	if len(plan.rows) != 0 || plan.unanswered != 1 || plan.skippedText() != "1 not fully checked" {
 		t.Errorf("ctrl+u plans %d rows, skips %q", len(plan.rows), plan.skippedText())
 	}
-	m.updateEcoPackage(selectedRow(m), scopeSelected)
+	afterSettle(m, m.updateEcoPackage(selectedRow(m), scopeSelected))
 	m.confirmUpdate.focus = 1
 	executeActionCmd(t, m, m.HandleEvent(ui.KeyPress(ui.Key{Code: ui.KeyEnter})))
 	if after, _ := os.ReadFile(project); !strings.Contains(string(after), `"Acme.Core" Version="2.0.0"`) {

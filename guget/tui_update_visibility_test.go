@@ -110,7 +110,7 @@ func TestQuickUpdateNamesWhatThePolicyLookedFor(t *testing.T) {
 		if row := selectedRow(m); availableVersionText(row) != "(3.0.0)" || row.statusIcon() != "✓" {
 			t.Fatalf("%s: icon %s available %q", policy, row.statusIcon(), availableVersionText(row))
 		}
-		m.updatePackage(scopeSelected)
+		afterSettle(m, m.updatePackage(scopeSelected))
 		if !strings.HasPrefix(m.ctx.StatusLine, "Nothing newer for A; v shows the versions this project can use") {
 			t.Fatalf("%s status %q", policy, m.ctx.StatusLine)
 		}
@@ -174,7 +174,7 @@ func TestUpdateVisibilityFrames(t *testing.T) {
 func TestCtrlUQuestionSaysWhatWillNotRestore(t *testing.T) {
 	m := visibilityApp(t, UpdateTargetStable, "1.0.0", "1.5.0@net8.0", "3.0.0@net9.0")
 	m.HandleEvent(ui.ResizeEvent{Width: 140, Height: 40})
-	m.HandleEvent(ui.KeyPress(ui.Key{Code: 'u', Mod: ui.ModCtrl}))
+	afterSettle(m, m.HandleEvent(ui.KeyPress(ui.Key{Code: 'u', Mod: ui.ModCtrl})))
 	if !m.confirmShown.active {
 		t.Fatalf("ctrl+u did not ask: %q", m.ctx.StatusLine)
 	}
@@ -184,7 +184,7 @@ func TestCtrlUQuestionSaysWhatWillNotRestore(t *testing.T) {
 	m.HandleEvent(ui.KeyPress(ui.Key{Code: ui.KeyEscape}))
 	// The compatible policy goes to 1.5.0, which net8.0 can use, within the major.
 	setRowPolicy(m, UpdateTargetCompatibleStable)
-	m.HandleEvent(ui.KeyPress(ui.Key{Code: 'u', Mod: ui.ModCtrl}))
+	afterSettle(m, m.HandleEvent(ui.KeyPress(ui.Key{Code: 'u', Mod: ui.ModCtrl})))
 	if frame := text.Strip(m.confirmShown.Render()); strings.Contains(frame, "major") || strings.Contains(frame, "support") {
 		t.Fatalf("ctrl+u question:\n%s", frame)
 	}
@@ -209,7 +209,7 @@ func TestUnusableStableVersionPointsToV(t *testing.T) {
 	if strings.Contains(detail, "→") {
 		t.Errorf("the files show a version the project cannot use:\n%s", detail)
 	}
-	if m.updatePackage(scopeSelected) != nil || m.ctx.StatusLine != "Nothing newer for A; v shows the versions this project can use" {
+	if afterSettle(m, m.updatePackage(scopeSelected)) != nil || m.ctx.StatusLine != "Nothing newer for A; v shows the versions this project can use" {
 		t.Fatalf("u status %q", m.ctx.StatusLine)
 	}
 	executeActionCmd(t, m, m.applyEcoVersion(selectedRow(m), "2.0.0", scopeSelected))
@@ -226,7 +226,7 @@ func TestUnusableStableVersionPointsToV(t *testing.T) {
 func TestCtrlUQuestionWrapsItsRiskLine(t *testing.T) {
 	m := visibilityApp(t, UpdateTargetStable, "1.0.0", "1.5.0@net8.0", "3.0.0@net9.0")
 	m.HandleEvent(ui.ResizeEvent{Width: 80, Height: 24})
-	m.HandleEvent(ui.KeyPress(ui.Key{Code: 'u', Mod: ui.ModCtrl}))
+	afterSettle(m, m.HandleEvent(ui.KeyPress(ui.Key{Code: 'u', Mod: ui.ModCtrl})))
 	if !m.confirmShown.active {
 		t.Fatalf("ctrl+u did not ask: %q", m.ctx.StatusLine)
 	}

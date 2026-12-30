@@ -72,7 +72,7 @@ func TestTUIIncompatibleOnlyUpdateIsNotOffered(t *testing.T) {
 		t.Fatalf("update %q icon %s stable %q", row.eco.Update, row.statusIcon(), row.eco.Stable)
 	}
 	before := readFile(t, path)
-	if cmd := m.updatePackage(scopeSelected); cmd != nil || readFile(t, path) != before || !strings.Contains(m.ctx.StatusLine, "Nothing newer") {
+	if cmd := afterSettle(m, m.updatePackage(scopeSelected)); cmd != nil || readFile(t, path) != before || !strings.Contains(m.ctx.StatusLine, "Nothing newer") {
 		t.Fatalf("status %q", m.ctx.StatusLine)
 	}
 	// v can pick the latest stable version, whatever the frameworks.
@@ -87,7 +87,7 @@ func TestTUIQuickUpdateNeverLowersAPrerelease(t *testing.T) {
 	m, messages, path := newActionTestAppFeed(t, netProject("A", "3.0.0-beta"), []goldenFeedPackage{testFeedPackage("A", "1.0.0", "2.0.0", "3.0.0-beta")})
 	m.selectPackageByName("A")
 	before := readFile(t, path)
-	if cmd := m.updatePackage(scopeSelected); cmd != nil {
+	if cmd := afterSettle(m, m.updatePackage(scopeSelected)); cmd != nil {
 		executeActionCmd(t, m, cmd)
 		finishActionReload(t, m, messages)
 	}

@@ -78,7 +78,9 @@ func selectEcoProject(t *testing.T, m *App, id ecosystem.ID) {
 	t.Fatalf("no %s project", id)
 }
 
-func press(m *App, key rune) ui.Effect { return m.HandleEvent(ui.KeyPress(ui.Key{Code: key})) }
+func press(m *App, key rune) ui.Effect {
+	return afterSettle(m, m.HandleEvent(ui.KeyPress(ui.Key{Code: key})))
+}
 
 // follow runs effect and hands its events back to the app until one is
 // a write, which it returns; reloading after a write needs a real session.

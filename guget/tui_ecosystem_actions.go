@@ -72,13 +72,14 @@ func (m *App) readOnlyWayForward(e *ecoRow) string {
 // manifests: the selected project's, or with scopeAll or in All Projects
 // every project declaring the package in that ecosystem.
 func (m *App) updateEcoPackage(row packageRow, scope actionScope) ui.Effect {
-	return m.updateEcoPackageAsked(row, scope, nil)
+	return m.updateEcoPackageAsked(row, scope, answeredPins{}, nil)
 }
 
 // updateEcoPackageAsked is updateEcoPackage for an update whose pin
 // question was asked when the key was pressed (queueUpdate): it asks again
-// only when it would move a pin that question did not name.
-func (m *App) updateEcoPackageAsked(row packageRow, scope actionScope, asked []pinnedDecl) ui.Effect {
+// only when it would move a pin that question did not name, or write another
+// version. one is what it writes, or nil, which settles that first.
+func (m *App) updateEcoPackageAsked(row packageRow, scope actionScope, asked answeredPins, one *singleUpdate) ui.Effect {
 	e := m.updateStart(row.eco, scope)
 	refs := m.ecoScopeRefs(e, scope)
 	if allReadOnly(refs) {
@@ -104,6 +105,14 @@ func (m *App) updateEcoPackageAsked(row packageRow, scope actionScope, asked []p
 		// Lead with what failed and how to retry; the log keeps the error.
 		logging.Warn("Cannot update %s: %v", row.name, row.err)
 		return m.setStatus("✗ Cannot update "+row.name+": "+sourceProblem(rowLookupHost(row), logging.RedactCredentials(row.err.Error()))+"; ctrl+r retries · l for logs", true)
+	}
+	key := updateKey(scope)
+	again, answered := m.updateAction(row, key, scope)
+	*answered = asked
+	settleFirst := func() ui.Effect {
+		return m.settleFirst(again, m.settleOne(m.keyRequest(e, refs, scope)), func(m *App, a keyAnswer) ui.Effect {
+			return m.updateEcoPackageAsked(row, scope, asked, a.one)
+		})
 	}
 	version := e.Update
 	// u past a hold: nothing newer is inside it, and u offers what it would
@@ -131,8 +140,11 @@ func (m *App) updateEcoPackageAsked(row packageRow, scope actionScope, asked []p
 	}
 	if version == "" && scope != scopeAll {
 		// The sources of another declaration can keep a shared version.
-		if up := m.settleKey(e, refs, scope); len(up.edited) == 0 && len(up.stays) > 0 {
-			return m.errorStatus(row.name + " " + strings.Join(up.stays, "; "))
+		if one == nil {
+			return settleFirst()
+		}
+		if len(one.edited) == 0 && len(one.stays) > 0 {
+			return m.errorStatus(row.name + " " + strings.Join(one.stays, "; "))
 		}
 		rest := " is up to date" + m.moreUpdatesNote(row.name)
 		return m.noticeStatus(m.statusName(row.name, rest) + rest)
@@ -163,7 +175,9 @@ func (m *App) updateEcoPackageAsked(row packageRow, scope actionScope, asked []p
 	}
 	// What the version needs and what shares it go along, named in the one
 	// question; u stops when that cannot be. v goes ahead.
-	one := m.settleKey(e, refs, scope)
+	if one == nil {
+		return settleFirst()
+	}
 	up := one.ecoUpdate
 	switch {
 	case up.waiting != "":
@@ -201,9 +215,13 @@ func (m *App) updateEcoPackageAsked(row packageRow, scope actionScope, asked []p
 	if one.refusal != "" {
 		return m.refusalStatus("Not updated", one.refusal)
 	}
-	key := updateKey(scope)
-	again, answered, askedVersion := m.updateAction(row, key, scope)
-	*answered, *askedVersion = asked, up.written(version)
+	written := up.written(version)
+	if asked.version != "" && asked.version != written {
+		// The workspace changed under the question: it named another version,
+		// so the update asks again.
+		asked.pins = nil
+	}
+	*answered = answeredPins{asked.pins, written}
 	if effect, ok := m.readForUpdate(up.toRead(), again); ok {
 		return effect
 	}
@@ -221,9 +239,8 @@ func (m *App) updateEcoPackageAsked(row packageRow, scope actionScope, asked []p
 	if scope != scopeAll {
 		up.behind = behindNote(m.eco.projects, row.name, "U updates", m.ecoScopeRefs(e, scopeAll), refs, up.edited, up.versions, false)
 	}
-	written := up.written(version)
 	update := func() ui.Effect {
-		return m.confirmPinsAsked(row.name, written, key, up, asked, func() ui.Effect {
+		return m.confirmPinsAsked(row.name, written, key, up, asked.pins, func() ui.Effect {
 			return m.applyEcoUpdate(up, row.name, written, false)
 		})
 	}
@@ -283,21 +300,21 @@ func toWritten(written string) string {
 	return " to " + written
 }
 
-// settleKey is what u or U, by scope, does to refs from the row e. U starts
+// keyRequest asks what u or U, by scope, does to refs from the row e. U starts
 // from all of refs, as update --all does, so the row it is pressed on decides
 // nothing.
-func (m *App) settleKey(e *ecoRow, refs []ecoRef, scope actionScope) singleUpdate {
+func (m *App) keyRequest(e *ecoRow, refs []ecoRef, scope actionScope) singleRequest {
 	row := e.Row
 	if scope == scopeAll {
 		row = rowOf(refs)
 	}
-	return updateOne(m.eco.projects, singleRequest{refs: refs, row: row, everyProject: m.updatesEveryProject(scope)}, m.relativePath).withoutFollowers(refs)
+	return singleRequest{refs: refs, row: row, everyProject: m.updatesEveryProject(scope)}
 }
 
-// settlePick is what v does to refs from the row e: version, whatever it
+// pickRequest asks what v does to refs from the row e: version, whatever it
 // needs.
-func (m *App) settlePick(e *ecoRow, refs []ecoRef, scope actionScope, version string) singleUpdate {
-	return updateOne(m.eco.projects, singleRequest{refs: refs, row: e.Row, version: version, everyProject: m.updatesEveryProject(scope)}, m.relativePath).withoutFollowers(refs)
+func (m *App) pickRequest(e *ecoRow, refs []ecoRef, scope actionScope, version string) singleRequest {
+	return singleRequest{refs: refs, row: e.Row, version: version, everyProject: m.updatesEveryProject(scope)}
 }
 
 // written names what an update writes: its one target, or for
@@ -321,19 +338,19 @@ func (up *ecoUpdate) written(version string) string {
 	return "each project's newest usable version"
 }
 
-// updatePinsQuestion is what an update of row would ask before it moves
-// exact pins or other packages it needs, worked out from the rows alone:
-// the version it writes and what the question lists, or nothing when it moves none or its data is not
-// there yet.
-func (m *App) updatePinsQuestion(row packageRow, scope actionScope) (string, []pinnedDecl) {
+// updatePinsRequest asks what an update of row would ask before it moves exact
+// pins or other packages it needs (updatePinsQuestion), and the version it
+// goes to by the row alone. It reports false when the update writes nothing or
+// its data is not there yet.
+func (m *App) updatePinsRequest(row packageRow, scope actionScope) (req singleRequest, version string, ok bool) {
 	e := row.eco
 	if e != nil {
 		e = m.updateStart(e, scope)
 	}
 	if e == nil || row.loading || row.err != nil {
-		return "", nil
+		return req, "", false
 	}
-	version := e.Update
+	version = e.Update
 	if version == "" {
 		version = e.Stable
 	}
@@ -342,13 +359,25 @@ func (m *App) updatePinsQuestion(row packageRow, scope actionScope) (string, []p
 		version = e.PastHold
 	}
 	if version == "" || (e.Update == "" && !pastHold && scope != scopeAll) {
-		return "", nil
+		return req, "", false
 	}
-	up := m.settleKey(e, m.ecoScopeRefs(e, scope), scope)
-	if up.refusal != "" {
-		return "", nil
+	return m.keyRequest(e, m.ecoScopeRefs(e, scope), scope), version, true
+}
+
+// updatePinsQuestion is the version one, of an update to version, writes and
+// what its question lists, or nothing when it moves none.
+func updatePinsQuestion(one *singleUpdate, version string) answeredPins {
+	if one.refusal != "" {
+		return answeredPins{}
 	}
-	return up.written(version), up.movedPins()
+	return answeredPins{one.movedPins(), one.written(version)}
+}
+
+// answeredPins are the pins a question covered when the key was pressed, and
+// the version it named.
+type answeredPins struct {
+	pins    []pinnedDecl
+	version string
 }
 
 // statusName is name as a status message ending in rest shows it: whole
@@ -501,7 +530,28 @@ func allReadOnly(refs []ecoRef) bool {
 // updatesEveryProject reports whether an update in scope is of every project
 // rather than the selected one, which leaves the others to the user.
 func (m *App) updatesEveryProject(scope actionScope) bool {
-	return scope == scopeAll || m.selectedEco() == nil
+	return scope == scopeAll || m.actingEco() == nil
+}
+
+// actingEco is the project the running action was pressed in, or nil for All
+// Projects.
+func (m *App) actingEco() *ecoProject {
+	if m.acting == nil {
+		return m.selectedEco()
+	}
+	at := slices.IndexFunc(m.eco.projects, func(p *ecoProject) bool { return ecoProjectKey(p) == *m.acting })
+	if at < 0 {
+		return nil
+	}
+	return m.eco.projects[at]
+}
+
+// actingItem is the Projects panel item the running action was pressed in.
+func (m *App) actingItem() string {
+	if m.acting == nil {
+		return m.selectedItemKey()
+	}
+	return *m.acting
 }
 
 // pinsSkippedNote says how many exact pins a bulk update left behind its

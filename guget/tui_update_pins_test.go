@@ -93,7 +93,7 @@ func pressUpdate(t *testing.T, m *App, projectKey, name string, key rune) bool {
 	m.selectProjectByKey(projectKey)
 	m.rebuildPackageRows()
 	m.packages.cursor = rowNamed(t, m, name)
-	effect := m.HandleEvent(ui.KeyPress(ui.Key{Code: key}))
+	effect := afterSettle(m, m.HandleEvent(ui.KeyPress(ui.Key{Code: key})))
 	if effect == nil && m.confirmUpdate.active {
 		// Inside a project an update asks before it moves an exact pin.
 		effect = m.HandleEvent(ui.KeyPress(ui.Key{Code: 'y'}))
@@ -198,7 +198,7 @@ func TestUpdatesFromAllProjectsAskBeforeMovingExactPins(t *testing.T) {
 					m.selectProjectByKey("")
 					m.rebuildPackageRows()
 					m.packages.cursor = rowNamed(t, m, tc.pkg)
-					if effect := m.HandleEvent(ui.KeyPress(ui.Key{Code: key})); effect != nil || !m.confirmUpdate.active {
+					if effect := afterSettle(m, m.HandleEvent(ui.KeyPress(ui.Key{Code: key}))); effect != nil || !m.confirmUpdate.active {
 						t.Fatalf("%c from All Projects did not ask: %q", key, m.ctx.StatusLine)
 					}
 					// The question names the project and the pin as its
@@ -269,7 +269,7 @@ func TestNuGetUpdatesFromAllProjectsAskBeforeMovingExactPins(t *testing.T) {
 			m.projects.cursor = 0
 			m.rebuildPackageRows()
 			m.selectPackageByName("A")
-			if cmd := m.handleKey(ui.KeyPress(ui.Key{Code: key})); cmd != nil || !m.confirmUpdate.active {
+			if cmd := afterSettle(m, m.handleKey(ui.KeyPress(ui.Key{Code: key}))); cmd != nil || !m.confirmUpdate.active {
 				t.Fatalf("%c did not ask: %q", key, m.ctx.StatusLine)
 			}
 			if pins := m.confirmUpdate.pins; !slices.ContainsFunc(pins, func(p pinnedDecl) bool { return samePin(p, pinnedDecl{project: "Locked.csproj", spec: "[1.0.0]"}) }) {
@@ -297,7 +297,7 @@ func TestNpmExactVersionIsNotAPin(t *testing.T) {
 	m.selectProjectByKey("")
 	m.rebuildPackageRows()
 	m.packages.cursor = rowNamed(t, m, "lodash")
-	effect := m.HandleEvent(ui.KeyPress(ui.Key{Code: 'u'}))
+	effect := afterSettle(m, m.HandleEvent(ui.KeyPress(ui.Key{Code: 'u'})))
 	if m.confirmUpdate.active || effect == nil {
 		t.Fatalf("u asked or did nothing: %q", m.ctx.StatusLine)
 	}
@@ -318,7 +318,7 @@ func TestPinQuestionUsesTheEcosystemsPinSyntax(t *testing.T) {
 	m.selectProjectByKey(ecoProjectKey(p))
 	m.rebuildPackageRows()
 	m.packages.cursor = rowNamed(t, m, "jinja2")
-	m.HandleEvent(ui.KeyPress(ui.Key{Code: 'u'}))
+	afterSettle(m, m.HandleEvent(ui.KeyPress(ui.Key{Code: 'u'})))
 	if !m.confirmUpdate.active {
 		t.Fatalf("u did not ask: %q", m.ctx.StatusLine)
 	}

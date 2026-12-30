@@ -36,7 +36,7 @@ func removeNamed(t *testing.T, m *App, name string) ui.Effect {
 // applyNamed writes version for name in the selected project.
 func applyNamed(t *testing.T, m *App, name, version string) ui.Effect {
 	t.Helper()
-	return m.applyEcoVersion(namedRow(t, m, name), version, scopeSelected)
+	return afterSettle(m, m.applyEcoVersion(namedRow(t, m, name), version, scopeSelected))
 }
 
 // openPicker opens the version picker of the selected package once its
@@ -71,7 +71,7 @@ func TestRepeatedQuickUpdatesProcessEveryPackage(t *testing.T) {
 				if selectedActionPackage(m) != name {
 					t.Fatalf("selected=%s, want %s", selectedActionPackage(m), name)
 				}
-				cmd := m.HandleEvent(ui.KeyPress(ui.Key{Code: key, IsRepeat: true}))
+				cmd := afterSettle(m, m.HandleEvent(ui.KeyPress(ui.Key{Code: key, IsRepeat: true})))
 				if cmd == nil || !m.ctx.Saving {
 					t.Fatal("update did not start")
 				}
@@ -89,7 +89,7 @@ func TestRepeatedQuickUpdatesProcessEveryPackage(t *testing.T) {
 					t.Fatalf("%s=%s, want 2.0.0", name, version)
 				}
 			}
-			if m.handleKey(ui.KeyPress(ui.Key{Code: key, IsRepeat: true})) != nil || m.ctx.Saving || m.ctx.Reloading {
+			if afterSettle(m, m.handleKey(ui.KeyPress(ui.Key{Code: key, IsRepeat: true}))) != nil || m.ctx.Saving || m.ctx.Reloading {
 				t.Fatal("up-to-date package triggered work")
 			}
 		})
@@ -133,7 +133,7 @@ func TestMutationSelectionPolicies(t *testing.T) {
 	}))
 	t.Run("navigation during save wins", bubble(func(t *testing.T) {
 		m, messages, _ := newActionTestApp(t, "")
-		cmd := m.handleKey(ui.KeyPress(ui.Key{Code: 'u'}))
+		cmd := afterSettle(m, m.handleKey(ui.KeyPress(ui.Key{Code: 'u'})))
 		m.movePackageCursor(1)
 		executeActionCmd(t, m, cmd)
 		finishActionReload(t, m, messages)
@@ -188,7 +188,7 @@ func TestFailedOrNoOpWritesReleaseSavingState(t *testing.T) {
 func TestWatcherReloadWaitsForMutation(t *testing.T) {
 	m, messages, _ := newActionTestApp(t, "")
 	generation := m.workspaceGeneration
-	cmd := m.handleKey(ui.KeyPress(ui.Key{Code: 'u'}))
+	cmd := afterSettle(m, m.handleKey(ui.KeyPress(ui.Key{Code: 'u'})))
 	m.requestReload(reloadRequestedMsg{automatic: true, paths: []string{"App.csproj"}})
 	if m.ctx.Reloading || !m.hasPendingReload || m.workspaceGeneration != generation {
 		t.Fatal("watcher reloaded during a write")
@@ -202,11 +202,11 @@ func TestWatcherReloadWaitsForMutation(t *testing.T) {
 
 func TestQuickUpdatePinnedVersionRequiresConfirmation(t *testing.T) {
 	m, messages, path := newActionTestApp(t, `<Project><PropertyGroup><TargetFramework>net8.0</TargetFramework></PropertyGroup><ItemGroup><PackageReference Include="A" Version="[1.0.0]"/><PackageReference Include="B" Version="1.0.0"/></ItemGroup></Project>`)
-	if cmd := m.handleKey(ui.KeyPress(ui.Key{Code: 'u'})); cmd != nil || !m.confirmUpdate.active || m.ctx.Saving {
+	if cmd := afterSettle(m, m.handleKey(ui.KeyPress(ui.Key{Code: 'u'}))); cmd != nil || !m.confirmUpdate.active || m.ctx.Saving {
 		t.Fatal("pinned update did not require confirmation")
 	}
 	// A repeated u cannot accept the pin confirmation.
-	cmd := m.HandleEvent(ui.KeyPress(ui.Key{Code: 'u', IsRepeat: true}))
+	cmd := afterSettle(m, m.HandleEvent(ui.KeyPress(ui.Key{Code: 'u', IsRepeat: true})))
 	executeActionCmd(t, m, cmd)
 	if !m.confirmUpdate.active || m.ctx.Saving {
 		t.Fatal("repeat accepted confirmation")
@@ -220,7 +220,7 @@ func TestQuickUpdatePinnedVersionRequiresConfirmation(t *testing.T) {
 		t.Fatalf("enter moved the pin: %s", data)
 	}
 	// Moving to Update and pressing enter confirms.
-	if cmd := m.handleKey(ui.KeyPress(ui.Key{Code: 'u'})); cmd != nil || !m.confirmUpdate.active {
+	if cmd := afterSettle(m, m.handleKey(ui.KeyPress(ui.Key{Code: 'u'}))); cmd != nil || !m.confirmUpdate.active {
 		t.Fatal("the second u did not ask")
 	}
 	if !strings.Contains(text.Strip(m.confirmUpdate.Render()), "▸ Cancel ◂") {
@@ -374,7 +374,7 @@ func TestUpdateAcrossProjectsAsksBeforeMovingAPin(t *testing.T) {
 	m.projects.cursor = 0
 	m.rebuildPackageRows()
 	m.selectPackageByName("A")
-	if cmd := m.handleKey(ui.KeyPress(ui.Key{Code: 'U'})); cmd != nil || !m.confirmUpdate.active {
+	if cmd := afterSettle(m, m.handleKey(ui.KeyPress(ui.Key{Code: 'U'}))); cmd != nil || !m.confirmUpdate.active {
 		t.Fatalf("U did not ask before moving the pin: %q", m.ctx.StatusLine)
 	}
 	if pins := m.confirmUpdate.pins; len(pins) != 1 || !samePin(pins[0], pinnedDecl{project: "Locked.csproj", spec: "[1.0.0]"}) {
@@ -409,7 +409,7 @@ func TestQuickUpdateScopesAndAllLockedWarning(t *testing.T) {
 		other := filepath.Join(root, "Other.csproj")
 		selectProjectFile(t, m, filepath.Join(root, "App.csproj"))
 		m.selectPackageByName("A")
-		executeActionCmd(t, m, m.handleKey(ui.KeyPress(ui.Key{Code: 'u'})))
+		executeActionCmd(t, m, afterSettle(m, m.handleKey(ui.KeyPress(ui.Key{Code: 'u'}))))
 		finishActionReload(t, m, messages)
 		data, _ := os.ReadFile(other)
 		if !strings.Contains(string(data), `Version="1.0.0"`) {
@@ -417,7 +417,7 @@ func TestQuickUpdateScopesAndAllLockedWarning(t *testing.T) {
 		}
 		// A is up to date here now; U still reaches the other project.
 		m.selectPackageByName("A")
-		executeActionCmd(t, m, m.handleKey(ui.KeyPress(ui.Key{Code: 'U'})))
+		executeActionCmd(t, m, afterSettle(m, m.handleKey(ui.KeyPress(ui.Key{Code: 'U'}))))
 		finishActionReload(t, m, messages)
 		data, _ = os.ReadFile(other)
 		if !strings.Contains(string(data), `Version="2.0.0"`) {
@@ -426,7 +426,7 @@ func TestQuickUpdateScopesAndAllLockedWarning(t *testing.T) {
 	})
 	t.Run("all locked", func(t *testing.T) {
 		m, _, _ := newActionTestApp(t, `<Project><PropertyGroup><TargetFramework>net8.0</TargetFramework></PropertyGroup><ItemGroup><PackageReference Include="A" Version="[1.0.0]"/></ItemGroup></Project>`)
-		if cmd := m.handleKey(ui.KeyPress(ui.Key{Code: 'U'})); cmd != nil || m.ctx.Saving || !m.confirmUpdate.active {
+		if cmd := afterSettle(m, m.handleKey(ui.KeyPress(ui.Key{Code: 'U'}))); cmd != nil || m.ctx.Saving || !m.confirmUpdate.active {
 			t.Fatalf("status=%q saving=%v asking=%v", m.ctx.StatusLine, m.ctx.Saving, m.confirmUpdate.active)
 		}
 	})
@@ -434,7 +434,7 @@ func TestQuickUpdateScopesAndAllLockedWarning(t *testing.T) {
 
 func TestSortingDuringSavePreservesLaterSelection(t *testing.T) {
 	m, messages, _ := newActionTestApp(t, "")
-	cmd := m.handleKey(ui.KeyPress(ui.Key{Code: 'u'}))
+	cmd := afterSettle(m, m.handleKey(ui.KeyPress(ui.Key{Code: 'u'})))
 	m.handleKey(ui.KeyPress(ui.Key{Code: 'o'}))
 	executeActionCmd(t, m, cmd)
 	finishActionReload(t, m, messages)
@@ -559,7 +559,7 @@ func TestQuickUpdateExplainsUnavailableActions(t *testing.T) {
 				t.Fatal(err)
 			}
 			tt.prepare(m)
-			if cmd := m.updatePackage(scopeSelected); cmd != nil {
+			if cmd := afterSettle(m, m.updatePackage(scopeSelected)); cmd != nil {
 				t.Fatal("unavailable action scheduled work")
 			}
 			if !strings.Contains(m.ctx.StatusLine, tt.want) || m.ctx.StatusIsErr != tt.isErr {
@@ -576,14 +576,14 @@ func TestQuickUpdateExplainsUnavailableActions(t *testing.T) {
 func TestProjectFocusUpdateExplainsPackageFocus(t *testing.T) {
 	m, _, _ := newActionTestApp(t, "")
 	m.focus = focusProjects
-	if cmd := m.handleKey(ui.KeyPress(ui.Key{Code: 'u'})); cmd != nil || m.ctx.Saving {
+	if cmd := afterSettle(m, m.handleKey(ui.KeyPress(ui.Key{Code: 'u'}))); cmd != nil || m.ctx.Saving {
 		t.Fatal("project focus started a package mutation")
 	}
 	if !strings.Contains(m.ctx.StatusLine, "Press Enter to focus packages") {
 		t.Fatalf("status=%q", m.ctx.StatusLine)
 	}
 	m.handleKey(ui.KeyPress(ui.Key{Code: ui.KeyEnter}))
-	if cmd := m.handleKey(ui.KeyPress(ui.Key{Code: 'u'})); cmd == nil || !m.ctx.Saving {
+	if cmd := afterSettle(m, m.handleKey(ui.KeyPress(ui.Key{Code: 'u'}))); cmd == nil || !m.ctx.Saving {
 		t.Fatal("Enter then u did not start the selected package update")
 	}
 }
@@ -620,7 +620,7 @@ func TestMutationFeedbackIdentifiesWrittenPackageAfterSelectionMoves(t *testing.
 			var want, selected string
 			switch verb {
 			case "update":
-				cmd, want, selected = m.updatePackage(scopeSelected), "Updated A to 2.0.0", "B"
+				cmd, want, selected = afterSettle(m, m.updatePackage(scopeSelected)), "Updated A to 2.0.0", "B"
 			case "add":
 				cmd, want, selected = addToSelected(m, "C", "1.0.0"), "Added C 1.0.0", "C"
 			case "remove":
@@ -669,7 +669,7 @@ func TestRecentMutationFeedbackSurvivesWatcherReloads(t *testing.T) {
 
 func TestMutationFeedbackSurvivesOwnFullReconciliation(t *testing.T) {
 	m, messages, _ := newActionTestApp(t, `<Project><PropertyGroup><TargetFramework>net8.0</TargetFramework></PropertyGroup><ItemGroup><PackageReference Include="A" Version="1.0.0"/><PackageReference Include="B" Version="1.0.0"/></ItemGroup></Project>`)
-	cmd := m.updatePackage(scopeSelected)
+	cmd := afterSettle(m, m.updatePackage(scopeSelected))
 	if cmd == nil {
 		t.Fatal("mutation did not start")
 	}
@@ -729,7 +729,7 @@ func TestRestoreWaitsForPendingPackageWrite(t *testing.T) {
 	// Without an SDK on PATH the restore fails at once instead of running.
 	t.Setenv("PATH", t.TempDir())
 	m.selectPackageByName("A")
-	update := m.HandleEvent(ui.KeyPress(ui.Key{Code: 'u'}))
+	update := afterSettle(m, m.HandleEvent(ui.KeyPress(ui.Key{Code: 'u'})))
 	if update == nil || !m.ctx.Saving {
 		t.Fatal("update did not start")
 	}
@@ -756,7 +756,7 @@ func TestShortSaveDoesNotShowSavingIndicator(t *testing.T) {
 	now := time.Unix(1_700_000_000, 0)
 	m.clock = func() time.Time { return now }
 	m.ctx.StatusLine = "previous result"
-	if m.handleKey(ui.KeyPress(ui.Key{Code: 'u'})) == nil || !m.ctx.Saving {
+	if afterSettle(m, m.handleKey(ui.KeyPress(ui.Key{Code: 'u'}))) == nil || !m.ctx.Saving {
 		t.Fatal("update did not start")
 	}
 	if footer := m.renderFooter(); strings.Contains(footer, "saving...") || !strings.Contains(footer, "previous result") {

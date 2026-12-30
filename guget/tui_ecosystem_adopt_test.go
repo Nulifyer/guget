@@ -143,7 +143,7 @@ func TestAdoptRefusalAndVersionPick(t *testing.T) {
 	}
 	fake.fail = nil
 	row := m.packages.rows[m.packages.cursor]
-	m.HandleEvent(m.applyEcoVersion(row, "5.3.2", scopeSelected)())
+	m.HandleEvent(afterSettle(m, m.applyEcoVersion(row, "5.3.2", scopeSelected))())
 	if got := fake.versions[len(fake.versions)-1]; got != "5.3.2" || !m.confirmUpdate.active {
 		t.Fatalf("v adopted at %q, question %v", got, m.confirmUpdate.active)
 	}

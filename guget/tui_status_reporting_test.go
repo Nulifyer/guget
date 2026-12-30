@@ -216,12 +216,12 @@ func TestPackageActionsQueueWhileWorkRuns(t *testing.T) {
 	m.ctx.Reloading = true
 	for _, name := range []string{"A", "B", "B"} {
 		m.selectPackageByName(name)
-		if effect := m.HandleEvent(ui.KeyPress(ui.Key{Code: 'u', Text: "u"})); effect != nil {
+		if effect := afterQuestion(m, m.HandleEvent(ui.KeyPress(ui.Key{Code: 'u', Text: "u"}))); effect != nil {
 			t.Fatalf("u on %s started work during a reload", name)
 		}
 	}
 	m.selectPackageByName("C")
-	m.HandleEvent(ui.KeyPress(ui.Key{Code: 'u', Text: "u", IsRepeat: true}))
+	afterSettle(m, m.HandleEvent(ui.KeyPress(ui.Key{Code: 'u', Text: "u", IsRepeat: true})))
 	if got := m.queuedNames(); strings.Join(got, ",") != "A,B" {
 		t.Fatalf("queue %v, want A then B once each, without the held key's repeat", got)
 	}
@@ -233,7 +233,7 @@ func TestPackageActionsQueueWhileWorkRuns(t *testing.T) {
 	// Any event after the work ends starts the queue; the spinner's tick
 	// is not used, as executeActionCmd would follow its ticks forever.
 	m.ctx.Reloading = false
-	effect := m.HandleEvent(ui.ResizeEvent{Width: 180, Height: 40})
+	effect := afterSettle(m, m.HandleEvent(ui.ResizeEvent{Width: 180, Height: 40}))
 	if !m.ctx.Saving || len(m.actionQueue) != 1 {
 		t.Fatalf("the first queued action did not start: saving %v queue %v", m.ctx.Saving, m.queuedNames())
 	}
@@ -258,7 +258,7 @@ func TestPackageActionsQueueWhileWorkRuns(t *testing.T) {
 	// Esc clears a queue rather than quit.
 	m.ctx.Reloading = true
 	m.selectPackageByName("C")
-	m.HandleEvent(ui.KeyPress(ui.Key{Code: 'u', Text: "u"}))
+	afterSettle(m, m.HandleEvent(ui.KeyPress(ui.Key{Code: 'u', Text: "u"})))
 	if effect := m.HandleEvent(ui.KeyPress(ui.Key{Code: ui.KeyEscape})); effect != nil || len(m.actionQueue) != 0 {
 		t.Fatalf("esc did not clear the queue (queue %v)", m.queuedNames())
 	}
@@ -615,7 +615,7 @@ func TestQueuedUpdateWaitsForItsPackageAndDropsARepeat(t *testing.T) {
 	m.HandleEvent(ui.ResizeEvent{Width: 180, Height: 40})
 	press := func(name string) ui.Effect {
 		m.selectPackageByName(name)
-		return m.HandleEvent(ui.KeyPress(ui.Key{Code: 'u', Text: "u"}))
+		return afterSettle(m, m.HandleEvent(ui.KeyPress(ui.Key{Code: 'u', Text: "u"})))
 	}
 	save := press("A")
 	if !m.ctx.Saving {
@@ -682,7 +682,7 @@ func TestQueuedUpdateWaitsWhileItsPackageLoads(t *testing.T) {
 	m.ctx.StatusLine = "✓ Updated A to 2.0.0 (1 file)"
 	m.ctx.Reloading = true
 	m.selectPackageByName("B")
-	m.HandleEvent(ui.KeyPress(ui.Key{Code: 'u', Text: "u"}))
+	afterSettle(m, m.HandleEvent(ui.KeyPress(ui.Key{Code: 'u', Text: "u"})))
 	if got := m.queuedNames(); strings.Join(got, ",") != "B" {
 		t.Fatalf("queue %v, want B", got)
 	}
@@ -702,7 +702,7 @@ func TestQueuedUpdateWaitsWhileItsPackageLoads(t *testing.T) {
 	// B's data arrives: the update runs.
 	p.stale[b] = false
 	m.rebuildPackageRows()
-	effect := m.HandleEvent(ui.ResizeEvent{Width: 180, Height: 40})
+	effect := afterSettle(m, m.HandleEvent(ui.ResizeEvent{Width: 180, Height: 40}))
 	if !m.ctx.Saving || len(m.actionQueue) != 0 {
 		t.Fatalf("the queued update did not start once B loaded: queue %v status %q", m.queuedNames(), m.ctx.StatusLine)
 	}

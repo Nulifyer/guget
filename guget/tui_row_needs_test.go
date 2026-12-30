@@ -93,7 +93,7 @@ func TestARowReadsItsNeedsInTheBackground(t *testing.T) {
 				}
 			}
 			reads := served.registrationReadsOf("B")
-			g.handle(ui.KeyPress(ui.Key{Code: 'u', Text: "u"}))
+			g.run(afterSettle(g.m, g.m.HandleEvent(ui.KeyPress(ui.Key{Code: 'u', Text: "u"}))))
 			if g.m.readingUpdate {
 				t.Error("u reads again")
 			}

@@ -102,7 +102,7 @@ func TestMergedRowAvailableShowsTheNewestTargetWhenCurrent(t *testing.T) {
 // Ctrl+U on All Projects counts the package and updates it the same way.
 func TestCtrlUCountsAPackageWhoseProjectsDiffer(t *testing.T) {
 	m, root := mixedFrameworkApp(t)
-	if effect := m.HandleEvent(ctrl('u')); effect != nil || !m.confirmShown.active {
+	if effect := afterSettle(m, m.HandleEvent(ctrl('u'))); effect != nil || !m.confirmShown.active {
 		t.Fatalf("ctrl+u did not ask: %q", m.ctx.StatusLine)
 	}
 	frame := text.Strip(m.confirmShown.Render())
@@ -156,7 +156,7 @@ func TestPinQuestionIsAskedAtThePressWhileWorkRuns(t *testing.T) {
 	m.send = nil
 	m.packages.cursor = rowNamed(t, m, "A")
 	m.ctx.Saving = true // a change is being written
-	m.HandleEvent(ui.KeyPress(ui.Key{Code: 'u', Text: "u"}))
+	afterQuestion(m, m.HandleEvent(ui.KeyPress(ui.Key{Code: 'u', Text: "u"})))
 	if !m.confirmUpdate.active || len(m.actionQueue) != 0 {
 		t.Fatalf("u while busy: question %v, queue %d", m.confirmUpdate.active, len(m.actionQueue))
 	}
@@ -189,7 +189,7 @@ func TestQueuedPinQuestionSurvivesTheReload(t *testing.T) {
 	m, messages, path := newActionTestApp(t, `<Project Sdk="Microsoft.NET.Sdk"><PropertyGroup><TargetFramework>net8.0</TargetFramework></PropertyGroup><ItemGroup><PackageReference Include="A" Version="[1.0.0]"/><PackageReference Include="B" Version="1.0.0"/></ItemGroup></Project>`)
 	m.packages.cursor = rowNamed(t, m, "A")
 	m.ctx.Saving = true // a restore or a save runs
-	m.HandleEvent(ui.KeyPress(ui.Key{Code: 'u', Text: "u"}))
+	afterQuestion(m, m.HandleEvent(ui.KeyPress(ui.Key{Code: 'u', Text: "u"})))
 	if !m.confirmUpdate.active {
 		t.Fatal("u while busy asked nothing")
 	}
@@ -218,7 +218,7 @@ func TestQueuedPinUpdateMovesOnlyToTheAgreedVersion(t *testing.T) {
 	m, messages, path := newActionTestApp(t, `<Project Sdk="Microsoft.NET.Sdk"><PropertyGroup><TargetFramework>net8.0</TargetFramework></PropertyGroup><ItemGroup><PackageReference Include="A" Version="[1.0.0]"/></ItemGroup></Project>`)
 	m.packages.cursor = rowNamed(t, m, "A")
 	m.ctx.Saving = true // a restore or a save runs
-	m.HandleEvent(ui.KeyPress(ui.Key{Code: 'u', Text: "u"}))
+	afterQuestion(m, m.HandleEvent(ui.KeyPress(ui.Key{Code: 'u', Text: "u"})))
 	if !m.confirmUpdate.active || !strings.Contains(text.Strip(m.confirmUpdate.Render()), "2.0.0") {
 		t.Fatalf("u while busy: question %v", m.confirmUpdate.active)
 	}
@@ -255,7 +255,7 @@ func TestQueuedPinUpdateMovesOnlyToTheAgreedVersion(t *testing.T) {
 func TestReloadSaysItClosedAPinQuestion(t *testing.T) {
 	m, messages, path := newActionTestApp(t, `<Project Sdk="Microsoft.NET.Sdk"><PropertyGroup><TargetFramework>net8.0</TargetFramework></PropertyGroup><ItemGroup><PackageReference Include="A" Version="[1.0.0]"/><PackageReference Include="B" Version="1.0.0"/></ItemGroup></Project>`)
 	m.packages.cursor = rowNamed(t, m, "A")
-	m.HandleEvent(ui.KeyPress(ui.Key{Code: 'u', Text: "u"}))
+	afterSettle(m, m.HandleEvent(ui.KeyPress(ui.Key{Code: 'u', Text: "u"})))
 	if !m.confirmUpdate.active {
 		t.Fatal("u on a pin asked nothing")
 	}
@@ -292,7 +292,7 @@ func TestQueuedReplyOutranksAnEarlierRefusal(t *testing.T) {
 		}
 		now = now.Add(time.Second)
 		row := selectedRow(m)
-		m.HandleEvent(ui.KeyPress(ui.Key{Code: 'u', Text: "u"}))
+		afterSettle(m, m.HandleEvent(ui.KeyPress(ui.Key{Code: 'u', Text: "u"})))
 		if len(m.actionQueue) != 1 {
 			t.Fatalf("%d columns: u was not queued: %q", width, m.ctx.StatusLine)
 		}

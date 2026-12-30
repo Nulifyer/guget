@@ -211,7 +211,7 @@ func TestLogKeyCyclesPanelFullScreenHiddenAndBracketsResize(t *testing.T) {
 	initTheme("auto-dark", false)
 	m, _, _ := newActionTestApp(t, "")
 	m.HandleEvent(ui.ResizeEvent{Width: 120, Height: 40})
-	press := func(key rune) { m.HandleEvent(ui.KeyPress(ui.Key{Code: key, Text: string(key)})) }
+	press := func(key rune) { afterSettle(m, m.HandleEvent(ui.KeyPress(ui.Key{Code: key, Text: string(key)}))) }
 	press('l')
 	if !m.ctx.ShowLogs || m.compactLogs() {
 		t.Fatal("l did not open the panel")

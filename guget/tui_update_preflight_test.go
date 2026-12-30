@@ -38,7 +38,7 @@ func TestCompatibleQuickUpdatePreflightsDirectDependency(t *testing.T) {
 		}
 	}
 	before := readFile(t, path)
-	if cmd := m.HandleEvent(ui.KeyPress(ui.Key{Code: 'u', Text: "u"})); cmd != nil || m.ctx.Saving {
+	if cmd := afterSettle(m, m.HandleEvent(ui.KeyPress(ui.Key{Code: 'u', Text: "u"}))); cmd != nil || m.ctx.Saving {
 		t.Fatal("known direct downgrade started a write")
 	}
 	if got := askedNeeded(m); !m.confirmUpdate.active || got != "B 1.0.0 → 2.0.0" {
@@ -57,7 +57,7 @@ func TestCompatibleQuickUpdatePreflightsDirectDependency(t *testing.T) {
 	if strings.Contains(availableVersionText(row), "[deps]") || strings.Contains(text.Strip(m.renderEcoDetail(row)), "also updates") {
 		t.Fatal("resolved requirement remained visible")
 	}
-	cmd := m.HandleEvent(ui.KeyPress(ui.Key{Code: 'u', Text: "u"}))
+	cmd := afterSettle(m, m.HandleEvent(ui.KeyPress(ui.Key{Code: 'u', Text: "u"})))
 	if cmd == nil || !m.ctx.Saving {
 		t.Fatalf("compatible update still refused: %q", m.ctx.StatusLine)
 	}
@@ -73,7 +73,7 @@ func TestCompatibleQuickUpdatePreflightsDirectDependency(t *testing.T) {
 // v chooses the version itself; the dependency check does not stop it.
 func TestExplicitUpdatesBypassCompatiblePreflight(t *testing.T) {
 	m, messages, path := preflightTestApp(t)
-	cmd := m.applyEcoVersion(selectedRow(m), "2.0.0", scopeSelected)
+	cmd := afterSettle(m, m.applyEcoVersion(selectedRow(m), "2.0.0", scopeSelected))
 	if cmd == nil || !m.ctx.Saving {
 		t.Fatalf("explicit update was refused: %q", m.ctx.StatusLine)
 	}
@@ -86,7 +86,7 @@ func TestExplicitUpdatesBypassCompatiblePreflight(t *testing.T) {
 
 func TestAllProjectsQuickUpdateMovesTheDependencyToo(t *testing.T) {
 	m, messages, path := preflightTestApp(t)
-	if cmd := m.HandleEvent(ui.KeyPress(ui.Key{Code: 'U', Text: "U"})); cmd != nil || m.ctx.Saving || askedNeeded(m) != "B 1.0.0 → 2.0.0" {
+	if cmd := afterSettle(m, m.HandleEvent(ui.KeyPress(ui.Key{Code: 'U', Text: "U"}))); cmd != nil || m.ctx.Saving || askedNeeded(m) != "B 1.0.0 → 2.0.0" {
 		t.Fatalf("U asks %q; status %q", askedNeeded(m), m.ctx.StatusLine)
 	}
 	executeActionCmd(t, m, m.HandleEvent(ui.KeyPress(ui.Key{Code: 'y', Text: "y"})))
@@ -150,7 +150,7 @@ func TestQueuedUpdateAsksOnceForThePackagesItNeeds(t *testing.T) {
 	selectAllProjectsForTest(t, m)
 	m.selectPackageByName("A")
 	m.ctx.Saving = true
-	m.HandleEvent(ui.KeyPress(ui.Key{Code: 'u', Text: "u"}))
+	afterQuestion(m, m.HandleEvent(ui.KeyPress(ui.Key{Code: 'u', Text: "u"})))
 	if got := askedNeeded(m); got != "B 1.0.0 → 2.0.0, B 1.0.0 → 2.0.0" {
 		t.Fatalf("u while busy asks %q; status %q", got, m.ctx.StatusLine)
 	}

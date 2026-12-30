@@ -89,7 +89,9 @@ func (m *App) readRowNeeds() {
 	n.cancel = cancel
 	msg := rowNeedsReadMsg{run: n.run, settledRun: m.packages.settled.run, rest: rest || all && m.eco.filter == ""}
 	every, prereleases, send := rest || all, m.updateTarget.AlwaysPrerelease(), m.send
+	m.needsReads.begin()
 	go func() {
+		defer m.needsReads.end()
 		defer cancel()
 		if rest {
 			jobs = needsJobs(projects, originals)

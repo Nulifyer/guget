@@ -148,7 +148,7 @@ func TestCtrlUGivesPackagesSharingAVersionOneTheyAllHave(t *testing.T) {
 		captureAppLog(t, g)
 		g.selectProject("All Projects")
 		g.m.focus = focusPackages
-		g.handle(ctrl('u'))
+		g.run(afterSettle(g.m, g.m.HandleEvent(ctrl('u'))))
 		if want == "1.0.0" {
 			if g.m.confirmShown.active || !strings.Contains(g.m.ctx.StatusLine, "sharing a version with no newer one in common") {
 				t.Errorf("asked %v, status %q", g.m.confirmShown.active, g.m.ctx.StatusLine)
@@ -223,7 +223,7 @@ func TestPackagesSharingAVersionStayTogether(t *testing.T) {
 		g := newGoldenApp(t, root, 140, 40)
 		g.selectProject("All Projects")
 		g.m.focus = focusPackages
-		g.handle(ctrl('u'))
+		g.run(afterSettle(g.m, g.m.HandleEvent(ctrl('u'))))
 		if g.m.confirmShown.active || !strings.Contains(g.m.ctx.StatusLine, "2 need another package first") {
 			t.Errorf("asked %v, status %q", g.m.confirmShown.active, g.m.ctx.StatusLine)
 		}
@@ -283,7 +283,7 @@ func TestSharedVersionStaysWhenOnePackageCannotMove(t *testing.T) {
 		m, messages, root := newActionTestAppFiles(t, files, feed)
 		m.selectProjectByKey("")
 		m.rebuildPackageRows()
-		m.HandleEvent(ctrl('u'))
+		afterSettle(m, m.HandleEvent(ctrl('u')))
 		executeActionCmd(t, m, m.HandleEvent(ui.KeyPress(ui.Key{Code: 'y'})))
 		finishActionReload(t, m, messages)
 		executeActionCmd(t, m, m.settleShown())
@@ -302,7 +302,7 @@ func TestSharedVersionStaysWhenOnePackageCannotMove(t *testing.T) {
 		m, _, root := newActionTestAppFiles(t, files, feed)
 		selectProjectFile(t, m, filepath.Join(root, "One", "One.csproj"))
 		m.rebuildPackageRows()
-		m.HandleEvent(ctrl('u'))
+		afterSettle(m, m.HandleEvent(ctrl('u')))
 		if m.confirmShown.active || !strings.Contains(m.ctx.StatusLine, "1 needs another package first") {
 			t.Errorf("asked %v, status %q", m.confirmShown.active, m.ctx.StatusLine)
 		}

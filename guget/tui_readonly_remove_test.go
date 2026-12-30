@@ -26,7 +26,7 @@ func TestReadOnlyRowsSayTheWayForwardAndCanBeRemoved(t *testing.T) {
 			m.send = nil
 			path := filepath.Join(root, filepath.FromSlash(tc.manifest))
 			m.packages.cursor = rowNamed(t, m, tc.pkg)
-			m.HandleEvent(ui.KeyPress(ui.Key{Code: 'u', Text: "u"}))
+			afterSettle(m, m.HandleEvent(ui.KeyPress(ui.Key{Code: 'u', Text: "u"})))
 			want := "; edit " + tc.manifest + " to change it"
 			if !strings.Contains(m.ctx.StatusLine, "read-only") || !strings.HasSuffix(m.ctx.StatusLine, want) {
 				t.Fatalf("u: status %q lacks %q", m.ctx.StatusLine, want)
@@ -35,7 +35,7 @@ func TestReadOnlyRowsSayTheWayForwardAndCanBeRemoved(t *testing.T) {
 			// the log.
 			m.HandleEvent(ui.ResizeEvent{Width: 80, Height: 24})
 			m.packages.cursor = rowNamed(t, m, tc.pkg)
-			m.HandleEvent(ui.KeyPress(ui.Key{Code: 'u', Text: "u"}))
+			afterSettle(m, m.HandleEvent(ui.KeyPress(ui.Key{Code: 'u', Text: "u"})))
 			if !strings.HasPrefix(m.ctx.StatusLine, "▲ Not updated: read-only") || !strings.HasSuffix(m.ctx.StatusLine, want) {
 				t.Fatalf("u at 80 columns: status %q lacks %q", m.ctx.StatusLine, want)
 			}

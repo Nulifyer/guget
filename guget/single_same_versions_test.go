@@ -701,7 +701,7 @@ func TestUInOneProjectWarnsOfALinkedProjectsLimit(t *testing.T) {
 			}
 			selectProjectFile(t, m, filepath.Join(root, sub, sub+".csproj"))
 			m.selectPackageByName("Sub")
-			cmd := m.HandleEvent(ui.KeyPress(ui.Key{Code: 'u', Text: "u"}))
+			cmd := afterSettle(m, m.HandleEvent(ui.KeyPress(ui.Key{Code: 'u', Text: "u"})))
 			asked := askedNeeded(m)
 			if m.confirmUpdate.active {
 				cmd = m.HandleEvent(ui.KeyPress(ui.Key{Code: 'y', Text: "y"}))
