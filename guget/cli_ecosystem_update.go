@@ -62,7 +62,7 @@ func (r *cliRuntime) planEcoUpdateCommand(ctx context.Context, inv *cliInvocatio
 			}
 		}
 		for _, p := range assessed {
-			p.updateTarget = policy
+			p.updateTarget, p.project.Prereleases = policy, policy.AlwaysPrerelease()
 		}
 		assessCLIEcoProjects(metaCtx, assessed, keep)
 		timedOut := metadataTimedOut(ctx, metaCtx)

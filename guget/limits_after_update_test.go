@@ -53,12 +53,33 @@ func TestALimitIsThatOfTheVersionTheUpdateWrites(t *testing.T) {
 			moves: []string{"app.csproj Auto 1.6.0", "lib.csproj Sub 1.5.0"}}, "in lib.csproj, not 2.0.0: Auto 1.6.0 allows Sub < 2.0.0 only (app.csproj)"},
 		{bulkCase{name: "the package that limits it stays", files: both, feeds: oneFeed(auto(), nugetPackage("Sub", "1.0.0", "1.5.0", "2.0.0")),
 			moves: []string{"one.csproj Sub 1.5.0"}}, "in one.csproj, not 2.0.0: Auto 1.0.0 allows Sub < 2.0.0 only (one.csproj)"},
+		// A prerelease lifts no limit of a stable version, but the update writes one.
+		{bulkCase{name: "a prerelease lifts it", policy: "compatible", files: both, feeds: oneFeed(auto("2.0.0-beta Sub=[1.0.0,)"), nugetPackage("Sub", "1.0.0", "1.5.0", "2.0.0")),
+			moves: []string{"one.csproj Auto 2.0.0-beta", "one.csproj Sub 2.0.0"}}, ""},
+		{bulkCase{name: "a prerelease allows more", policy: "compatible", files: both, feeds: oneFeed(auto("2.0.0-beta Sub=[1.0.0,3.0.0)"), nugetPackage("Sub", "1.0.0", "1.5.0", "2.5.0", "3.0.0")),
+			moves: []string{"one.csproj Auto 2.0.0-beta", "one.csproj Sub 2.5.0"}}, "in one.csproj, not 3.0.0: Auto 2.0.0-beta allows Sub < 3.0.0 only (one.csproj)"},
 	} {
 		t.Run(c.name, bubble(func(t *testing.T) {
 			c.serve(t)
 			c.saysAfter(t, c.note)
 		}))
 	}
+}
+
+// An update of one project that also moves a linked project's Auto, as both take
+// it from one entry, has nothing to say of what that one allowed before.
+func TestALiftedLimitOfALinkedProjectIsNotPassed(t *testing.T) {
+	bubble(func(t *testing.T) {
+		tc := bulkCase{file: "lib/lib.csproj", policy: "compatible",
+			feeds: oneFeed(nugetPackage("Auto", "1.0.0 Sub=[1.0.0,2.0.0)", "2.0.0-beta Sub=[1.0.0,)"), nugetPackage("Sub", "1.0.0", "1.5.0", "2.0.0")),
+			files: map[string]string{
+				"Directory.Packages.props": `<Project><PropertyGroup><ManagePackageVersionsCentrally>true</ManagePackageVersionsCentrally></PropertyGroup><ItemGroup><PackageVersion Include="Auto" Version="1.0.0"/><PackageVersion Include="Sub" Version="1.0.0"/></ItemGroup></Project>`,
+				"lib/lib.csproj":           shapeProject(`<ItemGroup><PackageReference Include="Auto"/><PackageReference Include="Sub"/></ItemGroup>`),
+				"app/app.csproj":           shapeProject(`<ItemGroup><ProjectReference Include="../lib/lib.csproj"/><PackageReference Include="Auto"/></ItemGroup>`)},
+			moves: []string{"Directory.Packages.props Auto 2.0.0-beta", "Directory.Packages.props Sub 2.0.0"}}
+		tc.serve(t)
+		tc.saysAfter(t, "")
+	})(t)
 }
 
 // An update of one package that takes the one limiting it along names that one
@@ -177,6 +198,8 @@ func TestAPythonLimitIsThatOfTheVersionTheUpdateWrites(t *testing.T) {
 			{"the new version allows more", "", theme(map[string]string{"3.1.0": "<0.23"}, "0.21.2", "0.22", "0.23"), wide, "0.22", "in app, not 0.23: theme 3.1.0 allows docutils <0.23 only (pyproject.toml)"},
 			{"under stable", "stable", theme(map[string]string{"3.1.0": "<0.23"}, "0.21.2", "0.23"), wide, "", "in app: theme 3.1.0 allows docutils <0.23 only (pyproject.toml)"},
 			{"a hold stops below the newest", "", theme(map[string]string{"3.0.5": "<0.21.9", "4.0.0": "<0.22"}, "0.21.2", "0.21.5", "0.22"), held, "0.21.5", "in app, not 0.22: theme 3.0.5 allows docutils <0.21.9 only (pyproject.toml)"},
+			{"a version inside the hold lifts it", "", theme(map[string]string{"3.0.5": "<1", "4.0.0": "<0.22"}, "0.21.2", "0.21.5", "0.22"), held, "0.22", ""},
+			{"a prerelease lifts it", "compatible", theme(map[string]string{"4.0b1": "<1"}, "0.21.2", "0.21.5", "0.22"), wide, "0.22", ""},
 		} {
 			t.Run(tool+", "+c.name, bubble(func(t *testing.T) {
 				tc := bulkCase{files: pythonProject(t, tool, c.index, c.declared), policy: c.policy}
@@ -200,5 +223,27 @@ func TestAPythonLimitIsThatOfTheVersionTheUpdateWrites(t *testing.T) {
 				}
 			}))
 		}
+	}
+}
+
+// --include-pinned takes click past its range, so flask is not held to what the
+// old range allows.
+func TestARangeTheUpdateMovesPastLimitsNothing(t *testing.T) {
+	for _, tool := range []string{"uv", "poetry", "pdm"} {
+		t.Run(tool, func(t *testing.T) {
+			index := requiringPyPI{versions: map[string][]string{"flask": {"2.2.5", "3.0.3"}, "click": {"8.0.4", "8.1.7"}},
+				requires: map[string][]string{"flask 2.2.5": {"click>=8.0"}, "flask 3.0.3": {"click>=8.1.3"}}}
+			files := pythonProject(t, tool, index, map[string][2]string{"flask": {">=2.2", "2.2.5"}, "click": {"~=8.0.4", "8.0.4"}})
+			for _, c := range []struct {
+				args []string
+				want bool
+			}{{nil, false}, {[]string{"--include-pinned"}, true}} {
+				root := bulkCase{files: files}.write(t)
+				code, stdout, stderr := runHermetic(t, append([]string{"update", "--dry-run", "--project", root, "--format", "json"}, c.args...)...)
+				if moved := strings.Contains(stdout, `"3.0.3"`); code != ExitSuccess || moved != c.want || strings.Contains(stderr, "allows flask") == c.want {
+					t.Errorf("%q: code %d, flask moves %v, want %v\n%s\n%s", c.args, code, moved, c.want, stdout, stderr)
+				}
+			}
+		})
 	}
 }

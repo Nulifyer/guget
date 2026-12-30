@@ -473,7 +473,7 @@ func (a *Adapter) limitsFor(ctx context.Context, read *requirementReader, projec
 			continue
 		}
 		l.versions[normalize(d.Name)] = listedVersions(assessments[j].Versions)
-		if newer := newerVersions(d, assessments[j].Versions); len(newer) > 0 {
+		if newer := newerVersions(d, assessments[j].Versions, project.Prereleases); len(newer) > 0 {
 			candidates[j] = newer
 		}
 	}
@@ -841,8 +841,9 @@ func listedVersions(list []ecosystem.PublishedVersion) []Version {
 
 // newerVersions are the versions u could move d to, newest first: those of
 // list past the version d is at that the project can use, inside a held
-// range when it has one, and final releases unless d is at a prerelease.
-func newerVersions(d ecosystem.Dependency, list []ecosystem.PublishedVersion) []Version {
+// range when it has one, and final releases alone unless d is at a prerelease
+// or prereleases is set.
+func newerVersions(d ecosystem.Dependency, list []ecosystem.PublishedVersion, prereleases bool) []Version {
 	at := currentVersion(d)
 	if at == nil || d.Pinned {
 		return nil
@@ -850,7 +851,7 @@ func newerVersions(d ecosystem.Dependency, list []ecosystem.PublishedVersion) []
 	var out []Version
 	for _, pv := range list {
 		v, err := ParseVersion(pv.Version)
-		if err != nil || pv.Unlisted || pv.Compat.Disqualifies() || v.IsPrerelease() && !at.IsPrerelease() {
+		if err != nil || pv.Unlisted || pv.Compat.Disqualifies() || v.IsPrerelease() && !at.IsPrerelease() && !prereleases {
 			continue
 		}
 		if CompareVersions(v, *at) <= 0 {

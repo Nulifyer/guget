@@ -328,6 +328,7 @@ func (m *App) startEcosystemLoad(snapshot *workspaceSnapshot) {
 		byAdapter := make([][]*ecoProject, len(adapters))
 		for i, adapter := range adapters {
 			for _, project := range load.projects[i] {
+				project.Prereleases = policy.AlwaysPrerelease()
 				p := &ecoProject{adapter: adapter, project: project, updateTarget: policy}
 				if lockfileRestorer(p) {
 					p.planRefresh()

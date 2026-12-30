@@ -102,6 +102,9 @@ type Project struct {
 	// an UpdateLimiter then judges what the new versions of the other packages
 	// allow, not the installed ones. Nil when nothing moves.
 	Moved *Moves `json:"-"`
+	// Prereleases, which guget sets too, says that the update target always
+	// counts prereleases.
+	Prereleases bool `json:"-"`
 	// LockIncludes are the manifests of other projects of the workspace
 	// whose packages this project's lockfile resolves too, directly or
 	// through another, as absolute paths: a crate another Cargo workspace

@@ -141,6 +141,7 @@ func loadCLIEcoProjects(snapshot *workspaceSnapshot, scope cliEcosystemScope, po
 	var projects []*ecoProject
 	for i, adapter := range loaded.adapters {
 		for _, project := range loaded.projects[i] {
+			project.Prereleases = policy.AlwaysPrerelease()
 			projects = append(projects, &ecoProject{adapter: adapter, project: project, updateTarget: policy})
 		}
 	}

@@ -35,6 +35,7 @@ func Settle(ws *Workspace, req SettleRequest) Settlement {
 	rows := rowMemo{}
 	s := settleLower(ws, req, rows)
 	if req.Needs == HoldBack {
+		s = liftLimits(ws, req, rows, s)
 		s.reasonsAfter(ws, req)
 	}
 	if req.Needs != IgnoreNeeds {
@@ -60,8 +61,19 @@ func (s *Settlement) passLinked(ws *Workspace, req SettleRequest) {
 			}
 		}
 	}
+	var after *movedProjects
 	for i, moves := range of {
 		for _, need := range t.passedBy(moves, all, i) {
+			if need.Limit != "" {
+				if after == nil {
+					after = s.movedProjects(ws)
+				}
+				left, ok := after.limitLeft(t, need.Blocker, moves)
+				if !ok {
+					continue
+				}
+				need.Blocker = left
+			}
 			s.Passed = append(s.Passed, need)
 		}
 	}
@@ -394,6 +406,14 @@ func (l *leftOut) add(past []tooNew) (added bool) {
 		l.copies[p.ref.Project], l.of[without.Project] = without.Project, p.ref.Project
 	}
 	return added
+}
+
+// replace puts next, a copy of project, in its place.
+func (l *leftOut) replace(project, next *Project) {
+	if l.copies[project] == nil {
+		l.ws.Projects[slices.Index(l.ws.Projects, project)] = next
+		l.copies[project], l.of[next] = next, project
+	}
 }
 
 func (l *leftOut) copy(ref Ref) Ref {
