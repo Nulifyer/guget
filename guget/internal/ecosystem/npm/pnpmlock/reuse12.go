@@ -50,8 +50,8 @@ func (b *builder) markReread(projects []*project, direct [][]directDep) {
 				walk(d.depPath, d.reach != reachKept)
 			}
 		}
-		for _, dps := range b.peers.hoisted[projects[i].id] {
-			walk(dps[0], false)
+		for _, dps := range b.hoists[projects[i].id] {
+			walk(dps[0], dps[1] == "")
 		}
 	}
 }

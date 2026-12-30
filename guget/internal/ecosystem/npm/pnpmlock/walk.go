@@ -8,8 +8,9 @@ import (
 )
 
 // How a package is reached, which decides where its dependencies come
-// from: the lockfile (kept), or the registry (fresh); a package moved off
-// the version the lockfile had (moved) prefers its old dependencies.
+// from: the lockfile (kept), or the registry (fresh); a dependency's
+// dependency moved off the version the lockfile had (moved) prefers its old
+// dependencies.
 type reach int
 
 const (
@@ -23,7 +24,6 @@ type directDep struct {
 	section, alias, specifier, ref string
 	depPath                        string // "" for a link
 	reach                          reach
-	prev                           string // moved: the dependency path the lockfile had
 }
 
 // walkState is one round of the walk.
@@ -94,21 +94,24 @@ func (b *builder) round(projects []*project, updated map[string]bool, keyNames [
 			if d.depPath == "" {
 				continue
 			}
-			var prev string
-			if d.reach == reachMoved {
-				prev = d.prev
-			}
-			if err := b.visit(ws, d.depPath, d.reach, prev, sc, 0, i); err != nil {
+			if err := b.visit(ws, d.depPath, d.reach, "", sc, 0, i); err != nil {
 				return nil, nil, nil, err
 			}
 		}
 		// The missing peers pnpm installed for the project, as kept; the
-		// peer pass decides whether pnpm still installs them.
-		hoisted := b.peers.hoisted[projects[i].id]
+		// peer pass decides whether pnpm still installs them. pnpm picks a
+		// new one after it resolved the rest, so what that brings does not
+		// have others resolved again.
+		hoisted := b.hoists[projects[i].id]
 		for _, name := range slices.Sorted(maps.Keys(hoisted)) {
-			if err := b.visit(ws, hoisted[name][0], reachKept, "", sc, 0, i); err != nil {
+			how, next := reachKept, ws.next
+			if hoisted[name][1] == "" {
+				how, ws.next = reachFresh, maps.Clone(next)
+			}
+			if err := b.visit(ws, hoisted[name][0], how, "", sc, 0, i); err != nil {
 				return nil, nil, nil, err
 			}
+			ws.next = next
 		}
 	}
 	return all, ws.next, ws.picked, nil
@@ -196,17 +199,16 @@ func (b *builder) directDeps(p *project, ws *walkState) ([]directDep, error) {
 				out = append(out, d)
 				continue
 			}
-			v, err := b.pick(alias, wanted, b.static[alias])
+			v, err := b.pick(alias, wanted, b.staticFor(p.id, alias))
 			if err != nil {
 				return nil, err
 			}
 			ws.picked[alias] = true
 			d.depPath = alias + "@" + v
 			d.ref = v
+			// Its old version does not fit what is wanted now, so pnpm takes
+			// nothing from its entry, not even dependencies that still fit.
 			d.reach = reachFresh
-			if lockedDP != "" {
-				d.reach, d.prev = reachMoved, lockedDP
-			}
 			out = append(out, d)
 		}
 	}
@@ -268,7 +270,7 @@ func (b *builder) refSatisfies(depPath, alias, wanted string) bool {
 // how in scope sc at depth (a project's own dependency is depth 0) under
 // project imp, then visits them.
 func (b *builder) visit(ws *walkState, depPath string, how reach, prev string, sc *scope, depth, imp int) error {
-	key := fmt.Sprintf("%s|%d|%s|%s", depPath, how, prev, b.prefsKey(ws.keyNames, sc))
+	key := fmt.Sprintf("%s|%d|%s|%s", depPath, how, prev, b.prefsKey(ws.keyNames, sc, imp))
 	if ws.seen[key] {
 		return nil
 	}
@@ -285,6 +287,7 @@ func (b *builder) visit(ws *walkState, depPath string, how reach, prev string, s
 	var err error
 	switch how {
 	case reachKept:
+		n.kept = true
 		kids, reaches, prevs, err = b.keptChildren(ws, n, sc, depth, imp)
 	default:
 		var prevDeps map[string]string
@@ -483,7 +486,7 @@ func (b *builder) keptChildren(ws *walkState, n *gnode, sc *scope, depth, imp in
 					continue
 				}
 				spec = b.override(alias, spec)
-				v, err := b.pick(alias, spec, b.prefsFor(alias, sc))
+				v, err := b.pick(alias, spec, b.prefsFor(alias, sc, -1))
 				if err != nil {
 					return nil, nil, nil, err
 				}
@@ -572,7 +575,7 @@ func (b *builder) freshChildren(ws *walkState, n *gnode, prevDeps map[string]str
 				c.depPath = dp
 				how, prev := reachKept, ""
 				if b.isUpdated(ws, alias) {
-					v, err := b.pick(alias, spec, b.prefsFor(alias, sc))
+					v, err := b.pick(alias, spec, b.prefsFor(alias, sc, -1))
 					if err != nil {
 						return nil, nil, nil, err
 					}
@@ -594,7 +597,19 @@ func (b *builder) freshChildren(ws *walkState, n *gnode, prevDeps map[string]str
 				continue
 			}
 		}
-		v, err := b.pick(alias, spec, b.prefsFor(alias, sc))
+		p := b.prefsFor(alias, sc, imp)
+		if b.in.Major >= 11 && n.old == nil {
+			b.preferResolved(p, alias, sc)
+		}
+		v, err := b.pick(alias, spec, p)
+		if err == nil && b.in.Major >= 12 && n.old != nil && !n.kept {
+			// pnpm 12 takes the resolved one here too, unless it reaches the
+			// package through its lockfile entry as well.
+			b.preferResolved(p, alias, sc)
+			if other, err := b.pick(alias, spec, p); err != nil || other != v {
+				n.unsure = alias
+			}
+		}
 		if err != nil {
 			return nil, nil, nil, err
 		}

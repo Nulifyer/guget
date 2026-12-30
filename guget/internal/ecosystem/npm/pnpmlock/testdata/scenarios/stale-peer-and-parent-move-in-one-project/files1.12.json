@@ -1,0 +1,6 @@
+{
+  "package.json": "{\"name\":\"root\",\"private\":true}\n",
+  "packages/x/package.json": "{\"name\":\"x\",\"version\":\"1.0.0\",\"dependencies\":{\"h\":\"^2.0.0\",\"pq\":\"^2.0.0\"}}\n",
+  "packages/y/package.json": "{\"name\":\"y\",\"version\":\"1.0.0\",\"dependencies\":{\"h\":\"^1.0.0\",\"pq\":\"^1.0.0\"}}\n",
+  "pnpm-workspace.yaml": "packages:\n  - packages/*\n"
+}

@@ -690,7 +690,8 @@ restore when:
   before pnpm 9.5.0;
 - the lockfile read does not come out of Guget's peer resolution as it is,
   or has patched or linked snapshots;
-- pnpm would install a missing peer from the registry, or pick a missing
+- pnpm would install a missing peer that a project also names or that two
+  packages ask for in ranges with no version in common, or pick an optional
   peer again because its versions or ranges changed;
 - pnpm may merge peer variants (`dedupe-peer-dependents`), keep a peer at
   the version the lockfile had, name a new package's peers by the order it
@@ -706,15 +707,20 @@ restore when:
   `resolutions`, a setting off its default that changes the lockfile (such
   as `auto-install-peers=false`, `dedupe-peers`, `trustPolicy`, or
   `supportedArchitectures.libc`), `minimumReleaseAgeExcludePrune` that
-  would prune an entry,
-  or a project the lockfile does not list yet;
+  would prune an entry;
 - under pnpm 11, only removals or overrides change, or a dependency is added
   at a version the lockfile has, and a package's deprecation or `libc`
   changed since the lockfile was written;
 - under pnpm 12, a catalog or override changes, or a package is both kept
   and resolved again, and its deprecation or `libc` changed since; a
-  project names a version below one locked for another package; or a
-  package links to the workspace root.
+  project names a version below one locked for another package; a new
+  package needs a locked one whose own dependency pnpm 12 may resolve again;
+  or a package links to the workspace root.
+
+When an edit rules out the version `pnpm-lock.yaml` has for a missing peer,
+Guget picks it again as pnpm does and logs its name. Projects the lockfile
+does not list yet are added, and those that are gone are dropped, in yarn 4's
+`yarn.lock` too.
 
 Guget follows the bun that `packageManager` names; bun 1.5 and later 1.x
 write as 1.4 does, and bun before 1.3 is left to the restore. Without one, a version 2 `bun.lock` is bun 1.4's, and a version 1

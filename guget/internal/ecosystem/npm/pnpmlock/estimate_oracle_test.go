@@ -10,11 +10,15 @@ import (
 func TestEstimateMatchesPnpm(t *testing.T) {
 	const nine = "pnpm 9 passes over the overrides of pnpm-workspace.yaml, and the project pins no pnpm"
 	estimatetest.Run(t, pnpmlock.RecordedLocks(t, estimatetest.Document), map[string]string{
-		"override-*/9/*":                       nine,
-		"late-deprecation-override/9/outdated": nine,
-		"override-removed/10/outdated":         "pnpm 10 keeps the version an override gave; 11 and later resolve it again",
-		"override-package-json/10/outdated":    "the project pins no pnpm, and 11 and later pass over package.json's pnpm field",
-		"peer-reached-again/*/outdated":        "pnpm resolves the package with a moved peer again",
-		"random-04/*/outdated":                 "which of pnpm's fetches returns first decides",
+		"override-*/9/*":                                              nine,
+		"late-deprecation-override/9/outdated":                        nine,
+		"override-removed/10/outdated":                                "pnpm 10 keeps the version an override gave; 11 and later resolve it again",
+		"override-package-json/10/outdated":                           "the project pins no pnpm, and 11 and later pass over package.json's pnpm field",
+		"peer-reached-again/*/outdated":                               "pnpm resolves the package with a moved peer again",
+		"stale-project-added/12/outdated":                             "pnpm 12 lets no other project's ranges steer a new dependency",
+		"stale-project-adds-what-another-moves/12/outdated":           "pnpm 12 lets no other project's ranges steer a new dependency",
+		"stale-locked-above-what-a-new-package-brings/1[12]/outdated": "since pnpm 11 a version resolved above a new package wins over a locked one",
+		"stale-dependency-of-what-moves/*/outdated":                   "pnpm drops the old dependencies of what moves out of its range",
+		"random-04/*/outdated":                                        "which of pnpm's fetches returns first decides",
 	})
 }

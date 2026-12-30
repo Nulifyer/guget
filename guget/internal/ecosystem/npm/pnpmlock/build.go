@@ -71,6 +71,8 @@ type Result struct {
 	Lockfile []byte
 	Changed  bool
 	Held     []string
+	// Rebuilt are the packages whose old entry the edit ruled out.
+	Rebuilt []string
 }
 
 const directWeight = 1000
@@ -165,6 +167,10 @@ type gnode struct {
 	// how its children were decided, to compare with other ways of
 	// reaching it: kept from the lockfile, or resolved.
 	fresh bool
+	// kept is set when it is reached through the lockfile too, unsure to a
+	// dependency pnpm 12 picks otherwise when it is not.
+	kept   bool
+	unsure string
 }
 
 type child struct {
@@ -186,7 +192,9 @@ type builder struct {
 	snap *Node // snapshots read
 	pkgs *Node // packages read
 
-	static map[string]*prefs
+	static map[string]*prefs            // by name
+	own    map[string]map[string]*prefs // by project, for pnpm 12
+	ids    []string                     // the projects' ids, in order
 
 	// overrides are the overrides pnpm reads now, oldOverrides those the
 	// lockfile records; changedOverrides the names whose override differs.
@@ -217,6 +225,11 @@ type builder struct {
 	edges map[string]edgeKinds
 	// peers is what the lockfile read says of peers.
 	peers *oldPeers
+	// hoists are the missing peers the walk resolves for each project: the
+	// lockfile's, then those pnpm installs instead.
+	hoists map[string]map[string][2]string
+	// rebuilt are the missing peers that made way for another version.
+	rebuilt []string
 }
 
 type packumentResult struct {
@@ -268,7 +281,7 @@ func Build(ctx context.Context, reg Registry, in Input) (*Result, error) {
 		return nil, err
 	}
 	data := append(slices.Clip(env), res.Lockfile...)
-	return &Result{Lockfile: data, Changed: string(data) != string(full), Held: res.Held}, nil
+	return &Result{Lockfile: data, Changed: string(data) != string(full), Held: res.Held, Rebuilt: res.Rebuilt}, nil
 }
 
 // build is Build on the lockfile document itself.
@@ -335,13 +348,22 @@ func build(ctx context.Context, reg Registry, in Input) (*Result, error) {
 		return nil, err
 	}
 	defer b.ahead.Wait()
+	b.hoists = peers.hoisted
 	out, err := b.build()
 	if err != nil {
 		return nil, err
 	}
-	if out, err = b.peerLockfile(out); err != nil {
+	final, err := b.peerLockfile(out)
+	if errors.Is(err, errHoists) {
+		if out, err = b.build(); err != nil {
+			return nil, err
+		}
+		final, err = b.peerLockfile(out)
+	}
+	if err != nil {
 		return nil, err
 	}
+	out = final
 	b.wholesale = len(b.changedOverrides) > 0 || !equalNodes(lf.Get("catalogs"), out.Get("catalogs"))
 	data, err := Write(out)
 	if err == nil && string(data) != string(in.Lockfile) {
@@ -362,7 +384,7 @@ func build(ctx context.Context, reg Registry, in Input) (*Result, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &Result{Lockfile: data, Changed: string(data) != string(in.Lockfile)}, nil
+	return &Result{Lockfile: data, Changed: string(data) != string(in.Lockfile), Rebuilt: b.rebuilt}, nil
 }
 
 // project is a workspace project read for the build.
@@ -392,7 +414,7 @@ func (b *builder) build() (*Node, error) {
 		}
 		old := importers.Get(p.Dir)
 		if old == nil {
-			return nil, unsupported("the lockfile has no importer for %s", projectLabel(p.Dir))
+			old = NewMap() // a new project
 		}
 		for i, k := range old.KeyList() {
 			if !slices.Contains(sections, k) || old.Vals[i].Kind != Map {
@@ -430,14 +452,28 @@ func (b *builder) build() (*Node, error) {
 			}
 		}
 	}
-	for _, id := range importers.KeyList() {
-		if !seen[id] {
-			return nil, unsupported("the lockfile's importer %s is not a workspace project", id)
+	// pnpm drops a project that is gone, unless another still links to it.
+	for _, p := range projects {
+		for _, s := range sections {
+			sec := p.old.Get(s)
+			for i, alias := range sec.KeyList() {
+				link, ok := strings.CutPrefix(sec.Vals[i].Str("version"), "link:")
+				if target := path.Join(p.id, link); ok && importers.Get(target) != nil && !seen[target] && has(p.m.section(s), alias) {
+					return nil, unsupported("%s links to %s, which is not a workspace project", projectLabel(p.id), target)
+				}
+			}
 		}
 	}
 	sort.Slice(projects, func(i, j int) bool { return projects[i].id < projects[j].id })
 
 	b.static = b.staticPrefs(projects)
+	b.own, b.ids = map[string]map[string]*prefs{}, nil
+	for _, p := range projects {
+		b.ids = append(b.ids, p.id)
+		if b.in.Major >= 12 && len(projects) > 1 {
+			b.own[p.id] = b.staticPrefs([]*project{p})
+		}
+	}
 
 	// The fixed point: pnpm resolves again, wherever it meets them, the
 	// names it resolved afresh; which those are depends on what it
@@ -455,6 +491,11 @@ func (b *builder) build() (*Node, error) {
 		}
 		names := slices.Sorted(maps.Keys(picked))
 		if updated != nil && maps.Equal(next, updated) && slices.Equal(names, keyNames) {
+			for _, dp := range slices.Sorted(maps.Keys(b.nodes)) {
+				if n := b.nodes[dp]; n.unsure != "" && !n.kept {
+					return nil, unsupported("pnpm 12 may resolve %s's %s again", dp, n.unsure)
+				}
+			}
 			b.resolves = b.resolvesDirect(projects, direct)
 			b.markReread(projects, direct)
 			return b.lockfile(projects, direct)
@@ -507,9 +548,23 @@ func (b *builder) staticPrefs(projects []*project) map[string]*prefs {
 	return out
 }
 
-// prefsFor is the preferred versions of name in sc.
-func (b *builder) prefsFor(name string, sc *scope) *prefs {
+// staticFor is the static preferred versions of name for project id: since
+// pnpm 12 only its own specs steer it, not the other projects'.
+func (b *builder) staticFor(id, name string) *prefs {
+	if own := b.own[id]; own != nil {
+		return own[name]
+	}
+	return b.static[name]
+}
+
+// prefsFor is the preferred versions of name in sc under project imp, or
+// under any project where imp is -1: pnpm raises a dependency the lockfile
+// has to a version another project moves to.
+func (b *builder) prefsFor(name string, sc *scope, imp int) *prefs {
 	p := b.static[name].clone()
+	if imp >= 0 {
+		p = b.staticFor(b.ids[imp], name).clone()
+	}
 	var chain []*scope
 	for s := sc; s != nil; s = s.parent {
 		chain = append(chain, s)
@@ -523,12 +578,25 @@ func (b *builder) prefsFor(name string, sc *scope) *prefs {
 	return p
 }
 
+// preferResolved has p prefer the versions of name resolved above, in sc,
+// to those only the lockfile has, as pnpm does since 11 for a package it
+// does not take from the lockfile. A project's spec still comes first.
+func (b *builder) preferResolved(p *prefs, name string, sc *scope) {
+	for s := sc; s != nil; s = s.parent {
+		for _, v := range s.order[name] {
+			if sel := p.sel[v]; sel.weight == 1 {
+				p.sel[v] = selector{sel.kind, 2}
+			}
+		}
+	}
+}
+
 // prefsKey is a text form of the preferred versions of names in sc, to
 // tell apart scopes that pick differently.
-func (b *builder) prefsKey(names []string, sc *scope) string {
+func (b *builder) prefsKey(names []string, sc *scope, imp int) string {
 	var sb strings.Builder
 	for _, n := range names {
-		p := b.prefsFor(n, sc)
+		p := b.prefsFor(n, sc, imp)
 		sb.WriteString(n)
 		sb.WriteByte('{')
 		for _, k := range p.keys {

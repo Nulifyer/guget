@@ -13,6 +13,7 @@ import (
 	"github.com/nulifyer/guget/internal/ecosystem/npm/arbor"
 	"github.com/nulifyer/guget/internal/ecosystem/npm/npmsemver"
 	"github.com/nulifyer/guget/internal/ecosystem/npm/pnpmlock"
+	"github.com/nulifyer/guget/internal/logging"
 )
 
 func init() {
@@ -147,15 +148,9 @@ func writePnpmLock(ctx context.Context, a *Adapter, lockfile string, read func(s
 	if err != nil {
 		return nil, nil, false, strings.TrimPrefix(err.Error(), "yaml: "), nil
 	}
-	ids := doc.Get("importers").KeyList()
-	for _, id := range ids {
-		path := filepath.Join(dir, filepath.FromSlash(id), "package.json")
-		data, err := read(path)
-		if err != nil {
-			return nil, nil, false, fmt.Sprintf("workspace %s has no package.json", id), nil
-		}
-		in.Projects = append(in.Projects, pnpmlock.Project{Dir: id, Manifest: data})
-	}
+	// pnpm drops the projects that are gone and adds those the lockfile does
+	// not have yet.
+	ids := slices.Clone(doc.Get("importers").KeyList())
 	if ws, err := read(filepath.Join(dir, "pnpm-workspace.yaml")); err == nil {
 		for _, manifest := range expandWorkspaceGlobs(dir, parseYAMLite(ws).list("packages")) {
 			rel, err := filepath.Rel(dir, filepath.Dir(manifest))
@@ -163,9 +158,20 @@ func writePnpmLock(ctx context.Context, a *Adapter, lockfile string, read func(s
 				continue
 			}
 			if id := filepath.ToSlash(rel); !slices.Contains(ids, id) {
-				return nil, nil, false, fmt.Sprintf("workspace %s is not in the lockfile yet", id), nil
+				ids = append(ids, id)
 			}
 		}
+	}
+	for _, id := range ids {
+		path := filepath.Join(dir, filepath.FromSlash(id), "package.json")
+		data, err := read(path)
+		if err != nil && !fileExists(path) {
+			continue
+		}
+		if err != nil {
+			return nil, nil, false, fmt.Sprintf("workspace %s has a package.json guget cannot read", id), nil
+		}
+		in.Projects = append(in.Projects, pnpmlock.Project{Dir: id, Manifest: data})
 	}
 
 	cfg := a.client.config(dir, flavor)
@@ -192,6 +198,9 @@ func writePnpmLock(ctx context.Context, a *Adapter, lockfile string, read func(s
 		if why := pnpmExcludePrune(parseYAMLite(ws), res.Lockfile); why != "" {
 			return nil, nil, false, why, nil
 		}
+	}
+	if len(res.Rebuilt) > 0 {
+		logging.Info("%s: old entries removed to resolve: %s", filepath.Base(lockfile), strings.Join(res.Rebuilt, ", "))
 	}
 	if !res.Changed {
 		return lockData, res.Held, true, "", nil

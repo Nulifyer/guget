@@ -180,7 +180,9 @@ func stage1Files(t *testing.T, sc scenario, major int) map[string]string {
 // A refusal names the project beside the lockfile by its package.json, not
 // by its importer key ".".
 func TestRefusalNamesTheRootProject(t *testing.T) {
-	sc := scenarios[slices.IndexFunc(scenarios, func(sc scenario) bool { return sc.name == "peer-missing-new" })]
+	sc := scenarios[slices.IndexFunc(scenarios, func(sc scenario) bool { return sc.name == "stale-missing-peer-two-ranges" })]
+	// No h is in both peer ranges.
+	sc.after = map[string]string{"package.json": app(`"d":"^1.0.0","plug":"^1.0.0","pq":"^2.0.0"`)}
 	const major = 11
 	lock, err := os.ReadFile(filepath.Join("testdata", "scenarios", sc.name, "lock0."+strconv.Itoa(major)+".yaml"))
 	if err != nil {
@@ -188,8 +190,29 @@ func TestRefusalNamesTheRootProject(t *testing.T) {
 	}
 	reg := newFakeRegistry("http://registry.test/", sc.registry...)
 	reg.stage = 1
-	_, err = Build(context.Background(), reg, input(t, lock, stage1Files(t, sc, major), sc.pins, major, sc.pnpmVersion(major)))
+	_, err = Build(context.Background(), reg, input(t, lock, sc.after, sc.pins, major, sc.pnpmVersion(major)))
 	if !errors.Is(err, ErrUnsupported) || !strings.Contains(err.Error(), "for package.json's missing peer") {
 		t.Errorf("got %v", err)
+	}
+}
+
+// Rebuilt names the packages whose locked version made way.
+func TestRebuiltNamesTheOldEntries(t *testing.T) {
+	for name, want := range map[string]string{"stale-missing-peer-moves": "h", "stale-missing-peer-still-fits": ""} {
+		sc := scenarios[slices.IndexFunc(scenarios, func(sc scenario) bool { return sc.name == name })]
+		const major = 11
+		lock, err := os.ReadFile(filepath.Join("testdata", "scenarios", name, "lock0."+strconv.Itoa(major)+".yaml"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		reg := newFakeRegistry("http://registry.test/", sc.registry...)
+		reg.stage = 1
+		res, err := Build(context.Background(), reg, input(t, lock, stage1Files(t, sc, major), sc.pins, major, sc.pnpmVersion(major)))
+		if err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		if got := strings.Join(res.Rebuilt, ", "); got != want {
+			t.Errorf("%s: rebuilt %q, want %q", name, got, want)
+		}
 	}
 }

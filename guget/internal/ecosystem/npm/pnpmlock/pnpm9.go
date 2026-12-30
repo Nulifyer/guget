@@ -104,5 +104,5 @@ func build9(ctx context.Context, reg Registry, in Input) (*Result, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &Result{Lockfile: data, Changed: string(data) != string(full), Held: slices.Clone(res.Held)}, nil
+	return &Result{Lockfile: data, Changed: string(data) != string(full), Held: slices.Clone(res.Held), Rebuilt: res.Rebuilt}, nil
 }
