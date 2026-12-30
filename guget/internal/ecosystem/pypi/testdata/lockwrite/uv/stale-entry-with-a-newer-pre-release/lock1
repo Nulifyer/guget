@@ -1,0 +1,45 @@
+version = 1
+revision = 5
+requires-python = ">=3.9"
+
+[[package]]
+name = "beta"
+version = "1.5"
+source = { registry = "http://index.test/simple/" }
+wheels = [
+    { url = "http://index.test/files/beta-1.5-py3-none-any.whl", hash = "sha256:06105b3138f57aafa8d3071cb9241a63a4f53ee2b433d03ee001fde8ffa4ed4f", size = 764, upload-time = "2024-01-01T12:00:00Z" },
+]
+
+[[package]]
+name = "demo"
+version = "0.1.0"
+source = { virtual = "." }
+dependencies = [
+    { name = "early" },
+]
+
+[package.metadata]
+requires-dist = [{ name = "early", specifier = "==2.0" }]
+
+[[package]]
+name = "early"
+version = "2.0"
+source = { registry = "http://index.test/simple/" }
+dependencies = [
+    { name = "beta" },
+    { name = "keep" },
+]
+wheels = [
+    { url = "http://index.test/files/early-2.0-py3-none-any.whl", hash = "sha256:cdcc372685a4040b9320c27a98d0885327bea3a06ee00efa4ae4b9658efae240", size = 797, upload-time = "2024-01-01T12:00:00Z" },
+]
+
+[[package]]
+name = "keep"
+version = "1.0"
+source = { registry = "http://index.test/simple/" }
+dependencies = [
+    { name = "beta" },
+]
+wheels = [
+    { url = "http://index.test/files/keep-1.0-py3-none-any.whl", hash = "sha256:20fb519f0ddf5c9a7fa890495db098cb66a9bf390ecad169c95b8f9418f0653c", size = 797, upload-time = "2024-01-01T12:00:00Z" },
+]

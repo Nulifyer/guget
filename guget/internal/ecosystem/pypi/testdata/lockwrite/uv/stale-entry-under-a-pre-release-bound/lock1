@@ -1,0 +1,45 @@
+version = 1
+revision = 5
+requires-python = ">=3.9"
+
+[[package]]
+name = "bound"
+version = "2.0"
+source = { registry = "http://index.test/simple/" }
+dependencies = [
+    { name = "core" },
+    { name = "move" },
+]
+wheels = [
+    { url = "http://index.test/files/bound-2.0-py3-none-any.whl", hash = "sha256:b42153773e3f0fd2ca4aee636932da87101509aac207c150767ef1a71a5a5ded", size = 806, upload-time = "2024-01-01T12:00:00Z" },
+]
+
+[[package]]
+name = "core"
+version = "1.5"
+source = { registry = "http://index.test/simple/" }
+wheels = [
+    { url = "http://index.test/files/core-1.5-py3-none-any.whl", hash = "sha256:2c9d09cfc57c9618f8184489a4f7e2d6db3e43dec2fb2f98cb500b74c0b17697", size = 764, upload-time = "2024-01-01T12:00:00Z" },
+]
+
+[[package]]
+name = "demo"
+version = "0.1.0"
+source = { virtual = "." }
+dependencies = [
+    { name = "bound" },
+]
+
+[package.metadata]
+requires-dist = [{ name = "bound", specifier = "==2.0" }]
+
+[[package]]
+name = "move"
+version = "1.0"
+source = { registry = "http://index.test/simple/" }
+dependencies = [
+    { name = "core" },
+]
+wheels = [
+    { url = "http://index.test/files/move-1.0-py3-none-any.whl", hash = "sha256:b67c85f0f06c65c5fac3569159aa362ec2c0e7c8680e77271b621ab7e598e84d", size = 797, upload-time = "2024-01-01T12:00:00Z" },
+]

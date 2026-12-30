@@ -55,6 +55,7 @@ func pickScenarios(tool string, deps func(deps ...string) string) []lockScenario
 	switch tool {
 	case "uv":
 		blocked.refuse = "needs a full resolution: idna 3.6 is ruled out later"
+	case "pip-tools":
 	default:
 		changes.refuse = "rich 13.7.1 requires other packages than 14.0.0"
 	}

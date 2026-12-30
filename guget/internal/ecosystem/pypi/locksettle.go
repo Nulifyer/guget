@@ -27,17 +27,62 @@ type lockDep struct {
 	c      constraint
 	extras []string
 	from   string // the package that requires it, "" for the project
+	// partly is set when only some Pythons of the project need it.
+	partly bool
 }
 
 // newLockDep reads spec. ok is false for one guget does not read, or that
-// asks for a pre-release.
+// asks for a pre-release: it names one other than to stay below it or to
+// leave it out.
 func newLockDep(name, spec string) (lockDep, bool) {
 	c, err := parseConstraint(spec)
-	return lockDep{name: name, spec: spec, c: c}, err == nil && !c.explicitPrerelease()
+	asks := slices.ContainsFunc(slices.Concat(c.alts...), func(cl clause) bool {
+		return !cl.any && cl.op != "<" && cl.op != "!=" && cl.v.IsPrerelease()
+	})
+	return lockDep{name: name, spec: spec, c: c}, err == nil && !asks
 }
 
 func allowedBy(deps []lockDep, v Version) bool {
 	return !slices.ContainsFunc(deps, func(d lockDep) bool { return !d.c.allows(v) })
+}
+
+// pickable are page's versions the tools try for name under deps, newest
+// first, and unfit those of them their Python rule passes over. why is set
+// when they might take a pre-release or a yanked version, or guget cannot
+// read which Pythons one runs on.
+func pickable(name string, page *projectPage, deps []lockDep, takes func(Version) (fits, ok bool)) (out, unfit []Version, why string) {
+	pre := false
+	for _, v := range slices.Backward(page.versions) {
+		if !allowedBy(deps, v) {
+			continue
+		}
+		if _, yanked := page.yanked[v.String()]; yanked {
+			if slices.ContainsFunc(deps, func(d lockDep) bool { return d.c.exactPin() }) {
+				return nil, nil, name + " is pinned to a yanked version"
+			}
+			continue
+		}
+		if v.IsPrerelease() {
+			pre = true
+			continue
+		}
+		fits, ok := takes(v)
+		if !ok {
+			return nil, nil, name + " " + v.String() + " has a Python requirement guget does not read"
+		}
+		if fits {
+			out = append(out, v)
+		} else {
+			unfit = append(unfit, v)
+		}
+	}
+	if pre && (len(out) == 0 || slices.ContainsFunc(deps, func(d lockDep) bool { return d.c.explicitPrerelease() })) {
+		return nil, nil, name + " has a pre-release its range allows"
+	}
+	if len(unfit) > 0 && slices.ContainsFunc(deps, func(d lockDep) bool { return d.partly }) {
+		return nil, nil, name + " is for some Pythons only"
+	}
+	return out, unfit, ""
 }
 
 // pubSolver decides one package at a time. A version whose requirements
@@ -189,8 +234,9 @@ func (s *pubSolver) state(stack []*pubChoice) (map[string][]lockDep, []string, s
 // sends the search back.
 type libSolver struct {
 	root []lockDep
-	// candidates are name's versions, the preferred first.
-	candidates func(name string) ([]Version, string, error)
+	// candidates are name's versions that deps allow, the preferred first,
+	// none of bad. The reason is why guget cannot weigh what follows them.
+	candidates func(name string, deps []lockDep, bad map[string]bool) ([]Version, string, error)
 	requires   func(name string, v Version) ([]lockDep, string, error)
 	// less orders the packages to pin next; causes are the packages of
 	// the last conflict.
@@ -230,19 +276,14 @@ func (s libState) clone() libState {
 // fits, it is nil and conflict names the packages whose requirements
 // conflicted last.
 func (s *libSolver) solve() (out map[string]Version, conflict []string, why string, err error) {
+	rest := ""
 	matches := func(name string, deps []lockDep, bad map[string]bool) ([]Version, error) {
-		all, w, err := s.candidates(name)
-		if err != nil || w != "" {
+		fit, w, err := s.candidates(name, deps, bad)
+		if len(fit) == 0 {
 			why = w
-			return nil, err
 		}
-		var fit []Version
-		for _, v := range all {
-			if !bad[v.String()] && allowedBy(deps, v) {
-				fit = append(fit, v)
-			}
-		}
-		return fit, nil
+		rest = w
+		return fit, err
 	}
 	// extend adds list to deps, or returns the requirements of a package it
 	// leaves without a version.
@@ -340,7 +381,7 @@ func (s *libSolver) solve() (out map[string]Version, conflict []string, why stri
 			return nil, nil, why, err
 		}
 		var causes []lockDep
-		done := false
+		done, after := false, rest
 		for _, v := range fit {
 			list, w, err := s.requires(name, v)
 			if err != nil || w != "" {
@@ -369,6 +410,9 @@ func (s *libSolver) solve() (out map[string]Version, conflict []string, why stri
 			}
 			states = append(states, st.clone())
 			continue
+		}
+		if after != "" {
+			return nil, nil, after, nil
 		}
 		if len(causes) == 0 {
 			causes = st.deps[name]
@@ -491,42 +535,6 @@ func (s *libSolver) reached(st *libState) map[string]Version {
 		}
 	}
 	return out
-}
-
-// respecs pairs the requirements of two versions of a package that differ
-// in their version ranges alone: each old requirement with its new form.
-// ok is false when the packages, extras, or markers differ.
-func respecs(old, now []string) (pairs [][2]requirement, ok bool) {
-	read := func(lines []string) (map[string]requirement, bool) {
-		out := map[string]requirement{}
-		for _, line := range lines {
-			q, err := parseRequirement(line)
-			if err != nil || q.url != "" {
-				return nil, false
-			}
-			bare := q
-			bare.spec = ""
-			key := pdmRequireLine(bare)
-			if _, dup := out[key]; dup {
-				return nil, false
-			}
-			out[key] = q
-		}
-		return out, true
-	}
-	a, okA := read(old)
-	b, okB := read(now)
-	if !okA || !okB || len(a) != len(b) {
-		return nil, false
-	}
-	for _, key := range sortedKeys(a) {
-		to, has := b[key]
-		if !has {
-			return nil, false
-		}
-		pairs = append(pairs, [2]requirement{a[key], to})
-	}
-	return pairs, true
 }
 
 // logRebuilt names the old entries of lockfile that gave way to moves. The

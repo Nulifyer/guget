@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"fmt"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -336,8 +337,13 @@ func writePDMLock(ctx context.Context, a *Adapter, lockfile string, read, readOl
 	if why != "" {
 		return nil, nil, false, why, nil
 	}
-	w := &pdmWriter{a: a, ctx: ctx, lock: l, project: after, index: index, byName: map[string]*pdmBlock{}}
+	w := &pdmWriter{a: a, ctx: ctx, lock: l, project: after, index: index, byName: map[string]*pdmBlock{}, scope: newLockScope(after.python)}
+	if w.scope != nil {
+		w.scope.openEnded = true
+	}
 	for _, b := range l.blocks {
+		// PDM lists what a package requires on other Pythons too.
+		b.requires = slices.DeleteFunc(b.requires, func(r requirement) bool { return w.scope.holds(r.marker) == no })
 		if b.extras {
 			continue
 		}
@@ -397,6 +403,7 @@ type pdmWriter struct {
 	// shaped is set once the edit is known to keep the graph's shape, and
 	// settled once to holds what settle found.
 	shaped, settled bool
+	scope           *lockScope
 }
 
 // constraints are the specifiers on name: the project's and every locked
@@ -754,6 +761,9 @@ func (w *pdmWriter) pythonFits(name, requires string, python Version) string {
 	if strings.TrimSpace(requires) == "" {
 		return ""
 	}
+	if fits, _ := w.scope.takes(requires); fits {
+		return ""
+	}
 	floor, ok := uvRequiresPythonFloor(requires)
 	if !ok || lessRelease(python, floor) {
 		return "pdm.lock needs a full resolution: " + name + " needs Python " + requires
@@ -835,10 +845,25 @@ func (w *pdmWriter) write() (string, error) {
 			}
 		}
 	}
+	var marks map[string]string
+	if w.settled {
+		now := map[string][]string{}
+		for name := range w.to {
+			now[name] = metas[name][0].requires
+		}
+		if marks, ok = w.marks(now); !ok {
+			return "pdm.lock needs a full resolution: a package is required in other places than before", nil
+		}
+	}
 	var out []*pdmBlock
 	for _, b := range w.lock.blocks {
 		if w.removed[b.name] {
 			continue
+		}
+		if w.settled && !b.extras {
+			if b.text, ok = setMark(b.text, "marker", blockMark(b.text, "marker"), marks[b.name]); !ok {
+				return b.name + " has an entry guget does not write as PDM does", nil
+			}
 		}
 		nv, moved := w.to[b.name]
 		if !moved || b.extras {
@@ -850,7 +875,7 @@ func (w *pdmWriter) write() (string, error) {
 		if !sameStrings(pdmPlainRequires(m.requires), pdmPlainRequires(old.requires)) {
 			ok := false
 			if w.settled {
-				text, ok = pdmRespec(text, old.requires, m.requires)
+				text, ok = pdmDependencies(text, old.requires, m.requires)
 			}
 			if !ok {
 				return fmt.Sprintf("%s %s requires other packages than %s", b.name, nv.String(), b.version), nil
@@ -902,11 +927,7 @@ func (w *pdmWriter) write() (string, error) {
 	for _, q := range w.added {
 		m := metas[q.name][0]
 		v := w.to[q.name]
-		deps, ok := "", len(pdmPlainRequires(m.requires)) == 0
-		if !ok && w.settled {
-			deps, ok = w.newDependencies(q, m.requires)
-		}
-		if !ok {
+		if len(pdmPlainRequires(m.requires)) > 0 && !w.settled {
 			return "pdm.lock needs a full resolution: " + q.name + " requires other packages", nil
 		}
 		py := w.requiresPython(q.name, v)
@@ -926,9 +947,12 @@ func (w *pdmWriter) write() (string, error) {
 			fmt.Fprintf(&b, "requires_python = %s\n", tomlString(py))
 		}
 		fmt.Fprintf(&b, "summary = %s\ngroups = [%s]\n", tomlString(m.summary), tomlString(q.group))
-		b.WriteString(deps)
 		b.WriteString(files)
-		out = append(out, &pdmBlock{text: b.String(), name: q.name, key: q.name})
+		text, ok := pdmDependencies(b.String(), nil, m.requires)
+		if !ok {
+			return "pdm.lock needs a full resolution: " + q.name + " requires other packages", nil
+		}
+		out = append(out, &pdmBlock{text: text, name: q.name, key: q.name})
 	}
 	sort.SliceStable(out, func(i, j int) bool { return out[i].key < out[j].key })
 	// Blocks end in a blank line, but the last.

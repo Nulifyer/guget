@@ -50,12 +50,12 @@ func (w *pdmWriter) settle(moves []ecosystem.LockMove) (fits bool, err error) {
 	locked := map[string]Version{}
 	for name, b := range w.byName {
 		if !w.removed[name] {
-			if locked[name], err = ParseVersion(b.version); err != nil {
+			if locked[name], err = ParseVersion(b.version); err != nil || locked[name].IsPrerelease() {
 				return false, nil
 			}
 		}
 	}
-	s.candidates = func(name string) ([]Version, string, error) {
+	s.candidates = func(name string, deps []lockDep, bad map[string]bool) ([]Version, string, error) {
 		at, isLocked := locked[name]
 		if !isLocked && !added[name] {
 			return nil, name + " is not in pdm.lock", nil
@@ -65,11 +65,16 @@ func (w *pdmWriter) settle(moves []ecosystem.LockMove) (fits bool, err error) {
 			return nil, "", err
 		}
 		w.pages[name] = page
-		var out []Version
-		if isLocked && !tracked[name] {
-			out = append(out, at)
+		out, unfit, why := pickable(name, page, deps, func(v Version) (bool, bool) { return w.scope.takes(w.requiresPython(name, v)) })
+		out = slices.DeleteFunc(out, func(v Version) bool { return bad[v.String()] })
+		if why == "" && len(out) == 0 && len(unfit) > 0 {
+			// PDM tries them then.
+			why = name + " has no version for the project's Pythons"
 		}
-		return append(out, newestFirst(page)...), "", nil
+		if isLocked && !tracked[name] && !bad[at.String()] && allowedBy(deps, at) {
+			out = append([]Version{at}, out...)
+		}
+		return out, why, nil
 	}
 	s.requires = func(name string, v Version) ([]lockDep, string, error) {
 		if at, ok := locked[name]; ok && CompareVersions(at, v) == 0 {
@@ -87,6 +92,7 @@ func (w *pdmWriter) settle(moves []ecosystem.LockMove) (fits bool, err error) {
 					if !ok {
 						return nil, name + " has a requirement guget does not read", nil
 					}
+					d.partly = w.scope.partly(r.marker) || w.scope.partly(blockMark(b.text, "marker"))
 					out = append(out, d)
 				}
 			}
@@ -96,8 +102,12 @@ func (w *pdmWriter) settle(moves []ecosystem.LockMove) (fits bool, err error) {
 		if err != nil {
 			return nil, "", err
 		}
-		out, why := plainDeps(name, meta.requires)
-		return out, why, nil
+		list, ok := w.scope.applying(meta.requires)
+		out, read := lockDeps(list, w.scope)
+		if !ok || !read {
+			return nil, name + " has a requirement guget does not read", nil
+		}
+		return out, "", nil
 	}
 	s.less = func(a, b libOpen) bool {
 		key := func(o libOpen) []int {
@@ -143,86 +153,125 @@ func (w *pdmWriter) settle(moves []ecosystem.LockMove) (fits bool, err error) {
 	return true, nil
 }
 
-// newestFirst are page's versions as the tools try them: no pre-release,
-// none yanked.
-func newestFirst(page *projectPage) []Version {
-	var out []Version
-	for _, v := range slices.Backward(page.versions) {
-		if _, yanked := page.yanked[v.String()]; !yanked && !v.IsPrerelease() {
-			out = append(out, v)
-		}
-	}
-	return out
-}
-
-// plainDeps are the requirements in requires that no extra brings in.
-func plainDeps(name string, requires []string) ([]lockDep, string) {
-	var out []lockDep
-	for _, line := range pdmPlainRequires(requires) {
-		q, err := parseRequirement(line)
+// lockDeps are requirements as a solver weighs them.
+func lockDeps(list []requirement, scope *lockScope) (out []lockDep, ok bool) {
+	for _, q := range list {
 		d, ok := newLockDep(normalize(q.name), q.spec)
-		if err != nil || q.url != "" || !ok {
-			return nil, name + " has a requirement guget does not read"
+		if !ok {
+			return nil, false
 		}
+		d.partly = scope.partly(q.marker)
 		out = append(out, d)
 	}
-	return out, ""
+	return out, true
 }
 
 func clauseCount(spec string) int {
 	return len(slices.DeleteFunc(strings.Split(spec, ","), func(c string) bool { return strings.TrimSpace(c) == "" }))
 }
 
-// pdmRespec is a block's text once the version ranges of its dependencies
-// are now's instead of old's. ok is false when more than the ranges differ,
-// or a line is not as PDM writes it.
-func pdmRespec(text string, old, now []string) (string, bool) {
-	pairs, ok := respecs(pdmPlainRequires(old), pdmPlainRequires(now))
-	const head = "\ndependencies = [\n"
-	start := strings.Index(text, head)
-	if !ok || start < 0 {
+// pdmDependencies is a block's text once its dependencies are now instead of
+// old. ok is false when the block does not list old as guget would, or for a
+// marker PDM may write in another form.
+func pdmDependencies(text string, old, now []string) (string, bool) {
+	const head = "dependencies = [\n"
+	start, _, ok := filesSection(text)
+	if !ok {
 		return text, false
 	}
-	start += len(head)
-	end := start + strings.Index(text[start:], "]\n")
-	lines := strings.SplitAfter(strings.TrimSuffix(text[start:end], "\n"), "\n")
-	for i := range lines {
-		lines[i] = strings.TrimSuffix(lines[i], "\n")
+	end := start
+	var had []string
+	if at := strings.Index(text[:start], "\n"+head); at >= 0 {
+		start = at + 1
+		end = start + strings.Index(text[start:], "\n]\n") + 3
+		had = strings.Split(strings.TrimSuffix(text[start+len(head):end], "\n]\n"), "\n")
 	}
-	for _, p := range pairs {
-		at := slices.Index(lines, pdmDependency(p[0]))
-		if at < 0 {
-			return text, false
+	marks := map[string]bool{"": true}
+	var was, lines []string
+	for i, list := range [][]string{old, now} {
+		for _, line := range list {
+			if extraOnly(line) {
+				continue
+			}
+			q, err := parseRequirement(line)
+			q.marker = strings.ReplaceAll(strings.Join(strings.Fields(q.marker), " "), "'", `"`)
+			switch {
+			case err != nil || q.url != "":
+				return text, false
+			case i == 0:
+				marks[q.marker] = true
+				was = append(was, pdmDependency(q))
+			case !marks[q.marker] && !plainMarker.MatchString(q.marker):
+				return text, false
+			default:
+				lines = append(lines, pdmDependency(q))
+			}
 		}
-		lines[at] = pdmDependency(p[1])
 	}
-	slices.Sort(lines)
-	return text[:start] + strings.Join(lines, "\n") + "\n" + text[end:], true
+	if !sameStrings(was, had) {
+		return text, false
+	}
+	section := ""
+	if len(lines) > 0 {
+		slices.Sort(lines)
+		section = head + strings.Join(lines, "\n") + "\n]\n"
+	}
+	return text[:start] + section + text[end:], true
+}
+
+// blockMark is the marker of a block's own line key, or "".
+func blockMark(text, key string) string {
+	_, rest, _ := strings.Cut(text, "\n"+key+" = ")
+	line, _, _ := strings.Cut(rest, "\n")
+	return strings.ReplaceAll(strings.TrimSuffix(strings.TrimPrefix(line, `"`), `"`), `\"`, `"`)
+}
+
+// marks are the packages' markers once those in now have those requirements.
+func (w *pdmWriter) marks(now map[string][]string) (map[string]string, bool) {
+	var edges [2][]needEdge
+	added := map[string]bool{}
+	for _, q := range w.added {
+		added[q.name] = true
+	}
+	for _, q := range w.project.reqs {
+		e := needEdge{child: q.name, marker: q.other, group: q.group, unread: q.other != ""}
+		if !added[q.name] {
+			edges[0] = append(edges[0], e)
+		}
+		edges[1] = append(edges[1], e)
+	}
+	marks := map[string]string{}
+	add := func(i int, name string, list []requirement) {
+		for _, r := range list {
+			m := strings.ReplaceAll(r.marker, "'", `"`)
+			edges[i] = append(edges[i], needEdge{child: normalize(r.name), parent: name, marker: m, unread: m != "" && !plainMarker.MatchString(m)})
+		}
+	}
+	for _, b := range w.lock.blocks {
+		if w.removed[b.name] {
+			continue
+		}
+		if !b.extras {
+			marks[b.name] = blockMark(b.text, "marker")
+		}
+		add(0, b.key, b.requires)
+		if _, moved := now[b.name]; !moved || b.extras {
+			add(1, b.key, b.requires)
+		}
+	}
+	for name, requires := range now {
+		list, ok := w.scope.applying(requires)
+		if !ok {
+			return nil, false
+		}
+		add(1, name, list)
+	}
+	return lockMarks(edges[0], edges[1], marks)
 }
 
 // pdmDependency is q as a line of a block's dependencies.
 func pdmDependency(q requirement) string {
 	return `    "` + strings.ReplaceAll(pdmRequireLine(q), `"`, `\"`) + `",`
-}
-
-// newDependencies is the dependencies of the new package q. ok is false
-// unless each package it requires is locked already for q's group,
-// everywhere.
-func (w *pdmWriter) newDependencies(q poetryReq, requires []string) (string, bool) {
-	var lines []string
-	for _, line := range pdmPlainRequires(requires) {
-		r, err := parseRequirement(line)
-		if err != nil || r.url != "" || r.marker != "" || len(r.extras) > 0 {
-			return "", false
-		}
-		b := w.byName[normalize(r.name)]
-		if b == nil || w.removed[b.name] || !slices.ContainsFunc(b.groups, func(g string) bool { return normalize(g) == normalize(q.group) }) || strings.Contains(b.text, "\nmarker = ") {
-			return "", false
-		}
-		lines = append(lines, pdmDependency(r)+"\n")
-	}
-	slices.Sort(lines)
-	return "dependencies = [\n" + strings.Join(lines, "") + "]\n", true
 }
 
 // settle finds the pins pip-compile writes when the old ones conflict with
@@ -258,13 +307,13 @@ func (w *pipWriter) settle(gone map[string]bool, added []string, picks map[strin
 		}
 		n++
 		v, err := ParseVersion(e.version)
-		if err != nil {
+		if err != nil || v.IsPrerelease() {
 			return false, nil
 		}
 		pinned[e.name] = v
 		drop[e.name] = picks[e.name] != "" || !poetryAllows(nonEmpty(w.after.reqs[e.name]), v)
 	}
-	s := &libSolver{candidates: func(name string) ([]Version, string, error) {
+	s := &libSolver{candidates: func(name string, deps []lockDep, bad map[string]bool) ([]Version, string, error) {
 		if _, ok := pinned[name]; !ok && !slices.Contains(added, name) {
 			return nil, name + " is not pinned", nil
 		}
@@ -274,12 +323,21 @@ func (w *pipWriter) settle(gone map[string]bool, added []string, picks map[strin
 		}
 		w.pages[name] = page
 		if v, ok := pinned[name]; ok && !drop[name] {
+			if bad[v.String()] || !allowedBy(deps, v) {
+				return nil, "", nil
+			}
 			return []Version{v}, "", nil
 		}
-		return newestFirst(page), "", nil
+		out, _, why := pickable(name, page, deps, func(v Version) (bool, bool) { return w.runs(page, v), true })
+		return slices.DeleteFunc(out, func(v Version) bool { return bad[v.String()] }), why, nil
 	}}
 	s.requires = func(name string, v Version) ([]lockDep, string, error) {
-		return w.requiresAt(name, v, pinned)
+		list, why, err := w.requiresAt(name, v)
+		out, ok := lockDeps(list, nil)
+		if !ok {
+			why = name + " has a requirement guget does not read"
+		}
+		return out, why, err
 	}
 	s.less = func(a, b libOpen) bool {
 		key := func(o libOpen) []int {
@@ -312,8 +370,11 @@ func (w *pipWriter) settle(gone map[string]bool, added []string, picks map[strin
 			return false, err
 		}
 		if found != nil {
+			if len(found) != n {
+				return false, nil
+			}
 			w.settled = found
-			return w.connected(found, n), nil
+			return true, nil
 		}
 		for _, name := range conflict {
 			if _, ok := pinned[name]; !ok || drop[name] {
@@ -325,21 +386,17 @@ func (w *pipWriter) settle(gone map[string]bool, added []string, picks map[strin
 	return false, nil
 }
 
-// connected reports whether found holds the n packages the file will, and
-// clears settled when it does not.
-func (w *pipWriter) connected(found map[string]Version, n int) bool {
-	if len(found) != n {
-		w.settled = nil
-		return false
-	}
-	return true
+// runs reports whether pip takes v of page on the header's Python.
+func (w *pipWriter) runs(page *projectPage, v Version) bool {
+	return slices.ContainsFunc(page.files, func(f distFile) bool {
+		return f.version == v.String() && (strings.TrimSpace(f.requiresPython) == "" || pipPythonFits(f.requiresPython, w.python))
+	})
 }
 
-// requiresAt is what name at v requires on the header's Python. A
-// requirement with a marker or an extra applies when the file says the
-// pinned version's did. why is set for one the pinned version does not
-// have.
-func (w *pipWriter) requiresAt(name string, v Version, pinned map[string]Version) ([]lockDep, string, error) {
+// requiresAt is what name at v requires on the header's Python. A marker
+// about more than that, or an extra, holds when the file says the same
+// requirement of the pinned version did. why is set when nothing says so.
+func (w *pipWriter) requiresAt(name string, v Version) (out []requirement, why string, err error) {
 	page, err := w.a.page(w.ctx, pageKey{w.index, name})
 	if err != nil {
 		return nil, "", err
@@ -349,43 +406,55 @@ func (w *pipWriter) requiresAt(name string, v Version, pinned map[string]Version
 		return nil, "", err
 	}
 	odd := name + " " + v.String() + " requires other packages"
-	at, isPinned := pinned[name]
-	if !isPinned {
-		out, why := plainDeps(name, meta.requires)
-		if slices.ContainsFunc(pdmPlainRequires(meta.requires), func(r string) bool { return strings.ContainsAny(r, ";[") }) {
-			why = odd
+	read := func(requires []string) (list []requirement, ok bool) {
+		for _, line := range requires {
+			q, err := parseRequirement(line)
+			if err != nil || q.url != "" {
+				return nil, false
+			}
+			e := w.byName[name]
+			if t := (environment{python: &w.python, exact: true}).holds(q.marker); t == no || extraOnly(line) && (e == nil || e.extras == "") {
+				continue
+			} else if t == yes {
+				q.marker = ""
+			}
+			list = append(list, q)
 		}
-		return out, why, nil
+		return list, true
 	}
-	had, err := w.a.coreMetadata(w.ctx, w.index, page, at)
-	if err != nil {
-		return nil, "", err
-	}
-	lines := [2][]string{pdmPlainRequires(had.requires), pdmPlainRequires(meta.requires)}
-	if w.byName[name].extras != "" {
-		lines = [2][]string{had.requires, meta.requires}
-	}
-	pairs, ok := respecs(lines[0], lines[1])
+	list, ok := read(meta.requires)
 	if !ok {
 		return nil, odd, nil
 	}
-	var out []lockDep
-	for _, p := range pairs {
-		dep := normalize(p[1].name)
-		if e := w.byName[dep]; e == nil || !hasString(e.via, name) {
-			if p[1].marker == "" {
+	var had []requirement
+	for _, q := range list {
+		if q.marker == "" {
+			out = append(out, q)
+			continue
+		}
+		e := w.byName[name]
+		if e == nil {
+			return nil, odd, nil
+		}
+		if had == nil {
+			at, _ := ParseVersion(e.version)
+			old, err := w.a.coreMetadata(w.ctx, w.index, page, at)
+			if err != nil {
+				return nil, "", err
+			}
+			if had, ok = read(old.requires); !ok {
 				return nil, odd, nil
 			}
-			continue // its marker does not hold
 		}
-		if strings.Count(strings.Join(lines[1], "\n")+"\n", p[1].name) > 1 && p[1].marker != "" {
+		// The file tells one requirement on a package apart, not two.
+		same := func(o requirement) bool { return normalize(o.name) == normalize(q.name) }
+		i := slices.IndexFunc(had, same)
+		if i < 0 || pdmRequireLine(requirement{marker: had[i].marker}) != pdmRequireLine(requirement{marker: q.marker}) || slices.ContainsFunc(had[i+1:], same) {
 			return nil, odd, nil
 		}
-		d, ok := newLockDep(dep, p[1].spec)
-		if !ok {
-			return nil, odd, nil
+		if dep := w.byName[normalize(q.name)]; dep != nil && hasString(dep.via, name) {
+			out = append(out, q)
 		}
-		out = append(out, d)
 	}
 	return out, "", nil
 }

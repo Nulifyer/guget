@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -561,6 +562,7 @@ func (w *pipWriter) change(moved, added []string, gone map[string]bool, picks, p
 		hashes []string
 	}
 	var swaps []swap
+	needs := map[string][]requirement{} // what the moved and added packages require
 	for _, name := range moved {
 		e := w.byName[name]
 		specs := nonEmpty(w.after.reqs[name])
@@ -602,6 +604,11 @@ func (w *pipWriter) change(moved, added []string, gone map[string]bool, picks, p
 		if err != nil {
 			return "", err
 		}
+		if w.settled != nil {
+			if needs[name], why, err = w.requiresAt(name, v); err != nil || why != "" {
+				return why, err
+			}
+		}
 		if !same {
 			return fmt.Sprintf("%s %s requires other packages than %s", name, v.String(), e.version), nil
 		}
@@ -612,7 +619,6 @@ func (w *pipWriter) change(moved, added []string, gone map[string]bool, picks, p
 		swaps = append(swaps, swap{e, v, hashes})
 	}
 	var fresh []*pipEntry
-	needs := map[string][]string{} // what the added packages require
 	for _, name := range added {
 		specs := nonEmpty(w.after.reqs[name])
 		if to, ok := w.settled[name]; ok {
@@ -625,13 +631,12 @@ func (w *pipWriter) change(moved, added []string, gone map[string]bool, picks, p
 		if p, ok := pins[name]; ok && p != v.String() {
 			return fmt.Sprintf("pip-compile picks %s %s, not %s", name, v.String(), p), nil
 		}
-		meta, err := w.a.coreMetadata(w.ctx, w.index, w.pages[name], v)
+		list, why, err := w.requiresAt(name, v)
 		if err != nil {
 			return "", err
 		}
-		if plain := pdmPlainRequires(meta.requires); w.settled != nil {
-			needs[name] = plain // settle found them pinned
-		} else if len(plain) > 0 {
+		needs[name] = list
+		if why != "" || len(list) > 0 && w.settled == nil {
 			return "requirements.txt needs a full resolution: " + name + " requires other packages", nil
 		}
 		hashes, why := w.fileHashes(name, v)
@@ -643,11 +648,14 @@ func (w *pipWriter) change(moved, added []string, gone map[string]bool, picks, p
 	for _, s := range swaps {
 		s.e.version, s.e.hashes = s.to.String(), s.hashes
 	}
-	for name, plain := range needs {
-		for _, line := range plain {
-			q, _ := parseRequirement(line)
-			e := w.byName[normalize(q.name)]
-			e.via = sortedStrings(append(e.via, name))
+	for name, list := range needs {
+		for _, e := range w.c.entries {
+			required := slices.ContainsFunc(list, func(q requirement) bool { return normalize(q.name) == e.name })
+			if has := hasString(e.via, name); has && !required {
+				e.via = slices.DeleteFunc(slices.Clone(e.via), func(v string) bool { return v == name })
+			} else if required && !has {
+				e.via = sortedStrings(append(slices.Clone(e.via), name))
+			}
 		}
 	}
 	w.c.entries = append(w.c.entries, fresh...)

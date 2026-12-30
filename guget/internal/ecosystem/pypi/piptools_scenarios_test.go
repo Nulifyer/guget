@@ -52,7 +52,7 @@ func pipScenarios() []lockScenario {
 		{name: "pip-compile edit the pins already meet", stages: two, input: in, manifest: pipIn("rich>=13.7.0"), after: pipIn("rich>=13.7.1"),
 			moves: pin("rich", "13.7.1")},
 		{name: "pip-compile edit to a version that requires other packages", stages: two, input: in, manifest: pipIn("rich>=13,<14"), after: pipIn("rich>=14"),
-			moves: pin("rich", "14.0.0"), refuse: "rich 14.0.0 requires other packages than 13.7.1"},
+			moves: pin("rich", "14.0.0")},
 		{name: "pip-compile edit to a version for a newer python", stages: two, input: in, manifest: pipIn("tomli>=2,<2.1"), after: pipIn("tomli>=2.1"),
 			moves: pin("tomli", "2.1.0"), refuse: "requirements.txt needs a full resolution: tomli needs Python >=3.13"},
 		{name: "pip-compile add a leaf", stages: two, input: in, manifest: pipIn("rich>=13"), after: pipIn("rich>=13", "certifi>=2024"),

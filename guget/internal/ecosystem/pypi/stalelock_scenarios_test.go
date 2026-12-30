@@ -33,6 +33,42 @@ func staleScenarios(tool string, deps func(deps ...string) string) []lockScenari
 		"wapp": {r("2.0", "lib>=2"+win)},
 		"newp": {r("1.0", "lib>=2")},
 	})
+	// What real packages have: aws moves core past its old entry, which
+	// move caps with a pre-release bound. core splits what it requires by
+	// Python, back merges it again, and extra changes an extra nobody asks for.
+	py := func(v, python string, requires ...string) lockRelease {
+		return lockRelease{version: v, python: python, requires: requires}
+	}
+	const before38, from38 = `; python_version < "3.8"`, `; python_version >= "3.8"`
+	shapes := map[string][]lockRelease{
+		"bound": {r("1.0", "core<1.1,>=1.0", "move>=1")}, "move": {r("1.0", "core<2.0a.0,>=1.0")},
+		"core":  {r("1.0")},
+		"split": {r("1.0", "half<1.1,>=1.0")}, "half": {r("1.0", "util<2,>=1.0")}, "util": {r("1.0")},
+		"back": {r("1.0", "whole<1.1,>=1.0")}, "whole": {r("1.0", "util<1; python_version < '3.8'", "util<2,>=1.0; python_version >= '3.8'")},
+		"extra":  {r("1.0", "lib>=1", `kit[fast]<1.1,>=1.0; extra == "fast"`)},
+		"asks":   {r("1.0", "lib>=1")},
+		"ranged": {r("1.0", "old>=1")}, "old": {py("1.0", ">= 2.7, !=3.0.*, !=3.1.*")},
+		"early": {r("1.0", "beta<1.1,>=1.0", "keep>=1")}, "keep": {r("1.0", "beta<2.0a.0,>=1.0")}, "beta": {r("1.0")},
+		"alpha": {r("1.0a1")},
+		"host":  {r("1.0", "pinned<2.0", "side>=1.0")}, "pinned": {py("1.0", ">=3.8")}, "side": {r("1.0")}, "plain": {r("1.0")},
+	}
+	newShapes := stage1(shapes, map[string][]lockRelease{
+		"bound": {r("2.0", "core<1.6,>=1.5", "move<3.0.0dev,>=1")}, "core": {r("1.5")},
+		"split": {r("2.0", "half<1.6,>=1.5")}, "half": {r("1.5", "util<2,>=1.0"+before38, "util<3,>=1.0"+from38)},
+		"back": {r("2.0", "whole<1.6,>=1.5")}, "whole": {r("1.5", "util<3,>=1.0")},
+		"extra": {r("2.0", "lib>=2", `kit[fast]<2.0a.0,>=1.5; extra == "fast"`, `pinned==0.19; extra == "fast"`)},
+		"asks":  {r("2.0", "lib>=2.0a1")},
+		"early": {r("2.0", "beta<1.7,>=1.5", "keep>=1")}, "beta": {r("1.5"), r("1.6a1")},
+		"ranged": {r("2.0", "old>=2")},
+		"host":   {r("2.0", "pinned>=2.0", "side>=2.0")}, "pinned": {py("2.0", ">=3.8")}, "side": {r("2.0")},
+		"old": {py("2.0", ">=2.7, !=3.0.*, !=3.1.*"), py("2.1", ">=3.14")},
+	})
+	for name, list := range shapes {
+		old[name] = list
+	}
+	for name, list := range newShapes {
+		now[name] = list
+	}
 	pick := func(name string) []ecosystem.LockMove {
 		return []ecosystem.LockMove{{Name: name, Version: "2.0", Picked: "pyproject.toml"}}
 	}
@@ -51,6 +87,22 @@ func staleScenarios(tool string, deps func(deps ...string) string) []lockScenari
 		{name: "stale entry below an added range", manifest: deps("app>=1"), after: deps("app>=1", "newp>=1.0"),
 			moves: []ecosystem.LockMove{{Name: "newp", Version: "1.0"}}},
 	}
+	for _, sc := range []struct{ name, app string }{
+		{"stale entry under a pre-release bound", "bound"},
+		{"stale entry that splits a requirement by python", "split"},
+		{"stale entry that merges a requirement", "back"},
+		{"stale entry of a package with extras", "extra"},
+		{"stale entry of a package that asks for a pre-release", "asks"},
+		{"stale entry with a python range", "ranged"},
+	} {
+		out = append(out, lockScenario{name: sc.name, manifest: deps(sc.app + "==1.0"), after: deps(sc.app + "==2.0"),
+			moves: []ecosystem.LockMove{{Name: sc.app, Version: "2.0"}}})
+	}
+	out = append(out,
+		lockScenario{name: "stale entry with a newer pre-release", manifest: deps("early==1.0"), after: deps("early==2.0"),
+			moves: []ecosystem.LockMove{{Name: "early", Version: "2.0"}}},
+		lockScenario{name: "stale entry beside a locked pre-release", manifest: deps("app==1.0", "alpha==1.0a1"), after: deps("app==2.0", "alpha==1.0a1"),
+			moves: []ecosystem.LockMove{{Name: "app", Version: "2.0"}}})
 	if tool != "pip-tools" { // pip-compile moves a package only after an edit
 		out = append(out, lockScenario{name: "stale entry caps a refreshed package", manifest: deps("app>=1", "cap>=1"),
 			moves: []ecosystem.LockMove{{Name: "app", Version: "2.0", Refresh: true}}})
@@ -60,6 +112,25 @@ func staleScenarios(tool string, deps func(deps ...string) string) []lockScenari
 		// pip-compile drops only a pin the conflict names, never cap's.
 		if tool == "pip-tools" && (i == 5 || i == 6) {
 			out[i].refuse = "app 2.0 requires other packages than 1.0"
+		}
+		switch out[i].name {
+		case "stale entry of a package that asks for a pre-release":
+			if tool != "uv" {
+				out[i].refuse = "asks 2.0 requires other packages than 1.0"
+			}
+		case "stale entry with a newer pre-release":
+			if tool == "pdm" || tool == "pip-tools" {
+				out[i].refuse = "early 2.0 requires other packages than 1.0"
+			}
+		case "stale entry beside a locked pre-release":
+			out[i].refuse = "app 2.0 requires other packages than 1.0"
+			if tool == "uv" {
+				out[i].refuse = "alpha asks for a pre-release"
+			}
+		case "stale entry with a python range":
+			if tool == "uv" {
+				out[i].refuse = "needs a split resolution: old 2.1 needs a newer Python"
+			}
 		}
 	}
 	return out

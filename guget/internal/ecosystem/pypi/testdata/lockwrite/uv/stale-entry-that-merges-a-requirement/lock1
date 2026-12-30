@@ -1,0 +1,44 @@
+version = 1
+revision = 5
+requires-python = ">=3.9"
+
+[[package]]
+name = "back"
+version = "2.0"
+source = { registry = "http://index.test/simple/" }
+dependencies = [
+    { name = "whole" },
+]
+wheels = [
+    { url = "http://index.test/files/back-2.0-py3-none-any.whl", hash = "sha256:1e9e20953e991c80839260f6d416910a4b8ae0781519c94764d87834ade2335a", size = 795, upload-time = "2024-01-01T12:00:00Z" },
+]
+
+[[package]]
+name = "demo"
+version = "0.1.0"
+source = { virtual = "." }
+dependencies = [
+    { name = "back" },
+]
+
+[package.metadata]
+requires-dist = [{ name = "back", specifier = "==2.0" }]
+
+[[package]]
+name = "util"
+version = "1.0"
+source = { registry = "http://index.test/simple/" }
+wheels = [
+    { url = "http://index.test/files/util-1.0-py3-none-any.whl", hash = "sha256:aab24e31ba78454cc056b7d9440b3ec6de851ec245bb1fb16d73f62a049d1e9b", size = 764, upload-time = "2024-01-01T12:00:00Z" },
+]
+
+[[package]]
+name = "whole"
+version = "1.5"
+source = { registry = "http://index.test/simple/" }
+dependencies = [
+    { name = "util" },
+]
+wheels = [
+    { url = "http://index.test/files/whole-1.5-py3-none-any.whl", hash = "sha256:1f0b3181735ac405b2a59d9ba4e90a7032dbd6841bfc4a03756b1660126029f4", size = 803, upload-time = "2024-01-01T12:00:00Z" },
+]

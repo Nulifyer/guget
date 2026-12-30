@@ -38,6 +38,8 @@ type poetryBlock struct {
 	// constraint, or to one per environment (a multiple-constraints
 	// dependency).
 	requires map[string][]string
+	// markers are the markers of dependencies that have one.
+	markers map[string]string
 }
 
 type poetryLockSource struct {
@@ -154,7 +156,7 @@ func parsePoetryLock(data []byte) (*poetryLockFile, string, error) {
 		if l.v1 && strings.Contains(text, "\ncategory = ") != (l.minor < 5) {
 			return nil, "poetry.lock has tables guget does not write", nil
 		}
-		b := &poetryBlock{text: text, name: normalize(p.Name), version: p.Version, index: DefaultIndex, requires: map[string][]string{}}
+		b := &poetryBlock{text: text, name: normalize(p.Name), version: p.Version, index: DefaultIndex, requires: map[string][]string{}, markers: map[string]string{}}
 		if p.Source != nil {
 			kind, _ := p.Source["type"].(string)
 			u, _ := p.Source["url"].(string)
@@ -177,6 +179,9 @@ func parsePoetryLock(data []byte) (*poetryLockFile, string, error) {
 					return nil, p.Name + " has a dependency guget does not read: " + dep, nil
 				}
 				specs = append(specs, spec)
+				if table, _ := alt.(map[string]any); table["markers"] != nil {
+					b.markers[normalize(dep)], _ = table["markers"].(string)
+				}
 			}
 			b.requires[normalize(dep)] = specs
 		}
@@ -657,7 +662,7 @@ func writePoetryLock(ctx context.Context, a *Adapter, lockfile string, read, rea
 	if fmt.Sprint(after.sources) != fmt.Sprint(before.sources) {
 		return nil, nil, false, "the project's sources changed", nil
 	}
-	w := &poetryWriter{a: a, ctx: ctx, lock: l, project: after, byName: map[string]*poetryBlock{}}
+	w := &poetryWriter{a: a, ctx: ctx, lock: l, project: after, byName: map[string]*poetryBlock{}, scope: newLockScope(after.python)}
 	for _, b := range l.blocks {
 		if w.byName[b.name] != nil {
 			return nil, nil, false, "poetry.lock has several versions of " + b.name, nil
@@ -705,6 +710,7 @@ type poetryWriter struct {
 	// shaped is set once the edit is known to keep the graph's shape, and
 	// settled once to holds what settle found.
 	shaped, settled bool
+	scope           *lockScope
 }
 
 // constraints are the requirements on name: the project's and every
@@ -1062,6 +1068,16 @@ func (w *poetryWriter) write() (string, error) {
 			return "", f.err
 		}
 	}
+	var marks map[string]string
+	if w.settled {
+		now, ok := map[string][]string{}, false
+		for name, f := range metas {
+			now[name] = f.requires
+		}
+		if marks, ok = w.marks(now); !ok {
+			return "poetry.lock needs a full resolution: a package is required in other places than before", nil
+		}
+	}
 	var out []*poetryBlock
 	legacy := map[string]string{}
 	for _, b := range w.lock.blocks {
@@ -1073,11 +1089,17 @@ func (w *poetryWriter) write() (string, error) {
 			return b.name + " is locked at a version guget does not read", nil
 		}
 		text := b.text
+		if w.settled {
+			var ok bool
+			if text, ok = setMark(text, "markers", blockMark(text, "markers"), marks[b.name]); !ok {
+				return b.name + " has an entry guget does not write as Poetry does", nil
+			}
+		}
 		if nv, moved := w.to[b.name]; moved {
 			f := metas[b.name]
 			respec := !sameStrings(pdmPlainRequires(f.requires), pdmPlainRequires(f.requiresOld))
 			if respec && w.settled {
-				if swapped, ok := w.lock.respec(text, f.requiresOld, f.requires); ok {
+				if swapped, ok := w.dependencies(text, f.requiresOld, f.requires); ok {
 					text, respec = swapped, false
 				}
 			}
@@ -1086,7 +1108,7 @@ func (w *poetryWriter) write() (string, error) {
 			}
 			if !sameStrings(f.requires, f.requiresOld) {
 				var ok bool
-				if text, ok = w.replaceExtras(text, f.requires); !ok {
+				if text, ok = w.replaceExtras(text, f.requiresOld, f.requires); !ok {
 					return fmt.Sprintf("%s %s has other extras than %s", b.name, nv.String(), b.version), nil
 				}
 			}
@@ -1133,11 +1155,7 @@ func (w *poetryWriter) write() (string, error) {
 	for _, q := range w.added {
 		f := metas[q.name]
 		v := w.to[q.name]
-		deps, ok := "", len(f.requires) == 0
-		if !ok && w.settled {
-			deps, ok = w.newDependencies(q, f.requires)
-		}
-		if !ok {
+		if len(f.requires) > 0 && !w.settled {
 			return "poetry.lock needs a full resolution: " + q.name + " requires other packages", nil
 		}
 		if why := w.pythonFits(q.name, f.python); why != "" {
@@ -1169,12 +1187,18 @@ func (w *poetryWriter) write() (string, error) {
 			fmt.Fprintf(&b, "groups = [%s]\n", tomlString(q.group))
 		}
 		b.WriteString(files)
-		b.WriteString(deps)
 		if _, src, _ := w.newSource(); src != nil {
 			fmt.Fprintf(&b, "\n[package.source]\ntype = %s\nurl = %s\nreference = %s\n", tomlString(src.kind), tomlString(src.url), tomlString(src.reference))
 		}
 		b.WriteString("\n")
-		out = append(out, &poetryBlock{text: b.String(), name: q.name})
+		text, ok := w.dependencies(b.String(), nil, f.requires)
+		if ok {
+			text, ok = w.replaceExtras(text, nil, f.requires)
+		}
+		if !ok {
+			return "poetry.lock needs a full resolution: " + q.name + " requires other packages", nil
+		}
+		out = append(out, &poetryBlock{text: text, name: q.name})
 	}
 	sort.SliceStable(out, func(i, j int) bool { return out[i].name < out[j].name })
 	for i := 1; i < len(out); i++ {
@@ -1204,6 +1228,9 @@ func (w *poetryWriter) requiresPython(name string, v Version) string {
 // lower bound at or below the project's own, is taken.
 func (w *poetryWriter) pythonFits(name, requires string) string {
 	if strings.TrimSpace(requires) == "" {
+		return ""
+	}
+	if fits, _ := w.scope.takes(requires); fits {
 		return ""
 	}
 	floor, ok := uvRequiresPythonFloor(requires)
@@ -1267,14 +1294,29 @@ func replaceLine(text, key, old, new string) (string, string) {
 // replaceExtras is a block's text with the [package.extras] of a
 // version that requires requires. ok is false when an extra of the package
 // is in use, or guget does not write one as Poetry does.
-func (w *poetryWriter) replaceExtras(text string, requires []string) (string, bool) {
+func (w *poetryWriter) replaceExtras(text string, old, requires []string) (string, bool) {
 	if strings.Contains(text, "optional = true") {
 		return text, false
 	}
 	extras := map[string][]string{}
+	was, is := extraLines(old), extraLines(requires)
+	kept := map[string]string{}
 	for _, r := range requires {
 		if !extraOnly(r) {
 			continue
+		}
+		if name := extraName(r); name != "" && sameStrings(was[name], is[name]) {
+			// Its line stays as Poetry wrote it.
+			_, section, _ := strings.Cut(text, "\n[package.extras]\n")
+			for line := range strings.Lines(section) {
+				if strings.HasPrefix(line, tomlKey(name)+" = [") {
+					kept[name] = line
+				}
+			}
+			if kept[name] != "" {
+				extras[name] = nil
+				continue
+			}
 		}
 		extra, item, marker, ok := w.lock.extra(r)
 		// Lock version 1.1 has an extra's name as written from Poetry 1.1,
@@ -1309,6 +1351,10 @@ func (w *poetryWriter) replaceExtras(text string, requires []string) (string, bo
 	sort.Strings(names)
 	section := head
 	for _, name := range names {
+		if kept[name] != "" {
+			section += kept[name]
+			continue
+		}
 		sort.Strings(extras[name])
 		quoted := make([]string, len(extras[name]))
 		for i, item := range extras[name] {
@@ -1319,16 +1365,37 @@ func (w *poetryWriter) replaceExtras(text string, requires []string) (string, bo
 	return text[:at] + section + text[at:], true
 }
 
+// extraName is the extra that brings in requirement r, or "" when r names
+// none or several.
+func extraName(r string) string {
+	q, err := parseRequirement(r)
+	if extras, _ := splitExtras(q.marker); err == nil && len(extras) == 1 {
+		return normalize(extras[0])
+	}
+	return ""
+}
+
+// extraLines are the requirements only an extra brings in, by extra.
+func extraLines(requires []string) map[string][]string {
+	out := map[string][]string{}
+	for _, r := range requires {
+		if extraOnly(r) {
+			out[extraName(r)] = append(out[extraName(r)], pdmRequireKey(r))
+		}
+	}
+	return out
+}
+
 // poetryExtraMarker is the marker of a requirement only an extra brings
-// in, with at most one condition on the platform before it.
-var poetryExtraMarker = regexp.MustCompile(`^(?:\(?((?:platform_python_implementation|platform_system|sys_platform|os_name) (?:==|!=) "[A-Za-z0-9_]+")\)? and )?extra == "([A-Za-z0-9._-]+)"$`)
+// in, with at most one condition on the platform or Python before it.
+var poetryExtraMarker = regexp.MustCompile(`^(?:\(?((?:platform_python_implementation|platform_system|sys_platform|os_name) (?:==|!=) "[A-Za-z0-9_]+"|python_version (?:<|>=) "[0-9.]+")\)? and )?extra == "([A-Za-z0-9._-]+)"$`)
 
 // extra is requirement r as Poetry lists it for its extra:
 // "h2 (>=4,<5)", and its marker without the extra. ok is false for a form
 // Poetry rewrites.
 func (l *poetryLockFile) extra(r string) (extra, item, marker string, ok bool) {
 	q, err := parseRequirement(r)
-	if err != nil || q.url != "" || len(q.extras) > 0 {
+	if err != nil || q.url != "" {
 		return "", "", "", false
 	}
 	m := poetryExtraMarker.FindStringSubmatch(strings.ReplaceAll(strings.TrimSpace(q.marker), "'", `"`))
@@ -1336,6 +1403,9 @@ func (l *poetryLockFile) extra(r string) (extra, item, marker string, ok bool) {
 		return "", "", "", false
 	}
 	item = q.name
+	if len(q.extras) > 0 {
+		item += "[" + strings.Join(q.extras, ",") + "]"
+	}
 	if q.spec != "" {
 		spec, ok := l.spec(q.spec)
 		if !ok {

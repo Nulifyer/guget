@@ -40,6 +40,9 @@ func (w *poetryWriter) settle(moves []ecosystem.LockMove) (fits bool, err error)
 		}
 		s.root = append(s.root, d)
 	}
+	if slices.ContainsFunc(w.lock.blocks, func(b *poetryBlock) bool { v, err := ParseVersion(b.version); return err != nil || v.IsPrerelease() }) {
+		return false, nil
+	}
 	slices.SortStableFunc(s.root, func(a, b lockDep) int { return strings.Compare(a.name, b.name) })
 	locked := func(name string) (Version, bool) {
 		b := w.byName[name]
@@ -49,32 +52,27 @@ func (w *poetryWriter) settle(moves []ecosystem.LockMove) (fits bool, err error)
 		v, err := ParseVersion(b.version)
 		return v, err == nil
 	}
-	allowed := func(name string, deps []lockDep) ([]Version, string, error) {
+	allowed := func(name string, deps []lockDep) (out, unfit []Version, why string) {
 		page := w.pages[name]
 		if page == nil {
-			return nil, name + " is not in poetry.lock", nil
+			return nil, nil, name + " is not in poetry.lock"
 		}
-		var out []Version
-		for _, v := range slices.Backward(page.versions) {
-			if _, yanked := page.yanked[v.String()]; !yanked && !v.IsPrerelease() && allowedBy(deps, v) {
-				out = append(out, v)
-			} else if yanked && w.lock.files != nil {
-				return nil, "Poetry 1.1 takes yanked versions", nil
-			}
+		if len(page.yanked) > 0 && w.lock.files != nil {
+			return nil, nil, "Poetry 1.1 takes yanked versions"
 		}
-		return out, "", nil
+		return pickable(name, page, deps, func(v Version) (bool, bool) { return w.scope.takes(w.requiresPython(name, v)) })
 	}
 	s.pick = func(name string, deps []lockDep, tried map[string]bool) (Version, bool, string, error) {
 		if v, ok := locked(name); ok && !latest[name] && !tried[v.String()] && allowedBy(deps, v) {
 			return v, true, "", nil
 		}
-		vs, why, err := allowed(name, deps)
+		vs, _, why := allowed(name, deps)
 		for _, v := range vs {
 			if !tried[v.String()] {
 				return v, true, "", nil
 			}
 		}
-		return Version{}, false, why, err
+		return Version{}, false, why, nil
 	}
 	s.requires = func(name string, v Version, _ []string) ([]lockDep, string, error) {
 		var out []lockDep
@@ -90,6 +88,7 @@ func (w *poetryWriter) settle(moves []ecosystem.LockMove) (fits bool, err error)
 				if specs := b.requires[dep]; len(specs) != 1 || !add(dep, specs[0]) || w.lock.v1 && strings.Contains(b.text, "markers = ") {
 					return nil, odd, nil
 				}
+				out[len(out)-1].partly = w.scope.partly(b.markers[dep]) || w.scope.partly(blockMark(b.text, "markers"))
 			}
 			return out, "", nil
 		}
@@ -98,15 +97,39 @@ func (w *poetryWriter) settle(moves []ecosystem.LockMove) (fits bool, err error)
 			return nil, "", err
 		}
 		seen := map[string]bool{}
-		for _, line := range pdmPlainRequires(meta.requires) {
-			q, err := parseRequirement(line)
+		list, ok := w.scope.applying(meta.requires)
+		if !ok {
+			return nil, odd, nil
+		}
+		for _, q := range list {
 			dep := normalize(q.name)
-			if err != nil || q.url != "" || seen[dep] || !add(dep, q.spec) || w.lock.v1 && q.marker != "" {
+			if seen[dep] || !add(dep, q.spec) || w.lock.v1 && q.marker != "" {
 				return nil, odd, nil
 			}
+			out[len(out)-1].partly = w.scope.partly(q.marker)
 			seen[dep] = true
 		}
 		return out, "", nil
+	}
+	// weighed are the ranges Poetry ranks name at v by: a new version's
+	// count for Pythons the project does not support too.
+	weighed := func(name string, v Version) (specs []string, err error) {
+		if at, ok := locked(name); ok && CompareVersions(at, v) == 0 {
+			for _, alt := range w.byName[name].requires {
+				specs = append(specs, alt...)
+			}
+			return specs, nil
+		}
+		meta, err := w.a.coreMetadata(w.ctx, w.indexOf(name), w.pages[name], v)
+		if err != nil {
+			return nil, err
+		}
+		for _, r := range meta.requires {
+			if q, err := parseRequirement(r); err == nil && !extraOnly(r) {
+				specs = append(specs, q.spec)
+			}
+		}
+		return specs, nil
 	}
 	s.next = func(open []string, deps map[string][]lockDep) (string, string, error) {
 		best, bestKey := "", []int(nil)
@@ -117,12 +140,13 @@ func (w *poetryWriter) settle(moves []ecosystem.LockMove) (fits bool, err error)
 			if ok && !latest[name] && allowedBy(deps[name], v) {
 				key[0] = 3
 			} else {
-				vs, why, err := allowed(name, deps[name])
-				if err != nil || why != "" {
-					return "", why, err
+				vs, unfit, why := allowed(name, deps[name])
+				if why != "" {
+					return "", why, nil
 				}
+				vs = append(vs, unfit...)
 				if n = len(vs); n > 0 {
-					v = vs[0]
+					v = slices.MaxFunc(vs, CompareVersions)
 				}
 				if n < 2 {
 					key[0] = 1
@@ -136,15 +160,15 @@ func (w *poetryWriter) settle(moves []ecosystem.LockMove) (fits bool, err error)
 					key[3] = n
 				}
 			} else if n > 0 {
-				list, why, err := s.requires(name, v, nil)
-				if err != nil || why != "" {
-					return "", why, err
+				specs, err := weighed(name, v)
+				if err != nil {
+					return "", "", err
 				}
-				if len(list) > 0 {
+				if len(specs) > 0 {
 					key[2] = 0
 				}
-				for _, d := range list {
-					if cappedSpec(d.spec) {
+				for _, spec := range specs {
+					if cappedSpec(spec) {
 						key[1]--
 					}
 				}
@@ -212,39 +236,133 @@ func cappedSpec(spec string) bool {
 	})
 }
 
-// respec is a block's text once the version ranges in its
-// [package.dependencies] are now's instead of old's. ok is false when more
-// than the ranges differ, or a line is not as Poetry writes it.
-func (l *poetryLockFile) respec(text string, old, now []string) (string, bool) {
-	pairs, ok := respecs(pdmPlainRequires(old), pdmPlainRequires(now))
-	if !ok {
+// dependencies is a block's text once its [package.dependencies] are now
+// instead of old. ok is false when the block does not list old as guget
+// would, or for a line Poetry may write in another form.
+func (w *poetryWriter) dependencies(text string, old, now []string) (string, bool) {
+	was, okWas := w.scope.applying(old)
+	is, okIs := w.scope.applying(now)
+	if !okWas || !okIs {
 		return text, false
 	}
 	const head = "\n[package.dependencies]\n"
 	start := strings.Index(text, head)
-	if start < 0 {
-		return text, false
-	}
-	start += len(head)
-	end := start + strings.Index(text[start:]+"\n\n", "\n\n")
-	section := "\n" + text[start:end]
-	for _, p := range pairs {
-		from, okFrom := l.dependencyRange(p[0].spec)
-		to, okTo := l.dependencyRange(p[1].spec)
-		if okFrom && okTo && from == to {
-			continue
+	end := start
+	lines := map[string]string{}
+	if start >= 0 {
+		end = start + len(head)
+		end += strings.Index(text[end:]+"\n\n", "\n\n") + 1
+		for line := range strings.Lines(text[start+len(head) : end]) {
+			name, _, _ := strings.Cut(line, " = ")
+			lines[name] = line
 		}
-		for _, open := range []string{"\n" + p[0].name + " = ", "\n" + p[0].name + " = {version = "} {
-			if line := open + tomlString(from); okFrom && okTo && strings.Count(section, line) == 1 {
-				section, from = strings.Replace(section, line, open+tomlString(to), 1), to
-				break
+	} else {
+		for _, next := range []string{"\n[package.extras]\n", "\n[package.source]\n"} {
+			if start < 0 {
+				start = strings.Index(text, next)
 			}
 		}
-		if from != to {
+		if start < 0 {
+			start = len(text)
+		}
+		end = start
+	}
+	if len(lines) != len(was) {
+		return text, false
+	}
+	bare := func(q requirement) string { q.spec = ""; return pdmRequireLine(q) }
+	prior := map[string]requirement{}
+	for _, q := range was {
+		if lines[q.name] == "" {
 			return text, false
 		}
+		prior[bare(q)] = q
 	}
-	return text[:start] + section[1:] + text[end:], true
+	out := map[string]string{}
+	for _, q := range is {
+		p, same := prior[bare(q)]
+		line := lines[q.name]
+		if out[q.name] != "" || strings.Contains(q.name, ".") {
+			return text, false
+		}
+		if !same || p.spec != q.spec {
+			from, okFrom := w.lock.dependencyRange(p.spec)
+			to, okTo := w.lock.dependencyRange(q.spec)
+			switch {
+			case !okTo:
+				return text, false
+			case same && okFrom && strings.Count(line, tomlString(from)) == 1:
+				line = strings.Replace(line, tomlString(from), tomlString(to), 1)
+			case len(q.extras) > 0:
+				return text, false
+			case q.marker == "":
+				line = q.name + " = " + tomlString(to) + "\n"
+			case plainMarker.MatchString(q.marker):
+				line = q.name + " = {version = " + tomlString(to) + ", markers = " + markerTOML(q.marker) + "}\n"
+			default:
+				return text, false
+			}
+		}
+		out[q.name] = line
+	}
+	section := ""
+	if len(out) > 0 {
+		names := sortedKeys(out)
+		slices.SortStableFunc(names, func(a, b string) int { return strings.Compare(normalize(a), normalize(b)) })
+		section = head
+		for _, name := range names {
+			section += out[name]
+		}
+	}
+	return text[:start] + section + text[end:], true
+}
+
+// marks are the packages' markers once those in now have those requirements.
+func (w *poetryWriter) marks(now map[string][]string) (map[string]string, bool) {
+	var edges [2][]needEdge
+	added := map[string]bool{}
+	for _, q := range w.added {
+		added[q.name] = true
+	}
+	for _, q := range w.project.reqs {
+		e := needEdge{child: q.name, marker: q.other, group: q.group, unread: q.other != ""}
+		if !added[q.name] {
+			edges[0] = append(edges[0], e)
+		}
+		edges[1] = append(edges[1], e)
+	}
+	edge := func(child, parent, marker string) needEdge {
+		if w.scope.holds(marker) == yes {
+			marker = ""
+		}
+		return needEdge{child: normalize(child), parent: parent, marker: marker,
+			unread: marker != "" && (!plainMarker.MatchString(marker) || strings.Contains(marker, "python") || strings.HasPrefix(marker, "extra"))}
+	}
+	marks := map[string]string{}
+	for _, b := range w.lock.blocks {
+		if w.removed[b.name] {
+			continue
+		}
+		marks[b.name] = blockMark(b.text, "markers")
+		_, moved := now[b.name]
+		for dep := range b.requires {
+			e := edge(dep, b.name, b.markers[dep])
+			edges[0] = append(edges[0], e)
+			if !moved {
+				edges[1] = append(edges[1], e)
+			}
+		}
+	}
+	for name, requires := range now {
+		list, ok := w.scope.applying(requires)
+		if !ok {
+			return nil, false
+		}
+		for _, q := range list {
+			edges[1] = append(edges[1], edge(q.name, name, q.marker))
+		}
+	}
+	return lockMarks(edges[0], edges[1], marks)
 }
 
 // dependencyRange is spec as a dependency has it: "*" for any version, and
@@ -256,47 +374,4 @@ func (l *poetryLockFile) dependencyRange(spec string) (string, bool) {
 	}
 	out, ok := l.spec(spec)
 	return strings.TrimPrefix(out, "=="), ok && (l.at(5) || !strings.Contains(out, "!="))
-}
-
-// newDependencies is the [package.dependencies] of the new package q. ok is
-// false unless each package it requires is locked already for q's group,
-// everywhere.
-func (w *poetryWriter) newDependencies(q poetryReq, requires []string) (string, bool) {
-	var names []string
-	lines := map[string]string{}
-	for _, line := range requires {
-		r, err := parseRequirement(line)
-		dep := normalize(r.name)
-		b := w.byName[dep]
-		if err != nil || r.url != "" || r.marker != "" || len(r.extras) > 0 || b == nil || w.removed[dep] || lines[dep] != "" {
-			return "", false
-		}
-		spec, ok := w.lock.dependencyRange(r.spec)
-		if !ok || strings.Contains(b.text, "\nmarkers = ") || strings.Contains(b.text, "\noptional = true\n") || !w.inGroup(b, q.group) || strings.Contains(r.name, ".") {
-			return "", false
-		}
-		names = append(names, dep)
-		lines[dep] = r.name + " = " + tomlString(spec) + "\n"
-	}
-	slices.Sort(names)
-	out := "\n[package.dependencies]\n"
-	for _, n := range names {
-		out += lines[n]
-	}
-	return out, true
-}
-
-// inGroup reports whether b is locked for group. Poetry 1
-// records no groups from 1.5 on, and before only whether the main one needs
-// a package.
-func (w *poetryWriter) inGroup(b *poetryBlock, group string) bool {
-	if w.lock.v1 {
-		return w.lock.minor >= 5 || strings.Contains(b.text, "\ncategory = \"main\"\n") || group != "main"
-	}
-	for line := range strings.Lines(b.text) {
-		if list, ok := strings.CutPrefix(line, "groups = ["); ok {
-			return strings.Contains(list, tomlString(group))
-		}
-	}
-	return false
 }

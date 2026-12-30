@@ -118,7 +118,7 @@ func poetry1Scenarios(poetry string) []lockScenario {
 		// Poetry before 1.3 searches in an order guget does not follow, and
 		// poetry add of 1.3 and 1.4 moves other packages too.
 		if poetry >= "1.3" && (sc.name == "stale entry below a new range" || sc.name == "stale entry caps a refreshed package") ||
-			poetry >= "1.5" && sc.name == "stale companions of one edit" {
+			poetry >= "1.5" && (sc.name == "stale companions of one edit" || sc.name == "stale entry under a pre-release bound" || sc.name == "stale entry of a package with extras") {
 			out = append(out, sc)
 		}
 	}

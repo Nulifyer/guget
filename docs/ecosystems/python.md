@@ -563,24 +563,34 @@ Guget resolves `uv.lock` again the way uv does, in each fork the lock records
 (`resolution-markers`). It leaves `uv.lock` to the restore when the
 resolution would split further, or when no versions fit.
 
-For the other three, Guget writes only changes that keep the shape of the
-dependency graph. It leaves the lockfile to the restore when:
+For the other three, Guget writes only changes that keep the same packages in
+the lockfile. New version ranges, markers, and extras nobody asks for do not
+stand in the way. It leaves the lockfile to the restore when:
 
-- a new version requires other packages than the old one did, or the same
-  ones with other markers or extras. Requirements that only an extra adds do
-  not count, except in `poetry.lock` when Guget cannot write the extra as
-  Poetry does
+- an edit brings in a package the lockfile does not have, or drops one it has,
+  other than the package you add or remove
+- a package that has to move is asked for with extras (`httpx[socks]`) in
+  `poetry.lock` or `pdm.lock`
+- a package that has to move, or its new version, asks for a pre-release
+  (`>=0.43.0dev0`, `==0.46b0`), or the lockfile holds a pre-release while old
+  entries are in the way. An upper bound such as `<2.0a0` is fine, unless
+  Guget must choose a version and the index has a pre-release in that range
+- a package gets a marker made of several conditions, or one Guget cannot
+  merge with what other packages say about it
+- in `poetry.lock`, a new version requires one package twice for different
+  Pythons the project supports, or changes a range written with `~=`, `>`,
+  `<=`, or `==1.*`. Before Poetry 2.5 this goes for `!=` too
 - in a lockfile of Poetry 1.1 or 1.2, a new version requires other version
   ranges of the same packages, or an added package requires anything. For
-  Poetry 1.3 and 1.4 this goes for a version you pick
-- an added package requires one that is not in the lockfile yet
+  Poetry 1.3 and 1.4 this goes for a version you pick. In any lockfile of
+  Poetry 1, it goes for requirements with a marker
 - the tool finds no versions either. `pip-compile` keeps an old pin unless
   the conflict names it, so it can fail where the other tools move a package
 - in `poetry.lock` or `pdm.lock`, a removed package leaves behind one that
   something else still needs.
 
-All four are left when a version needs a newer Python than the project's
-lowest, or when Guget cannot tell which single index the project uses.
+All four are left when the version you move to does not run on every Python
+the project supports, or when Guget cannot tell which single index the project uses.
 
 It also leaves lockfiles it does not write:
 
