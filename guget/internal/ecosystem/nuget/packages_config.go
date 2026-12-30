@@ -76,30 +76,18 @@ func ConfigDependencies(p *msbuild.ParsedProject) []ecosystem.Dependency {
 		if entry.TargetFramework != "" {
 			dep.Notes = append(dep.Notes, ecosystem.Note{Label: "targetFramework", Text: entry.TargetFramework})
 		}
-		if p.PackagesConfig.Ignored {
-			dep.Notes = append(dep.Notes, ecosystem.Note{Label: filepath.Base(p.PackagesConfig.Path), Text: "not restored: the project uses PackageReference"})
-		}
 		deps = append(deps, dep)
 	}
 	return deps
 }
 
-// withConfigPackages is graph with the entries of p's packages.config after
-// its own nodes, each direct.
-func (a *Adapter) withConfigPackages(project ecosystem.Project, p *msbuild.ParsedProject, graph ecosystem.Graph) ecosystem.Graph {
-	if p.PackagesConfig == nil {
-		return graph
-	}
-	if graph.From == "" {
-		graph.From = filepath.Base(p.PackagesConfig.Path)
-	}
-	own := ecosystem.Graph{}
-	frameworks := graph.Frameworks()
+// configGraph is the entries of p's packages.config, each direct.
+func (a *Adapter) configGraph(project ecosystem.Project, p *msbuild.ParsedProject) ecosystem.Graph {
+	graph := ecosystem.Graph{From: filepath.Base(p.PackagesConfig.Path)}
 	for _, entry := range p.PackagesConfig.Packages {
-		own.Nodes = append(own.Nodes, ecosystem.GraphNode{Name: entry.ID, Version: entry.Version, Direct: true, Frameworks: frameworks})
+		graph.Nodes = append(graph.Nodes, ecosystem.GraphNode{Name: entry.ID, Version: entry.Version, Direct: true})
 	}
-	a.fillGraphSources(project, &own)
-	graph.Nodes = append(graph.Nodes, own.Nodes...)
+	a.fillGraphSources(project, &graph)
 	return graph
 }
 

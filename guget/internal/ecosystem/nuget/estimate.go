@@ -138,7 +138,7 @@ func (a *Adapter) estimateGraph(ctx context.Context, project ecosystem.Project) 
 		}
 	}
 	a.fillGraphSources(project, &graph)
-	return a.withConfigPackages(project, parsed, graph), nil
+	return graph, nil
 }
 
 // assetsRanges are deps as a library in project.assets.json lists them: a

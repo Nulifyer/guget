@@ -452,8 +452,8 @@ func scanWorkspaceOnce(fullProjectPath string, tree *workspaceTree, parse func(s
 }
 
 // unreadArtifacts are those of artifacts that guget did not read all of: a
-// packages.config of one of projects is not among them, unless it has
-// something guget cannot read. With NuGet off, every packages.config is out
+// packages.config that one of projects uses is not among them, unless it has
+// something guget cannot read. One that NuGet ignores is, with why. With NuGet off, every packages.config is out
 // of scope as the projects are.
 func unreadArtifacts(artifacts []unsupportedPackageArtifact, projects []*msbuild.ParsedProject) []unsupportedPackageArtifact {
 	var out []unsupportedPackageArtifact
@@ -470,6 +470,10 @@ func unreadArtifacts(artifacts []unsupportedPackageArtifact, projects []*msbuild
 			}
 			if at >= 0 {
 				artifact.Reason = "not all read: " + projects[at].PackagesConfig.Problem
+			} else if at = slices.IndexFunc(projects, func(p *msbuild.ParsedProject) bool {
+				return p.UsesPackageReference && slices.ContainsFunc(msbuild.PackagesConfigPaths(p.FilePath), func(path string) bool { return samePath(path, artifact.Path) })
+			}); at >= 0 {
+				artifact.Reason = "not read because " + projects[at].FileName + " uses PackageReference"
 			}
 		}
 		out = append(out, artifact)

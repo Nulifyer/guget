@@ -291,10 +291,14 @@ type ParsedProject struct {
 	// only gets transitively.
 	CentralTransitivePinning bool
 	Downloads                []PackageDownload
-	// PackagesConfig is the packages.config beside the project, or nil.
-	PackagesConfig    *PackagesConfig
-	ProjectReferences []string // absolute paths of ProjectReference items
-	LockFile          LockFileSettings
+	// PackagesConfig is the packages.config NuGet restores the project from,
+	// or nil.
+	PackagesConfig *PackagesConfig
+	// UsesPackageReference is set when NuGet ignores a packages.config beside
+	// the project, which guget then does not read.
+	UsesPackageReference bool
+	ProjectReferences    []string // absolute paths of ProjectReference items
+	LockFile             LockFileSettings
 	// AssetsFile is where restore writes the project's project.assets.json
 	// (AssetsFilePath).
 	AssetsFile string

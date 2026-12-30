@@ -370,7 +370,7 @@ func (a *Adapter) RestoredGraph(ctx context.Context, project ecosystem.Project) 
 		return ecosystem.Graph{}, err
 	}
 	if parsed.UsesPackagesConfig() {
-		return a.withConfigPackages(project, parsed, ecosystem.Graph{}), nil
+		return a.configGraph(project, parsed), nil
 	}
 	path := AssetsFile(parsed)
 	data, err := os.ReadFile(path)
@@ -384,7 +384,6 @@ func (a *Adapter) RestoredGraph(ctx context.Context, project ecosystem.Project) 
 	graph, err := assetsGraph(project.Manifest, path, data)
 	if err == nil {
 		a.fillGraphSources(project, &graph)
-		graph = a.withConfigPackages(project, parsed, graph)
 	}
 	if stale != "" {
 		return graph, &NotRestoredError{Problems: fmt.Sprintf("the restore of %s is out of date: %s", parsed.FileName, stale)}

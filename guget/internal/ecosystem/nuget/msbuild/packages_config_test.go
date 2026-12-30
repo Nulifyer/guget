@@ -20,9 +20,9 @@ func TestPackagesConfigOfAProject(t *testing.T) {
 		{"named", plain, []string{"packages.App.config"}, "packages.App.config", false},
 		{"packages.config comes first", plain, []string{"packages.App.config", "packages.config"}, "packages.config", false},
 		{"another project's", plain, []string{"packages.Other.config"}, "", false},
-		{"beside a PackageReference", `<Project><ItemGroup><PackageReference Include="B" Version="1.0.0" /></ItemGroup></Project>`, []string{"packages.config"}, "packages.config", true},
-		{"SDK style", `<Project Sdk="Microsoft.NET.Sdk"><PropertyGroup><TargetFramework>net48</TargetFramework></PropertyGroup></Project>`, []string{"packages.config"}, "packages.config", true},
-		{"RestoreProjectStyle", `<Project><PropertyGroup><RestoreProjectStyle>PackageReference</RestoreProjectStyle></PropertyGroup></Project>`, []string{"packages.config"}, "packages.config", true},
+		{"beside a PackageReference", `<Project><ItemGroup><PackageReference Include="B" Version="1.0.0" /></ItemGroup></Project>`, []string{"packages.config"}, "", true},
+		{"SDK style", `<Project Sdk="Microsoft.NET.Sdk"><PropertyGroup><TargetFramework>net48</TargetFramework></PropertyGroup></Project>`, []string{"packages.config"}, "", true},
+		{"RestoreProjectStyle", `<Project><PropertyGroup><RestoreProjectStyle>PackageReference</RestoreProjectStyle></PropertyGroup></Project>`, []string{"packages.config"}, "", true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			dir := t.TempDir()
@@ -35,6 +35,15 @@ func TestPackagesConfigOfAProject(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
+			if p.UsesPackageReference != tc.ignored {
+				t.Errorf("UsesPackageReference = %v", p.UsesPackageReference)
+			}
+			if tc.ignored {
+				if _, read := p.InputRevisions[filepath.Join(dir, "packages.config")]; read || p.UsesPackagesConfig() {
+					t.Errorf("the ignored file was read: %+v", p.PackagesConfig)
+				}
+				return
+			}
 			if tc.want == "" {
 				if p.PackagesConfig != nil || !slices.Contains(p.AbsentInputs, filepath.Join(dir, "packages.config")) {
 					t.Fatalf("config %+v, absent %q", p.PackagesConfig, p.AbsentInputs)
@@ -42,7 +51,7 @@ func TestPackagesConfigOfAProject(t *testing.T) {
 				return
 			}
 			config := p.PackagesConfig
-			if config == nil || filepath.Base(config.Path) != tc.want || config.Ignored != tc.ignored || p.UsesPackagesConfig() == tc.ignored || len(config.Packages) != 1 || config.Problem != "" {
+			if config == nil || filepath.Base(config.Path) != tc.want || !p.UsesPackagesConfig() || len(config.Packages) != 1 || config.Problem != "" {
 				t.Fatalf("config = %+v", config)
 			}
 			if _, read := p.InputRevisions[config.Path]; !read {

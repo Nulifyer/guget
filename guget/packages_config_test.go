@@ -189,34 +189,46 @@ func TestPackagesConfigEditsAreRefused(t *testing.T) {
 	unchanged()
 }
 
-// A project with PackageReference items is restored from those, whatever file
-// is beside it: both sets are listed, and the references stay editable.
+// NuGet ignores a packages.config beside a project with PackageReference
+// items, so guget lists nothing from it, even when it is not valid, and says
+// so once.
 func TestPackagesConfigBesidePackageReferences(t *testing.T) {
 	root, _ := packagesConfigWorkspace(t)
 	mixed := writeCLIProject(t, root, "Mixed", `<Project><PropertyGroup><TargetFrameworkVersion>v4.8</TargetFrameworkVersion></PropertyGroup><ItemGroup><PackageReference Include="Core.Lib" Version="1.0.0" /></ItemGroup></Project>`)
-	mustWriteFile(t, filepath.Join(root, "Mixed", "packages.Mixed.config"), `<packages><package id="Core.Lib" version="1.0.0" /><package id="Dev.Tool" version="4.0.0" /></packages>`)
-	doc, _ := listsRows(t, ExitPartial, "list", "--metadata", "--project", root) // not restored
+	mustWriteFile(t, filepath.Join(root, "Mixed", "packages.Mixed.config"), `<packages><package id="Core.Lib" version="x" /><package id="Dev.Tool" version="4.0.0" /></packages>`)
+	writeAssetsFile(t, mixed, assetsTarget{framework: "net48", refs: map[string]string{"Core.Lib": "1.0.0"}, libraries: map[string]map[string]string{"Core.Lib/1.0.0": nil}})
+	doc, _ := listsRows(t, ExitSuccess, "list", "--project", root)
 	var got []string
 	for _, row := range doc.Packages {
 		if row.ProjectPath == mixed {
-			got = append(got, fmt.Sprint(row.Package, " ", filepath.Base(deref(row.VersionOwner)), " ", row.EditSupported, " ", deref(row.UpdateTarget)))
+			got = append(got, fmt.Sprint(row.Package, " ", filepath.Base(deref(row.VersionOwner)), " ", row.EditSupported))
 		}
 	}
-	slices.Sort(got)
-	if want := []string{"Core.Lib Mixed.csproj true 1.5.0", "Core.Lib packages.Mixed.config false 1.5.0", "Dev.Tool packages.Mixed.config false 4.1.0"}; !slices.Equal(got, want) {
+	if want := []string{"Core.Lib Mixed.csproj true"}; !slices.Equal(got, want) {
 		t.Fatalf("rows = %q", got)
 	}
+	if len(doc.Warnings) != 1 || !strings.HasSuffix(filepath.ToSlash(doc.Warnings[0]), "/Mixed/packages.Mixed.config: not read because Mixed.csproj uses PackageReference") {
+		t.Errorf("warnings = %q", doc.Warnings)
+	}
+	code, stdout, stderr := runHermetic(t, "graph", "--file", "Mixed/Mixed.csproj", "--project", root)
+	if code != ExitSuccess || !strings.Contains(stdout, "Core.Lib") || strings.Contains(stdout, "Dev.Tool") {
+		t.Errorf("graph: code %d\n%s%s", code, stdout, stderr)
+	}
+	code, stdout, stderr = runHermetic(t, "why", "Dev.Tool", "--project", root)
+	if !strings.Contains(stdout, "Web.csproj") || strings.Contains(stdout, "Mixed.csproj") {
+		t.Errorf("why: code %d\n%s%s", code, stdout, stderr)
+	}
 	// Without --file, add goes to the project that can take the package.
-	code, _, stderr := runHermetic(t, "add", "Dev.Tool", "--project", root)
+	code, _, stderr = runHermetic(t, "add", "Dev.Tool", "--project", root)
 	if text := readText(t, mixed); code != ExitSuccess || !strings.Contains(text, `Include="Dev.Tool" Version="4.1.0"`) {
 		t.Fatalf("add: code %d %s\n%s", code, stderr, text)
 	}
 	code, _, stderr = runHermetic(t, "update", "Core.Lib", "--project", root)
-	if text := readText(t, mixed); code != ExitSuccess || !strings.Contains(text, `Include="Core.Lib" Version="1.5.0"`) || !strings.Contains(stderr, "2 read-only declaration(s)") {
+	if text := readText(t, mixed); code != ExitSuccess || !strings.Contains(text, `Include="Core.Lib" Version="1.5.0"`) || !strings.Contains(stderr, "1 read-only declaration(s)") {
 		t.Fatalf("update: code %d %s\n%s", code, stderr, text)
 	}
 	// restore leaves Web.csproj to other tools and says so.
-	_, stdout, stderr := runHermetic(t, "restore", "--project", root)
+	_, stdout, stderr = runHermetic(t, "restore", "--project", root)
 	if strings.Contains(stdout, "Web.csproj") || !strings.Contains(stdout, "Mixed.csproj") || !strings.Contains(stderr, "Web.csproj: dotnet restore does not restore packages.config") {
 		t.Fatalf("restore:\n%s%s", stdout, stderr)
 	}
@@ -231,6 +243,22 @@ func TestPackagesConfigDoesNotHoldLinkedProjects(t *testing.T) {
 	code, _, stderr := runHermetic(t, "update", "Core.Lib", "--project", root)
 	if text := readText(t, lib); code != ExitSuccess || !strings.Contains(text, `Version="1.5.0"`) {
 		t.Fatalf("code %d %s\n%s", code, stderr, text)
+	}
+}
+
+// A packages.config NuGet ignores does not hold back the projects its own
+// project references.
+func TestIgnoredPackagesConfigDoesNotHoldLinkedProjects(t *testing.T) {
+	root := nugetWorkspace(t, packagesConfigFeed(t).indexURL())
+	mixed := writeCLIProject(t, root, "Mixed", `<Project Sdk="Microsoft.NET.Sdk"><PropertyGroup><TargetFramework>net48</TargetFramework></PropertyGroup><ItemGroup><PackageReference Include="Dev.Tool" Version="4.0.0" /><ProjectReference Include="..\Lib\Lib.csproj" /></ItemGroup></Project>`)
+	mustWriteFile(t, filepath.Join(root, "Mixed", "packages.config"), packagesConfigText)
+	lib := writeCLIProject(t, root, "Lib", `<Project Sdk="Microsoft.NET.Sdk"><PropertyGroup><TargetFramework>net48</TargetFramework></PropertyGroup><ItemGroup><PackageReference Include="Core.Lib" Version="1.0.0" /></ItemGroup></Project>`)
+	code, _, stderr := runHermetic(t, "update", "--project", root)
+	if text := readText(t, lib); code != ExitSuccess || !strings.Contains(text, `Version="1.5.0"`) || strings.Contains(stderr, "stays at") || strings.Contains(stderr, "read-only") {
+		t.Fatalf("code %d %s\n%s", code, stderr, text)
+	}
+	if text := readText(t, mixed); !strings.Contains(text, `Include="Dev.Tool" Version="4.1.0"`) {
+		t.Fatalf("Mixed.csproj:\n%s", text)
 	}
 }
 

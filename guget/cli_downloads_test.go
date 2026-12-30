@@ -27,8 +27,8 @@ func TestListShowsPackageDownloadsAsReadOnly(t *testing.T) {
 	if !row.Download || row.Direct || row.EditSupported || row.RequestedExpression == nil || *row.RequestedExpression != "[2.0.0]" || row.EditReason == nil || *row.EditReason != downloadEditReason {
 		t.Fatalf("download row = %+v", row)
 	}
-	if strings.Contains(stderr, "packages.App.config") {
-		t.Fatalf("the project's own packages.config was reported: %s", stderr)
+	if !strings.Contains(stderr, "packages.App.config: not read because App.csproj uses PackageReference") {
+		t.Fatalf("the ignored packages.config was not reported: %s", stderr)
 	}
 }
 
