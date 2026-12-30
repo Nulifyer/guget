@@ -107,6 +107,17 @@ func staleScenarios(tool string, deps func(deps ...string) string) []lockScenari
 		out = append(out, lockScenario{name: "stale entry caps a refreshed package", manifest: deps("app>=1", "cap>=1"),
 			moves: []ecosystem.LockMove{{Name: "app", Version: "2.0", Refresh: true}}})
 	}
+	if tool == "pip-tools" {
+		// pinned has a Requires-Python, which pip pins as well. Whether
+		// pinned or plain comes first decides which pins pip-compile drops.
+		for _, sc := range []struct{ name, first, second, refuse string }{
+			{"stale entry with a python range listed first", "pinned>=1.0", "plain>=1.0", "host 2.0 requires other packages than 1.0"},
+			{"stale entry with a python range listed second", "plain>=1.0", "pinned>=1.0", ""},
+		} {
+			out = append(out, lockScenario{name: sc.name, manifest: deps(sc.first, sc.second, "host>=1.0"), after: deps(sc.first, sc.second, "host>=2.0"),
+				moves: []ecosystem.LockMove{{Name: "host", Version: "2.0"}}, refuse: sc.refuse})
+		}
+	}
 	for i := range out {
 		out[i].stages = []map[string][]lockRelease{old, now}
 		// pip-compile drops only a pin the conflict names, never cap's.

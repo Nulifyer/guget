@@ -337,6 +337,11 @@ func (w *pipWriter) settle(gone map[string]bool, added []string, picks map[strin
 		if !ok {
 			why = name + " has a requirement guget does not read"
 		}
+		if slices.ContainsFunc(w.pages[name].files, func(f distFile) bool {
+			return f.version == v.String() && strings.TrimSpace(f.requiresPython) != ""
+		}) {
+			out = append(out, needPython)
+		}
 		return out, why, err
 	}
 	s.less = func(a, b libOpen) bool {

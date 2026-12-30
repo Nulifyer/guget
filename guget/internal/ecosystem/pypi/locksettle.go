@@ -248,6 +248,20 @@ type libSolver struct {
 	safe  bool
 }
 
+// needPython is what a Requires-Python requires. pip pins it like a package,
+// before all others, and it counts when pip goes back.
+var needPython, _ = newLockDep("<Python>", "")
+
+var anyPython = Version{release: []int{1}}
+
+// needs are the requirements of name at v.
+func (s *libSolver) needs(name string, v Version) ([]lockDep, string, error) {
+	if name == needPython.name {
+		return nil, "", nil
+	}
+	return s.requires(name, v)
+}
+
 // libOpen is a package to pin, with what requires it.
 type libOpen struct {
 	name string
@@ -278,6 +292,12 @@ func (s libState) clone() libState {
 func (s *libSolver) solve() (out map[string]Version, conflict []string, why string, err error) {
 	rest := ""
 	matches := func(name string, deps []lockDep, bad map[string]bool) ([]Version, error) {
+		if name == needPython.name {
+			if bad[anyPython.String()] {
+				return nil, nil
+			}
+			return []Version{anyPython}, nil
+		}
 		fit, w, err := s.candidates(name, deps, bad)
 		if len(fit) == 0 {
 			why = w
@@ -344,7 +364,9 @@ func (s *libSolver) solve() (out map[string]Version, conflict []string, why stri
 					caused = append(caused, name)
 				}
 			}
-			if len(caused) > 0 {
+			if slices.Contains(open, needPython.name) {
+				open = []string{needPython.name}
+			} else if len(caused) > 0 {
 				open = caused
 			}
 		}
@@ -357,7 +379,7 @@ func (s *libSolver) solve() (out map[string]Version, conflict []string, why stri
 					return nil, nil, why, err
 				}
 				if len(fit) > 0 {
-					list, w, err := s.requires(name, fit[0])
+					list, w, err := s.needs(name, fit[0])
 					if err != nil || w != "" {
 						return nil, nil, w, err
 					}
@@ -383,7 +405,7 @@ func (s *libSolver) solve() (out map[string]Version, conflict []string, why stri
 		var causes []lockDep
 		done, after := false, rest
 		for _, v := range fit {
-			list, w, err := s.requires(name, v)
+			list, w, err := s.needs(name, v)
 			if err != nil || w != "" {
 				return nil, nil, w, err
 			}
@@ -472,7 +494,7 @@ func (s *libSolver) back(states []libState, causes []lockDep, matches func(strin
 					}
 				}
 			}
-			list, _, err := s.requires(name, v)
+			list, _, err := s.needs(name, v)
 			if err != nil {
 				return nil, err
 			}
@@ -534,6 +556,7 @@ func (s *libSolver) reached(st *libState) map[string]Version {
 			}
 		}
 	}
+	delete(out, needPython.name)
 	return out
 }
 
