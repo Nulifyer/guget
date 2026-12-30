@@ -53,11 +53,15 @@ subprojects { p ->
 `
 	out := newGradleEnv(t).mustGradle(t, writeTree(t, files), "-q", "codec")
 	got := map[string]map[string]string{}
-	for _, m := range regexp.MustCompile(`(?m)^NEED (c\d+) (.+) (\S+)$`).FindAllStringSubmatch(out, -1) {
+	// Gradle ends its lines with \r\n on Windows.
+	for _, m := range regexp.MustCompile(`(?m)^NEED (c\d+) (.+) (\S+)\r?$`).FindAllStringSubmatch(out, -1) {
 		if got[m[1]] == nil {
 			got[m[1]] = map[string]string{}
 		}
 		got[m[1]][m[2]] = m[3]
+	}
+	if len(got) == 0 {
+		t.Fatalf("no NEED line in Gradle's output:\n%s", out)
 	}
 	for i, tc := range needCases() {
 		name := fmt.Sprintf("c%d", i)
