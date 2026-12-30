@@ -103,3 +103,24 @@ func nameScenarios(deps func(deps ...string) string) []lockScenario {
 	}
 	return out
 }
+
+// poetryShapes are the shape scenarios with the fake source, and, with
+// packages from PyPI, without one. deps writes the manifest with a source.
+func poetryShapes(source string, deps func(deps ...string) string) []lockScenario {
+	out := shapeScenarios(deps)
+	bare := func(list ...string) string {
+		s := strings.Replace(deps(list...), source, "", 1)
+		if !strings.Contains(s, "[tool.poetry]") {
+			s += onPyPI
+		}
+		return s
+	}
+	for _, sc := range shapeScenarios(bare) {
+		sc.name += " from PyPI"
+		out = append(out, sc)
+	}
+	// A new block of a package that requires one the lock has.
+	add := map[string][]lockRelease{"lib": {{version: "1.0"}}, "zzz": {{version: "1.0", requires: []string{"lib>=1", `lib>=1; extra == "fast"`}}}}
+	return append(out, lockScenario{name: "add a block with both from PyPI", stages: []map[string][]lockRelease{add, add},
+		manifest: bare("lib>=1.0"), after: bare("lib>=1.0", "zzz>=1.0"), moves: []ecosystem.LockMove{{Name: "zzz", Version: "1.0"}}})
+}

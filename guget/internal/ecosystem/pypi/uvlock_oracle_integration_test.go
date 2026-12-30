@@ -109,7 +109,7 @@ func TestRecordPoetryLock(t *testing.T) {
 			env := []string{"POETRY_NO_INTERACTION=1", "POETRY_CACHE_DIR=/tmp/poetry-cache", "POETRY_KEYRING_ENABLED=false"}
 			dir := t.TempDir()
 			putFile(t, filepath.Join(dir, "pyproject.toml"), sc.manifest)
-			if out, err := inOracle(dir, env, "poetry", "lock"); err != nil {
+			if out, err := inOracle(dir, env, poetryCommand(sc.manifest, "poetry", "lock")...); err != nil {
 				t.Fatalf("poetry lock: %v\n%s", err, out)
 			}
 			golden := lockGolden("poetry", sc.name)
@@ -135,7 +135,7 @@ func TestRecordPoetryLock(t *testing.T) {
 				}
 				argv = append(argv, "--lock")
 			}
-			out, err := inOracle(dir, env, argv...)
+			out, err := inOracle(dir, env, poetryCommand(sc.manifest, argv...)...)
 			t.Logf("%v: %s", argv, out)
 			if err != nil {
 				putFile(t, filepath.Join(golden, "error.txt"), out)
@@ -144,6 +144,20 @@ func TestRecordPoetryLock(t *testing.T) {
 			keep("lock1")
 		})
 	}
+}
+
+// poetryCommand is argv, run by a Poetry whose PyPI is the fixed index when
+// the manifest takes packages from there. Only that address changes.
+func poetryCommand(manifest string, argv ...string) []string {
+	if !fromPyPI(manifest) {
+		return argv
+	}
+	return append([]string{"python3", "-c", `import sys
+from poetry.repositories.pypi_repository import PyPiRepository as P
+P.__init__.__defaults__ = ("` + fixedIndexURL + `",) + P.__init__.__defaults__[1:]
+from poetry.console.application import main
+sys.argv[0] = "poetry"
+sys.exit(main())`}, argv[1:]...)
 }
 
 // TestRecordPDMLock runs PDM on each scenario: pdm lock, then pdm update

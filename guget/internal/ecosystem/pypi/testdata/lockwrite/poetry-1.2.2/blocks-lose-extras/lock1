@@ -1,0 +1,70 @@
+[[package]]
+name = "aaa"
+version = "2.0"
+description = "The aaa package"
+category = "main"
+optional = false
+python-versions = "*"
+
+[package.source]
+type = "legacy"
+url = "http://127.0.0.1:38917/simple"
+reference = "fake"
+
+[[package]]
+name = "lib"
+version = "1.0"
+description = "The lib package"
+category = "main"
+optional = false
+python-versions = "*"
+
+[package.source]
+type = "legacy"
+url = "http://127.0.0.1:38917/simple"
+reference = "fake"
+
+[[package]]
+name = "mmm"
+version = "2.0"
+description = "The mmm package"
+category = "main"
+optional = false
+python-versions = "*"
+
+[package.source]
+type = "legacy"
+url = "http://127.0.0.1:38917/simple"
+reference = "fake"
+
+[[package]]
+name = "zzz"
+version = "2.0"
+description = "The zzz package"
+category = "main"
+optional = false
+python-versions = "*"
+
+[package.source]
+type = "legacy"
+url = "http://127.0.0.1:38917/simple"
+reference = "fake"
+
+[metadata]
+lock-version = "1.1"
+python-versions = "^3.9"
+content-hash = "45708150d51983f75d2c6764b49bd4d26731c3feb4bae6f85a8b7c71ffd18628"
+
+[metadata.files]
+aaa = [
+    {file = "aaa-2.0-py3-none-any.whl", hash = "sha256:6d6632c5c90c130614335cd801bfc44e8697be9f5430778e9aab9680076709dd"},
+]
+lib = [
+    {file = "lib-1.0-py3-none-any.whl", hash = "sha256:03670106c520889286105e6a51c443f12388d92df89f0bbbf7ccc08548f46eb8"},
+]
+mmm = [
+    {file = "mmm-2.0-py3-none-any.whl", hash = "sha256:65c5be9cc79528d4d0cd795283aceba6f57ba20af0dc1692c0dc44bf18dc763a"},
+]
+zzz = [
+    {file = "zzz-2.0-py3-none-any.whl", hash = "sha256:6ad83673c8f802e2eb256535e4e7a6929e8140f26695d40af34b2fb62ef427bd"},
+]

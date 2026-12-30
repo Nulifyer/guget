@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -74,7 +75,7 @@ func poetryScenarios() []lockScenario {
 			moves: []ecosystem.LockMove{{Name: "certifi", Version: "2024.6.2", Refresh: true}}},
 		{name: "caret python and a new requires-python", stages: two, manifest: legacy,
 			moves: []ecosystem.LockMove{{Name: "mdurl", Version: "0.1.3", Refresh: true}}},
-	}, append(pickScenarios("poetry", poetryDeps), staleScenarios("poetry", poetryDeps)...)...)
+	}, slices.Concat(pickScenarios("poetry", poetryDeps), staleScenarios("poetry", poetryDeps), poetryShapes(poetryFakeSource, poetryDeps))...)
 }
 
 // TestPoetryLockScenarios replays each recorded Poetry run.
@@ -111,7 +112,11 @@ func replayFixedLock(t *testing.T, lockName string, sc lockScenario, lock0, want
 	putFile(t, manifest, sc.manifest)
 	lockfile := filepath.Join(dir, lockName)
 	putFile(t, lockfile, string(lock0))
-	a := New(Options{HTTP: client, Index: fixedIndexURL + "simple/", Env: func(string) string { return "" },
+	index := fixedIndexURL + "simple/"
+	if fromPyPI(sc.manifest) {
+		index = DefaultIndex
+	}
+	a := New(Options{HTTP: client, Index: index, Env: func(string) string { return "" },
 		Home: filepath.Join(dir, "..", "home"), SystemConfigDir: filepath.Join(dir, "..", "etc"), GOOS: "linux"})
 	projects, warnings := a.Load(dir, []string{manifest})
 	if len(warnings) > 0 || len(projects) != 1 {

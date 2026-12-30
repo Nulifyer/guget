@@ -52,7 +52,7 @@ func TestRecordPoetry1Lock(t *testing.T) {
 				}
 				dir := t.TempDir()
 				putFile(t, filepath.Join(dir, "pyproject.toml"), sc.manifest)
-				if out, err := run(dir, "poetry", "lock"); err != nil {
+				if out, err := run(dir, poetryCommand(sc.manifest, "poetry", "lock")...); err != nil {
 					t.Fatalf("poetry lock: %v\n%s", err, out)
 				}
 				golden := lockGolden("poetry-"+v.poetry, sc.name)
@@ -78,7 +78,7 @@ func TestRecordPoetry1Lock(t *testing.T) {
 					}
 					argv = append(argv, "--lock")
 				}
-				out, err := run(dir, argv...)
+				out, err := run(dir, poetryCommand(sc.manifest, argv...)...)
 				t.Logf("%v: %s", argv, out)
 				if err != nil {
 					putFile(t, filepath.Join(golden, "error.txt"), out)

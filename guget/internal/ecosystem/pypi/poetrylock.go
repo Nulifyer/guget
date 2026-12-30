@@ -1297,6 +1297,10 @@ func replaceLine(text, key, old, new string) (string, string) {
 	return strings.Replace(text, from, "\n"+key+tomlString(new)+"\n", 1), ""
 }
 
+// blockEnd is where a new last section of a block goes: before the blank
+// line that ends the block.
+func blockEnd(text string) int { return len(strings.TrimRight(text, "\n")) + 1 }
+
 // replaceExtras is a block's text with the [package.extras] of a
 // version that requires requires. ok is false when an extra of the package
 // is in use, or guget does not write one as Poetry does.
@@ -1345,7 +1349,7 @@ func (w *poetryWriter) replaceExtras(text string, old, requires []string) (strin
 		}
 		text = text[:at] + text[at+1+end+1:]
 	} else if at = strings.Index(text, "\n[package.source]\n"); at < 0 {
-		at = len(text)
+		at = blockEnd(text)
 	}
 	if len(extras) == 0 {
 		return text, true

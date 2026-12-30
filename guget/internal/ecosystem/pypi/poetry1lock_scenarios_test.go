@@ -125,6 +125,21 @@ func poetry1Scenarios(poetry string) []lockScenario {
 			out = append(out, sc)
 		}
 	}
+	if poetry == "1.2.2" || poetry == "1.8.5" {
+		_, source, _ := strings.Cut(p(), "\n[[tool.poetry.source]]")
+		for _, sc := range poetryShapes("\n[[tool.poetry.source]]"+source, func(deps ...string) string { return p(poetry1Deps(deps)...) }) {
+			if strings.HasPrefix(sc.name, "names as published under markers") {
+				sc.refuse = "marked 2.0 requires other packages than 1.0: marked requires a package under a marker"
+			}
+			if strings.HasPrefix(sc.name, "names as published with extras") {
+				sc.refuse = "extras 2.0 requires other packages than 1.0: with-extras requires a package under a marker"
+			}
+			// Poetry before 1.3 searches in an order guget does not follow.
+			if name := strings.TrimSuffix(sc.name, " from PyPI"); poetry > "1.3" || sc.name == name && (name == "blocks gain extras" || name == "blocks lose extras") {
+				out = append(out, sc)
+			}
+		}
+	}
 	return append(out, pickScenarios("poetry-"+poetry, func(deps ...string) string { return p(poetry1Deps(deps)...) })...)
 }
 

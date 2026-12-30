@@ -276,7 +276,7 @@ func (w *poetryWriter) dependencies(text string, old, now []string) (string, boo
 			}
 		}
 		if start < 0 {
-			start = len(text)
+			start = blockEnd(text)
 		}
 		end = start
 	}
@@ -286,7 +286,7 @@ func (w *poetryWriter) dependencies(text string, old, now []string) (string, boo
 	bare := func(q requirement) string { q.spec = ""; return pdmRequireLine(q) }
 	prior := map[string]requirement{}
 	for _, q := range was {
-		if lines[q.name] == "" {
+		if lines[tomlKey(q.name)] == "" {
 			return text, false
 		}
 		prior[bare(q)] = q
@@ -294,8 +294,9 @@ func (w *poetryWriter) dependencies(text string, old, now []string) (string, boo
 	out := map[string]string{}
 	for _, q := range is {
 		p, same := prior[bare(q)]
-		line := lines[q.name]
-		if out[q.name] != "" || strings.Contains(q.name, ".") {
+		key := tomlKey(q.name)
+		line := lines[key]
+		if out[key] != "" {
 			return text, false
 		}
 		if !same || p.spec != q.spec {
@@ -309,19 +310,21 @@ func (w *poetryWriter) dependencies(text string, old, now []string) (string, boo
 			case len(q.extras) > 0:
 				return text, false
 			case q.marker == "":
-				line = q.name + " = " + tomlString(to) + "\n"
+				line = key + " = " + tomlString(to) + "\n"
 			case plainMarker.MatchString(q.marker):
-				line = q.name + " = {version = " + tomlString(to) + ", markers = " + markerTOML(q.marker) + "}\n"
+				line = key + " = {version = " + tomlString(to) + ", markers = " + markerTOML(q.marker) + "}\n"
 			default:
 				return text, false
 			}
 		}
-		out[q.name] = line
+		out[key] = line
 	}
 	section := ""
 	if len(out) > 0 {
 		names := sortedKeys(out)
-		slices.SortStableFunc(names, func(a, b string) int { return strings.Compare(normalize(a), normalize(b)) })
+		slices.SortStableFunc(names, func(a, b string) int {
+			return strings.Compare(normalize(strings.Trim(a, `"`)), normalize(strings.Trim(b, `"`)))
+		})
 		section = head
 		for _, name := range names {
 			section += out[name]

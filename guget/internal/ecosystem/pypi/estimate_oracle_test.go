@@ -100,6 +100,9 @@ func compareEstimate(t *testing.T, tool, lockName string, sc lockScenario, stage
 	x := &lockIndex{stages: sc.stages[stage : stage+1]}
 	client := lockClient(t, x)
 	index := fixedIndexURL + "simple/"
+	if fromPyPI(manifest) {
+		index = DefaultIndex
+	}
 	if tool == "uv" {
 		index = indexPlaceholder + "simple/"
 	}
