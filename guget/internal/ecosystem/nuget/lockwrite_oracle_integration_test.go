@@ -3,6 +3,7 @@
 package nuget
 
 import (
+	"context"
 	"encoding/json"
 	"os"
 	"os/exec"
@@ -53,7 +54,9 @@ func recordLockScenario(t *testing.T, sc lockScenario) {
 		oracleRestore(t, work, packages, sc)
 	}
 	writeWorkspace(t, work, sc, feed, false)
-	oracleRestore(t, work, packages, sc)
+	if !sc.behind {
+		oracleRestore(t, work, packages, sc)
+	}
 	out := filepath.Join("testdata", "lockwrite", sc.name)
 	os.RemoveAll(out)
 	if err := os.MkdirAll(out, 0o755); err != nil {
@@ -89,6 +92,75 @@ func recordLockScenario(t *testing.T, sc lockScenario) {
 	}
 }
 
+// TestLockedModeTakesALockFileThatWasBehind runs dotnet restore
+// --locked-mode on lock files that were behind their project before an edit:
+// it refuses them as they were (NU1004) and takes them as guget writes them.
+func TestLockedModeTakesALockFileThatWasBehind(t *testing.T) {
+	if os.Getenv("GUGET_ORACLE_RECORD") == "" {
+		t.Skip("set GUGET_ORACLE_RECORD=1 to run dotnet restore")
+	}
+	if _, err := exec.LookPath("podman"); err != nil {
+		t.Skip("podman is not installed")
+	}
+	for _, sc := range lockScenarios {
+		if !sc.behind {
+			continue
+		}
+		t.Run(sc.name, func(t *testing.T) {
+			isolate(t)
+			feed := serveFeed(t, sc.packages)
+			dir := t.TempDir()
+			work, packages := filepath.Join(dir, "w"), filepath.Join(dir, "packages")
+			if err := os.MkdirAll(packages, 0o755); err != nil {
+				t.Fatal(err)
+			}
+			writeWorkspace(t, work, lockScenario{files: sc.prior}, feed, false)
+			oracleRestore(t, work, packages, sc)
+			sc.files, sc.after = lockedMode(sc.files), lockedMode(sc.after)
+			writeWorkspace(t, work, sc, feed, false)
+			sc.lockedMode = true
+			if output, err := oracleRun(work, packages, sc); err == nil || !strings.Contains(string(output), "NU1004") {
+				t.Fatalf("locked restore before the edit: %v\n%s", err, output)
+			}
+			changes := scenarioChanges(t, work, sc)
+			adapter := New(Options{})
+			var projects []string
+			for name := range sc.files {
+				if strings.HasSuffix(name, "proj") {
+					projects = append(projects, filepath.Join(work, filepath.FromSlash(name)))
+				}
+			}
+			adapter.Load(work, projects)
+			for _, project := range projects {
+				lockfile := filepath.Join(filepath.Dir(project), "packages.lock.json")
+				change, _, ok, why, err := adapter.WriteLock(context.Background(), lockfile, changes, nil)
+				if err != nil || !ok {
+					t.Fatalf("%s: ok %v, why %q, err %v", lockfile, ok, why, err)
+				}
+				if change.Path != "" {
+					if err := os.WriteFile(lockfile, change.After, 0o644); err != nil {
+						t.Fatal(err)
+					}
+				}
+			}
+			writeWorkspace(t, work, sc, feed, true)
+			oracleRestore(t, work, packages, sc)
+		})
+	}
+}
+
+// lockedMode sets RestoreLockedMode in the projects of files.
+func lockedMode(files map[string]string) map[string]string {
+	out := map[string]string{}
+	for name, body := range files {
+		if strings.HasSuffix(name, "proj") {
+			body = strings.Replace(body, "</PropertyGroup>", "  <RestoreLockedMode>true</RestoreLockedMode>\n  </PropertyGroup>", 1)
+		}
+		out[name] = body
+	}
+	return out
+}
+
 func oracleRestore(t *testing.T, work, packages string, sc lockScenario) {
 	t.Helper()
 	output, err := oracleRun(work, packages, sc)
@@ -102,6 +174,9 @@ func oracleRun(work, packages string, sc lockScenario) ([]byte, error) {
 	var script []string
 	for _, p := range sc.restoreProjects() {
 		command := "dotnet restore " + p
+		if sc.lockedMode {
+			command += " --locked-mode"
+		}
 		if sc.forceEvaluate {
 			command += " --force-evaluate"
 		}

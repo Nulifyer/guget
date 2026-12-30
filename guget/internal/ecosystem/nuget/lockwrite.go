@@ -16,6 +16,7 @@ import (
 	"github.com/nulifyer/guget/internal/ecosystem/nuget/msbuild"
 	nugetversion "github.com/nulifyer/guget/internal/ecosystem/nuget/version"
 	"github.com/nulifyer/guget/internal/edit"
+	"github.com/nulifyer/guget/internal/logging"
 )
 
 var _ ecosystem.LockWriter = (*Adapter)(nil)
@@ -45,8 +46,9 @@ func (a *Adapter) lockMoves(project ecosystem.Project, dep int, version string) 
 // lock file follows from the project files as changes leave them.
 //
 // It first resolves the project files as they were before changes and
-// checks the result against the lock file; a lock file guget would not have written
-// the same way is left to restore.
+// checks the result against the lock file; a lock file guget would not have
+// written the same way is left to restore, unless it only fell behind the
+// project files (fellBehind): restore resolves such a project anew.
 func (a *Adapter) WriteLock(ctx context.Context, lockfile string, changes []edit.Change, moves []ecosystem.LockMove) (edit.Change, []string, bool, string, error) {
 	// The lookups started ahead of the walk end with the write.
 	ctx, cancel := context.WithCancel(ctx)
@@ -97,26 +99,28 @@ func (a *Adapter) WriteLock(ctx context.Context, lockfile string, changes []edit
 	if why, err := unsupportedWhy(err); err != nil || why != "" {
 		return edit.Change{}, nil, false, why, err
 	}
-	// A lock file restore keeps although it no longer matches the
-	// project's graph (a referenced project dropped a reference) is
-	// written only if restore keeps it after the edit too.
-	stale := false
+	behind, disagrees := false, ""
 	if !sameLock(resolved, old) {
 		if why := prunable(current, old, resolved); why != "" {
 			return edit.Change{}, nil, false, why, nil
 		}
-		// Restore in locked mode runs with --force-evaluate, which
-		// rewrites a lock file it would keep.
-		if valid, why := stillValid(old, current, resolved); current.lockedMode || !valid || why != "" {
-			why = "it is not what guget resolves for the project"
+		// A lock file may lag the project's graph and still be one restore
+		// keeps (a referenced project dropped a reference). In locked mode
+		// guget's restore runs with --force-evaluate, which keeps none.
+		valid, why := stillValid(old, current, resolved)
+		behind = why == "" && fellBehind(old, resolved) && (valid || len(current.assumed) == 0)
+		if !behind {
+			disagrees = "it is not what guget resolves for the project"
 			if len(current.assumed) > 0 {
 				// An SDK target or a package's props may set what no file
 				// does.
-				why += " with $(" + current.assumed[0] + ") empty"
+				disagrees += " with $(" + current.assumed[0] + ") empty"
 			}
-			return edit.Change{}, nil, false, why, nil
+			if why != "" || !valid || current.lockedMode {
+				return edit.Change{}, nil, false, disagrees, nil
+			}
+			// Restore keeps this one, and may keep it after the edit too.
 		}
-		stale = true
 	}
 
 	next, why, err := a.lockSpec(ctx, owner.FilePath, read, src, old)
@@ -153,8 +157,8 @@ func (a *Adapter) WriteLock(ctx context.Context, lockfile string, changes []edit
 			return edit.Change{}, nil, true, "", nil
 		}
 	}
-	if stale {
-		return edit.Change{}, nil, false, "it is out of date with the project", nil
+	if disagrees != "" {
+		return edit.Change{}, nil, false, disagrees, nil
 	}
 	if why := prunable(next, old, lock); why != "" {
 		return edit.Change{}, nil, false, why, nil
@@ -174,7 +178,83 @@ func (a *Adapter) WriteLock(ctx context.Context, lockfile string, changes []edit
 	if err != nil {
 		return edit.Change{}, nil, false, "", err
 	}
+	if names := rebuilt(old, lock, moves); behind && len(names) > 0 {
+		logging.Info("%s: old entries removed to resolve: %s", filepath.Base(lockfile), strings.Join(names, ", "))
+	}
 	return change, nil, true, "", nil
+}
+
+// fellBehind reports whether edits of the project files since restore wrote
+// old explain how it differs from now, guget's resolution of them. Each
+// framework that differs must show such an edit (editedSince). Edits do not
+// explain a reference the SDK may have added and guget does not know, or
+// another answer to the same request.
+func fellBehind(old, now *lockgraph.Lockfile) bool {
+	if old.Version != now.Version || len(old.Targets) != len(now.Targets) {
+		return false
+	}
+	for i, ot := range old.Targets {
+		nt := now.Targets[i]
+		if ot.Name != nt.Name {
+			return false
+		}
+		if !sameTarget(ot, nt) && !editedSince(ot, nt) {
+			return false
+		}
+		for _, o := range ot.Entries {
+			n := nt.Entry(o.ID)
+			direct := n != nil && n.Type == lockgraph.TypeDirect
+			switch {
+			case o.Type == lockgraph.TypeDirect && !direct && (frameworkProvided(o.ID) || strings.EqualFold(o.ID, "FSharp.Core")):
+				return false
+			case o.Type == lockgraph.TypeProject || n == nil || n.Type == lockgraph.TypeProject:
+			case o.Type == lockgraph.TypeDirect && direct && o.Requested == n.Requested && o.Resolved != n.Resolved:
+				return false
+			case o.Resolved == n.Resolved && !slices.Equal(o.Dependencies, n.Dependencies):
+				return false
+			}
+		}
+	}
+	return true
+}
+
+// editedSince reports whether old and now differ in what the project files
+// say: the direct requests, the referenced projects and what they ask for,
+// or the central versions of transitive packages. Transitive entries alone
+// follow from the packages, where a difference is guget's own.
+func editedSince(old, now lockgraph.Target) bool {
+	asks := func(t lockgraph.Target) []string {
+		var out []string
+		for _, e := range t.Entries {
+			switch id := strings.ToLower(e.ID); e.Type {
+			case lockgraph.TypeDirect, lockgraph.TypeCentralTransitive:
+				out = append(out, e.Type+" "+id+" "+e.Requested)
+			case lockgraph.TypeProject:
+				out = append(out, fmt.Sprintf("%s %s %v", e.Type, id, e.Dependencies))
+			}
+		}
+		slices.Sort(out)
+		return out
+	}
+	return !slices.Equal(asks(old), asks(now))
+}
+
+// rebuilt names the packages whose locked version changed though no move
+// asked for it.
+func rebuilt(old, now *lockgraph.Lockfile, moves []ecosystem.LockMove) []string {
+	var out []string
+	for _, nt := range now.Targets {
+		ot := old.Target(nt.Name)
+		for _, n := range nt.Entries {
+			o := ot.Entry(n.ID)
+			if o == nil || o.Resolved == n.Resolved || slices.Contains(out, n.ID) ||
+				slices.ContainsFunc(moves, func(m ecosystem.LockMove) bool { return strings.EqualFold(m.Name, n.ID) }) {
+				continue
+			}
+			out = append(out, n.ID)
+		}
+	}
+	return out
 }
 
 // lockFloats makes plan's floating ranges take the versions old records.
@@ -256,23 +336,17 @@ func sameLock(a, b *lockgraph.Lockfile) bool {
 		return false
 	}
 	for i := range a.Targets {
-		ta, tb := a.Targets[i], b.Targets[i]
-		if ta.Name != tb.Name || len(ta.Entries) != len(tb.Entries) {
+		if !sameTarget(a.Targets[i], b.Targets[i]) {
 			return false
-		}
-		for j := range ta.Entries {
-			ea, eb := ta.Entries[j], tb.Entries[j]
-			if ea.ID != eb.ID || ea.Type != eb.Type || ea.Requested != eb.Requested || ea.Resolved != eb.Resolved || len(ea.Dependencies) != len(eb.Dependencies) {
-				return false
-			}
-			for k := range ea.Dependencies {
-				if ea.Dependencies[k] != eb.Dependencies[k] {
-					return false
-				}
-			}
 		}
 	}
 	return true
+}
+
+func sameTarget(a, b lockgraph.Target) bool {
+	return a.Name == b.Name && slices.EqualFunc(a.Entries, b.Entries, func(x, y lockgraph.Entry) bool {
+		return x.ID == y.ID && x.Type == y.Type && x.Requested == y.Requested && x.Resolved == y.Resolved && slices.Equal(x.Dependencies, y.Dependencies)
+	})
 }
 
 // stillValid is restore's check that a lock file still matches the

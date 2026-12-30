@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/nulifyer/guget/internal/edit"
+	"github.com/nulifyer/guget/internal/logging"
 )
 
 // isolate keeps the user's NuGet configuration and packages out of a test.
@@ -97,7 +98,11 @@ func TestWriteLockScenarios(t *testing.T) {
 			}
 			for _, lockfile := range sc.lockFiles() {
 				path := filepath.Join(dir, filepath.FromSlash(lockfile))
+				log := captureLog(t)
 				change, held, ok, why, err := adapter.WriteLock(context.Background(), path, changes, nil)
+				if got := oldEntriesLogged(log.String()); got != sc.log[lockfile] {
+					t.Errorf("%s: logged old entries %q, want %q", lockfile, got, sc.log[lockfile])
+				}
 				if err != nil {
 					t.Fatalf("%s: %v", lockfile, err)
 				}
@@ -176,6 +181,25 @@ func TestWriteLockNeverCreates(t *testing.T) {
 	}
 }
 
+// captureLog returns what is logged from here to the end of t.
+func captureLog(t *testing.T) *strings.Builder {
+	saved := logging.Current()
+	t.Cleanup(func() { logging.Restore(saved) })
+	log := &strings.Builder{}
+	logging.SetOutput(log)
+	logging.SetLevel(logging.LevelInfo)
+	logging.SetColor(false)
+	return log
+}
+
+// oldEntriesLogged are the packages log says old lock file entries gave way
+// for.
+func oldEntriesLogged(log string) string {
+	_, names, _ := strings.Cut(log, "old entries removed to resolve: ")
+	names, _, _ = strings.Cut(names, "\n")
+	return names
+}
+
 // TestWriteLockRefuses leaves lock files guget does not write as restore
 // does to restore, saying why, and changes nothing.
 func TestWriteLockRefuses(t *testing.T) {
@@ -205,7 +229,20 @@ func TestWriteLockRefuses(t *testing.T) {
 		{name: "windows desktop", scenario: "pruning", project: projectWith("net11.0", wpf, ref("Acme.A", "1.0.0")), after: projectWith("net11.0", wpf, ref("Acme.A", "1.0.0"), ref("Acme.Sys", "1.0.0")), want: "package pruning in net11.0: UseWPF is left to restore"},
 		{"runtime section", strings.Replace(string(lock0), `"net11.0": {`, `"net11.0": {}, "net11.0/linux-x64": {`, 1), "", "runtime identifiers are left to restore", "", "", false},
 		{"runtime identifier", "", projectWith("net11.0", "    <RuntimeIdentifier>linux-x64</RuntimeIdentifier>\n", ref("Acme.A", "[1.0.0, 2.0.0)")), "runtime identifiers are left to restore", "", "", false},
-		{"stale", strings.Replace(string(lock0), `"resolved": "1.0.0",`, `"resolved": "1.0.1",`, 1), "", "it is out of date with the project", "", "", false},
+		{"another version of a request", strings.Replace(string(lock0), `"resolved": "1.0.0",`, `"resolved": "1.0.1",`, 1), "", "it is not what guget resolves for the project", "", "", false},
+		{"only a transitive entry differs", strings.Replace(string(lock0), `"net11.0": {`, `"net11.0": {
+      "Acme.Gone": {
+        "type": "Transitive",
+        "resolved": "1.0.0",
+        "contentHash": "x"
+      },`, 1), "", "it is not what guget resolves for the project", "", "", false},
+		{"a reference the SDK may add", strings.Replace(string(lock0), `"net11.0": {`, `"net11.0": {
+      "Microsoft.NET.ILLink.Tasks": {
+        "type": "Direct",
+        "requested": "[11.0.0, )",
+        "resolved": "11.0.0",
+        "contentHash": "x"
+      },`, 1), "", "it is not what guget resolves for the project", "", "", false},
 		{"version 3", strings.Replace(string(lock0), `"version": 1`, `"version": 3`, 1), "", "its format is not covered", "", "", false},
 		{"frameworks", "", project("net8.0", ref("Acme.A", "[1.0.0, 2.0.0)")), "the project's target frameworks changed", "", "", false},
 		{"lock file off", "", projectWith("net11.0", "    <RestorePackagesWithLockFile>false</RestorePackagesWithLockFile>\n", ref("Acme.A", "[1.0.0, 2.0.0)")), "RestorePackagesWithLockFile is false (NU1005)", "", "", false},

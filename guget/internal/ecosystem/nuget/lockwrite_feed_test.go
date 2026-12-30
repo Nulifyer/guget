@@ -212,6 +212,14 @@ type lockScenario struct {
 	// prior, when set, is restored before files are written over it, so
 	// the lock files before the edit are what restore keeps from it.
 	prior map[string]string
+	// behind writes files over prior without a restore: the lock files were
+	// behind the project before the edit.
+	behind bool
+	// lockedMode restores with --locked-mode.
+	lockedMode bool
+	// log is the packages the log names, by lock file: only for a lock file
+	// that was behind.
+	log   map[string]string
 	after map[string]string
 	// restore are the projects restore runs on; lockfiles the lock files
 	// compared, both relative to the workspace.
@@ -627,6 +635,7 @@ var lockScenarios = []lockScenario{
 		// reference stays as it is through an edit that keeps it valid,
 		// and is left to restore through one that does not.
 		name:     "pruning-stale",
+		log:      map[string]string{"app/packages.lock.json": "Acme.A, Acme.B"},
 		packages: with(acme, netstandard),
 		prior: map[string]string{
 			"app/app.csproj": project("net11.0", ref("Acme.Core", "1.0.0"), pref("../lib/lib.csproj")),
@@ -642,7 +651,39 @@ var lockScenarios = []lockScenario{
 		},
 		restore:   []string{"app/app.csproj"},
 		lockfiles: []string{"lib/packages.lock.json", "app/packages.lock.json"},
-		left:      map[string]string{"app/packages.lock.json": "it is out of date with the project"},
+	},
+	{
+		// The project file was edited by hand since the lock file was
+		// written: a version, a package more and one less.
+		name:     "behind",
+		log:      map[string]string{"app/packages.lock.json": "Acme.A, Acme.Core, Acme.B"},
+		packages: acme,
+		prior:    map[string]string{"app/app.csproj": project("net11.0", ref("Acme.A", "1.0.0"), ref("Acme.Cousin", "1.0.0"), ref("Acme.Core", "2.0.0"))},
+		files:    map[string]string{"app/app.csproj": project("net11.0", ref("Acme.A", "1.1.0"), ref("Acme.C", "1.0.0"), ref("Acme.Core", "1.0.0"))},
+		behind:   true,
+		after:    map[string]string{"app/app.csproj": project("net11.0", ref("Acme.A", "2.0.0"), ref("Acme.C", "1.0.0"), ref("Acme.Core", "1.0.0"))},
+	},
+	{
+		// A library and a central version changed since.
+		name:     "behind-library-central",
+		log:      map[string]string{"app/packages.lock.json": "Acme.C"},
+		packages: acme,
+		prior: map[string]string{
+			"Directory.Packages.props": central(true, pv("Acme.A", "1.0.0"), pv("Acme.B", "1.0.0"), pv("Acme.C", "1.0.0")),
+			"app/app.csproj":           project("net11.0", cref("Acme.C"), pref("../lib/lib.csproj")),
+			"lib/lib.csproj":           project("net11.0"),
+		},
+		files: map[string]string{
+			"Directory.Packages.props": central(true, pv("Acme.A", "1.0.0"), pv("Acme.B", "1.1.0"), pv("Acme.C", "1.0.0")),
+			"app/app.csproj":           project("net11.0", cref("Acme.C"), pref("../lib/lib.csproj")),
+			"lib/lib.csproj":           project("net11.0", cref("Acme.A")),
+		},
+		behind: true,
+		after: map[string]string{
+			"Directory.Packages.props": central(true, pv("Acme.A", "1.0.0"), pv("Acme.B", "1.1.0"), pv("Acme.C", "1.5.0")),
+		},
+		restore:   []string{"app/app.csproj"},
+		lockfiles: []string{"app/packages.lock.json"},
 	},
 	{
 		name:     "pruning-stale-kept",

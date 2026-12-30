@@ -319,7 +319,8 @@ include those projects until a restore succeeds.
 
 In the TUI and with `guget add`, `update`, and `remove`, an edit writes the
 `packages.lock.json` of each project that reads the edited file too, as
-restore would write it, and runs no `dotnet`. Guget never creates a
+restore would write it, and runs no `dotnet`. That includes a lockfile that
+fell behind a project file edited by hand. Guget never creates a
 `packages.lock.json`. It leaves the lockfile to restore, and says why, for
 runtime identifiers, package pruning whose data Guget cannot read (a
 framework before .NET 10 without a `project.assets.json` from the same SDK,
