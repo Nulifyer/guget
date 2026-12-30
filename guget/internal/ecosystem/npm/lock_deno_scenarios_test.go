@@ -1,9 +1,13 @@
 package npm
 
 import (
+	"path/filepath"
 	"slices"
+	"strings"
+	"testing"
 
 	"github.com/nulifyer/guget/internal/ecosystem"
+	"github.com/nulifyer/guget/internal/logging"
 )
 
 // denoJsr is a fake jsr registry: @std/a needs @std/b, and @x/n needs the
@@ -177,6 +181,98 @@ var denoRemoveProbes = []lockScenario{
 		after:    map[string]string{"package.json": pkgJSON(`"dependencies":{"s":"^1.0.0","s2":"npm:s@~1.2.0","t":"^1.0.0"}`)},
 		moves:    []ecosystem.LockMove{pin("s2", "1.2.0")},
 	},
+}
+
+// denoSharedScenarios: deno moves every requirement of a package to one
+// version when all of them allow one, also those locked higher.
+var denoSharedScenarios = []lockScenario{
+	{
+		name:     "locked-above-what-the-update-allows",
+		registry: denoSharedRegistry,
+		files:    map[string]string{"package.json": pkgJSON(`"dependencies":{"a":"^1.0.0","o":"^1.0.0"}`)},
+		after:    map[string]string{"package.json": pkgJSON(`"dependencies":{"a":"^2.0.0","o":"^1.0.0"}`)},
+		moves:    []ecosystem.LockMove{pin("a", "2.0.0")},
+	},
+	{
+		name:     "direct-locked-above-what-the-update-allows",
+		registry: denoSharedRegistry,
+		files:    map[string]string{"package.json": pkgJSON(`"dependencies":{"a":"^1.0.0","t":"^1.0.0"}`)},
+		after:    map[string]string{"package.json": pkgJSON(`"dependencies":{"a":"^2.0.0","t":"^1.0.0"}`)},
+		moves:    []ecosystem.LockMove{pin("a", "2.0.0")},
+	},
+	{
+		// w needs t ^1.5.0: no version suits all, so each requirement takes
+		// the newest it allows.
+		name:     "locked-above-and-needed",
+		registry: denoSharedRegistry,
+		files:    map[string]string{"package.json": pkgJSON(`"dependencies":{"a":"^1.0.0","o":"^1.0.0","w":"^1.0.0"}`)},
+		after:    map[string]string{"package.json": pkgJSON(`"dependencies":{"a":"^2.0.0","o":"^1.0.0","w":"^1.0.0"}`)},
+		moves:    []ecosystem.LockMove{pin("a", "2.0.0")},
+	},
+	{
+		// Both parents of t move, so nothing locks it.
+		name:     "updates-that-share-a-new-version",
+		registry: denoSharedRegistry,
+		files:    map[string]string{"package.json": pkgJSON(`"dependencies":{"a":"^1.0.0","o":"^1.0.0"}`)},
+		after:    map[string]string{"package.json": pkgJSON(`"dependencies":{"a":"^2.0.0","o":"^2.0.0"}`)},
+		moves:    []ecosystem.LockMove{pin("a", "2.0.0"), pin("o", "2.0.0")},
+	},
+	{
+		// k needs p too, and moves to the picked 2.0.0 with it. The u that
+		// p 1.0.0 locked stays, although 1.1.0 is out.
+		name: "picked-version-keeps-a-locked-dependency",
+		registry: []fakePkg{
+			fpkg("p", rel("1.0.0", 0).with("u", "^1.0.0"), rel("2.0.0", 1).with("u", "^1.0.0")),
+			fpkg("k", rel("1.0.0", 0).with("p", ">=1.0.0")),
+			fpkg("u", rel("1.0.0", 0), rel("1.1.0", 1)),
+		},
+		files: map[string]string{"package.json": pkgJSON(`"dependencies":{"k":"^1.0.0","p":"^1.0.0"}`)},
+		after: map[string]string{"package.json": pkgJSON(`"dependencies":{"k":"^1.0.0","p":"^2.0.0"}`)},
+		moves: picked("package.json", "p", "2.0.0"),
+	},
+	{
+		// deno meets the new ranges of t breadth first: n's ~1.1.0 brings
+		// t 1.1.0 before v, a level below, asks for ^1.0.0, which then
+		// takes it rather than 1.2.0.
+		name: "updates-with-overlapping-ranges",
+		registry: []fakePkg{
+			fpkg("m", rel("1.0.0", 0), rel("2.0.0", 1).with("t", ">=1.0.0")),
+			fpkg("n", rel("1.0.0", 0), rel("2.0.0", 1).with("t", "~1.1.0", "v", "^1.0.0")),
+			fpkg("v", rel("1.0.0", 0).with("t", "^1.0.0")),
+			fpkg("z", rel("1.0.0", 0), rel("2.0.0", 1).with("t", "^2.0.0")),
+			fpkg("t", rel("1.1.0", 0), rel("1.2.0", 0), rel("2.0.0", 0)),
+		},
+		files: map[string]string{"package.json": pkgJSON(`"dependencies":{"m":"^1.0.0","n":"^1.0.0","z":"^1.0.0"}`)},
+		after: map[string]string{"package.json": pkgJSON(`"dependencies":{"m":"^2.0.0","n":"^2.0.0","z":"^2.0.0"}`)},
+		moves: []ecosystem.LockMove{pin("m", "2.0.0"), pin("n", "2.0.0"), pin("z", "2.0.0")},
+	},
+}
+
+var denoSharedRegistry = []fakePkg{
+	fpkg("a", rel("1.0.0", 0).with("t", "^1.0.0"), rel("2.0.0", 1).with("t", "~1.0.0")),
+	fpkg("o", rel("1.0.0", 0).with("t", "^1.0.0"), rel("2.0.0", 1).with("t", "^1.0.0")),
+	fpkg("w", rel("1.0.0", 0).with("t", "^1.5.0")),
+	fpkg("t", rel("1.0.0", 0), rel("1.5.0", 0)),
+}
+
+// The log names the packages whose locked version made way.
+func TestDenoLockLogsTheOldEntriesItRemoves(t *testing.T) {
+	saved := logging.Current()
+	t.Cleanup(func() { logging.Restore(saved) })
+	logging.SetLevel(logging.LevelInfo)
+	logging.SetColor(false)
+	for i, want := range []string{"t", "t", "", ""} {
+		var log strings.Builder
+		logging.SetOutput(&log)
+		sc := withLockfile(denoSharedScenarios, "deno.lock")[i]
+		if _, _, ok, why, err := replayLockScenario(t, filepath.Join("testdata", "locks", "deno", sc.name), sc, nil); !ok || err != nil {
+			t.Fatalf("%s: ok %v, why %q, err %v", sc.name, ok, why, err)
+		}
+		_, got, _ := strings.Cut(log.String(), "deno.lock: old entries removed to resolve: ")
+		if strings.TrimSpace(got) != want {
+			t.Errorf("%s: the log names %q, want %q:\n%s", sc.name, got, want, log.String())
+		}
+	}
 }
 
 // deno22Scenarios show deno 2.2, which writes deno.lock version 4,

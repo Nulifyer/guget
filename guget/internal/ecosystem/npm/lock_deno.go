@@ -2,6 +2,7 @@ package npm
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -16,6 +17,7 @@ import (
 	"github.com/nulifyer/guget/internal/ecosystem"
 	"github.com/nulifyer/guget/internal/ecosystem/npm/arbor"
 	"github.com/nulifyer/guget/internal/ecosystem/npm/npmsemver"
+	"github.com/nulifyer/guget/internal/logging"
 )
 
 func init() { lockFormats["deno.lock"] = writeDenoLock }
@@ -39,6 +41,7 @@ func denoBase(version string) string {
 
 type denoEdge struct {
 	name, rng string // rng is "" for a locked edge whose range is not known yet
+	req       string // the range of an edge that stays where it is, a peer's
 	alias     string // the parent's name for it, when that is not name
 	optional  bool
 	to        string // version
@@ -51,10 +54,10 @@ func (p *denoPackage) id() string { return p.name + "@" + p.version }
 // where it can: a requirement takes the newest version the graph already
 // has that allows it, and a new version, the latest dist-tag when it fits,
 // else the newest, joins only when none does; then every requirement
-// moves to the newest version in the graph it allows, and what nothing
+// moves to the newest version in the graph that all of the package's
+// requirements allow, or else that it allows itself, and what nothing
 // reaches is dropped. It asks the registries .npmrc names, and runs no
-// deno. deno.json, jsr and remote modules, workspaces, peer dependencies,
-// and a requirement whose version depends on the order deno resolves in
+// deno. deno.json, jsr and remote modules, workspaces and peer dependencies
 // are left to deno.
 func writeDenoLock(ctx context.Context, a *Adapter, lockfile string, read func(string) ([]byte, error), moves []ecosystem.LockMove) ([]byte, []string, bool, string, error) {
 	out, held, err := buildDenoLock(ctx, a, lockfile, read, moves)
@@ -137,6 +140,7 @@ func buildDenoLock(ctx context.Context, a *Adapter, lockfile string, read func(s
 	// The root's requirements, as deno writes them.
 	type rootReq struct {
 		name, rng, pin string
+		dep            string // the first package.json name for it
 		pick           string // the version the user picked, which rng allows
 		extra          bool   // from deno.json, a jsr package or the code
 	}
@@ -163,10 +167,11 @@ func buildDenoLock(ctx context.Context, a *Adapter, lockfile string, read func(s
 				if prev.pick == "" {
 					prev.pick = pick
 				}
+				prev.dep = min(prev.dep, dep)
 				roots[req] = prev
 				continue
 			}
-			roots[req] = rootReq{name: spec.name, rng: spec.rng, pin: pins[dep], pick: pick}
+			roots[req] = rootReq{name: spec.name, rng: spec.rng, dep: dep, pin: pins[dep], pick: pick}
 		}
 	}
 
@@ -201,16 +206,6 @@ func buildDenoLock(ctx context.Context, a *Adapter, lockfile string, read func(s
 			return v
 		}
 		return ""
-	}
-	// What a pick replaces leaves the graph, for the packages that need it
-	// too: those take what is there without it.
-	dropped := map[string]bool{}
-	for _, r := range roots {
-		for id := range unlocked {
-			if name, v := splitDescriptor(id); r.pick != "" && name == r.name && v != r.pick {
-				dropped[id] = true
-			}
-		}
 	}
 	// npm requirements package.json does not have stay as they are.
 	for _, req := range specs.Keys() {
@@ -284,9 +279,7 @@ func buildDenoLock(ctx context.Context, a *Adapter, lockfile string, read func(s
 		inGraph[id] = p
 		have(p.name, p.version)
 		for _, e := range p.deps {
-			if id := e.name + "@" + e.to; !dropped[id] {
-				reach(id)
-			}
+			reach(e.name + "@" + e.to)
 		}
 	}
 	for req, r := range roots {
@@ -356,36 +349,31 @@ func buildDenoLock(ctx context.Context, a *Adapter, lockfile string, read func(s
 		name, rng, pin, pick string
 	}
 	var queue []need
-	for _, req := range slices.Sorted(maps.Keys(roots)) {
+	byDep := func(a, b string) int { return cmp.Or(cmp.Compare(roots[a].dep, roots[b].dep), cmp.Compare(a, b)) }
+	for _, req := range slices.SortedFunc(maps.Keys(roots), byDep) {
 		r := roots[req]
 		if lockedTo(req, r.name) == "" {
 			queue = append(queue, need{name: r.name, rng: r.rng, pin: r.pin, pick: r.pick})
 		}
 	}
-	fresh := map[string]*denoPackage{}
-	type addition struct {
-		n need
-		v string
-	}
-	var additions []addition
 	for _, n := range queue {
 		if peerFixed[n.name] {
 			return nil, nil, refuse("deno resolves the peers of %s again", n.name)
 		}
 	}
+	allows := func(name, rng, v string) bool {
+		if doc := docs[name]; doc != nil && doc.DistTags[rng] != "" {
+			return doc.DistTags[rng] == v
+		}
+		return satisfiesRange(rng, v)
+	}
+	// deno goes breadth first: root requirements by their package.json
+	// names, then the dependencies of each new package by name. Each takes
+	// the newest version already in the graph it allows, else the
+	// registry's.
 	for len(queue) > 0 {
-		var round []need
-		for _, n := range queue {
-			if n.pick != "" && !slices.Contains(base[n.name], n.pick) || n.pick == "" && !satisfiedBy(base[n.name], n.rng) {
-				round = append(round, n)
-			}
-		}
-		queue = nil
-		if len(round) == 0 {
-			break
-		}
 		var names []string
-		for _, n := range round {
+		for _, n := range queue {
 			if docs[n.name] == nil && !slices.Contains(names, n.name) {
 				names = append(names, n.name)
 			}
@@ -395,9 +383,12 @@ func buildDenoLock(ctx context.Context, a *Adapter, lockfile string, read func(s
 			return nil, nil, err
 		}
 		maps.Copy(docs, got)
-		var keys []string
-		var adds []addition
-		for _, n := range round {
+		var ids []string // the new packages, in the order deno meets them
+		for _, n := range queue {
+			fits := func(v string) bool { return v == n.pick || n.pick == "" && allows(n.name, n.rng, v) }
+			if slices.ContainsFunc(slices.Collect(maps.Keys(versions[n.name])), fits) {
+				continue
+			}
 			v, ok := yarnPick(docs[n.name], n.rng)
 			if !ok {
 				return nil, nil, fmt.Errorf("no version of %s matches %q", n.name, n.rng)
@@ -413,60 +404,46 @@ func buildDenoLock(ctx context.Context, a *Adapter, lockfile string, read func(s
 			if n.pick == "" && denoDeprecatedChoice(docs[n.name], n.rng, v) {
 				return nil, nil, refuse("guget does not know whether deno takes deprecated %s@%s", n.name, v)
 			}
-			adds = append(adds, addition{n, v})
-			id := n.name + "@" + v
-			if fresh[id] == nil && inGraph[id] == nil && !slices.Contains(keys, id) {
-				keys = append(keys, id)
-			}
+			have(n.name, v)
+			ids = append(ids, n.name+"@"+v)
 		}
-		additions = append(additions, adds...)
-		mans, err := reg.manifests(ctx, keys)
+		mans, err := reg.manifests(ctx, ids)
 		if err != nil {
 			return nil, nil, err
 		}
-		for _, ad := range adds {
-			id := ad.n.name + "@" + ad.v
-			have(ad.n.name, ad.v)
-			if fresh[id] != nil || inGraph[id] != nil {
-				continue
-			}
+		queue = nil
+		for _, id := range ids {
 			// deno forgets a locked version nothing reaches: one that
 			// returns is resolved as a new one, its dependencies too.
 			p, err := denoFreshPackage(mans[id])
 			if err != nil {
 				return nil, nil, err
 			}
-			fresh[id] = p
 			inGraph[id] = p
+			var deps []need
 			for _, e := range p.deps {
 				if peerPkgs[e.name] {
 					return nil, nil, refuse("deno resolves the peers of %s again", e.name)
 				}
-				queue = append(queue, need{name: e.name, rng: e.rng})
+				deps = append(deps, need{name: e.name, rng: e.rng})
 			}
-		}
-	}
-	// A requirement that no locked version allows gets its own pick
-	// whatever order deno takes them in only when no other new version
-	// allows it.
-	for _, ad := range additions {
-		if ad.n.pick != "" {
-			continue // asked for by its very version
-		}
-		for v := range versions[ad.n.name] {
-			if v != ad.v && !slices.Contains(base[ad.n.name], v) && satisfiesRange(ad.n.rng, v) {
-				return nil, nil, refuse("deno's order decides which %s it takes", ad.n.name)
-			}
+			slices.SortFunc(deps, func(a, b need) int { return cmp.Compare(a.name, b.name) })
+			queue = append(queue, deps...)
 		}
 	}
 
-	// Every requirement takes the newest version in the graph it allows.
+	// Every requirement takes the package's one version that all of them
+	// allow, else the newest version in the graph it allows.
+	shared := map[string]string{}
 	newest := func(name, rng string) (string, bool) {
+		if v := shared[name]; v != "" {
+			return v, true
+		}
 		var best npmsemver.Version
 		found := ""
 		for v := range versions[name] {
 			sv, err := npmsemver.Parse(v)
-			if err != nil || !satisfiesRange(rng, v) {
+			if err != nil || !allows(name, rng, v) {
 				continue
 			}
 			if found == "" || npmsemver.Compare(sv, best) > 0 {
@@ -482,7 +459,7 @@ func buildDenoLock(ctx context.Context, a *Adapter, lockfile string, read func(s
 			continue
 		}
 		for _, e := range p.deps {
-			if len(versions[e.name]) > 1 || dropped[e.name+"@"+e.to] {
+			if len(versions[e.name]) > 1 {
 				manifestNeeded = append(manifestNeeded, id)
 				break
 			}
@@ -507,6 +484,10 @@ func buildDenoLock(ctx context.Context, a *Adapter, lockfile string, read func(s
 		if err != nil {
 			return nil, nil, err
 		}
+		peers, err := stringMap(mans[manifestKey(id)], "peerDependencies")
+		if err != nil {
+			return nil, nil, err
+		}
 		if deps == nil {
 			deps = map[string]string{}
 		}
@@ -514,7 +495,12 @@ func buildDenoLock(ctx context.Context, a *Adapter, lockfile string, read func(s
 		for i := range p.deps {
 			e := &p.deps[i]
 			if p.peers[e.name] || p.peers[e.alias] || peerPkgs[e.name] {
-				continue // a peer, or a package with peers, stays
+				// A peer, or a package with peers, stays.
+				key := cmp.Or(e.alias, e.name)
+				if spec, ok := parseYarnSpec(key, cmp.Or(peers[key], deps[key])); ok {
+					e.req = spec.rng
+				}
+				continue
 			}
 			if e.alias == "" {
 				e.rng = deps[e.name]
@@ -526,16 +512,30 @@ func buildDenoLock(ctx context.Context, a *Adapter, lockfile string, read func(s
 			}
 		}
 	}
+	reqs := map[string][]string{} // name -> the ranges asked for, "" for one guget does not know
+	for _, r := range roots {
+		reqs[r.name] = append(reqs[r.name], cmp.Or(r.pick, r.rng))
+	}
+	for _, p := range inGraph {
+		for _, e := range p.deps {
+			reqs[e.name] = append(reqs[e.name], cmp.Or(e.rng, e.req))
+		}
+	}
+	for name, vs := range versions {
+		if len(vs) > 1 && !peerPkgs[name] {
+			shared[name] = denoShared(slices.Collect(maps.Keys(vs)), reqs[name], func(rng, v string) bool { return allows(name, rng, v) })
+		}
+	}
 	final := map[string]*denoPackage{}
 	var visit func(name, rng, fixed string) (string, error)
 	visit = func(name, rng, fixed string) (string, error) {
 		v := fixed
+		if rng == "" && shared[name] != "" && shared[name] != fixed {
+			return "", refuse("deno resolves the peers of %s again", name)
+		}
 		if rng != "" {
 			var ok bool
 			if v, ok = newest(name, rng); !ok {
-				if len(dropped) > 0 {
-					return "", refuse("deno resolves %s@%s again", name, rng)
-				}
 				return "", fmt.Errorf("no version of %s in the graph matches %q", name, rng)
 			}
 		}
@@ -616,6 +616,16 @@ func buildDenoLock(ctx context.Context, a *Adapter, lockfile string, read func(s
 			return nil, nil, refuse("%s is no longer in the registry", p.id())
 		}
 	}
+	var rebuilt []string
+	for name, v := range shared {
+		if v != "" && slices.ContainsFunc(base[name], func(old string) bool { return final[name+"@"+old] == nil }) {
+			rebuilt = append(rebuilt, name)
+		}
+	}
+	if len(rebuilt) > 0 {
+		slices.Sort(rebuilt)
+		logging.Info("deno.lock: old entries removed to resolve: %s", strings.Join(rebuilt, ", "))
+	}
 	text, err := denoStringify(resolved, final, pkgReqs, configDeps, extra, reg.reg.cfg)
 	if err != nil {
 		return nil, nil, err
@@ -626,13 +636,19 @@ func buildDenoLock(ctx context.Context, a *Adapter, lockfile string, read func(s
 	return []byte(text), held, nil
 }
 
-func satisfiedBy(versions []string, rng string) bool {
+// denoShared is the newest of versions that every one of ranges allows, or
+// "".
+func denoShared(versions, ranges []string, allows func(rng, v string) bool) string {
+	best := ""
 	for _, v := range versions {
-		if satisfiesRange(rng, v) {
-			return true
+		if slices.ContainsFunc(ranges, func(rng string) bool { return rng == "" || !allows(rng, v) }) {
+			continue
+		}
+		if c, ok := (Versioning{}).Compare(v, best); best == "" || ok && c > 0 {
+			best = v
 		}
 	}
-	return false
+	return best
 }
 
 // denoDeprecatedChoice reports a pick guget cannot be sure of: a

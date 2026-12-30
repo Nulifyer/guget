@@ -747,27 +747,18 @@ func denoScenarios() []lockScenario {
 			continue
 		case "workspaces":
 			sc.why = "deno.lock has workspace members"
-		case "optional-listed-twice-and-alias":
-			// real@2 needs glob 7.0.0 and watch glob ^7.0.0: deno takes
-			// 7.0.0 for both, having come to real first.
-			sc.why = "deno's order decides which glob it takes"
 		case "add-takes-the-newest-over-a-locked-version":
 			// deno keeps b 1.0.0, which a needs, for the new ^1.0.0.
 			sc.held = []string{"b stays at 1.0.0: deno keeps one version where it can"}
 		}
 		out = append(out, sc)
 	}
-	for _, sc := range slices.Concat(pickedScenarios, denoProbes, denoJsrScenarios, denoNameScenarios, denoRefreshScenarios, denoRemoveProbes, denoPeerProbes) {
+	for _, sc := range slices.Concat(pickedScenarios, denoProbes, denoJsrScenarios, denoNameScenarios, denoRefreshScenarios, denoRemoveProbes, denoSharedScenarios, denoPeerProbes) {
 		switch sc.name {
 		case "probe-ranges":
 			sc.why = `guget does not know how deno writes ">=1.0.0 <2"`
 		case "probe-ranges-2":
 			sc.why = `guget does not know how deno writes ">=1.0.0 <2"`
-		case "ranges-deno-writes":
-			// New z ranges overlap, so the order deno meets them in
-			// picks the versions; ranges-over-locked-versions covers the
-			// same forms.
-			sc.why = "deno's order decides which z it takes"
 		case "peers-optional-joins":
 			// x joins as op's optional peer: op@1.0.0 becomes op@1.0.0_x@1.0.0.
 			sc.why = "deno resolves the peers of x again"
