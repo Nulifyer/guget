@@ -100,6 +100,28 @@ func TestSettleBulkHoldsTheReferencesOfAHeldMove(t *testing.T) {
 	}
 }
 
+// A project does not move past one that references it, also when that one
+// moves to an older version, such as its property's, or does not move at all.
+func TestSettleBulkHoldsWhatPassesAReferencingProject(t *testing.T) {
+	lib := func(name, at string) BulkMove {
+		m := bulk(name, "4.0.0", []string{"Lib"})
+		m.At, m.Referencing, m.ReferencingAt = "1.0.0", []string{"App"}, []string{at}
+		return m
+	}
+	moves := []BulkMove{lib("Core", "1.0.0"), bulk("Core", "2.0.0", []string{"App"}), lib("Json", "3.0.0"), lib("Log", "4.0.0"), lib("Other", "")}
+	got := SettleBulk(moves)
+	for i, want := range map[int]string{0: "2.0.0", 2: "3.0.0"} {
+		if b := got[i]; b == nil || !b.Stays || b.Project != "App" || b.Requested != want {
+			t.Errorf("%s in Lib: %+v, want it to stay for App at %s", moves[i].Package, b, want)
+		}
+	}
+	for _, i := range []int{1, 3, 4} {
+		if got[i] != nil {
+			t.Errorf("%s in %s stays: %+v", moves[i].Package, moves[i].Projects[0], *got[i])
+		}
+	}
+}
+
 // A move that clashes with one going ahead stays, and what needs it stays
 // with it; one that clashes with a move held back goes.
 func TestSettleBulkHoldsBackAClash(t *testing.T) {

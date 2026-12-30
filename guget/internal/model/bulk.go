@@ -23,9 +23,11 @@ type BulkMove struct {
 	// At is the version Projects are at, which they keep when the move is
 	// held back; empty when unknown. Referencing are the projects that
 	// build against one of Projects, directly or through others (NuGet's
-	// ProjectReference).
-	At          string
-	Referencing []string
+	// ProjectReference), and ReferencingAt, when known, the version of Package
+	// each is at without a move of the run, or empty.
+	At            string
+	Referencing   []string
+	ReferencingAt []string
 	// Clashes are the moves of the same run this one cannot go along with.
 	Clashes []Clash
 }
@@ -44,14 +46,22 @@ type Clash struct {
 // the minimum. Otherwise it is held back, and so, in turn, is every move
 // whose need only that move met, until nothing changes. Each project is
 // settled on its own: a move held back in one project holds back nothing in
-// another, except that a project held back keeps the projects it builds
-// against from moving its package past the version it stays at: restore
-// would refuse that (NuGet's NU1605), so such a move is held back too
-// (Blocker.Stays). A move that clashes with one that goes ahead stays as
-// well. It returns, for each move, the need that held it back,
-// or nil when it goes ahead. The moves may be of several ecosystems.
+// another, except that no project moves a package past the version a project
+// that builds against it ends at: restore would refuse that (NuGet's NU1605),
+// so such a move is held back too (Blocker.Stays). A move that clashes with one
+// that goes ahead stays as well. It returns, for each move, the need that held
+// it back, or nil when it goes ahead. The moves may be of several ecosystems.
 func SettleBulk(moves []BulkMove) []*Blocker {
 	held := make([]*Blocker, len(moves))
+	sets := map[place][]int{} // the moves of each package in each project
+	if slices.ContainsFunc(moves, func(m BulkMove) bool { return len(m.Referencing) > 0 }) {
+		for i, move := range moves {
+			for _, project := range move.Projects {
+				at := place{move.Ecosystem, project, nameKey(move.Ecosystem, move.Package)}
+				sets[at] = append(sets[at], i)
+			}
+		}
+	}
 	for {
 		// What the moves still going ahead set, per project and package.
 		set := map[string][]string{}
@@ -86,7 +96,7 @@ func SettleBulk(moves []BulkMove) []*Blocker {
 			if held[i] != nil || len(move.Referencing) == 0 {
 				continue
 			}
-			if stays := stayingReferrer(moves, held, move); stays != nil {
+			if stays := lowerReferrer(moves, held, sets, move); stays != nil {
 				held[i] = stays
 				changed = true
 			}
@@ -109,20 +119,30 @@ func SettleBulk(moves []BulkMove) []*Blocker {
 	}
 }
 
-// stayingReferrer is the reason move must stay too: a move of the same
-// package held back in a project that builds against move's, which stays
-// at an older version than move.To; nil when there is none.
-func stayingReferrer(moves []BulkMove, held []*Blocker, move BulkMove) *Blocker {
-	for j, other := range moves {
-		if held[j] == nil || other.At == "" || other.Ecosystem != move.Ecosystem || nameKey(other.Ecosystem, other.Package) != nameKey(move.Ecosystem, move.Package) {
-			continue
+// lowerReferrer is the reason move must stay too: a project that builds
+// against move's and ends at an older version of the package than move.To,
+// with the moves not held back; nil when there is none.
+func lowerReferrer(moves []BulkMove, held []*Blocker, sets map[place][]int, move BulkMove) *Blocker {
+	lower := func(project, at string) *Blocker {
+		if at == "" || !ecosystem.Newer(move.Versioning, move.To, at) {
+			return nil
 		}
-		if !ecosystem.Newer(move.Versioning, move.To, other.At) {
-			continue
+		return &Blocker{Name: move.Package, Requested: at, Project: project, Stays: true}
+	}
+	for i, project := range move.Referencing {
+		setters := sets[place{move.Ecosystem, project, nameKey(move.Ecosystem, move.Package)}]
+		for _, j := range setters {
+			at := moves[j].To
+			if held[j] != nil {
+				at = moves[j].At
+			}
+			if by := lower(project, at); by != nil {
+				return by
+			}
 		}
-		for _, project := range other.Projects {
-			if slices.Contains(move.Referencing, project) {
-				return &Blocker{Name: move.Package, Requested: other.At, Project: project, Stays: true}
+		if len(setters) == 0 && i < len(move.ReferencingAt) {
+			if by := lower(project, move.ReferencingAt[i]); by != nil {
+				return by
 			}
 		}
 	}
@@ -165,12 +185,26 @@ func bulkMovesOf(ws *Workspace, sharers *sharers, refs []Ref, to []string, every
 		for _, p := range ws.Projects {
 			if p.Ecosystem == ref.Project.Ecosystem && slices.ContainsFunc(moves[i].Projects, func(m string) bool { return slices.Contains(p.References, m) }) {
 				moves[i].Referencing = append(moves[i].Referencing, p.Manifest)
+				at := ""
+				if everyProject { // an update of some projects can leave the others lower
+					at = currentIn(p, moves[i].Package)
+				}
+				moves[i].ReferencingAt = append(moves[i].ReferencingAt, at)
 			}
 		}
 	}
 	sharedNeeds(refs, moves)
 	findClashes(ws, sharers, refs, moves)
 	return moves
+}
+
+// currentIn is the version p has the package name at, or "".
+func currentIn(p *Project, name string) string {
+	at := slices.IndexFunc(p.Dependencies, func(d ecosystem.Dependency) bool { return SamePackage(p.Ecosystem, d.Name, name) })
+	if at < 0 {
+		return ""
+	}
+	return CurrentVersion(Ref{p, at})
 }
 
 // findClashes sets the Clashes of moves. Needs compare each move with what
