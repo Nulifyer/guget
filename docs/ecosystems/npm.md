@@ -649,6 +649,8 @@ Guget leaves `package-lock.json` to the restore when:
 - an override changes a root dependency (npm's `EOVERRIDE`);
 - `.npmrc` sets `legacy-peer-deps`;
 - a workspace is not in the lockfile yet;
+- peer dependencies keep replacing each other, so the tree never settles; `npm
+  install` can run forever on such a project;
 - a registry does not answer, or npm would refuse the tree (`ERESOLVE`), also
   without the old entries of the edited packages.
 

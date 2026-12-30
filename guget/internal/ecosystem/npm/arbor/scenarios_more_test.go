@@ -17,6 +17,10 @@ func init() {
 		}
 		scenarios = append(scenarios, randomScenario(uint64(seed)))
 	}
+	// A peer and a dependency resolved in one step, in npm's order.
+	for _, seed := range []uint64{2681, 3271, 4918} {
+		scenarios = append(scenarios, randomScenario(seed))
+	}
 	// npm install with nothing changed still recomputes the flags and
 	// drops what is extraneous: these lockfiles of npm's own first install
 	// change on a rerun.

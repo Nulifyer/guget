@@ -54,6 +54,8 @@ type builder struct {
 
 	queue []*Node
 	seen  map[*Node]bool
+	// visits counts the steps of each package at each place.
+	visits map[string]int
 
 	mu        sync.Mutex
 	docs      map[string]*docResult
@@ -78,7 +80,7 @@ type builder struct {
 // --package-lock-only (or npm update with req.Update) does, and writes the
 // lockfile in the format f.
 func Build(ctx context.Context, reg Registry, tree *Tree, req Request, f Format) (Result, error) {
-	b := &builder{ctx: ctx, reg: reg, tree: tree, req: req, seen: map[*Node]bool{},
+	b := &builder{ctx: ctx, reg: reg, tree: tree, req: req, seen: map[*Node]bool{}, visits: map[string]int{},
 		docs: map[string]*docResult{}, manifests: map[string]*manifestResult{}, failed: map[string]bool{}, aheadSem: make(chan struct{}, 16),
 		virtualRoots: map[*Node]*Node{}, peerSetSource: map[*Node]*Node{}, explicit: map[*Edge]string{}}
 	before := Stringify(tree.commit(), swKeyOrder, f)
@@ -221,6 +223,12 @@ func (b *builder) pop() *Node {
 	return n
 }
 
+// maxVisits is how often one package at one place may be stepped before the
+// build is given up. Some peers replace each other forever, in npm too. A
+// build that ends steps a package once, or up to 4 times in 6,000 random
+// graphs. Tests change it.
+var maxVisits = 100
+
 func (b *builder) run() error {
 	for {
 		for len(b.queue) > 0 {
@@ -258,6 +266,10 @@ func (b *builder) step(n *Node) error {
 		return nil
 	}
 	b.seen[n] = true
+	at := n.Location() + "@" + n.Version()
+	if b.visits[at]++; b.visits[at] > maxVisits {
+		return unsupported("the tree does not settle: %s resolved %d times", at, maxVisits)
+	}
 	type task struct {
 		edge *Edge
 		dep  *Node
@@ -371,7 +383,9 @@ func findHoistableNode(root *Node, e *Edge) *Node {
 }
 
 // problemEdges are the edges of n to resolve again: missing or invalid
-// ones, and, for npm update, those on a named package.
+// ones, and, for npm update, those on a named package. They are in npm's
+// order, which decides what a peer finds in n's virtual root: resolving a
+// dependency first leaves it there.
 func (b *builder) problemEdges(n *Node) []*Edge {
 	bundled := map[string]bool{}
 	if !n.isTop() {
@@ -384,7 +398,7 @@ func (b *builder) problemEdges(n *Node) []*Edge {
 		}
 	}
 	var out []*Edge
-	for _, e := range sortedEdges(n) {
+	for _, e := range loadedEdges(n) {
 		if bundled[e.Name] {
 			continue
 		}

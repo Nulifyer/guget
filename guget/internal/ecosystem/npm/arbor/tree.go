@@ -46,6 +46,9 @@ type Edge struct {
 	// could have given it.
 	ov []*overrideSet
 	To *Node
+	// at is the edge's place in the order loadEdges adds them, in which npm
+	// resolves them.
+	at int
 	// PeerConflicted marks a peer edge npm gave up on: a warning, not a
 	// problem to solve again.
 	PeerConflicted bool
@@ -346,11 +349,15 @@ func (n *Node) loadEdges(dev bool) {
 			if keep != nil && !keep(name) {
 				continue
 			}
-			if cur := n.EdgesOut[name]; cur != nil && cur.Type == edgeWorkspace {
-				continue
+			at := len(n.EdgesOut)
+			if cur := n.EdgesOut[name]; cur != nil {
+				if cur.Type == edgeWorkspace {
+					continue
+				}
+				at = cur.at
 			}
 			spec := specs[name]
-			n.EdgesOut[name] = &Edge{From: n, Name: name, Spec: spec, rawSpec: spec, Type: typ}
+			n.EdgesOut[name] = &Edge{From: n, Name: name, Spec: spec, rawSpec: spec, Type: typ, at: at}
 		}
 	}
 	meta := n.Pkg.Obj("peerDependenciesMeta")
@@ -621,6 +628,13 @@ func sortedEdges(n *Node) []*Edge {
 		out = append(out, e)
 	}
 	slices.SortFunc(out, func(a, b *Edge) int { return LocaleCompare(a.Name, b.Name) })
+	return out
+}
+
+// loadedEdges is n's edges in the order loadEdges adds them: peers first.
+func loadedEdges(n *Node) []*Edge {
+	out := sortedEdges(n)
+	slices.SortStableFunc(out, func(a, b *Edge) int { return a.at - b.at })
 	return out
 }
 

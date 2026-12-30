@@ -360,7 +360,7 @@ func (b *builder) placeDep(edge *Edge, dep *Node, parent *placeDep) (*placeDep, 
 			}
 		}
 	}
-	for _, pe := range sortedEdges(placed) {
+	for _, pe := range loadedEdges(placed) {
 		if pe.valid() || !pe.peer() || pe.PeerConflicted {
 			continue
 		}

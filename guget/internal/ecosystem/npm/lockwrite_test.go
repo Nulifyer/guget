@@ -341,3 +341,27 @@ func TestWriteLockRemovesOldEntriesNpmRefuses(t *testing.T) {
 		})
 	}
 }
+
+// npm resolves this tree forever: a peers on p 2, and the c it brings in on
+// p 3. The lockfile is left to restore with the reason, and no lockfile.
+func TestWriteLockLeavesATreeThatDoesNotSettle(t *testing.T) {
+	registry := []fakePkg{
+		fpkg("top", rel("1.0.0", 0).with("a", "~1.0.0")),
+		fpkg("a", rel("1.0.0", 0).with("c", "~3.0.0").peers("p", "2.x")),
+		fpkg("c", rel("3.0.0", 0).peers("p", "^3.1.0")),
+		fpkg("p", rel("2.0.0", 0), rel("3.1.0", 0)),
+	}
+	const before, after = `{"name":"app","version":"1.0.0"}`, `{"name":"app","version":"1.0.0","dependencies":{"top":"^1.0.0"}}`
+	dir := t.TempDir()
+	writeScenarioFiles(t, dir, map[string]string{"package.json": before,
+		"package-lock.json": `{"name":"app","version":"1.0.0","lockfileVersion":3,"requires":true,"packages":{"":{"name":"app","version":"1.0.0"}}}`})
+	a := New(Options{HTTP: handlerDoer{newFakeNpm(fakeRegistryURL, registry...)}, Home: t.TempDir(), Env: envMap(map[string]string{"npm_config_registry": fakeRegistryURL})})
+	changes := []edit.Change{{Path: filepath.Join(dir, "package.json"), Before: []byte(before), After: []byte(after)}}
+	change, held, ok, why, err := a.WriteLock(context.Background(), filepath.Join(dir, "package-lock.json"), changes, []ecosystem.LockMove{{Name: "top", Version: "1.0.0"}})
+	if err != nil || ok || !strings.HasPrefix(why, "the tree does not settle: node_modules/") {
+		t.Errorf("ok %v, why %q, err %v", ok, why, err)
+	}
+	if change.Path != "" || change.After != nil || len(held) > 0 {
+		t.Errorf("a lockfile was written: %q, held %v", change.After, held)
+	}
+}
