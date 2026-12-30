@@ -437,7 +437,7 @@ func (pd *placeDep) conflictError() error {
 	if cur != nil {
 		msg += fmt.Sprintf(", and %s@%s is in the way", cur.Name, cur.Version())
 	}
-	return fmt.Errorf("could not resolve the dependency tree: %s (npm's ERESOLVE)", msg)
+	return fmt.Errorf("%w: %s (npm's ERESOLVE)", ErrPeerConflict, msg)
 }
 
 func (pd *placeDep) allChildren() []*placeDep {

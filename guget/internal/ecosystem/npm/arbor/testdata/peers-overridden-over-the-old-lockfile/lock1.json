@@ -1,0 +1,80 @@
+{
+  "name": "app",
+  "version": "1.0.0",
+  "lockfileVersion": 3,
+  "requires": true,
+  "packages": {
+    "": {
+      "name": "app",
+      "version": "1.0.0",
+      "devDependencies": {
+        "a-parser": "^6.0.0",
+        "a-plugin": "^6.0.0",
+        "hooks": "^4.0.0",
+        "lint": "^10.0.0"
+      }
+    },
+    "node_modules/a-parser": {
+      "version": "6.0.0",
+      "resolved": "http://registry.test/a-parser/-/a-parser-6.0.0.tgz",
+      "integrity": "sha512-OfD8jahKc+nGuIdwOmN+zzlQ0kQksoQvASFYMpSJsEHSn/dum74xvWnxMcessckOc0vjoDAohK1SXRUZdI+4BQ==",
+      "dev": true,
+      "license": "MIT",
+      "peerDependencies": {
+        "lint": "^8.0.0"
+      }
+    },
+    "node_modules/a-plugin": {
+      "version": "6.0.0",
+      "resolved": "http://registry.test/a-plugin/-/a-plugin-6.0.0.tgz",
+      "integrity": "sha512-fBJOpdQfHtXwH65IaJTrL7KcJhGoLSGB42whXRXB5XIm8dYAyBw/WI5j4MTQC1JJtdTf4yvGG6BvWFfT4TVumA==",
+      "dev": true,
+      "license": "MIT",
+      "dependencies": {
+        "ms": "^1.0.0",
+        "utils": "^6.0.0"
+      },
+      "peerDependencies": {
+        "a-parser": "^6.0.0",
+        "lint": "^8.0.0"
+      }
+    },
+    "node_modules/a-plugin/node_modules/utils": {
+      "version": "6.0.0",
+      "resolved": "http://registry.test/utils/-/utils-6.0.0.tgz",
+      "integrity": "sha512-oYHOmkLTsR3WN7Scalv0uUsIP0QFkaZ0YHD/4a5Bvj+zV+J5EcY+fK192HNIncZdj7VDg6OYDIynWaqoA+Cj9g==",
+      "dev": true,
+      "license": "MIT",
+      "peerDependencies": {
+        "lint": "^8.0.0"
+      }
+    },
+    "node_modules/hooks": {
+      "version": "4.0.0",
+      "resolved": "http://registry.test/hooks/-/hooks-4.0.0.tgz",
+      "integrity": "sha512-8tGvG0CYC8n8gcMGHJSBOCzo+imstpSZNxISIc1173arOK81xKby1rUdBollz2mu0xyrm+6ntj+h177btOLT9A==",
+      "dev": true,
+      "license": "MIT",
+      "peerDependencies": {
+        "lint": "^8.0.0"
+      }
+    },
+    "node_modules/lint": {
+      "version": "10.0.0",
+      "resolved": "http://registry.test/lint/-/lint-10.0.0.tgz",
+      "integrity": "sha512-e+LVISIfqRn7i5fiDwG2t0zJCcJZWKYvsr8WntNMLlMs1OBfDiEU35XnyzpxtO3poLmWGN5mEyktLwsLdlf7Fw==",
+      "dev": true,
+      "license": "MIT",
+      "dependencies": {
+        "ms": "^1.0.0"
+      }
+    },
+    "node_modules/ms": {
+      "version": "1.0.0",
+      "resolved": "http://registry.test/ms/-/ms-1.0.0.tgz",
+      "integrity": "sha512-sHsmy3L8Z5trej1apJawZp7LFp9AxKFEN7KTopXmm4MOwxqV3hnZCmcTqZn3aQAI2bDcAEys3X1ppKLM8vLL4w==",
+      "dev": true,
+      "license": "MIT"
+    }
+  }
+}

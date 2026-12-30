@@ -14,16 +14,17 @@ func TestEstimateMatchesNpm(t *testing.T) {
 		reruns = "npm changes its own lockfile when it runs again; guget reads the one there is"
 	)
 	estimatetest.Run(t, arbor.RecordedLocks(estimatetest.Document), map[string]string{
-		"overrides-nested-*/outdated":                    below,
-		"overrides-versioned-key-with-children/outdated": "npm leaves out the override of a version it installs in another range",
-		"overrides-plain-in-a-workspace/outdated":        "npm install does not apply a changed override to a workspace's packages; guget says so",
-		"random-10/outdated":                             nests,
-		"random-29/no-lockfile":                          nests,
-		"random-35/no-lockfile":                          nests,
-		"random-37/outdated":                             nests,
-		"random-38/no-lockfile":                          nests,
-		"rerun-random-*/no-lockfile":                     nests,
-		"random-29/outdated":                             reruns,
-		"rerun-random-*/outdated":                        reruns,
+		"overrides-nested-*/outdated":                     below,
+		"overrides-versioned-key-with-children/outdated":  "npm leaves out the override of a version it installs in another range",
+		"overrides-plain-in-a-workspace/outdated":         "npm install does not apply a changed override to a workspace's packages; guget says so",
+		"peers-overridden-over-the-old-lockfile/outdated": "npm overrides a peer the old lockfile leaves unmet; the estimate gives it its own copy",
+		"random-10/outdated":                              nests,
+		"random-29/no-lockfile":                           nests,
+		"random-35/no-lockfile":                           nests,
+		"random-37/outdated":                              nests,
+		"random-38/no-lockfile":                           nests,
+		"rerun-random-*/no-lockfile":                      nests,
+		"random-29/outdated":                              reruns,
+		"rerun-random-*/outdated":                         reruns,
 	})
 }

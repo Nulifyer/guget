@@ -225,6 +225,9 @@ type scenario struct {
 	// ("" for the root), one command for each; after is then what npm
 	// leaves in package.json.
 	install map[string][]string
+	// reinstall has the dependencies by directory that npm uninstall removes
+	// before npm install of after, which npm refuses over the old lockfile.
+	reinstall map[string][]string
 	// lockfileVersion makes npm write that version at stage 0.
 	lockfileVersion int
 	// refuses is the why the builder gives for leaving stage 1 to npm.

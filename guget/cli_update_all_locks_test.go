@@ -542,3 +542,25 @@ func serveGoModules(t *testing.T, mods, latest map[string]string) {
 	t.Setenv("GOSUMDB", "off")
 	t.Setenv("GOENV", "off")
 }
+
+// A package whose peers' declared ranges do not reach its new version is held
+// before the lockfile is asked for: update of it alone writes nothing.
+func TestCLIUpdateAloneHeldByPeersKeepsTheLockfile(t *testing.T) {
+	npmRegistryWith(t, peerDocs{
+		"lint":   {{"8.0.0", ""}, {"10.0.0", ""}},
+		"plugin": {{"6.0.0", `"lint":"^8.0.0"`}, {"8.0.0", `"lint":"^8.5.0 || ^10.0.0"`}},
+	})
+	root := t.TempDir()
+	manifest, lock := filepath.Join(root, "package.json"), filepath.Join(root, "package-lock.json")
+	before := `{"name":"web","devDependencies":{"lint":"^8.0.0","plugin":"^6.0.0"}}`
+	locked := `{"name":"web","lockfileVersion":3,"requires":true,"packages":{"":{"name":"web","devDependencies":{"lint":"^8.0.0","plugin":"^6.0.0"}},"node_modules/lint":{"version":"8.0.0","dev":true},"node_modules/plugin":{"version":"6.0.0","dev":true,"peerDependencies":{"lint":"^8.0.0"}}}}`
+	mustWriteFile(t, manifest, before)
+	mustWriteFile(t, lock, locked)
+	code, _, stderr := runHermetic(t, "update", "lint", "--project", root)
+	if code != 4 || !strings.Contains(stderr, "plugin 6.0.0 -> 8.0.0") {
+		t.Errorf("code %d, want 4 naming plugin: %s", code, stderr)
+	}
+	if readFile(t, manifest) != before || readFile(t, lock) != locked {
+		t.Errorf("files changed:\n%s\n%s", readFile(t, manifest), readFile(t, lock))
+	}
+}

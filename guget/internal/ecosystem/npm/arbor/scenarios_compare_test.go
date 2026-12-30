@@ -75,6 +75,9 @@ func TestScenariosRoundTrip(t *testing.T) {
 
 func TestScenariosMatchNpm(t *testing.T) {
 	for _, sc := range scenarios {
+		if sc.reinstall != nil {
+			continue // TestReinstallMatchesNpm
+		}
 		t.Run(sc.name, func(t *testing.T) {
 			after := sc.after
 			if after == "" {

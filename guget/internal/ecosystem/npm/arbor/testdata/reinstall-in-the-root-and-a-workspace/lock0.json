@@ -1,0 +1,135 @@
+{
+  "name": "app",
+  "version": "1.0.0",
+  "lockfileVersion": 3,
+  "requires": true,
+  "packages": {
+    "": {
+      "name": "app",
+      "version": "1.0.0",
+      "workspaces": [
+        "w",
+        "x"
+      ],
+      "dependencies": {
+        "http": "^1.0.0"
+      },
+      "devDependencies": {
+        "a-parser": "^6.0.0",
+        "a-plugin": "^6.0.0",
+        "hooks": "^4.0.0",
+        "lint": "^8.0.0"
+      }
+    },
+    "node_modules/a-parser": {
+      "version": "6.0.0",
+      "resolved": "http://registry.test/a-parser/-/a-parser-6.0.0.tgz",
+      "integrity": "sha512-OfD8jahKc+nGuIdwOmN+zzlQ0kQksoQvASFYMpSJsEHSn/dum74xvWnxMcessckOc0vjoDAohK1SXRUZdI+4BQ==",
+      "dev": true,
+      "license": "MIT",
+      "peerDependencies": {
+        "lint": "^8.0.0"
+      }
+    },
+    "node_modules/a-plugin": {
+      "version": "6.0.0",
+      "resolved": "http://registry.test/a-plugin/-/a-plugin-6.0.0.tgz",
+      "integrity": "sha512-fBJOpdQfHtXwH65IaJTrL7KcJhGoLSGB42whXRXB5XIm8dYAyBw/WI5j4MTQC1JJtdTf4yvGG6BvWFfT4TVumA==",
+      "dev": true,
+      "license": "MIT",
+      "dependencies": {
+        "ms": "^1.0.0",
+        "utils": "^6.0.0"
+      },
+      "peerDependencies": {
+        "a-parser": "^6.0.0",
+        "lint": "^8.0.0"
+      }
+    },
+    "node_modules/hooks": {
+      "version": "4.0.0",
+      "resolved": "http://registry.test/hooks/-/hooks-4.0.0.tgz",
+      "integrity": "sha512-8tGvG0CYC8n8gcMGHJSBOCzo+imstpSZNxISIc1173arOK81xKby1rUdBollz2mu0xyrm+6ntj+h177btOLT9A==",
+      "dev": true,
+      "license": "MIT",
+      "peerDependencies": {
+        "lint": "^8.0.0"
+      }
+    },
+    "node_modules/http": {
+      "version": "1.0.0",
+      "resolved": "http://registry.test/http/-/http-1.0.0.tgz",
+      "integrity": "sha512-9MaFlPgc8SKLq/kW/uIqrBRzpJXlRb5W0hqrEDbkKIKvMgsnaqOcGB8eJVDyn6YB1PzFu562uQ+aatALZYqGxw==",
+      "license": "MIT",
+      "dependencies": {
+        "ms": "^1.0.0"
+      }
+    },
+    "node_modules/lint": {
+      "version": "8.0.0",
+      "resolved": "http://registry.test/lint/-/lint-8.0.0.tgz",
+      "integrity": "sha512-UnmBhm8DX/7GJS7MhWeSZZV5bY2ZXCnWrqsbTcKa8p6KM67hu5NSptz/ZKuQuwuostmKnEV2QcjIC3kaZ3tFnQ==",
+      "dev": true,
+      "license": "MIT",
+      "dependencies": {
+        "ms": "^1.0.0",
+        "old": "^1.0.0"
+      }
+    },
+    "node_modules/ms": {
+      "version": "1.0.0",
+      "resolved": "http://registry.test/ms/-/ms-1.0.0.tgz",
+      "integrity": "sha512-sHsmy3L8Z5trej1apJawZp7LFp9AxKFEN7KTopXmm4MOwxqV3hnZCmcTqZn3aQAI2bDcAEys3X1ppKLM8vLL4w==",
+      "license": "MIT"
+    },
+    "node_modules/old": {
+      "version": "1.0.0",
+      "resolved": "http://registry.test/old/-/old-1.0.0.tgz",
+      "integrity": "sha512-7Poow9KOJBIhhwyaIu9DaG8suFiDZtPBN0rh+6SVYqfmo4vKZePoZjJleIdAehs4KGy1UhRyzk6DDdmWPatsCA==",
+      "dev": true,
+      "license": "MIT"
+    },
+    "node_modules/solo": {
+      "version": "1.0.0",
+      "resolved": "http://registry.test/solo/-/solo-1.0.0.tgz",
+      "integrity": "sha512-7jl5zmPXo/6PQti6wEWhFJNpgd0ubKzZBMP4Kc6M8r5/xqPYo9kZ3cED9gdBTETe3p7+5neypC1fmWJS1Jz5Rg==",
+      "license": "MIT",
+      "dependencies": {
+        "ms": "^1.0.0"
+      }
+    },
+    "node_modules/utils": {
+      "version": "6.0.0",
+      "resolved": "http://registry.test/utils/-/utils-6.0.0.tgz",
+      "integrity": "sha512-oYHOmkLTsR3WN7Scalv0uUsIP0QFkaZ0YHD/4a5Bvj+zV+J5EcY+fK192HNIncZdj7VDg6OYDIynWaqoA+Cj9g==",
+      "dev": true,
+      "license": "MIT",
+      "peerDependencies": {
+        "lint": "^8.0.0"
+      }
+    },
+    "node_modules/w": {
+      "resolved": "w",
+      "link": true
+    },
+    "node_modules/x": {
+      "resolved": "x",
+      "link": true
+    },
+    "w": {
+      "version": "1.0.0",
+      "devDependencies": {
+        "a-parser": "^6.0.0",
+        "a-plugin": "^6.0.0",
+        "hooks": "^4.0.0",
+        "lint": "^8.0.0"
+      }
+    },
+    "x": {
+      "version": "1.0.0",
+      "dependencies": {
+        "solo": "^1.0.0"
+      }
+    }
+  }
+}

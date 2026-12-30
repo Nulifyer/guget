@@ -1,0 +1,26 @@
+npm error code ERESOLVE
+npm error ERESOLVE could not resolve
+npm error
+npm error While resolving: app@1.0.0
+npm error Found: lint@8.0.0
+npm error node_modules/lint
+npm error   dev lint@"^10.0.0" from the root project
+npm error   peer lint@"^8.0.0" from hooks@4.0.0
+npm error   node_modules/hooks
+npm error     dev hooks@"^4.0.0" from the root project
+npm error
+npm error Could not resolve dependency:
+npm error dev a-parser@"^8.0.0" from the root project
+npm error
+npm error Conflicting peer dependency: lint@10.0.0
+npm error node_modules/lint
+npm error   peer lint@"^8.5.0 || ^10.0.0" from a-parser@8.0.0
+npm error   node_modules/a-parser
+npm error     dev a-parser@"^8.0.0" from the root project
+npm error
+npm error Fix the upstream dependency conflict, or retry this command with --force or --legacy-peer-deps to accept an incorrect (and potentially broken) dependency resolution.
+npm error
+npm error
+npm error For a full report see:
+npm error /tmp/npm-cache/_logs/2026-12-30T02_34_40_354Z-eresolve-report.txt
+npm error A complete log of this run can be found in: /tmp/npm-cache/_logs/2026-12-30T02_34_40_354Z-debug-0.log

@@ -564,7 +564,7 @@ func peerConflict(e, other *Edge) error {
 	if other != nil {
 		msg += fmt.Sprintf(", but the project wants %s@%s", other.Name, other.Spec)
 	}
-	return fmt.Errorf("could not resolve the dependency tree: %s (npm's ERESOLVE)", msg)
+	return fmt.Errorf("%w: %s (npm's ERESOLVE)", ErrPeerConflict, msg)
 }
 
 // nodeFromSpec is a new node for name from the registry: version when

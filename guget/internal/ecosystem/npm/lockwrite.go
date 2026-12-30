@@ -14,6 +14,7 @@ import (
 	"github.com/nulifyer/guget/internal/ecosystem/fetch"
 	"github.com/nulifyer/guget/internal/ecosystem/npm/arbor"
 	"github.com/nulifyer/guget/internal/edit"
+	"github.com/nulifyer/guget/internal/logging"
 )
 
 var _ ecosystem.LockWriter = (*Adapter)(nil)
@@ -108,7 +109,9 @@ func (a *Adapter) WriteLock(ctx context.Context, lockfile string, changes []edit
 // writePackageLock writes package-lock.json (or npm-shrinkwrap.json) as
 // npm install --package-lock-only would, with moves made as npm update
 // makes them, or for a version picked as npm install NAME@VERSION does
-// (arbor). It asks the registries .npmrc configures, for each
+// (arbor). When only the old lockfile stands in the way of an edit (npm's
+// ERESOLVE), it writes what npm uninstall of the edited dependencies and
+// npm install of them again leave (arbor.Reinstall). It asks the registries .npmrc configures, for each
 // package's document and the manifest of each version it picks, and runs
 // no npm. A lockfile older than version 2, a dependency from git, a
 // tarball, or a directory that has to be resolved again, overrides whose
@@ -194,7 +197,22 @@ func writePackageLock(ctx context.Context, a *Adapter, lockfile string, content 
 		return nil, nil, false, "legacy-peer-deps is set", nil
 	}
 	reg := &lockRegistry{c: a.client, cfg: cfg}
-	res, err := arbor.Build(ctx, reg, tree, req, arbor.DetectFormat(rootData))
+	format := arbor.DetectFormat(rootData)
+	res, err := arbor.Build(ctx, reg, tree, req, format)
+	if errors.Is(err, arbor.ErrPeerConflict) {
+		// npm refuses the old lockfile, not always the new versions.
+		load := func(lock *arbor.Object) (*arbor.Tree, error) {
+			t, err := arbor.Load(lock, rootPkg, workspaces)
+			if err == nil {
+				t.Folder = folderName(dir)
+			}
+			return t, err
+		}
+		if again, names, retryErr := arbor.Reinstall(ctx, reg, lock, load, req, format); retryErr == nil && len(names) > 0 {
+			res, err = again, nil
+			logging.Info("%s: old entries removed to resolve: %s", filepath.Base(lockfile), strings.Join(names, ", "))
+		}
+	}
 	if errors.Is(err, arbor.ErrUnsupported) {
 		return nil, nil, false, unsupportedWhy(err), nil
 	}

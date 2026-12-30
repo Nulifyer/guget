@@ -155,6 +155,23 @@ func recordScenario(t *testing.T, sc scenario) {
 		args = append([]string{"update"}, sc.update...)
 		args = append(args, "--no-save")
 	}
+	if sc.reinstall != nil {
+		if out, ok := runNpm(t, dir, registry, args...); ok || !strings.Contains(out, "ERESOLVE") {
+			t.Fatalf("npm does not refuse the edit over the old lockfile:\n%s", out)
+		}
+		writeProject(t, dir, sc.pkg, sc.workspaces)
+		for _, ws := range slices.Sorted(maps.Keys(sc.reinstall)) {
+			rm := append([]string{"uninstall"}, sc.reinstall[ws]...)
+			if ws != "" {
+				rm = append(rm, "-w", ws)
+			}
+			if out, ok := runNpm(t, dir, registry, rm...); !ok {
+				t.Fatalf("npm uninstall:\n%s", out)
+			}
+		}
+		writeProject(t, dir, after, sc.workspaces)
+		writeProject(t, dir, after, sc.afterWorkspace)
+	}
 	out, ok = runNpm(t, dir, registry, args...)
 	if !ok {
 		if err := os.WriteFile(filepath.Join(golden, "error.txt"), []byte(out), 0o644); err != nil {

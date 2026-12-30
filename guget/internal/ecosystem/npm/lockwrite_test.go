@@ -12,7 +12,9 @@ import (
 	"testing"
 
 	"github.com/nulifyer/guget/internal/ecosystem"
+	"github.com/nulifyer/guget/internal/ecosystem/npm/arbor"
 	"github.com/nulifyer/guget/internal/edit"
+	"github.com/nulifyer/guget/internal/logging"
 )
 
 // lockRegistryServer serves left-pad 1.0.0, 1.1.0 and 2.0.0 with tarballs,
@@ -261,5 +263,81 @@ func TestWriteLockKeepsFileDependencyAndFolderName(t *testing.T) {
 	}
 	if !strings.Contains(got, "\"version\": \"0.0.0\",\n      \"dev\": true\n") {
 		t.Errorf("the file: dependency lost its dev flag:\n%s", got)
+	}
+}
+
+// An edit npm refuses only because of the old lockfile is written, with one
+// info line in the log: the edited packages go to the versions asked for, an
+// unrelated one stays locked unless the same run moves it. An edit whose own
+// versions do not fit together is left to npm, with npm's reason and no line.
+func TestWriteLockRemovesOldEntriesNpmRefuses(t *testing.T) {
+	registry := []fakePkg{
+		fpkg("lint", rel("8.0.0", 0), rel("10.0.0", 0)),
+		fpkg("a-plugin", rel("6.0.0", 0).peers("lint", "^8.0.0", "a-parser", "^6.0.0").with("utils", "^6.0.0"), rel("8.0.0", 0).peers("lint", "^8.5.0 || ^10.0.0", "a-parser", "^8.0.0").with("utils", "^8.0.0")),
+		fpkg("a-parser", rel("6.0.0", 0).peers("lint", "^8.0.0"), rel("8.0.0", 0).peers("lint", "^8.5.0 || ^10.0.0")),
+		fpkg("hooks", rel("4.0.0", 0).peers("lint", "^8.0.0"), rel("7.0.0", 0).peers("lint", "^8.0.0 || ^10.0.0")),
+		fpkg("utils", rel("6.0.0", 0).peers("lint", "^8.0.0"), rel("8.0.0", 0).peers("lint", "^8.5.0 || ^10.0.0")),
+		fpkg("http", rel("1.0.0", 0), rel("1.1.0", 0)),
+	}
+	lock, err := os.ReadFile(filepath.Join("arbor", "testdata", "reinstall-peers-that-move-together", "lock0.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	manifest := func(parser, plugin, hooks, lint string) string {
+		return fmt.Sprintf(`{"name":"app","version":"1.0.0","dependencies":{"http":"^1.0.0"},"devDependencies":{"a-parser":%q,"a-plugin":%q,"hooks":%q,"lint":%q}}`, parser, plugin, hooks, lint)
+	}
+	pin := func(name, version string) ecosystem.LockMove { return ecosystem.LockMove{Name: name, Version: version} }
+	moved := []ecosystem.LockMove{pin("a-parser", "8.0.0"), pin("a-plugin", "8.0.0"), pin("lint", "10.0.0")}
+	for _, tc := range []struct {
+		name, after string
+		moves       []ecosystem.LockMove
+		locked      map[string]string // nil when left to npm
+	}{
+		{"an unrelated package stays", manifest("^8.0.0", "^8.0.0", "^7.0.0", "^10.0.0"), append([]ecosystem.LockMove{pin("hooks", "7.0.0")}, moved...),
+			map[string]string{"a-parser": "8.0.0", "a-plugin": "8.0.0", "hooks": "7.0.0", "lint": "10.0.0", "utils": "8.0.0", "http": "1.0.0"}},
+		{"the run moves it too", manifest("^8.0.0", "^8.0.0", "^7.0.0", "^10.0.0"), append([]ecosystem.LockMove{pin("hooks", "7.0.0"), {Name: "http", Version: "1.1.0", Refresh: true}}, moved...),
+			map[string]string{"a-parser": "8.0.0", "hooks": "7.0.0", "lint": "10.0.0", "http": "1.1.0"}},
+		{"hooks 4 needs lint 8", manifest("^8.0.0", "^8.0.0", "^4.0.0", "^10.0.0"), moved, nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			saved := logging.Current()
+			t.Cleanup(func() { logging.Restore(saved) })
+			var log strings.Builder
+			logging.SetOutput(&log)
+			logging.SetLevel(logging.LevelInfo)
+			logging.SetColor(false)
+
+			dir := t.TempDir()
+			before := manifest("^6.0.0", "^6.0.0", "^4.0.0", "^8.0.0")
+			writeScenarioFiles(t, dir, map[string]string{"package.json": before, "package-lock.json": string(lock)})
+			a := New(Options{HTTP: handlerDoer{newFakeNpm(fakeRegistryURL, registry...)}, Home: t.TempDir(), Env: envMap(map[string]string{"npm_config_registry": fakeRegistryURL})})
+			changes := []edit.Change{{Path: filepath.Join(dir, "package.json"), Before: []byte(before), After: []byte(tc.after)}}
+			change, held, ok, why, err := a.WriteLock(context.Background(), filepath.Join(dir, "package-lock.json"), changes, tc.moves)
+			const line = "package-lock.json: old entries removed to resolve: "
+			if tc.locked == nil {
+				if ok || err == nil || !strings.Contains(err.Error(), "app wants a-parser@^8.0.0 (8.0.0), and a-parser@6.0.0 is in the way (npm's ERESOLVE)") {
+					t.Errorf("ok %v, why %q, err %v; want the first refusal", ok, why, err)
+				}
+				if strings.Contains(log.String(), line) {
+					t.Errorf("log:\n%s", log.String())
+				}
+				return
+			}
+			if err != nil || !ok || len(held) > 0 {
+				t.Fatalf("ok %v, why %q, held %v, err %v", ok, why, held, err)
+			}
+			got, err := arbor.ParseObject(change.After)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for name, want := range tc.locked {
+				if v := got.Obj("packages").Obj("node_modules/" + name).String("version"); v != want {
+					t.Errorf("%s is locked at %q, want %s", name, v, want)
+				}
+			}
+			if n := strings.Count(log.String(), line+"a-parser, a-plugin, hooks, lint\n"); n != 1 {
+				t.Errorf("the log has the line %d times:\n%s", n, log.String())
+			}
+		})
 	}
 }

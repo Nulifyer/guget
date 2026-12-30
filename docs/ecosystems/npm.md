@@ -649,7 +649,15 @@ Guget leaves `package-lock.json` to the restore when:
 - an override changes a root dependency (npm's `EOVERRIDE`);
 - `.npmrc` sets `legacy-peer-deps`;
 - a workspace is not in the lockfile yet;
-- a registry does not answer, or npm would refuse the tree (`ERESOLVE`).
+- a registry does not answer, or npm would refuse the tree (`ERESOLVE`), also
+  without the old entries of the edited packages.
+
+npm can refuse an edit only because of what the old `package-lock.json`
+holds, as when `eslint` and its plugins move across a major version together.
+Guget then writes what `npm uninstall` and `npm install` of the edited
+packages write. Packages the edit does not change keep their locked versions
+where npm would keep them. The log says it: `package-lock.json: old entries
+removed to resolve: eslint, eslint-plugin-react-hooks`.
 
 Guget writes `pnpm-lock.yaml` version 9.0 for projects that pin pnpm 9,
 10, 11, or 12 from 12.15.0, or pin no version. A release newer than the
