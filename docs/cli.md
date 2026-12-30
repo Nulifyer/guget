@@ -384,7 +384,7 @@ Package rows have these fields:
 | `global` | `true` for a `GlobalPackageReference`, which applies to every project importing its file. |
 | `privateAssets` | The reference's `PrivateAssets`, such as `All` for a global package, or `null`. |
 | `download` | `true` for a read-only `PackageDownload` row. Downloads are restore-only and not dependencies. |
-| `kind`, `role`, `via`, `versionRef`, `source` | Set for other ecosystems' rows and `null` for NuGet; see [other ecosystems](#other-ecosystems). |
+| `kind`, `role`, `via`, `versionRef`, `source` | Set for other ecosystems' rows and `null` for NuGet, except that a [`packages.config`](project-support.md#packagesconfig-projects) row has the `kind` `packages.config`, and the `role` `dev` for a development dependency; see [other ecosystems](#other-ecosystems). |
 
 These fields are `null`, or `[]` for arrays, until metadata is fetched:
 
@@ -2362,8 +2362,8 @@ guget update Example --project ./src --file App/App.csproj --version 2.0.0 --for
 | `130` | Interrupted. Check the current state before retrying a mutation. |
 
 Warnings about permanent conditions do not change the exit code. Examples are a
-restore-only source skipped by search and an unsupported package artifact such
-as `packages.config`.
+restore-only source skipped by search and a package file Guget does not read,
+such as a `packages.config` that no project uses.
 
 Codes each command can return besides 0, 1, and 130. Every command that
 accepts `--timeout` can also return 124.

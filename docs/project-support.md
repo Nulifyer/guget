@@ -359,8 +359,35 @@ projects work the same way: the edit, then `r` restores.
 | `PackageDownload` | Listed as read-only (`download: true`); it is restore-only and not a dependency. |
 | `Directory.Build.targets` declarations | Listed and edited where written. |
 | `packages.lock.json` | Written by Guget with the edit, as restore would; when Guget leaves it to restore, restore regenerates it, with `--force-evaluate` in locked mode. |
-| `packages.config`, `packages.<ProjectName>.config` | Detected as unsupported; Guget does not edit them. |
+| `packages.config`, `packages.<ProjectName>.config` beside a project | Listed as read-only, with versions, vulnerabilities, and deprecation; see [packages.config projects](#packagesconfig-projects). |
 | .NET tools | Manage through .NET tool commands; Guget's package commands target project references. |
+
+### packages.config projects
+
+Guget lists each package in the `packages.config` beside a project at the
+version written there. It judges newer versions against the project's
+framework, such as `v4.8` in `TargetFrameworkVersion`. An `allowedVersions`
+range counts as a [pinned range](cli.md#pinned-ranges), and a
+`developmentDependency` package has the role `dev`. As in NuGet,
+`packages.config` comes before `packages.<ProjectName>.config` when both are
+there.
+
+- Guget does not edit the file, so `update`, `add`, and `remove` refuse its
+  packages.
+- `why`, `graph`, and `T` show which listed package requires which, from the
+  package source. A required package that the file does not list is left out.
+  `list` does not warn of one, nor of a listed version outside the range
+  another package asks for.
+- `guget restore` leaves the project out and says so, because `dotnet restore`
+  does not restore `packages.config`. Use `nuget.exe restore` or Visual Studio.
+- NuGet ignores the file when the project is SDK-style, has a
+  `PackageReference`, or sets `RestoreProjectStyle` to `PackageReference`.
+  Guget then lists both sets. The `PackageReference` items stay editable, and
+  the project restores as usual. An older version in the ignored file can hold
+  back the same package in projects this one references.
+- Guget warns about a `packages.config` that no project uses, and does not read
+  it. If a file has an entry Guget cannot read, `list` shows the others, warns,
+  and exits 7.
 
 If ownership cannot be established or a write is refused, inspect the message and
 current project files. Do not assume a displayed editable flag proves that a

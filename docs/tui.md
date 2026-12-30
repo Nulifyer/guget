@@ -1358,8 +1358,9 @@ row is read-only when every declaration in it is.
 Examples are an npm `workspace:` link; a git, file, or URL dependency; a
 range with no single version to rewrite, such as `>=4.17.0 || ^3.0.0`; a Cargo path
 dependency; a Go module replaced with `replace`; a Gradle plugin applied from
-the build classpath; and a vendored library. `u` and `v` on such a row
-report `▲ Not updated:` or `▲ No version picker:`, the reason, and the way
+the build classpath; a package in a
+[`packages.config`](project-support.md#packagesconfig-projects); and a vendored
+library. `u` and `v` on such a row report `▲ Not updated:` or `▲ No version picker:`, the reason, and the way
 forward, for example `▲ Not updated: read-only, "github:stevemao/left-pad"
 does not name a registry version; edit src/client/package.json to change it`.
 `t` and `n` still work, since they only read.

@@ -153,6 +153,8 @@ ecosystem, and as in the TUI. For a script written against v1.12.0:
 | `add` to a project that has the package, itself or from an imported file | Exit 0 and no change | Exit 4, `App.csproj already references A` |
 | `add` to several projects, where one has the package or shares another central version of it | Exit 0 when one has the package, exit 4 with nothing written for the central version | Adds it to the others, names each project it left in `warnings`, and exits 7 |
 | `add` without `--restore` | No warning | `warnings` names the projects to restore, as for `remove` |
+| `add` to a project with a `packages.config` and no `PackageReference` | Writes a `PackageReference` | Exit 4, nothing written |
+| `restore` of a project with a `packages.config` and no `PackageReference` | Runs `dotnet restore`, which leaves its packages out, and reports `succeeded` | Exit 4, or a warning when other projects are restored |
 | `add --kind Directory.Build.props` | No such flag | Adds the reference to that imported file |
 
 ## List and show
@@ -174,6 +176,7 @@ as before. For a script written against v1.12.0:
 | A target framework Guget cannot read | The newest version | `null` |
 | A source's vulnerability data cannot be read | `vulnerable` is `false` | `vulnerable` is `null` when no other source reports an advisory. `advisoryError` has the reason, and `--vulnerable` counts these packages in a warning. The exit code is 7, where it was 0 |
 | A source fails | `source NAME unavailable: ...` and `metadata for A unavailable: ...` in `warnings` | One line for each reason, starting with `nuget:` and naming the packages. The row of each package the source was asked for has the reason in `metadataError`. The exit code is still 7, or 3 with no rows when every source fails |
+| A project with a `packages.config` | A warning, `packages.config mutation is not supported`, and no rows for its packages | A read-only row for each package, and no warning. See [packages.config projects](project-support.md#packagesconfig-projects) |
 | `--format table` | VERSION OWNER has absolute paths | Paths relative to the workspace. TSV and JSON still have absolute paths |
 
 ## JSON output
