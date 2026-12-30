@@ -30,7 +30,7 @@ Phase: every command of every ecosystem is on the shared path and every 2026-12-
 Plan: steps 1 to 7, the owner's 2026-12-29 decisions and items 1 to 9 after rc.25 are done. Next is a push of main and a release candidate, when the owner says so. Not decided: NuGet floors in referencing projects deeper in the graph (item 10; the owner asked whether it limits the graph's depth, and the answer was no, it follows a referencing project's whole graph).
 Dependencies: none.
 Integration: workers (Opus, medium effort) build each step in a worktree; the supervisor reviews, runs the full checks of TESTING.md, and fast-forwards local main. The tag v2.0.0-rc.25 is at 7f7ad23a, where CI and Integration are green on Linux, macOS and Windows and the Release run published seven assets as a pre-release. origin/main is at cac35925 (records only); CI on it was cancelled when the Windows job reached its 60-minute limit on a slow runner, and no test failed. Local main is at 0d19bcde, not pushed. A push or tag needs a new word.
-Next action: ask the owner for the word to push main and tag the next release candidate; after the push wait for CI and run Integration (`gh workflow run integration.yml --ref main`) before the tag.
+Next action: review and merge the worker's fix for the rare second-run move with linked projects (the owner's yes, 2026-12-30; the Findings row of open updates has the seed); then ask the owner for the word to push main and tag the next release candidate; after the push wait for CI and run Integration (`gh workflow run integration.yml --ref main`) before the tag.
 
 ## Decisions
 | Decision | Reason | Evidence |
@@ -87,4 +87,4 @@ Next action: ask the owner for the word to push main and tag the next release ca
 - The owner confirmed the 2026-12-28 decisions on 2026-12-28 and noted that `update PACKAGE` may ask y/n instead of needing `--include-needed`: it does on a terminal (`confirmNeeded`, `canAsk` in guget/cli_scope.go; read, not run), and exits 4 with the data only when nobody can answer.
 - In a batch a package that failed in one group is left out of later groups and keeps what earlier groups saved, so the result depends on group order (`TestBatchLeavesAFailedPackageOutOfLaterFiles`).
 - A settle that `Esc` stopped runs to its end and the next one waits for it (`tui_key_settle.go`); cancelling needs a stop check in `internal/model/settle*.go`. Not measured on a real large solution.
-- The Windows CI job takes about 40 of its 60 minutes and was cancelled at the limit once (cac35925: plain tests 28 minutes, race tests 30). The tests added since make that more likely. Raising `timeout-minutes` in verify.yml is the owner's call.
+- The Windows CI job takes about 40 minutes and reached its 60-minute limit once on a slow runner (cac35925: plain tests 28 minutes, race tests 30). The limit is 90 minutes since the owner's yes on 2026-12-30; a run near it again means the suite has to get faster on Windows.
