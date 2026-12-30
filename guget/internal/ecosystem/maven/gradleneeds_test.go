@@ -69,14 +69,16 @@ func TestGradleReach(t *testing.T) {
 type needCase struct {
 	name, body string
 	libs       map[string]string
-	// want is the version on each classpath g:codec 1.10 is declared on, with *
-	// where something asks for more than that.
+	// want is the version on each classpath the named version, g:codec 1.10 or
+	// 1.16, is declared on, with * where something asks for more than 1.10 and !
+	// where something sets it.
 	want string
 }
 
 func needCases() []needCase {
 	const (
 		codec = "g:codec:1.10"
+		above = "g:codec:1.16"
 		all   = "runtime %s, compile %s, test runtime %s, test compile %s"
 	)
 	every := func(v string) string { return fmt.Sprintf(all, v, v, v, v) }
@@ -84,10 +86,15 @@ func needCases() []needCase {
 	lib := func(body string) map[string]string { return map[string]string{"lib": body} }
 	return []needCase{
 		{"platform", "implementation platform('g:bom:1'); implementation '" + codec + "'", nil, every("1.15*")},
-		{"enforced platform", "implementation enforcedPlatform('g:bom:1'); implementation '" + codec + "'", nil, every("1.15*")},
-		{"enforced platform, constraint", "implementation enforcedPlatform('g:bom:1'); implementation 'g:h:1'; constraints { implementation '" + codec + "' }", nil, every("1.15*")},
+		{"enforced platform", "implementation enforcedPlatform('g:bom:1'); implementation '" + codec + "'", nil, every("1.15*!")},
+		{"enforced platform below", "implementation enforcedPlatform('g:bom:1'); implementation '" + above + "'", nil, every("1.15*!")},
+		{"enforced platform, constraint", "implementation enforcedPlatform('g:bom:1'); implementation 'g:h:1'; constraints { implementation '" + codec + "' }", nil, every("1.15*!")},
+		{"enforced platform below, constraint", "implementation enforcedPlatform('g:bom:1'); implementation 'g:h:1'; constraints { implementation '" + above + "' }", nil, every("1.15*!")},
+		{"enforced platform below, for tests", "testImplementation enforcedPlatform('g:bom:1'); implementation '" + above + "'", nil, fmt.Sprintf(all, "1.16", "1.16", "1.15*!", "1.15*!")},
+		{"two enforced platforms", "implementation enforcedPlatform('g:bom:1'); implementation enforcedPlatform(project(':lib')); implementation '" + above + "'",
+			lib("java-platform; constraints { api 'g:codec:1.10' }"), every("1.15*!")},
 		{"enforced platform below the need", "implementation enforcedPlatform(project(':lib')); implementation 'g:h:1'; constraints { implementation '" + codec + "' }",
-			lib("java-platform; constraints { api 'g:codec:1.10' }"), every("1.10")},
+			lib("java-platform; constraints { api 'g:codec:1.10' }"), every("1.10!")},
 		{"test platform", "testImplementation platform('g:bom:1'); implementation '" + codec + "'", nil, fmt.Sprintf(all, "1.10", "1.10", "1.15*", "1.15*")},
 		{"compile-only platform", "compileOnly platform('g:bom:1'); implementation '" + codec + "'", nil, fmt.Sprintf(all, "1.10", "1.15*", "1.10", "1.10")},
 		{"platform of a project", "implementation platform(project(':lib')); implementation '" + codec + "'", lib("java-platform; constraints { api 'g:codec:1.15' }"), every("1.15*")},
@@ -109,15 +116,20 @@ func needCases() []needCase {
 		{"constraint for compile only", "runtimeOnly 'g:h:1'; constraints { compileOnly '" + codec + "' }", nil, "compile -"},
 		{"two declarations", "implementation 'g:codec:1.15'; compileOnly '" + codec + "'", nil, "compile 1.15*"},
 		{"Spring's plugin, declared", "plugin; implementation 'g:h:1'; implementation '" + codec + "'", nil, ""},
-		{"Spring's plugin, constraint", "plugin; implementation 'g:h:1'; constraints { implementation '" + codec + "' }", nil, every("1.15*")},
+		{"Spring's plugin, constraint", "plugin; implementation 'g:h:1'; constraints { implementation '" + codec + "' }", nil, every("1.15*!")},
+		{"Spring's plugin, constraint above", "plugin; implementation 'g:h:1'; constraints { implementation '" + above + "' }", nil, every("1.15*!")},
+		{"Spring's plugin, declared above", "plugin; implementation '" + above + "'", nil, ""},
 	}
 }
 
 // TestGradleNeedGraphs compares what each classpath a declaration is on
 // installs, and what asks for it there, with what Gradle resolves.
 func TestGradleNeedGraphs(t *testing.T) {
-	const codec = "g:codec:1.10"
 	for _, tc := range needCases() {
+		version := "1.10"
+		if strings.Contains(tc.body, "g:codec:1.16") {
+			version = "1.16"
+		}
 		for _, kotlin := range []bool{false, true} {
 			t.Run(fmt.Sprintf("%s, kotlin %v", tc.name, kotlin), func(t *testing.T) {
 				repo, srv := newMemRepo(t)
@@ -133,13 +145,17 @@ func TestGradleNeedGraphs(t *testing.T) {
 				}
 				a := New(Options{HTTP: srv.Client(), Central: srv.URL, MavenSettings: filepath.Join(t.TempDir(), "none.xml")})
 				app := findProject(t, loadTree(t, a, writeTree(t, files)), "app")
-				at := slices.IndexFunc(app.Dependencies, func(d ecosystem.Dependency) bool { return d.Name+":"+d.EffectiveSpec == codec })
+				at := slices.IndexFunc(app.Dependencies, func(d ecosystem.Dependency) bool { return d.Name == "g:codec" && d.EffectiveSpec == version })
 				var got []string
-				for _, g := range a.NeedGraphs(context.Background(), app, at, "g:codec", "1.10", app.Dependencies[at].Kind, app) {
+				for _, g := range a.NeedGraphs(context.Background(), ecosystem.NamedVersion{Project: app, Dep: at, Name: "g:codec", Version: version, Kind: app.Dependencies[at].Kind}, app) {
 					if g.Err != nil || g.Unread != "" {
 						t.Errorf("%s: %v %s", g.Where, g.Err, g.Unread)
 					}
-					got = append(got, strings.NewReplacer("the ", "", " classpath", "", " path", "").Replace(g.Where)+" "+installed(g.Graph, "g:codec"))
+					set := ""
+					if g.Set != "" {
+						set = "!"
+					}
+					got = append(got, strings.NewReplacer("the ", "", " classpath", "", " path", "").Replace(g.Where)+" "+installed(g.Graph, "g:codec")+set)
 				}
 				if strings.Join(got, ", ") != tc.want {
 					t.Errorf("got %q\nwant %q", strings.Join(got, ", "), tc.want)
@@ -151,7 +167,7 @@ func TestGradleNeedGraphs(t *testing.T) {
 
 // publishNeeds publishes what needCases declare.
 func publishNeeds(pom func(group, artifact, version, body string)) {
-	for _, v := range []string{"1.10", "1.11", "1.15"} {
+	for _, v := range []string{"1.10", "1.11", "1.15", "1.16"} {
 		pom("g", "codec", v, "")
 	}
 	pom("g", "h", "1", deps(dep("g:codec:1.11")))
@@ -222,7 +238,7 @@ func TestGradleNeedGraphsLowersAPlatform(t *testing.T) {
 		root := writeTree(t, map[string]string{"build.gradle": "repositories { mavenCentral() }\ndependencies {\nimplementation platform('g:bom:2.17')\nimplementation '" + declared + "'\n}\n"})
 		a := New(Options{HTTP: srv.Client(), Central: srv.URL, MavenSettings: filepath.Join(t.TempDir(), "none.xml")})
 		p := loadTree(t, a, root)[0]
-		for _, g := range a.NeedGraphs(context.Background(), p, 0, "g:bom", "2.13", "platform", p) {
+		for _, g := range a.NeedGraphs(context.Background(), ecosystem.NamedVersion{Project: p, Dep: 0, Name: "g:bom", Version: "2.13", Kind: "platform"}, p) {
 			got := ""
 			at := slices.IndexFunc(g.Graph.Nodes, func(n ecosystem.GraphNode) bool { return n.Name == "g:bom" })
 			for _, n := range g.Graph.Nodes {
@@ -259,7 +275,7 @@ func TestGradleNeedGraphsSaysWhatItCannotRead(t *testing.T) {
 			p := findProject(t, loadTree(t, a, root), tc.of)
 			at := slices.IndexFunc(p.Dependencies, func(d ecosystem.Dependency) bool { return d.Name == "g:codec" })
 			got := map[string]bool{}
-			for _, g := range a.NeedGraphs(context.Background(), p, at, "g:codec", "1.10", p.Dependencies[at].Kind, p) {
+			for _, g := range a.NeedGraphs(context.Background(), ecosystem.NamedVersion{Project: p, Dep: at, Name: "g:codec", Version: "1.10", Kind: p.Dependencies[at].Kind}, p) {
 				got[g.Unread] = true
 			}
 			if !got[tc.want] || len(got) != 1 {

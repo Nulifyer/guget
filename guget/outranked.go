@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 	"sync"
 
 	"github.com/nulifyer/guget/internal/ecosystem"
@@ -18,11 +19,14 @@ type higherNeed struct {
 	project *ecoProject
 	by      remediation.Requirer
 	blocker ecosystem.Blocker
+	// sets is set when by decides the version whatever else asks for it.
+	sets bool
 }
 
 // higherNeeds are what asks for more than n's version where the tool takes the
 // highest version asked for (ecosystem.HighestTaker), the highest first, in each
-// of projects that resolves with n's declaration. What met says the same change
+// of projects that resolves with n's declaration, or what sets another version
+// there. What met says the same change
 // moves does not count. takes is set when one of the projects does install the
 // version, or could not be checked, which notes say.
 func higherNeeds(ctx context.Context, n namedVersion, projects []*ecoProject, met func(p *ecoProject, b ecosystem.Blocker) bool) (needs []higherNeed, takes bool, notes []string) {
@@ -51,7 +55,7 @@ func higherNeeds(ctx context.Context, n namedVersion, projects []*ecoProject, me
 			if why != "" {
 				notes = append(notes, fmt.Sprintf("could not check what else asks for %s in %s: %s", n.name, ecoProjectName(q), why))
 			}
-			found, present := needsIn(v, taker, n, q, g.Graph, met)
+			found, present := needsIn(v, taker, n, q, g, met)
 			takes = takes || len(found) == 0 && (present || why != "")
 			if present {
 				have = append(have, g.Where)
@@ -93,22 +97,37 @@ func needGraphs(ctx context.Context, taker ecosystem.HighestTaker, n namedVersio
 	var wg sync.WaitGroup
 	for i, q := range takers {
 		wg.Go(func() {
-			out[i] = grapher.NeedGraphs(ctx, n.project.project, n.dep, n.name, n.version, n.kind, q.project)
+			out[i] = grapher.NeedGraphs(ctx, ecosystem.NamedVersion{
+				Project: n.project.project, Dep: n.dep, Name: n.name, Version: n.version, Kind: n.kind, Override: n.override, Along: n.along,
+			}, q.project)
 		})
 	}
 	wg.Wait()
 	return out
 }
 
-// needsIn are what in g, a graph of q, asks for more than n's version. present
-// is set when g has the package.
-func needsIn(v ecosystem.Versioning, taker ecosystem.HighestTaker, n namedVersion, q *ecoProject, g ecosystem.Graph, met func(p *ecoProject, b ecosystem.Blocker) bool) (needs []higherNeed, present bool) {
-	p := n.project
+// needsIn are what in g, a graph of q, asks for more than n's version, or what
+// sets another one. present is set when g has the package.
+func needsIn(v ecosystem.Versioning, taker ecosystem.HighestTaker, n namedVersion, q *ecoProject, need ecosystem.NeedGraph, met func(p *ecoProject, b ecosystem.Blocker) bool) (needs []higherNeed, present bool) {
+	p, g := n.project, need.Graph
+	_, exact := taker.(ecosystem.NeedGrapher)
+	moves := func(b ecosystem.Blocker) bool {
+		// The graph of a NeedGrapher has what moves in n's own project.
+		return met != nil && !(exact && samePath(b.Project, p.project.Manifest)) && met(p, b)
+	}
 	for node, found := range g.Nodes {
 		if found.Local || !samePackage(p.project.Ecosystem, found.Name, n.name) {
 			continue
 		}
 		present = true
+		if need.Set != "" {
+			by := remediation.Requirer{GraphNode: need.SetBy, Spec: need.Set}
+			b := ecosystem.Blocker{Dep: -1, Project: q.project.Manifest, Name: by.Name, Requested: by.Version, Sets: n.name + " " + need.Set, Outcome: taker.BelowNeed(p.project, n.dep, n.kind, need.Set)}
+			if c, plain := v.Compare(need.Set, n.version); plain && c == 0 || by.Local && moves(ecosystem.Blocker{Dep: -1, Project: by.Manifest, Name: n.name}) {
+				return nil, true
+			}
+			return []higherNeed{{q, by, b, true}}, true
+		}
 		for _, by := range remediation.Above(v, g, node, n.version, func(a, b string) bool { return samePackage(p.project.Ecosystem, a, b) }) {
 			b := ecosystem.Blocker{Dep: -1, Project: q.project.Manifest, Name: by.Name, Requested: by.Version, Limit: n.name + " " + by.Spec}
 			needed := found.Version
@@ -122,8 +141,8 @@ func needsIn(v ecosystem.Versioning, taker ecosystem.HighestTaker, n namedVersio
 				b.Project, b.Name, b.Requested, b.Limit = by.Manifest, found.Name, by.Spec, found.Name+" "+by.Spec
 			}
 			b.Outcome = taker.BelowNeed(p.project, n.dep, n.kind, needed)
-			if met == nil || !met(p, b) {
-				needs = append(needs, higherNeed{q, by, b})
+			if !moves(b) {
+				needs = append(needs, higherNeed{q, by, b, false})
 			}
 		}
 	}
@@ -148,7 +167,7 @@ func (up *ecoUpdate) outranked(ctx context.Context) (notes []string, err error) 
 		if !slices.Contains(projects, p) {
 			projects = append(slices.Clone(projects), p)
 		}
-		needs, takes, unread := higherNeeds(ctx, namedVersion{p, dep.Name, up.versions[i], dep.Kind, ref.index}, projects, up.meets)
+		needs, takes, unread := higherNeeds(ctx, up.named(ref, up.versions[i]), projects, up.meets)
 		if ctx.Err() != nil {
 			return nil, ctx.Err()
 		}
@@ -160,15 +179,56 @@ func (up *ecoUpdate) outranked(ctx context.Context) (notes []string, err error) 
 		if takes || len(needs) == 0 {
 			continue
 		}
-		var above []remediation.Requirer
-		for _, need := range needs {
-			if need.project == needs[0].project {
-				above = append(above, need.by)
-			}
-		}
-		return nil, errors.New(dep.Name + " " + up.versions[i] + " in " + ecoProjectName(needs[0].project) + ": " + remediation.HighestWins(dep.Name, above))
+		return nil, errors.New(dep.Name + " " + up.versions[i] + " in " + ecoProjectName(needs[0].project) + ": " + whyIgnored(dep.Name, needs))
 	}
 	return notes, nil
+}
+
+// whyIgnored is why an override of name changes nothing in the first project of
+// needs.
+func whyIgnored(name string, needs []higherNeed) string {
+	var above []remediation.Requirer
+	var why []string
+	for _, need := range needs {
+		switch {
+		case need.project != needs[0].project:
+		case need.sets:
+			why = append(why, strings.TrimSpace(need.by.Name+" "+need.by.Version)+" sets "+need.blocker.Sets)
+		default:
+			above = append(above, need.by)
+		}
+	}
+	if len(above) > 0 {
+		why = append(why, remediation.HighestWins(name, above))
+	}
+	return strings.Join(why, "; ")
+}
+
+// ignoredOverride is why an override of name at version, which p does not have
+// yet, would change nothing, or "". notes say what could not be checked.
+func ignoredOverride(ctx context.Context, p *ecoProject, name, version string) (why string, notes []string) {
+	if _, ok := p.adapter.(ecosystem.NeedGrapher); !ok {
+		return "", nil
+	}
+	needs, takes, notes := higherNeeds(ctx, namedVersion{project: p, name: name, version: version, kind: "implementation", dep: -1, override: true}, nil, nil)
+	if takes || len(needs) == 0 {
+		return "", notes
+	}
+	return whyIgnored(name, needs), nil
+}
+
+// named is version for ref, with the declarations of the same package that up
+// puts at it too.
+func (up *ecoUpdate) named(ref ecoRef, version string) namedVersion {
+	deps := ref.project.project.Dependencies
+	n := namedVersion{project: ref.project, name: deps[ref.index].Name, version: version, kind: deps[ref.index].Kind, dep: ref.index}
+	versions := slices.Concat(up.versions, up.alongVersions)
+	for i, other := range slices.Concat(up.edited, up.along) {
+		if other.project == ref.project && other.index != ref.index && versions[i] == version && samePackage(ref.project.project.Ecosystem, deps[other.index].Name, n.name) {
+			n.along = append(n.along, other.index)
+		}
+	}
+	return n
 }
 
 // unmetEnd is what the project's tool does about b, at the end of a warning.

@@ -62,15 +62,15 @@ func gradleClasspaths(conf string, boot bool) (on []gradleClasspath, known bool)
 }
 
 // NeedGraphs resolves each classpath of other that the declaration is on, with
-// version in it.
-func (a *Adapter) NeedGraphs(ctx context.Context, project ecosystem.Project, dep int, name, version, kind string, other ecosystem.Project) (out []ecosystem.NeedGraph) {
+// the named version in it.
+func (a *Adapter) NeedGraphs(ctx context.Context, named ecosystem.NamedVersion, other ecosystem.Project) (out []ecosystem.NeedGraph) {
+	project := named.Project
 	var uses []gradleUse
-	named := ecosystem.Dependency{Name: name}
-	if dep >= 0 {
-		uses, named = a.gradleUses(project, dep), project.Dependencies[dep]
+	if named.Dep >= 0 {
+		uses = a.gradleUses(project, named.Dep)
 	}
 	if len(uses) == 0 {
-		uses = []gradleUse{{conf: kind, reach: gradleReach{root: true}}}
+		uses = []gradleUse{{conf: named.Kind, constraint: named.Override, reach: gradleReach{root: true}}}
 	}
 	to := a.gradleTarget(other)
 	itself := other.Manifest == project.Manifest
@@ -97,7 +97,7 @@ func (a *Adapter) NeedGraphs(ctx context.Context, project ecosystem.Project, dep
 		if path != to.path {
 			p = a.bareProject(to.dir, path)
 		}
-		graphs := a.needGraphs(a.withLocalFiles(withProxy(ctx, a.proxyFor(p)), p), p, here[path], named, version, dep < 0)
+		graphs := a.needGraphs(a.withLocalFiles(withProxy(ctx, a.proxyFor(p)), p), p, here[path], named)
 		if path != to.path {
 			for i := range graphs {
 				graphs[i].Where += " of " + path
@@ -127,13 +127,14 @@ func (a *Adapter) bareProject(dir, path string) ecosystem.Project {
 }
 
 // needGraphs are the graphs of project's classpaths that uses, which declare
-// named, are on, once it is at version. added is set when the script does not
-// have the declaration yet.
-func (a *Adapter) needGraphs(ctx context.Context, project ecosystem.Project, uses []gradleUse, named ecosystem.Dependency, version string, added bool) (out []ecosystem.NeedGraph) {
+// named, are on.
+func (a *Adapter) needGraphs(ctx context.Context, project ecosystem.Project, uses []gradleUse, named ecosystem.NamedVersion) (out []ecosystem.NeedGraph) {
 	t := a.newGradleTree(project)
 	t.constraints = true
-	if !added {
-		t.move(named, version)
+	if named.Dep >= 0 {
+		for _, dep := range append([]int{named.Dep}, named.Along...) {
+			t.move(named.Project.Dependencies[dep], named.Version)
+		}
 	}
 	var locked map[string]map[string]string
 	if filepath.Base(project.Lockfile) == gradleLockfile {
@@ -169,8 +170,8 @@ func (a *Adapter) needGraphs(ctx context.Context, project ecosystem.Project, use
 			t.manage(ctx)
 			roots, projects := t.roots(c.takes)
 			roots = append(roots, addedModules(modules, c.conf, roots, declared)...)
-			if added {
-				roots = append(roots, gradleEdge{key: named.Name, spec: version})
+			if named.Dep < 0 {
+				roots = append(roots, gradleEdge{key: named.Name, spec: named.Version, constraint: named.Override})
 			}
 			if g.Graph, g.Err = t.resolve(ctx, roots, projects); g.Err == nil {
 				failed := map[string]error{}
@@ -180,6 +181,7 @@ func (a *Adapter) needGraphs(ctx context.Context, project ecosystem.Project, use
 					}
 				}
 				g.Err = finish(&g.Graph, failed)
+				g.Set, g.SetBy = t.setBy(g.Graph, named.Name)
 				t.drawOwn(&g.Graph, c, named)
 				g.Unread = t.unread(c, projects)
 				if g.Unread == "" {
@@ -225,9 +227,31 @@ func (t *gradleTree) move(named ecosystem.Dependency, version string) {
 	}
 }
 
+// setBy is the version that an enforced platform or the dependency-management
+// plugin sets for module name in g, the graph resolved last, and which does.
+func (t *gradleTree) setBy(g ecosystem.Graph, name string) (version string, by ecosystem.GraphNode) {
+	at := slices.IndexFunc(g.Nodes, func(n ecosystem.GraphNode) bool { return n.Name == name })
+	key := t.forcedBy[name]
+	if bom, _, ok := cutVersion(key); ok {
+		key = bom
+	}
+	if t.forced[name] == "" {
+		key = t.enforcedBy[name]
+	}
+	from := slices.IndexFunc(g.Nodes, func(n ecosystem.GraphNode) bool { return key != "" && n.Name == key })
+	if at < 0 || from < 0 {
+		return "", by
+	}
+	by = g.Nodes[from]
+	if strings.HasPrefix(by.Name, ":") {
+		by.Name = filepath.Base(filepath.Dir(by.Manifest)) + "/" + filepath.Base(by.Manifest)
+	}
+	return g.Nodes[at].Version, by
+}
+
 // drawOwn adds the project's other declarations of named on classpath c as
 // requirements of the build script that has them.
-func (t *gradleTree) drawOwn(g *ecosystem.Graph, c gradleClasspath, named ecosystem.Dependency) {
+func (t *gradleTree) drawOwn(g *ecosystem.Graph, c gradleClasspath, named ecosystem.NamedVersion) {
 	to := slices.IndexFunc(g.Nodes, func(n ecosystem.GraphNode) bool { return n.Name == named.Name })
 	if to < 0 {
 		return
@@ -241,7 +265,7 @@ func (t *gradleTree) drawOwn(g *ecosystem.Graph, c gradleClasspath, named ecosys
 		if !strict {
 			version = d.EffectiveSpec
 		}
-		if d.Name != named.Name || sameDeclaration(d, named, version) || !c.takes(conf) || !isPlainVersion(version) {
+		if d.Name != named.Name || version == named.Version || !c.takes(conf) || !isPlainVersion(version) {
 			continue
 		}
 		path := t.a.gradleTarget(t.project).path

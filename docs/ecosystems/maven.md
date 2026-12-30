@@ -479,16 +479,17 @@ rule.
 
 ### Name a lower Gradle version
 
-Gradle installs the highest version anything asks for. When you name a version
+Gradle installs the highest version anything asks for, unless an enforced
+platform or a BOM sets it. When you name a version
 with `v`, `--version`, or `add --version`, Guget resolves each classpath the
 declaration is on and compares. A `compileOnly` library is judged on the compile
 classpath, a `testImplementation` one on the two test classpaths, and an
 `annotationProcessor` one on the processor path.
 
-| Something asks for more | Guget |
+| Gradle would install another version | Guget |
 | --- | --- |
-| than a declaration | writes it and warns which version Gradle installs |
-| than a constraint, wherever it applies | writes nothing and exits 4 |
+| than a declaration names | writes it and warns which version Gradle installs |
+| than a constraint names, wherever it applies | writes nothing and exits 4 |
 
 These can ask for more:
 
@@ -500,8 +501,15 @@ These can ask for more:
   count on your compile classpath, its `implementation` ones only at runtime.
 - another declaration of the same module.
 
+An `enforcedPlatform(...)` sets the version of what it lists, whether you name a
+lower or a higher one: `commons-codec:commons-codec 1.16.0:
+org.springframework.boot:spring-boot-dependencies 2.7.18 sets
+commons-codec:commons-codec 1.15 (build.gradle); Gradle installs 1.15`.
+
 With the `io.spring.dependency-management` plugin, a version the project
-declares wins, so Guget does not warn. A constraint loses to the plugin's BOMs.
+declares wins, so Guget does not warn. A constraint loses to the plugin's BOMs
+and `dependency` entries, whether it is lower or higher. `update` moves a
+constraint and a `dependency` entry of the same module together.
 
 A declaration in a root script counts for the projects its block names:
 `subprojects`, `allprojects`, `project(":x")`, and `configure(...)` with these, a
@@ -510,11 +518,12 @@ count too.
 
 Guget does not run the script. It writes the version and warns `could not
 check` when the script picks the projects with code, such as
-`subprojects.findAll { ... }`, when a platform is an expression, or when the
-declaration is in a configuration Guget does not know, such as `kapt`.
+`subprojects.findAll { ... }`, when a platform is an expression, or when
+the declaration is in a configuration Guget does not know, such as `kapt`.
 
-An enforced platform also wins over a higher version you name. Guget does not
-warn about that.
+These can change the version too, and Guget gives no warning about them:
+`buildSrc`, convention plugins, and what other plugins add. The `classpath`
+dependencies in `buildscript` and the versions in `plugins` are not checked.
 
 ### The Java release
 

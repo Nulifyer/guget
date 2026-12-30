@@ -323,7 +323,15 @@ func (f *transitiveFix) planFixes(ctx context.Context, version string, unfit map
 					f.warnings = append(f.warnings, fmt.Sprintf(transitiveNoteFormat, d.Name, d.Resolved, name, note))
 				}
 			}
-			chosen := remediation.Usable(steps)
+			chosen, ignored := remediation.Usable(steps), ""
+			if version != "" && (chosen == nil || chosen.Kind == ecosystem.FixOverride) {
+				var unchecked []string
+				if ignored, unchecked = ignoredOverride(ctx, set.owner, d.Name, version); ignored != "" {
+					chosen = nil
+				} else if chosen != nil {
+					f.warnings = append(f.warnings, slices.Compact(unchecked)...)
+				}
+			}
 			for i := range steps {
 				s := &steps[i]
 				row := fixRow{
@@ -337,7 +345,7 @@ func (f *transitiveFix) planFixes(ctx context.Context, version string, unfit map
 			if chosen == nil {
 				r := fixRefusal{name: d.Name, version: d.Resolved, project: name, reason: "no fix can be made"}
 				if version != "" {
-					if why := whyNotExact(steps, notes); why != "" {
+					if why := cmp.Or(ignored, whyNotExact(steps, notes)); why != "" {
 						r.reason = why
 					}
 					for _, s := range steps {

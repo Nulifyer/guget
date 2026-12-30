@@ -1091,6 +1091,9 @@ type Blocker struct {
 	// It says what it allows, such as "NSubstitute < 6.0.0"; Minimum is
 	// then empty, and nothing the run moves clears it.
 	Limit string
+	// Sets is what Name, a platform or a BOM, sets whatever else asks for it,
+	// such as "com.example:leaf 1.2.0" (NeedGraph.Set).
+	Sets string
 	// Ceiling is set when u stops the declaration at a version below
 	// Minimum (CompanionLimiter): it is that version.
 	Ceiling string
@@ -1984,10 +1987,23 @@ type Needed struct {
 type NeedGrapher interface {
 	HighestTaker
 	// NeedGraphs are the graphs that other, which Takes the declaration,
-	// resolves with project.Dependencies[dep] at version, or with a new
-	// declaration of name in kind when dep is -1. What constrains a package counts as asking
-	// for it. There are none when the declaration decides.
-	NeedGraphs(ctx context.Context, project Project, dep int, name, version, kind string, other Project) []NeedGraph
+	// resolves with it. What constrains a package counts as asking for it.
+	// There are none when the declaration decides.
+	NeedGraphs(ctx context.Context, named NamedVersion, other Project) []NeedGraph
+}
+
+// NamedVersion is a version for Project.Dependencies[Dep], or for a new
+// declaration of Name in Kind when Dep is -1.
+type NamedVersion struct {
+	Project             Project
+	Dep                 int
+	Name, Version, Kind string
+	// Override is set for a new declaration that only sets the version of a
+	// package others bring in.
+	Override bool
+	// Along are the other declarations of Name in Project that the same change
+	// puts at Version.
+	Along []int
 }
 
 // NeedGraph is one graph of a project that a declaration takes part in.
@@ -2000,6 +2016,10 @@ type NeedGraph struct {
 	// or "".
 	Unread string
 	Err    error
+	// Set is the version SetBy gives the package whatever else asks for it, as
+	// an enforced platform does, or "".
+	Set   string
+	SetBy GraphNode
 }
 
 // An OverrideReader is a PackageManager whose projects override packages they

@@ -35,7 +35,7 @@ func TestOracleGradleNeeds(t *testing.T) {
 			}
 			add(name+"lib", body, plugin)
 		}
-		want[name] = strings.ReplaceAll(tc.want, "*", "")
+		want[name] = strings.NewReplacer("*", "", "!", "").Replace(tc.want)
 	}
 	files["settings.gradle"] = settings
 	files["build.gradle"] = `def classpaths = ['runtime': 'runtimeClasspath', 'compile': 'compileClasspath', 'test runtime': 'testRuntimeClasspath',

@@ -361,7 +361,7 @@ func (a *addRequest) choose(limits *addLimits, policy updates.Policy) (offer upd
 func (a *addRequest) unmet(ctx context.Context, version string, projects []*ecoProject) (warnings []string) {
 	named := make([]namedVersion, len(a.targets))
 	for i, p := range a.targets {
-		named[i] = namedVersion{p, a.name, version, a.kinds[i], -1}
+		named[i] = namedVersion{project: p, name: a.name, version: version, kind: a.kinds[i], dep: -1}
 	}
 	return unmetBy(ctx, named, projects, nil)
 }
@@ -372,6 +372,9 @@ type namedVersion struct {
 	project             *ecoProject
 	name, version, kind string
 	dep                 int
+	// override and along are as in ecosystem.NamedVersion.
+	override bool
+	along    []int
 }
 
 // unmetBy is addRequest.unmet for named, versions to write in projects,
@@ -430,10 +433,9 @@ func (up *ecoUpdate) unmet(ctx context.Context, projects []*ecoProject) []string
 	var named []namedVersion
 	for i, ref := range refs {
 		dep := ref.project.project.Dependencies[ref.index]
-		n := namedVersion{ref.project, dep.Name, versions[i], dep.Kind, ref.index}
+		n := up.named(ref, versions[i])
 		if !model.FromRegistry(dep) || ref.project.project.Imported && inProject || slices.ContainsFunc(named, func(o namedVersion) bool {
-			o.dep = n.dep
-			return o == n
+			return o.project == n.project && o.name == n.name && o.version == n.version && o.kind == n.kind
 		}) {
 			continue
 		}

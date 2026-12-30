@@ -316,6 +316,9 @@ type gradleResolver struct {
 	// forcedBy names what forces a version of forced, when it is not a
 	// declaration.
 	forcedBy map[string]string
+	// enforcedBy are the enforced platforms that set a version in the graph
+	// resolved last, by module.
+	enforcedBy map[string]string
 	// locked are the versions of the configuration being resolved in an
 	// outdated gradle.lockfile, which stay while the declarations allow it.
 	locked map[string]string
@@ -578,6 +581,7 @@ func (gr *gradleResolver) resolve(ctx context.Context, roots []gradleEdge, proje
 		specs := map[string][]string{}
 		constraints := map[string][]string{}
 		enforced := map[string]string{} // by enforced platforms
+		gr.enforcedBy = map[string]string{}
 		constrained = nil
 		type node struct {
 			key                string
@@ -689,7 +693,7 @@ func (gr *gradleResolver) resolve(ctx context.Context, roots []gradleEdge, proje
 				for _, c := range found[i].constraints {
 					constraints[c.key] = append(constraints[c.key], c.spec)
 					if it.enforced && isPlainVersion(c.spec) && (enforced[c.key] == "" || compareVersions(c.spec, enforced[c.key]) > 0) {
-						enforced[c.key] = c.spec
+						enforced[c.key], gr.enforcedBy[c.key] = c.spec, it.key
 					}
 				}
 				for _, e := range found[i].deps {

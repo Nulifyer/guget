@@ -422,13 +422,16 @@ func addConflict(projects []*ecoProject, p *ecoProject, blocker ecosystem.Blocke
 	if blocker.Dep >= 0 {
 		b.Name, b.Project = p.project.Dependencies[blocker.Dep].Name, p.project.Manifest
 	}
-	if b.Minimum == "" || b.Ceiling != "" || b.Lack != "" {
+	if blocker.Sets == "" && (b.Minimum == "" || b.Ceiling != "" || b.Lack != "") {
 		return conflictIn(projects, b)
 	}
 	file := filepath.Base(b.Project)
 	where := " (" + file + ")"
 	if in := projectAmong(projects, b.Project); in != file {
 		where = " in " + in
+	}
+	if blocker.Sets != "" {
+		return strings.TrimSpace(b.Name+" "+b.Requested) + " sets " + blocker.Sets + where
 	}
 	return fmt.Sprintf("it needs %s %s, declared as %s%s", b.Name, b.Minimum, b.Requested, where)
 }

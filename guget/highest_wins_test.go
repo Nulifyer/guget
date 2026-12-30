@@ -214,6 +214,26 @@ func TestANamedGradleVersionBelowWhatAnotherModuleNeeds(t *testing.T) {
 			}
 		}
 	}
+	// set declares line beside lib, which wants 1.2.0, and a platform that
+	// sets 1.2.0.
+	const (
+		enforced = "enforcedPlatform(project(':bom'))"
+		sets     = "com.example:leaf 1.1.0 in app: bom/build.gradle sets com.example:leaf 1.2.0"
+	)
+	set := func(line, by string) func(map[string]string) {
+		return func(files map[string]string) {
+			declared("implementation " + by + "\n    " + line)(files)
+			files["settings.gradle"] += "include 'bom'\n"
+			files["bom/build.gradle"] = "plugins { id 'java-platform' }\ndependencies { constraints { api 'com.example:leaf:1.2.0' } }\n"
+		}
+	}
+	managed := func(line, management string) func(map[string]string) {
+		return func(files map[string]string) {
+			declared(line)(files)
+			files["build.gradle"] = strings.Replace(files["build.gradle"], "dependencies {", management+"dependencies {", 1)
+			files["build.gradle"] = "plugins { id 'io.spring.dependency-management' }\n" + files["build.gradle"]
+		}
+	}
 	constraint := func(line string) string { return "constraints { " + line + " }" }
 	inCore := strings.Replace(warns, "(build.gradle)", "in core", 1)
 	for _, tc := range []highestCase{
@@ -249,6 +269,14 @@ func TestANamedGradleVersionBelowWhatAnotherModuleNeeds(t *testing.T) {
 			files["settings.gradle"] += "include 'bom'\n"
 			files["bom/build.gradle"] = "plugins { id 'java-platform' }\ndependencies { constraints { api 'com.example:leaf:2.0.0' } }\n"
 		}, "build.gradle", lowered, "", "com.example:leaf 1.1.0: bom/build.gradle pins com.example:leaf to 2.0.0; Gradle installs 2.0.0"},
+		{"update, below an enforced platform", "update", "1.1.0", set(leaf, enforced), "build.gradle", lowered, "", "com.example:leaf 1.1.0: bom/build.gradle sets com.example:leaf 1.2.0 in app; Gradle installs 1.2.0"},
+		{"update, above an enforced platform", "update", "2.0.0", set(lowered, enforced), "build.gradle", leaf, "", "com.example:leaf 2.0.0: bom/build.gradle sets com.example:leaf 1.2.0 in app; Gradle installs 1.2.0"},
+		{"update, what an enforced platform sets", "update", "1.2.0", set(leaf, enforced), "build.gradle", "leaf:1.2.0'", "", ""},
+		{"add, above an enforced platform", "add", "2.0.0", set("", enforced), "build.gradle", leaf, "", "com.example:leaf 2.0.0: bom/build.gradle sets com.example:leaf 1.2.0 in app; Gradle installs 1.2.0"},
+		{"update, a constraint below an enforced platform", "update", "1.1.0", set(constraint(leaf), enforced), "", "", sets, ""},
+		{"update, a constraint above an enforced platform", "update", "2.0.0", set(constraint(lowered), enforced), "", "", strings.Replace(sets, "1.1.0", "2.0.0", 1), ""},
+		{"update, with Spring's plugin", "update", "1.1.0", managed(leaf, ""), "build.gradle", lowered, "", ""},
+		{"update, a constraint and a dependencyManagement entry", "update", "1.1.0", managed(constraint(leaf), "dependencyManagement { dependencies { dependency 'com.example:leaf:2.0.0' } }\n"), "build.gradle", "dependency 'com.example:leaf:1.1.0'", "", ""},
 		{"update, a linked project's own", "update", "1.1.0", func(files map[string]string) {
 			declared("implementation project(':core')\n    " + leaf)(files)
 			files["build.gradle"] = strings.Replace(files["build.gradle"], lib, "", 1)
@@ -274,5 +302,56 @@ func TestAStrictGradleVersionBelowWhatAnotherModuleNeedsGetsNoWarning(t *testing
 	code, _, stderr := runHermetic(t, "update", "com.example:leaf", "--version", "1.1.0", "--include-pinned", "--project", root)
 	if got := readFile(t, filepath.Join(root, "build.gradle")); code != ExitSuccess || !strings.Contains(got, "leaf:1.1.0!!'") || strings.Contains(stderr, "warning") {
 		t.Errorf("exit %d: %s\n%s", code, stderr, got)
+	}
+}
+
+// TestAGradleConstraintAPlatformOverridesIsRefused covers what only the command
+// line reaches: a new constraint for a package the project does not declare, and
+// one of two entries named by its kind.
+func TestAGradleConstraintAPlatformOverridesIsRefused(t *testing.T) {
+	const platform = "    implementation enforcedPlatform(project(':bom'))\n"
+	const plugin = "plugins { id 'io.spring.dependency-management' }\n"
+	const entry = "dependencyManagement { dependencies { dependency 'com.example:leaf:1.2.0' } }\n"
+	for _, tc := range []struct{ name, version, head, body, kind, want string }{
+		{"new", "2.0.0", "", platform, "", "no fix gives com.example:leaf 2.0.0: com.example:leaf 1.2.0 in app: bom/build.gradle sets com.example:leaf 1.2.0"},
+		{"new, below", "1.1.0", "", platform, "", "no fix gives com.example:leaf 1.1.0: com.example:leaf 1.2.0 in app: bom/build.gradle sets com.example:leaf 1.2.0"},
+		{"new, no platform", "2.0.0", "", "", "", ""},
+		{"beside an entry", "2.0.0", plugin + entry, "    constraints { implementation 'com.example:leaf:1.2.0' }\n", "implementation", "com.example:leaf 2.0.0 in app: dependencyManagement sets com.example:leaf 1.2.0"},
+	} {
+		t.Run(tc.name, bubble(func(t *testing.T) {
+			isolateNuGetUser(t)
+			isolateEcosystemHome(t)
+			resetEcosystemsAfter(t)
+			root := t.TempDir()
+			var files map[string]string
+			for _, c := range exactCases() {
+				if c.name == "gradle" {
+					files = c.files(t, root, false)
+				}
+			}
+			const lib = "implementation 'com.example:lib:1.0.0'\n"
+			files["build.gradle"] = tc.head + strings.Replace(files["build.gradle"], lib, lib+tc.body, 1)
+			files["settings.gradle"] += "include 'bom'\n"
+			files["bom/build.gradle"] = "plugins { id 'java-platform' }\ndependencies { constraints { api 'com.example:leaf:1.2.0' } }\n"
+			for name, body := range files {
+				mustWriteFile(t, filepath.Join(root, filepath.FromSlash(name)), body)
+			}
+			manifest := filepath.Join(root, "build.gradle")
+			args := []string{"update", "com.example:leaf", "--version", tc.version, "--project", root, "--file", manifest}
+			if tc.kind != "" {
+				args = append(args, "--kind", tc.kind)
+			}
+			exit := ExitRefused
+			if tc.want == "" {
+				exit = ExitSuccess
+			}
+			code, _, stderr := runHermetic(t, args...)
+			if code != exit || !strings.Contains(stderr, tc.want) || strings.Contains(stderr, "highest version") {
+				t.Errorf("exit %d, want %d with %q: %s", code, exit, tc.want, stderr)
+			}
+			if got := readFile(t, manifest); (got == files["build.gradle"]) != (tc.want != "") {
+				t.Errorf("build.gradle is\n%s", got)
+			}
+		}))
 	}
 }
