@@ -234,7 +234,8 @@ func (g *goldenApp) settle() {
 	if settled == nil {
 		settled = loaded
 	}
-	deadline := time.After(20 * time.Second)
+	// A workspace of 300 projects takes 20 seconds to load on a busy Windows runner.
+	deadline := time.After(time.Minute)
 	const quiet = 30 * time.Millisecond
 	timer := time.NewTimer(quiet)
 	defer timer.Stop()

@@ -18,7 +18,8 @@ jobs:
         # machine-wide folder cannot be moved.
         os: [ubuntu-latest, windows-latest]
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 40
+    # The main package alone takes up to 17 minutes on Windows.
+    timeout-minutes: 60
     env:
       DOTNET_CLI_TELEMETRY_OPTOUT: "1"
       DOTNET_NOLOGO: "1"
@@ -42,7 +43,7 @@ jobs:
           dotnet-version: 10.0.x
 
       - name: Run integration tests
-        run: go test -tags=integration -timeout=20m ./...
+        run: go test -tags=integration -timeout=30m ./...
 
   package-managers:
     # Each ecosystem's oracle tests run the real package manager against a
