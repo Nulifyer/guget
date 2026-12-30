@@ -21,6 +21,7 @@ import (
 // lockRelease is one version a lockIndex serves.
 type lockRelease struct {
 	version  string
+	summary  string   // "The NAME package" when empty
 	requires []string // Requires-Dist lines
 	// provides are extras it declares beyond those requires names.
 	provides []string
@@ -78,9 +79,16 @@ func (r lockRelease) tags() []string {
 	return r.wheels
 }
 
+func (r lockRelease) summaryOf(name string) string {
+	if r.summary != "" {
+		return r.summary
+	}
+	return "The " + name + " package"
+}
+
 func lockMetadata(name string, r lockRelease) []byte {
 	var b strings.Builder
-	fmt.Fprintf(&b, "Metadata-Version: 2.1\nName: %s\nVersion: %s\nSummary: The %s package\n", name, r.version, name)
+	fmt.Fprintf(&b, "Metadata-Version: 2.1\nName: %s\nVersion: %s\nSummary: %s\n", name, r.version, r.summaryOf(name))
 	if r.python != "" {
 		fmt.Fprintf(&b, "Requires-Python: %s\n", r.python)
 	}
@@ -227,6 +235,28 @@ func (x *lockIndex) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			fmt.Fprintf(w, "<a href=\"%s#sha256=%s\"%s>%s</a><br/>\n", f.URL, f.Hashes["sha256"], attrs, f.Filename)
 		}
 		fmt.Fprint(w, "</body></html>\n")
+	case strings.HasPrefix(path, "/pypi/"):
+		// PyPI's own API, NAME/VERSION/json, which Poetry reads.
+		parts := strings.Split(strings.TrimPrefix(path, "/pypi/"), "/")
+		name, rels, _ := x.find(parts[0])
+		for _, rel := range rels {
+			if len(parts) != 3 || rel.version != parts[1] {
+				continue
+			}
+			var urls []map[string]any
+			for _, f := range x.files(name, rel) {
+				kind := "sdist"
+				if f.meta != nil {
+					kind = "bdist_wheel"
+				}
+				urls = append(urls, map[string]any{"filename": f.filename, "url": x.base + "files/" + f.filename, "packagetype": kind,
+					"digests": map[string]string{"sha256": sha(f.data)}, "size": len(f.data), "yanked": f.yanked})
+			}
+			json.NewEncoder(w).Encode(map[string]any{"urls": urls, "info": map[string]any{"name": name, "version": rel.version,
+				"summary": rel.summaryOf(name), "requires_dist": rel.requires, "requires_python": rel.python, "yanked": rel.yanked}})
+			return
+		}
+		http.NotFound(w, r)
 	case strings.HasPrefix(path, "/files/"):
 		fn := strings.TrimPrefix(path, "/files/")
 		meta := strings.HasSuffix(fn, ".metadata")
@@ -305,8 +335,8 @@ func lockClient(t testing.TB, x *lockIndex) *http.Client {
 	go srv.Serve(ln)
 	t.Cleanup(func() { srv.Close() })
 	addr := ln.Addr().String()
-	return &http.Client{Transport: &http.Transport{DialContext: func(ctx context.Context, network, _ string) (net.Conn, error) {
+	return &http.Client{Transport: pypiToFixed{&http.Transport{DialContext: func(ctx context.Context, network, _ string) (net.Conn, error) {
 		var d net.Dialer
 		return d.DialContext(ctx, network, addr)
-	}}}
+	}}}}
 }

@@ -1,6 +1,7 @@
 package pypi
 
 import (
+	"regexp"
 	"slices"
 	"strings"
 
@@ -190,7 +191,7 @@ func pdmDependencies(text string, old, now []string) (string, bool) {
 	if at := strings.Index(text[:start], "\n"+head); at >= 0 {
 		start = at + 1
 		end = start + strings.Index(text[start:], "\n]\n") + 3
-		had = strings.Split(strings.TrimSuffix(text[start+len(head):end], "\n]\n"), "\n")
+		had = slices.Collect(strings.Lines(strings.TrimSuffix(text[start+len(head):end], "]\n")))
 	}
 	marks := map[string]bool{"": true}
 	var was, lines []string
@@ -206,7 +207,7 @@ func pdmDependencies(text string, old, now []string) (string, bool) {
 				return text, false
 			case i == 0:
 				marks[q.marker] = true
-				was = append(was, pdmDependency(q))
+				was = append(was, pdmListed(pdmDependency(q)))
 			case !marks[q.marker] && !plainMarker.MatchString(q.marker):
 				return text, false
 			default:
@@ -220,7 +221,11 @@ func pdmDependencies(text string, old, now []string) (string, bool) {
 	section := ""
 	if len(lines) > 0 {
 		slices.Sort(lines)
-		section = head + strings.Join(lines, "\n") + "\n]\n"
+		section = head
+		for _, line := range lines {
+			section += pdmListed(line)
+		}
+		section += "]\n"
 	}
 	return text[:start] + section + text[end:], true
 }
@@ -275,9 +280,19 @@ func (w *pdmWriter) marks(now map[string][]string) (map[string]string, bool) {
 	return lockMarks(edges[0], edges[1], marks)
 }
 
-// pdmDependency is q as a line of a block's dependencies.
+// pdmDependency is q as PDM lists it: the name in its own case, with "-" for
+// each run of other characters, and the extras sorted.
 func pdmDependency(q requirement) string {
-	return `    "` + strings.ReplaceAll(pdmRequireLine(q), `"`, `\"`) + `",`
+	q.name = pdmNameBreak.ReplaceAllString(q.name, "-")
+	q.extras = slices.Sorted(slices.Values(q.extras))
+	return pdmRequireLine(q)
+}
+
+var pdmNameBreak = regexp.MustCompile(`[^A-Za-z0-9]+`)
+
+// pdmListed is a dependency as a line of a block.
+func pdmListed(dep string) string {
+	return `    "` + strings.ReplaceAll(dep, `"`, `\"`) + "\",\n"
 }
 
 // settle finds the pins pip-compile writes when the old ones conflict with

@@ -120,7 +120,7 @@ func pipScenarios() []lockScenario {
 			manifest: pipIn("setuptools", "idna"), after: pipIn("idna"), refuse: "pip-compile lists setuptools as an unsafe package"},
 		{name: "pip-compile line annotations", stages: two, input: in, manifest: pipIn("idna>=3.6,<3.8"), after: pipIn("idna>=3.8,<4"),
 			compile: []string{"--annotation-style=line"}, moves: pin("idna", "3.8"), refuse: "requirements.txt was compiled with options guget does not write"},
-	}, append(pipPicks(pickScenarios("pip-tools", pipIn)), pipStale(staleScenarios("pip-tools", pipIn))...)...)
+	}, append(pipPicks(pickScenarios("pip-tools", pipIn)), pipStale(append(staleScenarios("pip-tools", pipIn), nameScenarios(pipIn)...))...)...)
 }
 
 // pipStale are stale-entry scenarios compiled from requirements.in, one

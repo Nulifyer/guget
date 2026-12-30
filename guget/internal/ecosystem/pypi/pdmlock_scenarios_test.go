@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"testing"
@@ -66,7 +67,7 @@ func pdmScenarios() []lockScenario {
 		{name: "remove a dependency", stages: two, manifest: pdmDeps("click", "rich>=13"), after: pdmDeps("rich>=13")},
 		{name: "remove a shared dependency", stages: two, manifest: pdmDeps("click", "rich>=13") + dev, after: pdmDeps("rich>=13") + dev,
 			refuse: "pdm.lock needs a full resolution: colorama is also required elsewhere"},
-	}, append(pickScenarios("pdm", pdmDeps), staleScenarios("pdm", pdmDeps)...)...)
+	}, slices.Concat(pickScenarios("pdm", pdmDeps), staleScenarios("pdm", pdmDeps), shapeScenarios(pdmDeps))...)
 }
 
 // TestPDMLockScenarios replays each recorded PDM run.
