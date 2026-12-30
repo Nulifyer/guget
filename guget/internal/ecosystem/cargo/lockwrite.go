@@ -81,7 +81,8 @@ func (a *Adapter) WriteLock(ctx context.Context, lockfile string, changes []edit
 // without one, it is Cargo's own resolution of the edited manifests, which
 // keeps every locked version it can (cargo update --workspace), and then
 // cargo update --precise for each version the user picked. held says which
-// moves stay short, and gaveWay which crates' old entries gave way.
+// moves stay short, and gaveWay which crates' old entries gave way where
+// Cargo's plain resolution did not do (lockWriter.gaveWay).
 func (a *Adapter) writeCargoLock(ctx context.Context, lockfile string, read readFunc, moves []ecosystem.LockMove) (_ []byte, held, gaveWay []string, _ error) {
 	lockData, err := read(lockfile)
 	if err != nil {
@@ -150,7 +151,10 @@ func (a *Adapter) writeCargoLock(ctx context.Context, lockfile string, read read
 	if err != nil {
 		return nil, nil, nil, err
 	}
-	return out, append(stays, w.held(prev, moves)...), rebuilt(first, prev, moves), nil
+	if w.gaveWay {
+		gaveWay = rebuilt(first, prev, moves)
+	}
+	return out, append(stays, w.held(prev, moves)...), gaveWay, nil
 }
 
 // together makes moves one at a time cannot make: the crates move at once,
@@ -175,6 +179,7 @@ func (w *lockWriter) together(ctx context.Context, prev *lockPrev, moves []ecosy
 	if err != nil {
 		return nil, nil, err
 	}
+	w.gaveWay = true
 	for _, m := range limits {
 		probe := (&pkgSummary{name: m.name, v: m.toV}).slot()
 		for _, p := range next.pkgs {
@@ -292,6 +297,10 @@ type lockWriter struct {
 	// patches are the root's [patch] entries, by patchKey and crate name.
 	patches map[string]map[string]memberDecl
 	outage  outage
+	// gaveWay is set once old entries stood in the way: the resolution took
+	// steps back, moves had to be made together, or the lockfile listed a
+	// path package that is gone.
+	gaveWay bool
 	// before is when a version must have been published for Cargo to
 	// prefer it, by min-publish-age. Zero for no limit.
 	before time.Time
@@ -522,6 +531,7 @@ func (w *lockWriter) previous(doc *lockDoc) (*lockPrev, error) {
 			if p.member == nil {
 				// Cargo drops it, and what only it needed.
 				gone[p] = true
+				w.gaveWay = true
 				continue
 			}
 			p.source = p.member.source
@@ -620,8 +630,10 @@ func (w *lockWriter) run(ctx context.Context, prev *lockPrev, avoid map[*prevPkg
 		}
 		q.missing = map[string]bool{}
 		res, err := resolve(q, q.members, nil)
+		searched := false
 		if len(q.missing) == 0 && errors.Is(err, errBacktrack) {
 			why := err
+			searched = true
 			if res, err = resolveSearching(q, q.members); errors.Is(err, errNoFit) {
 				err = fmt.Errorf("%w: %s", errNoFit, strings.TrimPrefix(why.Error(), errBacktrack.Error()+": "))
 			}
@@ -630,6 +642,7 @@ func (w *lockWriter) run(ctx context.Context, prev *lockPrev, avoid map[*prevPkg
 			if err != nil {
 				return nil, err
 			}
+			w.gaveWay = w.gaveWay || searched
 			return w.result(prev, res)
 		}
 		if pass > 256 {

@@ -9,6 +9,7 @@ import (
 
 	"github.com/nulifyer/guget/internal/ecosystem"
 	"github.com/nulifyer/guget/internal/edit"
+	"github.com/nulifyer/guget/internal/logging"
 )
 
 // lockScenario is a workspace, the Cargo.lock Cargo writes for it while
@@ -32,7 +33,9 @@ type lockScenario struct {
 	held    string
 	// stays is the note for a crate cargo update leaves below its move.
 	stays string
-	env   []string
+	// log is the crates the log names as old entries that gave way.
+	log string
+	env []string
 	// restoreEnv is set for the recorded cargo alone: the restore guget
 	// leaves to Cargo runs with it (restoreEnv), guget's process does not.
 	restoreEnv []string
@@ -108,7 +111,11 @@ func replayScenario(t *testing.T, sc lockScenario) {
 		env[k] = v
 	}
 	a := New(Options{Home: home, Env: func(k string) string { return env[k] }})
+	log := captureLog(t)
 	change, held, ok, why, err := a.WriteLock(context.Background(), lockPath, changes, sc.moves)
+	if got := oldEntriesLogged(log.String()); got != sc.log {
+		t.Errorf("logged old entries %q, want %q", got, sc.log)
+	}
 	if sc.refuse != "" {
 		if ok || err != nil || !strings.Contains(why, sc.refuse) {
 			t.Fatalf("WriteLock = ok %v, why %q, err %v; want a refusal %q", ok, why, err, sc.refuse)
@@ -193,4 +200,23 @@ var lockScenarios = []lockScenario{
 		files:  map[string]string{"Cargo.toml": pkgToml("app", "0.1.0", "\n[dependencies]\nanyhow = \"1\"\nlog = \"0.4\"\n")},
 		edits:  map[string]string{"Cargo.toml": pkgToml("app", "0.1.0", "\n[dependencies]\nlog = \"0.4\"\n")},
 	},
+}
+
+// captureLog returns what is logged from here to the end of t.
+func captureLog(t *testing.T) *strings.Builder {
+	saved := logging.Current()
+	t.Cleanup(func() { logging.Restore(saved) })
+	log := &strings.Builder{}
+	logging.SetOutput(log)
+	logging.SetLevel(logging.LevelInfo)
+	logging.SetColor(false)
+	return log
+}
+
+// oldEntriesLogged are the packages log says old lockfile entries gave way
+// for.
+func oldEntriesLogged(log string) string {
+	_, names, _ := strings.Cut(log, "old entries removed to resolve: ")
+	names, _, _ = strings.Cut(names, "\n")
+	return names
 }

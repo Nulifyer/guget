@@ -34,6 +34,7 @@ var staleLockScenarios = []lockScenario{
 	{
 		// The locked c holds each move alone, and neither together.
 		name:   "stale-moves-together",
+		log:    "c",
 		crates: heldTogether(),
 		files:  staleToml("a = \"1\"\nb = \"1\"\n"),
 		moves:  append(refresh("a", "1.1.0"), refresh("b", "1.1.0")...),
@@ -42,6 +43,7 @@ var staleLockScenarios = []lockScenario{
 	{
 		// The manifest pins f, so e cannot move and a and b still do.
 		name:   "stale-moves-one-stays",
+		log:    "c",
 		crates: heldTogether(),
 		files:  staleToml("a = \"1\"\nb = \"1\"\ne = \"1\"\nf = \"=1.0.0\"\n"),
 		moves:  append(append(refresh("a", "1.1.0"), refresh("b", "1.1.0")...), refresh("e", "1.1.0")...),
@@ -51,6 +53,7 @@ var staleLockScenarios = []lockScenario{
 	{
 		// b moves inside its requirement to let the edited a have its c.
 		name:   "stale-companion-moves",
+		log:    "b, c",
 		crates: heldTogether(),
 		files:  staleToml("a = \"1\"\nb = \"1\"\n"),
 		edits:  staleToml("a = \"2.0.0\"\nb = \"1\"\n"),
@@ -66,6 +69,7 @@ var staleLockScenarios = []lockScenario{
 	},
 	{
 		name:   "stale-other-member-keeps",
+		log:    "b, c",
 		crates: heldTogether(),
 		files:  staleSpace(`"one", "two"`, "a = \"1\"\n", "b = \"1\"\n"),
 		edits:  staleSpace(`"one", "two"`, "a = \"2.0.0\"\n", "b = \"1\"\n"),
@@ -75,6 +79,7 @@ var staleLockScenarios = []lockScenario{
 		// The lockfile was behind before the edit: a requirement it does not
 		// meet, and a member that is not there any more.
 		name:   "stale-before-the-edit",
+		log:    "b, c",
 		crates: heldTogether(),
 		files:  staleSpace(`"one", "two"`, "a = \"1\"\nb = \"1\"\n", "e = \"1\"\n"),
 		edits:  staleSpace(`"one"`, "a = \"1\"\nb = \"1.1\"\n", "e = \"1\"\n"),
@@ -84,6 +89,7 @@ var staleLockScenarios = []lockScenario{
 	{
 		// The package was renamed since.
 		name:   "stale-renamed-package",
+		log:    "b, c",
 		crates: heldTogether(),
 		files:  staleToml("a = \"1\"\nb = \"1\"\n"),
 		edits:  map[string]string{"Cargo.toml": pkgToml("app2", "0.1.0", "\n[dependencies]\na = \"2.0.0\"\nb = \"1\"\n")},

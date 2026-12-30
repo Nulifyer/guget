@@ -286,6 +286,7 @@ winapi = "0.3"
 	},
 	{
 		name: "needs-backtracking",
+		log:  "c, d",
 		crates: []lsCrate{
 			crate("a 1.0.0", "d ^1"), crate("b 1.0.0", "c ^1.0"), crate("b 1.1.0 late", "c ^1.1"),
 			crate("c 1.0.0"), crate("c 1.1.0 late"), crate("c 1.2.0 late"),
