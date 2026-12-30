@@ -164,6 +164,40 @@ func TestLogRefreshFollowsTheTailOnlyWhenTheReaderIsThere(t *testing.T) {
 	}
 }
 
+// A running command takes a row above the history. The reader at the tail
+// stays there while it runs and after it ends.
+func TestLogKeepsFollowingTheTailWhileACommandRuns(t *testing.T) {
+	m := newLogTestApp(t, 60, 5)
+	m.log.contentHeight = 5 // the running rows come out of the panel's height
+	m.updateLogView()
+	for i := range 40 {
+		m.HandleEvent(logBatchMsg{lines: []string{testLogLine(i)}})
+	}
+	m.HandleEvent(logRefreshMsg{})
+	if !m.log.vp.AtBottom() {
+		t.Fatal("log did not follow new entries")
+	}
+	m.actionKey = "R"
+	action := m.actionFor("restore all")
+	action.StartStep("npm install", "/work/web")
+	m.refreshLiveLog()
+	if len(m.runningRows(m.log.vp.Width())) == 0 {
+		t.Fatal("no running row")
+	}
+	if !m.log.vp.AtBottom() {
+		t.Fatal("a running command moved the reader off the tail")
+	}
+	m.logActionEnd(action, "Restored 1 project", false)
+	m.HandleEvent(logBatchMsg{lines: []string{"[INFO] after the restore"}})
+	m.HandleEvent(logRefreshMsg{})
+	if !m.log.vp.AtBottom() {
+		t.Fatal("log stopped following after the command ended")
+	}
+	if rows := plainRows(m.log.vp.View()); strings.TrimSpace(rows[len(rows)-1]) != "INFO   after the restore" {
+		t.Fatalf("log ends with %q", rows[len(rows)-1])
+	}
+}
+
 // logRefreshAllocs measures one log update as the event loop performs it: a
 // new entry arrives, the view refreshes, and the panel draws.
 func logRefreshAllocs(t *testing.T, entries int) float64 {

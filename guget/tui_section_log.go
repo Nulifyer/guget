@@ -147,8 +147,10 @@ func (m *App) updateLogView() {
 // buffer.
 func (m *App) refreshLogView() {
 	p := &m.log
-	m.fitLogViewport()
+	// Read before the fit: a running command's row shortens the viewport,
+	// which alone would put its last row out of view.
 	follow := p.vp.AtBottom()
+	m.fitLogViewport()
 	offset := p.vp.YOffset()
 	if width := p.vp.Width(); p.heights == nil || p.wrapWidth != width || len(p.heights) != len(m.ctx.Log) {
 		p.wrapWidth = width
