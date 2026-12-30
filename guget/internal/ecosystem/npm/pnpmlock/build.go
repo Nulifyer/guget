@@ -61,6 +61,9 @@ type Input struct {
 	// IgnoreCompat is set when pnpm adds nothing to the packages of
 	// compat.json (ignoreCompatibilityDb).
 	IgnoreCompat bool
+	// StrictPeers is set when pnpm's install fails over a peer that a
+	// package outside its range provides (strictPeerDependencies).
+	StrictPeers bool
 }
 
 // Override is one overrides entry: a selector ("name", "parent>name")

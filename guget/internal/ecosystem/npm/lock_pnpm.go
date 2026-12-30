@@ -175,6 +175,7 @@ func writePnpmLock(ctx context.Context, a *Adapter, lockfile string, read func(s
 	}
 
 	cfg := a.client.config(dir, flavor)
+	in.StrictPeers = cfg.peers.refused || flavor == flavorPnpmUnpinned && a.client.config(dir, flavorPnpm).peers.refused
 	reg := &pnpmRegistry{lr: &lockRegistry{c: a.client, cfg: cfg}}
 	res, err := pnpmlock.Build(ctx, reg, in)
 	if errors.Is(err, pnpmlock.ErrUnsupported) {
@@ -189,6 +190,10 @@ func writePnpmLock(ctx context.Context, a *Adapter, lockfile string, read func(s
 		res12, err := pnpmlock.Build(ctx, reg, in)
 		if err != nil && !errors.Is(err, pnpmlock.ErrUnsupported) {
 			return nil, nil, false, "", fmt.Errorf("%s: %w", filepath.Base(lockfile), err)
+		}
+		if err != nil && in.StrictPeers {
+			// pnpm add fails over peers from pnpm 12 on.
+			return nil, nil, false, strings.TrimPrefix(err.Error(), pnpmlock.ErrUnsupported.Error()+": "), nil
 		}
 		if err != nil || string(res12.Lockfile) != string(res.Lockfile) {
 			return nil, nil, false, "the project does not pin pnpm, and pnpm 12 may write it otherwise", nil

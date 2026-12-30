@@ -1,0 +1,4 @@
+{
+  "package.json": "{\"name\":\"app\",\"version\":\"1.0.0\",\"dependencies\":{\"pq\":\"^1.0.0\",\"q\":\"2.0.0\"}}\n",
+  "pnpm-workspace.yaml": "packages:\n  - .\nstrictPeerDependencies: true\n"
+}

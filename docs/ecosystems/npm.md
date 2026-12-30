@@ -697,6 +697,10 @@ restore when:
 - pnpm would install a missing peer that a project also names or that two
   packages ask for in ranges with no version in common, or pick an optional
   peer again because its versions or ranges changed;
+- `strictPeerDependencies` is on and the edit leaves a package with a peer
+  outside its range, because `pnpm install` fails then. A version you pick with
+  `v` or `--version` is written under pnpm 9 to 11, because `pnpm add` only
+  warns there;
 - pnpm may merge peer variants (`dedupe-peer-dependents`), keep a peer at
   the version the lockfile had, name a new package's peers by the order it
   resolves a cycle, or resolve peers through an alias;

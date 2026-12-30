@@ -47,6 +47,8 @@ func input(t *testing.T, lock []byte, files map[string]string, pins map[string]s
 		}
 	}
 	in.IgnoreCompat = major < 11 && strings.Contains(files[".npmrc"], "ignore-compatibility-db=true")
+	in.StrictPeers = major < 11 && strings.Contains(files[".npmrc"], "strict-peer-dependencies=true") ||
+		strings.Contains(files["pnpm-workspace.yaml"], "strictPeerDependencies: true")
 	if ws, ok := files["pnpm-workspace.yaml"]; ok {
 		doc, err := Parse([]byte(ws))
 		if err != nil {

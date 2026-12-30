@@ -3,6 +3,7 @@ package pnpmlock
 import (
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"fmt"
 	"maps"
 	"path"
@@ -1485,6 +1486,9 @@ func (b *builder) peerLockfile(out *Node) (*Node, error) {
 			return nil, unsupported("pnpm installs %s for %s's missing peer", name, projectLabel(p.id))
 		}
 	}
+	if err := b.checkStrict(res); err != nil {
+		return nil, err
+	}
 	final, err := res.lockfile(out)
 	if err != nil {
 		return nil, err
@@ -1688,6 +1692,38 @@ func sameRanges(a, b []string) bool {
 	slices.Sort(a)
 	slices.Sort(b)
 	return slices.Equal(slices.Compact(a), slices.Compact(b))
+}
+
+// checkStrict refuses where pnpm's install fails over a peer outside its
+// range, an optional one too. pnpm add in pnpm 10 and 11 only warns.
+func (b *builder) checkStrict(res *peerResult) error {
+	if !b.in.StrictPeers || b.in.Major < 12 && len(b.in.Picked) > 0 {
+		return nil
+	}
+	for _, p := range res.projects {
+		for _, v := range res.reachable(p) {
+			for _, name := range v.pkg.takenNames {
+				pr := v.ownProv[name]
+				if pr == nil {
+					continue
+				}
+				version := ""
+				if pr.link == "" {
+					version = res.g.pkgs[pr.id].version
+				} else if i := slices.IndexFunc(b.in.Projects, func(q Project) bool { return q.Dir == pr.target }); i >= 0 {
+					var m manifest
+					if json.Unmarshal(b.in.Projects[i].Manifest, &m) == nil {
+						version = m.Version
+					}
+				}
+				rng := v.pkg.taken[name].rng
+				if ok, _ := peerSatisfies(version, rng); !ok {
+					return unsupported("strictPeerDependencies is set, and %s takes the peer %s %s, which is at %s", v.pkg.id, name, rng, version)
+				}
+			}
+		}
+	}
+	return nil
 }
 
 // checkPinned refuses where pnpm 11 may keep a peer at the provider the

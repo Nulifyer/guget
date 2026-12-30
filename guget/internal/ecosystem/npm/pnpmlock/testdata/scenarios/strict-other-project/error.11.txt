@@ -1,0 +1,19 @@
+Scope: all 2 workspace projects
+? Verifying lockfile against supply-chain policies (3 entries)...
+✓ Lockfile passes supply-chain policies (3 entries in 28ms)
+Update available! 11.29.1 → 12.31.0.
+Changelog: https://pnpm.io/v/12.31.0
+To update, run: curl -fsSL https://get.pnpm.io/install.sh | sh -
+Progress: resolved 1, reused 0, downloaded 0, added 0
+Progress: resolved 3, reused 0, downloaded 0, added 0, done
+[ERR_PNPM_PEER_DEP_ISSUES] Unmet peer dependencies
+
+packages/y
+  ✕ unmet peer q
+    Installed: 2.0.0
+    Wanted:
+      ^1.0.0:
+        pq@1.0.0
+hint: To disable failing on peer dependency issues, add the following to pnpm-workspace.yaml in your project root:
+
+  strictPeerDependencies: false
