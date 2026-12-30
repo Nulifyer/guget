@@ -66,39 +66,87 @@ func TestRowAndPanelSayWhatUSaysWhenNothingIsWritten(t *testing.T) {
 	central := map[string]string{"one/NuGet.Config": nugetConfig, "two/NuGet.Config": strings.ReplaceAll(nugetConfig, "FEED:feed", "FEED:old"),
 		"NuGet.Config": "<configuration/>", "Directory.Packages.props": strings.Replace(nugetCentral, "1.0.0", "1.5.0", 1),
 		"one/one.csproj": shapeProject(shapeCentralReference), "two/two.csproj": shapeProject(shapeCentralReference)}
-	apart := map[string]ecosystem.Assessment{"one a": listing("2.0.0", "1.0.0"), "two a": listing("1.6.0", "1.5.0")}
+	apart := func(one ecosystem.Assessment) map[string]ecosystem.Assessment {
+		return map[string]ecosystem.Assessment{"one a": one, "two a": listing("1.6.0", "1.5.0")}
+	}
+	all := func(a ecosystem.Assessment) map[string]ecosystem.Assessment {
+		return map[string]ecosystem.Assessment{"a": a}
+	}
+	unlisted := listing("2.0.0", "1.0.0")
+	for i := range unlisted.Versions {
+		unlisted.Versions[i].Unlisted = true
+	}
+	inherited := map[string]string{"Cargo.toml": "[workspace]\nmembers = [\"one\", \"two\"]\n\n[workspace.dependencies]\na = \"1.0.0\"\n",
+		"one/Cargo.toml": crate("one", "a = { workspace = true }"), "two/Cargo.toml": crate("two", "a = { workspace = true }")}
 	const kept, current = "stays in one.csproj, not 2.0.0: it shares its version with two.csproj", "up to date"
-	for _, tc := range []singleCase{
-		{pkg: "A", says: kept, bulkCase: bulkCase{name: "central version, the project it is kept in", files: central, file: "one/one.csproj"}},
-		{pkg: "A", says: kept, bulkCase: bulkCase{name: "central version, All Projects", files: central}},
-		{pkg: "A", says: current, bulkCase: bulkCase{name: "central version, the project whose sources lack the newer one", files: central, file: "two/two.csproj"}},
-		{pkg: "a", says: current, bulkCase: bulkCase{name: "sources that share no version", files: cratesOf("2.0.0", "1.6.0"), answers: apart}},
+	const keptIn = "stays in one, not 2.0.0: it shares its version with two"
+	const noVersion, gone = "no source lists a version", "a 9.0.0 is not listed by any source"
+	for _, tc := range []struct {
+		bulkCase
+		row, available string
+		panel, u, cli  string // cli is "" when update PACKAGE says only that nothing changes
+		code           ExitCode
+	}{
+		{bulkCase{name: "central version, the project it is kept in", files: central, file: "one/one.csproj"}, "✓", "1.5.0", kept, kept, kept, ExitSuccess},
+		{bulkCase{name: "central version, All Projects", files: central}, "✓", "1.5.0", kept, kept, kept, ExitSuccess},
+		{bulkCase{name: "central version, the project whose sources lack the newer one", files: central, file: "two/two.csproj"}, "✓", "1.5.0", current, current, "", ExitSuccess},
+		{bulkCase{name: "inherited version of another ecosystem", files: inherited, answers: map[string]ecosystem.Assessment{"a": listing("2.0.0", "1.0.0"), "two a": listing("1.0.0")}},
+			"✓", "1.0.0", keptIn, keptIn, keptIn, ExitRefused},
+		{bulkCase{name: "inherited version, sources that share none", files: inherited, answers: map[string]ecosystem.Assessment{"a": listing("2.0.0", "1.0.0"), "two a": listing("1.6.0", "1.5.0")}},
+			"⇑", "- (2.0.0)", keptIn, keptIn, keptIn, ExitRefused},
+		{bulkCase{name: "sources that share no version", files: cratesOf("2.0.0", "1.6.0"), answers: apart(listing("2.0.0", "1.0.0"))}, "✓", "2.0.0", current, current, "", ExitSuccess},
+		{bulkCase{name: "no version listed", files: cratesOf("1.0.0"), answers: all(listing())}, "?", "-", "? " + noVersion, noVersion + " of a", "warning: " + noVersion + " of a", ExitSuccess},
+		{bulkCase{name: "no version listed for any project", files: cratesOf("1.0.0", "1.6.0"), answers: all(listing())}, "?", "-", "? " + noVersion, noVersion + " of a", "warning: " + noVersion + " of a", ExitSuccess},
+		{bulkCase{name: "no version listed for one project", files: cratesOf("1.0.0", "1.6.0"), answers: apart(listing())}, "?", "1.6.0", "? one: " + noVersion, "one: " + noVersion + " of a", "one: " + noVersion + " of a", ExitSuccess},
+		{bulkCase{name: "only unlisted versions", files: cratesOf("1.0.0"), answers: all(unlisted)}, "?", "-", "? only unlisted versions", "a has only unlisted versions", "a has only unlisted versions", ExitSuccess},
+		{bulkCase{name: "unlisted version", files: cratesOf("9.0.0"), answers: all(listing("2.0.0", "1.0.0"))}, "?", "-", "? 9.0.0 not listed", gone + "; v picks a version", gone, ExitSuccess},
+		{bulkCase{name: "unlisted version, sources that share none", files: cratesOf("9.0.0", "1.6.0"), answers: apart(listing("2.0.0", "1.0.0"))}, "?", "1.6.0", "? 9.0.0 not listed", gone + "; v picks a version", gone, ExitSuccess},
+		{bulkCase{name: "version only its own project's sources list", files: cratesOf("1.0.0", "2.0.0"), answers: map[string]ecosystem.Assessment{"one a": listing("1.0.0"), "two a": listing("2.0.0", "1.0.0")}},
+			"✓", "2.0.0", current, current, "", ExitSuccess},
+		{bulkCase{name: "held, sources that share none", files: cratesOf("~1.0.0", "1.6.0"), answers: apart(listing("2.0.0", "1.0.0"))}, "⇑", "1.6.0 (2.0.0)", "v 2.0.0 major past pin",
+			"one: nothing newer within ~1.0.0; v there can update a to 2.0.0", "one: nothing newer within ~1.0.0; --include-pinned --version 2.0.0 updates a anyway", ExitSuccess},
+		{bulkCase{name: "held, no version listed for the other", files: cratesOf("1.0.0", "~1.5.0"), answers: map[string]ecosystem.Assessment{"one a": listing(), "two a": listing("2.0.0", "1.5.0")}}, "⇑", "1.5.0 (2.0.0)", "? one: " + noVersion,
+			"two: nothing newer within ~1.5.0; v there can update a to 2.0.0", "one: " + noVersion + " of a", ExitSuccess},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			if tc.pkg == "A" {
-				tc.serveNuGet(t)
+			pkg := "a"
+			if tc.files["Directory.Packages.props"] != "" {
+				pkg = "A"
+				single := singleCase{bulkCase: tc.bulkCase}
+				single.serveNuGet(t)
+				tc.bulkCase = single.bulkCase
 			} else {
 				tc.serve(t)
 			}
 			root := tc.write(t)
+			args := []string{"update", pkg, "--project", root}
 			g := newGoldenApp(t, root, 200, 40)
 			if tc.file == "" {
 				g.selectProject("All Projects")
 			} else {
-				selectProjectFile(t, g.m, filepath.Join(root, filepath.FromSlash(tc.file)))
+				manifest := filepath.Join(root, filepath.FromSlash(tc.file))
+				args = append(args, "--file", manifest)
+				selectProjectFile(t, g.m, manifest)
 			}
 			g.m.focus = focusPackages
-			g.selectPackage(tc.pkg)
+			g.selectPackage(pkg)
 			g.settle()
 			row := selectedRow(g.m)
+			if got := availableText(&row.eco.Row); row.statusIcon() != tc.row || got != tc.available {
+				t.Errorf("the row shows %s %s, want %s %s", row.statusIcon(), got, tc.row, tc.available)
+			}
 			panel := strings.Join(strings.Fields(text.Strip(g.m.renderEcoDetail(row))), " ")
-			if row.statusIcon() != "✓" || !strings.Contains(panel, tc.says) || strings.Contains(panel, current) != (tc.says == current) {
-				t.Errorf("the row shows %s, the panel %q, want %q", row.statusIcon(), panel, tc.says)
+			if !strings.Contains(panel, tc.panel) || strings.Contains(panel, current) != (tc.panel == current) {
+				t.Errorf("the panel says %q, want %q", panel, tc.panel)
 			}
 			g.press("u")
 			g.settle()
-			if said := g.m.ctx.StatusLine; !strings.Contains(said, tc.says) {
-				t.Errorf("u says %q, want %q", said, tc.says)
+			if said := g.m.ctx.StatusLine; !strings.Contains(said, tc.u) || strings.Contains(said, current) != (tc.u == current) {
+				t.Errorf("u says %q, want %q", said, tc.u)
+			}
+			code, _, said := runHermetic(t, args...)
+			if code != tc.code || !strings.Contains(said, tc.cli) || tc.cli == "" && !strings.Contains(said, "no changes needed") {
+				t.Errorf("update exits %d and says %q, want %d and %q", code, said, tc.code, tc.cli)
 			}
 		})
 	}

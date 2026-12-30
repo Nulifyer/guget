@@ -587,7 +587,10 @@ guget update Newtonsoft.Json --version 13.0.3 --project ./src
 The update target compares with the requested lower bound, as
 `dotnet package update` does, and never lowers a version. A project with
 nothing newer keeps its version; the plan lists it with the operation
-`unchanged`, and the command still exits 0. `--update-target stable` chooses
+`unchanged`, and the command still exits 0. When Guget cannot tell whether
+there is something newer, a warning says why:
+`no source lists a version of Polly`, `Polly has only unlisted versions`, or
+`Polly 99.0.0 is not listed by any source`. `--update-target stable` chooses
 what `dotnet package update` chooses, except that a reference on a prerelease
 moves to a newer stable version once one is listed.
 

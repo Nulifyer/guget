@@ -245,10 +245,13 @@ type Row struct {
 	// newest offered version were published; zero when unknown. The
 	// Current and Available sorts use them.
 	CurrentPublished, TargetPublished time.Time
-	// EachCurrent is set for a row in state NoCommonVersion when every
-	// declaration is current in its own project: u has nothing to write in any
-	// of them, so the row is current too.
-	EachCurrent bool
+	// Apart is the first, by precedence, of the statuses the declarations have
+	// in their own projects, for a merged row whose version lists share no
+	// version to judge them by (apart). Zero for any other row.
+	Apart Status
+	// Unsure are the declarations whose own sources do not say whether they
+	// are current, in the order of Refs.
+	Unsure []Unsure
 	// HeldBack is set for a row with an update of its own that is not
 	// written, as another package or project keeps it from every version it
 	// could take (Settled). Stable is set then.
@@ -810,7 +813,9 @@ func newRow(refs []Ref, policy updates.Policy, split bool) Row {
 		if len(refs) == 1 && r.Update != "" && CoveredByHold(refs[0], r.Update) {
 			r.Update, r.UpdateChange = "", ecosystem.ChangeUnknown
 		}
-		if split && len(refs) > 1 {
+		if len(refs) == 1 {
+			r.Unsure = r.unsure(versions)
+		} else if split {
 			shownTarget = r.splitUpdate(policy)
 		}
 		if r.Update == "" && r.Offer.Unheld != "" {
@@ -852,6 +857,34 @@ func newRow(refs []Ref, policy updates.Policy, split bool) Row {
 	return r
 }
 
+// Unsure is a declaration whose own sources do not say whether it is current.
+type Unsure struct {
+	Ref Ref
+	// Unlisted is its version when no source lists it and every listed one is
+	// older. It is empty when the sources list no version at all, or only
+	// unlisted ones (OnlyUnlisted).
+	Unlisted     string
+	OnlyUnlisted bool
+}
+
+// unsure is Row.Unsure of a row of one declaration, whose sources have
+// versions.
+func (r *Row) unsure(versions []ecosystem.PublishedVersion) []Unsure {
+	if r.Unlisted == "" && !(FromRegistry(r.Dep) && r.listless()) {
+		return nil
+	}
+	return []Unsure{{Ref: r.Refs[0], Unlisted: r.Unlisted, OnlyUnlisted: r.Unlisted == "" && len(versions) > 0}}
+}
+
+// listless reports whether the row's lists have no version to judge it by.
+func (r *Row) listless() bool {
+	return (r.State == NoCommonVersion || r.State == Assessed) && r.Target == "" && r.Offer.Latest == ""
+}
+
+// apart reports whether r is a merged row whose lists have no listed version in
+// common: each declaration is then judged by its own.
+func (r *Row) apart() bool { return len(r.Refs) > 1 && r.listless() }
+
 // splitUpdate gives each reference of a merged row its own u target when
 // one version for all of them is not what u writes: each declaration moves
 // to the newest version its own project can use, as model.ChooseUpdate
@@ -881,10 +914,27 @@ func (r *Row) splitUpdate(policy updates.Policy) (shown string) {
 		}
 	}
 	linked, shared := plan.targets, plan.shared
-	r.EachCurrent = r.State == NoCommonVersion
+	apart := r.apart()
+	kept, keptChange, heldBack := "", ecosystem.ChangeUnknown, false
 	for i, ref := range r.Refs {
 		own := NewRow([]Ref{ref}, policy)
-		r.EachCurrent = r.EachCurrent && own.Status() == StatusCurrent
+		r.Unsure = append(r.Unsure, own.Unsure...)
+		if apart {
+			status, version, change := own.Status(), "", own.Offer.LatestChange
+			switch {
+			case own.UpdateTo() != "" && linked[i] == "":
+				// Another project keeps it from its own update.
+				status, version, change, heldBack = min(status, StatusLatest), own.Update, own.UpdateChange, true
+			case own.Update == "" && !own.StableUnusable():
+				version = own.Stable
+			}
+			if version != "" && (kept == "" || ecosystem.Newer(v, version, kept)) {
+				kept, keptChange = version, change
+			}
+			if status != StatusNothingToCompare && (r.Apart == 0 || status < r.Apart) {
+				r.Apart = status
+			}
+		}
 		// A linked project's own newest is not on offer: it takes its
 		// group's version.
 		if own.Target != "" && !shared[i] && (newestTarget == "" || ecosystem.Newer(v, own.Target, newestTarget)) {
@@ -905,6 +955,13 @@ func (r *Row) splitUpdate(policy updates.Policy) (shown string) {
 			change = own.Offer.UpdateChange
 		}
 		compat = worseCompat(compat, own.Offer.Compat)
+	}
+	if !slices.ContainsFunc(r.Unsure, func(u Unsure) bool { return u.Unlisted != "" }) {
+		// The lists lack it together, not the one its own project has.
+		r.Unlisted = ""
+	}
+	if newest == "" && kept != "" {
+		r.Stable, r.Offer.LatestChange, r.HeldBack = kept, keptChange, heldBack
 	}
 	if !split && newest == "" && r.Update != "" && slices.ContainsFunc(r.Refs, func(ref Ref) bool { return ref.Dependency().Held }) {
 		// Every reference's target is one its hold already allows and

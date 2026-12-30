@@ -325,11 +325,14 @@ func (m *App) detailIssues(row packageRow, info *ecosystem.PackageInfo, w int) [
 	if e.Offer.LatestCompat == ecosystem.Unchecked && e.frameworkUnknown() {
 		issue("?", styleMuted, frameworkUnknownToken, subtle("versions not checked against it"))
 	}
-	if e.State != model.Loading && e.Stable == "" && e.Update == "" && onlyUnlisted(e) {
-		issue("?", styleMuted, "only unlisted versions", "")
-	}
-	if e.Unlisted != "" {
-		issue("?", styleYellow, e.Unlisted+" not listed", subtle("no source has it; every listed version is older"))
+	for _, note := range unsureNotes(&e.Row) {
+		if note.unlisted != "" {
+			issue("?", styleYellow, note.where()+note.unlisted+" not listed", subtle("no source has it; every listed version is older"))
+		} else if note.onlyUnlisted {
+			issue("?", styleMuted, note.where()+"only unlisted versions")
+		} else {
+			issue("?", styleMuted, note.where()+"no source lists a version")
+		}
 	}
 	if len(e.Unanswered) > 0 {
 		under := []string{subtle("newer versions may be missing")}
@@ -496,14 +499,14 @@ func (m *App) settleDetail(e *ecoRow, picked string) *ecoUpdate {
 	return &up
 }
 
-// currentButShared reports whether the row has nothing newer while a .NET
-// project takes its version from another file: the sources of a project that
-// shares it can be what keeps it, which only the settlement says (noteSources).
-func (r *ecoRow) currentButShared() bool {
-	return r.Status() == model.StatusCurrent && r.Update == "" && r.PastHold == "" && r.Stable == "" && r.Withheld == "" && !allReadOnly(r.refs) &&
+// keptByOthers reports whether other projects can be what keeps the row from a
+// newer version, which only the settlement says: it is held back, or it has
+// nothing newer and takes its version from another file.
+func (r *ecoRow) keptByOthers() bool {
+	return r.HeldBack && r.Update == "" || r.Status() == model.StatusCurrent && r.Update == "" && r.PastHold == "" && r.Stable == "" && r.Withheld == "" && !allReadOnly(r.refs) &&
 		slices.ContainsFunc(r.Refs, func(ref model.Ref) bool {
 			d := ref.Dependency()
-			return r.Ecosystem == ecosystem.NuGet && d.VersionOwner != "" && d.VersionOwner != ref.Project.Manifest
+			return d.VersionOwner != "" && d.VersionOwner != ref.Project.Manifest
 		})
 }
 
@@ -512,7 +515,7 @@ func (r *ecoRow) currentButShared() bool {
 // has a problem of its own that the panel names.
 func (m *App) detailStops(e *ecoRow) []string {
 	own := e.judged()
-	if own.currentButShared() {
+	if own.keptByOthers() {
 		return m.settleDetail(e, "").stays
 	}
 	if !own.settles() || own.State == model.Failed {
@@ -1334,22 +1337,4 @@ func (m *App) relativePath(path string) string {
 		return filepath.ToSlash(rel)
 	}
 	return path
-}
-
-// onlyUnlisted reports whether every version the row's sources list for it
-// is unlisted: there is one, and none other.
-func onlyUnlisted(e *ecoRow) bool {
-	found := false
-	for _, ref := range e.refs {
-		if ref.index >= len(ref.project.assessments) {
-			continue
-		}
-		for _, v := range ref.project.assessments[ref.index].Versions {
-			if !v.Unlisted {
-				return false
-			}
-			found = true
-		}
-	}
-	return found
 }

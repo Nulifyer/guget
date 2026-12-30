@@ -199,9 +199,11 @@ these:
 
 - `Polly is up to date`: it is at the target, or past it.
 - `Polly stays in one.csproj, not 8.5.0: it shares its version with
-  two.csproj`: the sources of a project with the same central version lack the
-  newer one.
+  two.csproj`: the sources of a project with the same shared version, such as a
+  central one, lack the newer one.
 - `Polly 99.0.0 is not listed by any source; v picks a version`.
+- `no source lists a version of Polly`, or `Polly has only unlisted versions`:
+  Guget cannot tell whether it is up to date.
 - `Nothing newer for Polly; v shows the versions this project can use`: a
   newer version exists, and the project cannot use it.
 - `Nothing newer for Microsoft.Data.SqlClient; 8.0.0 has no net8.0 build`:
@@ -213,6 +215,9 @@ these:
 - `Nothing newer that AutoFixture.AutoNSubstitute allows; v can update
   NSubstitute to 6.2.0`: a newer version is past a limit another package
   sets, or past the range (`Nothing newer within …`).
+- `one: nothing newer within ~1.0.0; v there can update a to 2.0.0`: the same on
+  All Projects, when the projects' sources share no version. Select `one` and
+  press `v`.
 
 A pinned reference, such as `[13.0.1]`, moves only after you confirm, from a
 selected project and from All Projects alike, with `u`, `U`, or `v`. The
@@ -1080,7 +1085,7 @@ change a setting.
 | `▲` | A known vulnerability is reported for an installed version. |
 | `~` | The source marks an installed version deprecated. |
 | `!` | No update is available, and the source lists an installed version without support for a target framework of its project. The detail panel says `not usable by` and the framework, and `v` marks the versions that are usable. |
-| `?` | No source lists the version in use, and every version it lists is older, as for a mistyped `99.0.0`. The detail panel shows `? 99.0.0 not listed`, and `u` on it says `Polly 99.0.0 is not listed by any source; v picks a version`. An All Projects row whose projects' sources share no version also shows `?` when nothing says each project is up to date. A package that looks current also shows `?` when [one of its sources did not answer](#when-one-source-does-not-answer). |
+| `?` | No source lists the version in use, and every version it lists is older, as for a mistyped `99.0.0`. The detail panel shows `? 99.0.0 not listed`, and `u` on it says `Polly 99.0.0 is not listed by any source; v picks a version`. It also shows `?` when no source lists a version of the package, or only unlisted ones: the detail panel shows `? no source lists a version`, and `u` says `no source lists a version of Polly`. An All Projects row whose projects' sources share no version shows what the projects' own rows show, so it is `?` when one of them is, and the reason names that project: `one: no source lists a version of Polly`. A package that looks current also shows `?` when [one of its sources did not answer](#when-one-source-does-not-answer). |
 | `↑` | An update to the update target is available. |
 | `⇑` | A newer stable version is beyond the update target (`u`); `v` can pick it. For NuGet it is one some target framework cannot use; for npm or Cargo it is a newer major outside the requested range. In every ecosystem it can be one past a pinned range, which `u` stays inside. For NuGet it can also be one past the upper limit another installed package sets on it, such as AutoFixture.AutoNSubstitute 4.18.1 allowing NSubstitute below 6.0.0; `u` stops below the limit and the detail panel names the limit, as in `! AutoFixture.AutoNSubstitute 4.18.1 allows NSubstitute < 6.0.0`. |
 | `✓` | No update is available under the update target. A newer version that a framework cannot use does not count; Available shows it in parentheses and the detail panel says what cannot use it. |
@@ -1313,7 +1318,7 @@ applies, in this order:
 | `↑` | A newer version the project can use exists. `u` writes it. |
 | `~` | The installed version is deprecated, yanked, or retracted. |
 | `!` | No update is available, and the project's platform, such as its `rust-version` or Python version, cannot use the installed version. The detail panel says so. npm only warns about `engines.node`, so an npm row does not get `!`. |
-| `?` | Nothing says whether the row is current: a vendored library whose files name no version, or whose folder names no npm package, or a version in use that no source lists while every listed version is older. The detail panel shows `not checked` or `not listed`. |
+| `?` | Nothing says whether the row is current: a vendored library whose files name no version, or whose folder names no npm package, a version in use that no source lists while every listed version is older, or a package no source lists a version of. The detail panel shows `not checked`, `not listed`, or `no source lists a version`. |
 | `-` | Nothing to compare: a link to another project in the workspace, or a declaration without its own version, such as one a BOM manages. |
 | `✓` | Up to date. |
 

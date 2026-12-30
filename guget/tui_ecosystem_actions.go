@@ -115,11 +115,13 @@ func (m *App) updateEcoPackageAsked(row packageRow, scope actionScope, asked []p
 	if version == "" {
 		version = e.Stable
 	}
-	if version == "" && scope != scopeAll && e.Unlisted != "" {
-		// Not up to date: no source lists the version, so guget cannot
-		// tell. The detail says the same.
-		rest := " " + e.Unlisted + " is not listed by any source; v picks a version" + m.moreUpdatesNote(row.name)
-		return m.noticeStatus(m.statusName(row.name, rest) + rest)
+	if e.HeldBack {
+		version = "" // the settlement says what keeps it
+	}
+	if why := unsureText(row.name, &e.Row); version == "" && scope != scopeAll && why != "" {
+		// Not up to date: guget cannot tell. The detail says the same.
+		more := m.moreUpdatesNote(row.name)
+		return m.noticeStatus(unsureText(m.statusName(row.name, unsureText("", &e.Row)+more), &e.Row) + more)
 	}
 	if version == "" && scope != scopeAll && len(e.Unanswered) > 0 {
 		return m.errorStatus(unansweredNote(row.name, e.Unanswered))
@@ -147,6 +149,12 @@ func (m *App) updateEcoPackageAsked(row packageRow, scope actionScope, asked []p
 		return m.noticeStatus(head + m.statusName(row.name, head+rest) + rest)
 	}
 	if e.Update == "" && !pastHold && scope != scopeAll {
+		if e.Apart != 0 {
+			// The version is for one project's sources alone.
+			if own := notWritten(refs); own != nil {
+				return m.noticeStatus(fmt.Sprintf("%s: nothing newer %s; v there can update %s to %s", ecoProjectName(own.project()), own.notOfferedWhy(), row.name, own.Stable) + m.moreUpdatesNote(row.name))
+			}
+		}
 		// The reason comes first and the name gives way, so a narrow row
 		// still says why.
 		rest := " to " + version + m.moreUpdatesNote(row.name)
@@ -178,10 +186,14 @@ func (m *App) updateEcoPackageAsked(row packageRow, scope actionScope, asked []p
 		if len(up.stays) > 0 {
 			return m.errorStatus(row.name + " " + strings.Join(up.stays, "; "))
 		}
+		all := rowOf(refs)
+		if why := unsureText(row.name, &all); why != "" && up.pinned+up.loading == 0 {
+			return m.noticeStatus(why)
+		}
 		if sources := unansweredOf(refs); len(sources) > 0 && up.pinned == 0 {
 			return m.errorStatus(unansweredNote(row.name, sources))
 		}
-		if why := withheldWhy(rowOf(refs)); why != "" && up.pinned+up.loading == 0 {
+		if why := withheldWhy(all); why != "" && up.pinned+up.loading == 0 {
 			return m.nothingNewer(row.name, why)
 		}
 		return m.noticeStatus(up.nothingWritten(row.name, ""))
