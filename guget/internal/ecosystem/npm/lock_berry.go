@@ -20,6 +20,7 @@ import (
 	"github.com/nulifyer/guget/internal/ecosystem/fetch"
 	"github.com/nulifyer/guget/internal/ecosystem/npm/arbor"
 	"github.com/nulifyer/guget/internal/ecosystem/npm/npmsemver"
+	"github.com/nulifyer/guget/internal/ecosystem/npm/pnpmlock"
 )
 
 // ---- syml, the YAML yarn 2+ writes ----
@@ -451,6 +452,9 @@ func buildBerryLock(ctx context.Context, a *Adapter, lockfile string, data []byt
 			}
 			queue = append(queue, edge{descriptor: d.descriptor, top: true, optional: d.optional, parent: ws.m.Name})
 		}
+		for _, d := range berryAdded(yarn, ws.m.Name, ws.m.Version, node) {
+			queue = append(queue, edge{descriptor: d, parent: ws.m.Name})
+		}
 	}
 	// yarn drops a workspace that is gone or has another name.
 	for locator := range lockedWorkspaces {
@@ -479,6 +483,13 @@ func buildBerryLock(ctx context.Context, a *Adapter, lockfile string, data []byt
 	pushFrom := func(parent string) func(string, bool) {
 		return func(dd string, opt bool) { queue = append(queue, edge{descriptor: dd, optional: opt, parent: parent}) }
 	}
+	// follow queues what node, name's entry, depends on.
+	follow := func(node *symlNode, name string) {
+		queueDeps(node, pushFrom(name))
+		for _, d := range berryAdded(yarn, name, node.str("version"), node) {
+			pushFrom(name)(d, false)
+		}
+	}
 	var visit func(e edge) (*freshDesc, error)
 	addLocked := func(d string, node *symlNode, optional bool) error {
 		locator := node.str("resolution")
@@ -488,7 +499,7 @@ func buildBerryLock(ctx context.Context, a *Adapter, lockfile string, data []byt
 			name, _ := splitDescriptor(locator)
 			e = &berryEntry{node: node, name: name, version: node.str("version")}
 			entries[locator] = e
-			queueDeps(node, pushFrom(name))
+			follow(node, name)
 		}
 		e.descriptors = append(e.descriptors, d)
 		if _, rng := splitDescriptor(d); strings.HasPrefix(rng, "patch:") {
@@ -644,7 +655,7 @@ func buildBerryLock(ctx context.Context, a *Adapter, lockfile string, data []byt
 					return nil, nil, err
 				}
 				entries[locator] = &berryEntry{node: node, name: p.name, version: v, fresh: true}
-				queueDeps(node, pushFrom(p.name))
+				follow(node, p.name)
 			}
 			resolvedOf[p.descriptor] = locator
 			entries[locator].descriptors = append(entries[locator].descriptors, p.descriptor)
@@ -725,6 +736,20 @@ func buildBerryLock(ctx context.Context, a *Adapter, lockfile string, data []byt
 		return nil, nil, refuse("yarn.lock has CRLF line endings")
 	}
 	return []byte(text), held, nil
+}
+
+// berryAdded are the dependencies yarn adds to name at version, which node,
+// its entry, neither has nor shows.
+func berryAdded(yarn, name, version string, node *symlNode) []string {
+	own := node.get("dependencies")
+	added := pnpmlock.YarnCompatDependencies(yarn, name, version)
+	var out []string
+	for _, dep := range slices.Sorted(maps.Keys(added)) {
+		if own == nil || own.get(dep) == nil {
+			out = append(out, dep+"@"+berryRange(added[dep]))
+		}
+	}
+	return out
 }
 
 // queueDeps passes each dependency of a lockfile entry to add, with

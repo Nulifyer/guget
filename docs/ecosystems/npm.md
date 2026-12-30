@@ -772,7 +772,9 @@ later write it. Guget leaves
 `bun.lockb` is always left to the restore.
 
 Under yarn 4, a fix of a dependency of a dependency moves as `yarn up -R`
-would, and Guget downloads a new package's tarball for its `checksum`.
+would, and Guget downloads a new package's tarball for its `checksum`. Yarn 4
+adds dependencies to some packages too, and Guget locks the ones the project's
+yarn adds.
 Guget leaves `yarn.lock` to the restore for:
 
 - `resolutions` other than a registry range for `name`, `**/name` (yarn 1),
