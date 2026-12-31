@@ -749,9 +749,6 @@ func ecoLockfileHint(touched []*ecoProject, locked ...string) string {
 		// NuGet's projects need a restore to take an edit.
 		return "; r restores"
 	}
-	if packagesConfigNote(touched) != "" {
-		return "; restore with " + packagesConfigRestorers
-	}
 	behind := ""
 	if slices.ContainsFunc(touched, func(p *ecoProject) bool { return p.project.Lockfile != "" && !lockedIn(p, locked) }) {
 		behind = " lockfile behind,"

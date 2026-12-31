@@ -16,6 +16,7 @@ import (
 
 	"github.com/nulifyer/guget/internal/ecosystem"
 	"github.com/nulifyer/guget/internal/ecosystem/nuget"
+	"github.com/nulifyer/guget/internal/edit"
 	"github.com/nulifyer/guget/internal/toolrun"
 )
 
@@ -399,26 +400,37 @@ func leavesRestore(touched []*ecoProject) bool {
 	return len(touched) == 0 || slices.ContainsFunc(touched, func(p *ecoProject) bool { return restoreRefusal(p) == "" })
 }
 
-// packagesConfigNote says how to restore the packages.config projects of
-// edited, or is "": guget does not.
-func packagesConfigNote(edited []*ecoProject) string {
+// missesPackages reports whether a package that p's packages.config lists once
+// changes are written is not in the packages folder, where guget puts none.
+func missesPackages(p *ecoProject, changes []edit.Change) bool {
+	adapter, ok := p.adapter.(*nuget.Adapter)
+	return ok && restoreRefusal(p) != "" && adapter.MissingPackages(p.project, changes)
+}
+
+// packagesConfigNote says how to restore projects, which miss packages of
+// their packages.config, or is "" for none: "App.csproj: restore with
+// nuget.exe or Visual Studio". It names at most limit of them, else counts.
+func packagesConfigNote(projects []*ecoProject, limit int) string {
 	var names []string
-	for _, p := range edited {
-		if name := ecoProjectName(p); restoreRefusal(p) != "" && !slices.Contains(names, name) {
+	for _, p := range projects {
+		if name := ecoProjectName(p); !slices.Contains(names, name) {
 			names = append(names, name)
 		}
 	}
 	switch {
 	case len(names) == 0:
 		return ""
-	case len(names) > 3:
+	case len(names) > limit:
 		names = []string{plural(len(names), "project")}
 	}
-	return fmt.Sprintf("restore %s with %s", strings.Join(names, ", "), packagesConfigRestorers)
+	return strings.Join(names, ", ") + ": restore with nuget.exe or Visual Studio"
 }
 
-// packagesConfigRestorers are what restores a packages.config.
-const packagesConfigRestorers = "nuget.exe or Visual Studio"
+// packagesConfigWarning is packagesConfigNote for the CLI, of those of edited
+// that miss packages once changes are written.
+func packagesConfigWarning(edited []*ecoProject, changes []edit.Change) string {
+	return packagesConfigNote(slices.DeleteFunc(slices.Clone(edited), func(p *ecoProject) bool { return !missesPackages(p, changes) }), 3)
+}
 
 // addRefusal is why p takes no new package, or nil.
 func addRefusal(p *ecoProject) error {

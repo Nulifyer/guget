@@ -18,7 +18,7 @@ import (
 // the ecosystems it edited, the moves inside declared specs that wait for a
 // restore, how many .NET projects need one besides those whose lockfiles
 // are behind, and what it says of packages.config projects
-// (packagesConfigNote).
+// (packagesConfigWarning).
 type togetherResult struct {
 	updated int
 	edited  []string
@@ -144,7 +144,7 @@ func (r *cliRuntime) updateTogether(ctx context.Context, inv *cliInvocation, doc
 			}
 		}
 	}
-	done.note = packagesConfigNote(batch.touched)
+	done.note = packagesConfigWarning(batch.touched, written)
 	done.dotnet = len(workspaceRestoreSteps(written, batch.touched, projects, nil, doc.LockfilesBehind))
 	for i := range doc.Changes {
 		doc.Changes[i].Path, doc.Changes[i].FileOf = show(doc.Changes[i].Path), show(doc.Changes[i].FileOf)

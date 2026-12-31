@@ -287,7 +287,7 @@ func TestPackagesConfigKeys(t *testing.T) {
 		{"d", "Not removed: Held.Lib 1.0.5 needs Core.Lib >=1.0.0"},
 		{"r", "Not restored: Web.csproj: dotnet restore does not restore packages.config"},
 		{"R", "Not restored: Web.csproj: dotnet restore does not restore packages.config"},
-		{"u", "restore with nuget.exe or Visual Studio"},
+		{"u", "✓ Updated Core.Lib to 1.5.0"},
 	} {
 		g.press(step.key)
 		if status := filepath.ToSlash(g.m.ctx.StatusLine); g.m.activeOverlay() != nil || !strings.Contains(status, step.want) {
@@ -298,17 +298,22 @@ func TestPackagesConfigKeys(t *testing.T) {
 		t.Errorf("u wrote:\n%s", text)
 	}
 	g.press("ctrl+u", "y")
-	if text := readText(t, config); !strings.Contains(text, `"Dev.Tool" version="4.1.0"`) || !strings.Contains(text, `"Held.Lib" version="1.1.0"`) || !strings.Contains(g.m.ctx.StatusLine, "restore with nuget.exe or Visual Studio") {
+	if text := readText(t, config); !strings.Contains(text, `"Dev.Tool" version="4.1.0"`) || !strings.Contains(text, `"Held.Lib" version="1.1.0"`) || strings.Contains(g.m.ctx.StatusLine, "restore") || strings.Count(statusRow(g.m), "Web.csproj: restore with nuget.exe or Visual Studio") != 1 {
 		t.Errorf("ctrl+u: status %q\n%s", g.m.ctx.StatusLine, text)
 	}
 }
 
-// Files of a packages.config project, its content files too, are not what r
-// restores: the status row names the project without a key, beside the note of
-// the files r covers, and keeps it once those are restored.
+// A packages.config project whose packages folder lacks a listed package is
+// named on the status row without a key, and in the CLI's warning, until a load
+// finds the folder. Its files, its content files too, are not what r restores.
 func TestPackagesConfigRestoreNote(t *testing.T) {
 	content := contentVersions(map[string]string{"content/old.txt": "1"}, map[string]string{"content/new.txt": "2", "content/more.css": "2"})
-	workspace := func(t *testing.T, sdk bool) (*goldenApp, string) {
+	restore := func(t *testing.T, root string, folders ...string) {
+		for _, folder := range folders {
+			mustWriteFile(t, filepath.Join(root, "packages", folder, "x.nupkg"), "x")
+		}
+	}
+	workspace := func(t *testing.T, sdk bool, folders ...string) string {
 		root := nugetWorkspace(t, configFeed(t, content))
 		project, _ := madeUpProject(t, root, "A.Lib")
 		webProject(t, project, "    <Content Include=\"old.txt\" />\n")
@@ -316,40 +321,74 @@ func TestPackagesConfigRestoreNote(t *testing.T) {
 		if sdk {
 			writeCLIProject(t, root, "Sdk", `<Project Sdk="Microsoft.NET.Sdk"><PropertyGroup><TargetFramework>net48</TargetFramework></PropertyGroup><ItemGroup><PackageReference Include="A.Lib" Version="1.0.0" /></ItemGroup></Project>`)
 		}
+		restore(t, root, folders...)
+		return root
+	}
+	app := func(t *testing.T, root string) *goldenApp {
 		g := newGoldenApp(t, root, 200, 40)
 		g.selectProject("All Projects")
 		g.selectPackage("A.Lib")
-		return g, root
+		return g
 	}
-	const elsewhere = "App.csproj: restore in Visual Studio"
+	const elsewhere = "App.csproj: restore with nuget.exe or Visual Studio"
 	note := func(t *testing.T, g *goldenApp, want string) {
 		t.Helper()
 		if got := text.Strip(g.m.pendingRestoreNote()); got != want {
 			t.Errorf("the note is %q, want %q", got, want)
 		}
 	}
-	for _, keys := range [][]string{{"u"}, {"ctrl+u", "y"}} {
-		g, _ := workspace(t, false)
-		g.press(keys...)
-		note(t, g, elsewhere)
-		for _, key := range []string{"r", "R"} {
-			g.press(key)
-			if status := g.m.ctx.StatusLine; strings.Count(status, "does not restore packages.config") != 1 || g.m.ctx.Restoring {
-				t.Errorf("%s: status %q", key, status)
+	for _, c := range []struct {
+		name          string
+		folders       []string
+		args, keys    []string
+		before, after string
+	}{
+		{"update", []string{"A.Lib.1.0.0"}, []string{"update", "A.Lib"}, []string{"u"}, "", elsewhere},
+		{"bulk", []string{"A.Lib.1.0.0"}, []string{"update"}, []string{"ctrl+u", "y"}, "", elsewhere},
+		{"on disk", []string{"A.Lib.1.0.0", "a.lib.2.0.0"}, []string{"update", "A.Lib"}, []string{"u"}, "", ""},
+		{"bulk, on disk", []string{"A.Lib.1.0.0", "A.Lib.2.0.0"}, []string{"update"}, []string{"ctrl+u", "y"}, "", ""},
+		{"never restored", nil, []string{"update", "A.Lib"}, []string{"u"}, elsewhere, elsewhere},
+		{"remove", nil, []string{"remove", "A.Lib"}, []string{"d", "y"}, elsewhere, ""},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			for _, more := range [][]string{{"--dry-run"}, nil} {
+				root := workspace(t, false, c.folders...)
+				code, stdout, stderr := runHermetic(t, append(append(slices.Clone(c.args), "--project", root), more...)...)
+				if got := strings.Count(stderr, "warning: "+elsewhere); code != ExitSuccess || got != strings.Count(c.after, elsewhere) {
+					t.Errorf("%v: code %d, %d warnings\n%s%s", more, code, got, stdout, stderr)
+				}
 			}
-		}
-		note(t, g, elsewhere)
-
-		g, root := workspace(t, true)
-		g.press(keys...)
+			root := workspace(t, false, c.folders...)
+			g := app(t, root)
+			note(t, g, c.before)
+			g.press(c.keys...)
+			note(t, g, c.after)
+			if row := statusRow(g.m); strings.Count(row, "restore") != strings.Count(c.after, elsewhere) {
+				t.Errorf("status row %q", row)
+			}
+			if c.after == "" {
+				return
+			}
+			for _, key := range []string{"r", "R"} {
+				g.press(key)
+				if status := g.m.ctx.StatusLine; strings.Count(status, "does not restore packages.config") != 1 || g.m.ctx.Restoring {
+					t.Errorf("%s: status %q", key, status)
+				}
+			}
+			restore(t, root, "A.Lib.2.0.0")
+			g.press("ctrl+r")
+			note(t, g, "")
+		})
+	}
+	t.Run("mixed", func(t *testing.T) {
+		root := workspace(t, true)
+		g := app(t, root)
+		g.press("u")
 		note(t, g, "1 edited file not restored · r · "+elsewhere)
-		if row := statusRow(g.m); !strings.Contains(row, elsewhere) {
-			t.Errorf("status row %q", row)
-		}
 		// r ran, with no dotnet: its result alone.
 		g.handle(restoreResultMsg{projects: 1, only: "Sdk.csproj", covered: g.m.pendingRestoreChanges, doneManifests: []string{filepath.Join(root, "Sdk", "Sdk.csproj")}})
 		note(t, g, elsewhere)
-	}
+	})
 }
 
 // --include-pinned is named only for a hold it moves.

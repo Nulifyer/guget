@@ -125,8 +125,6 @@ type App struct {
 	// successful restore has covered yet. The restore planner uses them to
 	// restore affected consumers and regenerate locked lock files.
 	pendingRestoreChanges []string
-	// pendingElsewhere names the edited projects guget cannot restore.
-	pendingElsewhere []string
 	// pendingLocksBehind are the packages.lock.json files those edits left
 	// behind: guget did not write them with the edit.
 	pendingLocksBehind []string

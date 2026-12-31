@@ -88,7 +88,7 @@ func TestPackagesConfigFirstPackage(t *testing.T) {
 				}
 				return
 			}
-			if !strings.Contains(text, fmt.Sprintf(reference, c.hint)) || !strings.Contains(text, `<None Include="packages.config" />`) || !strings.Contains(stderr, "restore App.csproj with nuget.exe or Visual Studio") {
+			if !strings.Contains(text, fmt.Sprintf(reference, c.hint)) || !strings.Contains(text, `<None Include="packages.config" />`) || !strings.Contains(stderr, "App.csproj: restore with nuget.exe or Visual Studio") {
 				t.Errorf("App.csproj\n%s\n%s", text, stderr)
 			}
 			// The last package takes the file and its item with it.
@@ -315,7 +315,7 @@ func TestPackagesConfigAddAndRemoveKeys(t *testing.T) {
 		t.Fatalf("/: %q", g.m.ctx.StatusLine)
 	}
 	g.press("enter")
-	if status := g.m.ctx.StatusLine; !strings.Contains(status, "D.Lib 1.0.0: install.ps1 not run") || !strings.Contains(status, "restore with nuget.exe or Visual Studio") || !strings.Contains(readText(t, config), `id="D.Lib"`) {
+	if status := g.m.ctx.StatusLine; !strings.Contains(status, "D.Lib 1.0.0: install.ps1 not run") || !strings.Contains(statusRow(g.m), "App.csproj: restore with nuget.exe or Visual Studio") || !strings.Contains(readText(t, config), `id="D.Lib"`) {
 		t.Fatalf("/: %q\n%s", status, readText(t, config))
 	}
 }

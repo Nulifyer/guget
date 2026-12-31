@@ -452,8 +452,12 @@ func TestPackagesConfigUpdates(t *testing.T) {
 			}
 			if c.unchanged {
 				unchanged()
-			} else if !strings.Contains(stderr, "restore App.csproj with nuget.exe or Visual Studio") {
-				t.Errorf("no word of the restore: %s", stderr)
+			} else {
+				// Nothing is on disk: a project that lists a package misses it.
+				_, err := os.Stat(config)
+				if strings.Contains(stderr, "App.csproj: restore with nuget.exe or Visual Studio") != (err == nil) {
+					t.Errorf("the word of the restore, with packages.config %v: %s", err, stderr)
+				}
 			}
 			if strings.Contains(stderr, " not run") && c.says == "" || !strings.Contains(stderr, c.says) {
 				t.Errorf("warnings, want %q:\n%s", c.says, stderr)

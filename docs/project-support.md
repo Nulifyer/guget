@@ -394,8 +394,9 @@ there.
   [asked about](cli.md#packages-that-must-move-too), as in every
   ecosystem.
 - Guget puts nothing in the `packages` folder. The new `HintPath` points to a
-  folder that `nuget.exe restore` or Visual Studio fills, and `update` names
-  the projects to restore.
+  folder that `nuget.exe restore` or Visual Studio fills. While that folder lacks
+  a package the file lists, `add`, `update`, and `remove` warn `App.csproj:
+  restore with nuget.exe or Visual Studio`, and the TUI's status row shows it.
 - `Web.config` or `App.config` gets the binding redirects the project needs, as
   in Visual Studio. An assembly needs one when another assembly of the project,
   or of a project it references, was built with a different version of it, and

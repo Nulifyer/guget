@@ -60,6 +60,9 @@ type ecoProject struct {
 	// 1 or 2, Yarn classic or Berry), and the detail panel and the footer
 	// ask for it on every frame. Nil until planned.
 	install *plannedRefresh
+	// missing is set when the packages folder lacked a package of its
+	// packages.config when the project loaded (missesPackages).
+	missing bool
 }
 
 type plannedRefresh struct {
@@ -330,6 +333,7 @@ func (m *App) startEcosystemLoad(snapshot *workspaceSnapshot) {
 			for _, project := range load.projects[i] {
 				project.Prereleases = policy.AlwaysPrerelease()
 				p := &ecoProject{adapter: adapter, project: project, updateTarget: policy}
+				p.missing = missesPackages(p, nil)
 				if lockfileRestorer(p) {
 					p.planRefresh()
 				}

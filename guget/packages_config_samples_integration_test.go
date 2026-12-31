@@ -204,7 +204,7 @@ func compareWithVisualStudio(t *testing.T, dir, before, after, action, packages 
 		known = append(known, key)
 	}
 	for _, line := range strings.Split(stderr, "\n") {
-		if strings.Contains(line, "warning") && !strings.Contains(line, "restore App.csproj") {
+		if strings.Contains(line, "warning") && !strings.Contains(line, "App.csproj: restore") {
 			t.Log(line)
 		}
 	}

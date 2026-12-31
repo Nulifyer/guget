@@ -325,7 +325,7 @@ func TestPackagesConfigUpdateWithRestore(t *testing.T) {
 		}
 		unchanged()
 		code, stdout, stderr = runHermetic(t, append(args, "--restore")...)
-		if text := readText(t, config); code != ExitSuccess || !strings.Contains(text, `"C.Lib" version="2.0.0"`) || strings.Count(stderr, "restore App.csproj with nuget.exe or Visual Studio") != 1 {
+		if text := readText(t, config); code != ExitSuccess || !strings.Contains(text, `"C.Lib" version="2.0.0"`) || strings.Count(stderr, "App.csproj: restore with nuget.exe or Visual Studio") != 1 {
 			t.Errorf("%v --restore: code %d\n%s%s\n%s", args, code, stdout, stderr, text)
 		}
 	}

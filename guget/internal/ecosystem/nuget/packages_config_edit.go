@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"slices"
@@ -238,6 +239,53 @@ func (e *configEdit) reads(id string, to nugetversion.SemVer, adds []*configVers
 		reads = append(reads, configRead{add.id, add.info.SemVer, e.state.target})
 	}
 	return reads
+}
+
+// MissingPackages reports whether the packages folder lacks a package that
+// project's packages.config lists once changes are written. It only lists the
+// folder. A folder guget cannot tell lacks nothing.
+func (a *Adapter) MissingPackages(project ecosystem.Project, changes []edit.Change) bool {
+	a.mu.Lock()
+	p := a.parsed[project.Manifest]
+	a.mu.Unlock()
+	path := msbuild.PackagesConfigPaths(project.Manifest)[0] // an add's new one
+	if p != nil && p.PackagesConfig != nil {
+		path = p.PackagesConfig.Path
+	}
+	data, err := edit.ReadAfter(changes, path)
+	if err != nil {
+		return false // the last package took it along
+	}
+	listed := msbuild.ParsePackagesConfig(data).Packages
+	if data, err = edit.ReadAfter(changes, project.Manifest); err != nil || len(listed) == 0 {
+		return false
+	}
+	ids := make([]string, len(listed))
+	for i, entry := range listed {
+		ids[i] = entry.ID
+	}
+	folder, err := projectedit.PackagesFolder(data, ids[0], ids[1:])
+	if err == nil && (folder == "" || strings.ContainsAny(folder, "$%@")) {
+		folder, err = packagesFolderOf(project.Manifest)
+	}
+	if err != nil {
+		return false
+	}
+	folder = filepath.FromSlash(strings.ReplaceAll(folder, `\`, "/"))
+	if !filepath.IsAbs(folder) {
+		folder = filepath.Join(filepath.Dir(project.Manifest), folder)
+	}
+	entries, err := os.ReadDir(folder)
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return false
+	}
+	there := make(map[string]bool, len(entries))
+	for _, entry := range entries {
+		there[strings.ToLower(entry.Name())] = true
+	}
+	return slices.ContainsFunc(listed, func(entry msbuild.ConfigPackage) bool {
+		return !there[strings.ToLower(entry.ID+"."+folderVersion(entry.Version))]
+	})
 }
 
 // packagesFolderOf is the packages folder of the project at manifest that no

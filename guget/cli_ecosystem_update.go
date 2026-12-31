@@ -624,7 +624,7 @@ func (r *cliRuntime) ecoMutationPlan(doc *planDocument, args cliArgs, changes []
 		}
 	}
 	var notes []string
-	if note := packagesConfigNote(targets); note != "" {
+	if note := packagesConfigWarning(targets, changes); note != "" {
 		notes = append(notes, note)
 	}
 	targets = slices.DeleteFunc(targets, func(p *ecoProject) bool { return restoreRefusal(p) != "" })
