@@ -223,6 +223,19 @@ var peerScenarios = []struct {
 		b@1.0.0:
 		b@1.1.0+:
 		root: a ^0.9.0 => a ~0.9.0`},
+	{name: "equal-range-in-the-root", text: `
+		a@0.9.0:
+		b@1.0.0:
+		b@1.1.0+:
+		root: a ^0.9.0 => a ~0.9.0
+		w1: b ^1.0.0 => b ^1.1.0`},
+	{name: "equal-range-in-a-workspace", text: `
+		a@0.9.0:
+		b@1.0.0:
+		b@1.1.0+:
+		root: b ^1.0.0 => b ^1.1.0
+		w1: a ^0.9.0 => a ~0.9.0
+		w2: b ^1.0.0 => b ^1.1.0`},
 	{name: "equal-range-and-a-move", text: `
 		a@0.9.0:
 		b@1.0.0:

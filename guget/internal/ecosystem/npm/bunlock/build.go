@@ -773,10 +773,24 @@ type project struct {
 	moves bool
 }
 
-// settle13 compares the project with the lockfile as bun 1.3 does: a range
-// that means the same as before is no change, and a project without another
-// keeps the text it had.
-func (p *project) settle13() {
+// settle13 compares the projects with the lockfile as bun 1.3 does: a range
+// that means the same as before is no change. A workspace without another
+// change keeps the text it had, and so does the root when no project has one.
+func settle13(projects []*project, joined bool) {
+	for _, p := range projects {
+		if p.ws.Path != "" && !p.settle() {
+			p.moves, joined = true, true
+		}
+	}
+	for _, p := range projects {
+		if p.ws.Path == "" && !joined {
+			p.settle()
+		}
+	}
+}
+
+// settle gives the project the ranges it had, unless one means another.
+func (p *project) settle() bool {
 	old := map[string]Dep{}
 	for _, d := range p.n.deps {
 		if d.Behavior&Workspace == 0 {
@@ -788,13 +802,12 @@ func (p *project) settle13() {
 		was, ok := old[depKey(d)]
 		same = same && ok && was.Behavior == d.Behavior && was.Catalog == d.Catalog && plainRange(was.Range) == plainRange(d.Range)
 	}
-	if !same {
-		p.moves = p.ws.Path != ""
-		return
+	if same {
+		for i, d := range p.deps {
+			p.deps[i] = old[depKey(d)]
+		}
 	}
-	for i, d := range p.deps {
-		p.deps[i] = old[depKey(d)]
-	}
+	return same
 }
 
 // SameRange reports whether bun 1.3, which then writes nothing, takes two
@@ -1211,9 +1224,7 @@ func build(ctx context.Context, reg Registry, in Input, held heldFunc, rel relea
 		}
 	}
 	if rel == bun13 {
-		for _, p := range projects {
-			p.settle13()
-		}
+		settle13(projects, joined)
 	}
 	var pairs []moved
 	var queue []*node

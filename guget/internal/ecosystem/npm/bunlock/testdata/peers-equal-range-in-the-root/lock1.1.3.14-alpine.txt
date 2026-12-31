@@ -1,0 +1,26 @@
+{
+  "lockfileVersion": 1,
+  "configVersion": 1,
+  "workspaces": {
+    "": {
+      "name": "root",
+      "dependencies": {
+        "a": "~0.9.0",
+      },
+    },
+    "packages/w1": {
+      "name": "w1",
+      "version": "1.0.0",
+      "dependencies": {
+        "b": "^1.1.0",
+      },
+    },
+  },
+  "packages": {
+    "a": ["a@0.9.0", "http://registry.test/a/-/a-0.9.0.tgz", {}, "sha512-/oQZ+dZBKMoNI6SJRCaKYYtrC0hlEYRsELyQFWlJkfM9Xqf1La1ilzcxs9XJ7SfUXJgygEzep8I5tBi6Q+NB6A=="],
+
+    "b": ["b@1.1.0", "http://registry.test/b/-/b-1.1.0.tgz", {}, "sha512-wMmG5cvmpgOFomB63YOwvIT3IY0qqHgLsrxnv9NZCglq4zS8yiIpesvfvFfz6CmcqgPPtb6Ne80SdE3CPXwwEg=="],
+
+    "w1": ["w1@workspace:packages/w1"],
+  }
+}
