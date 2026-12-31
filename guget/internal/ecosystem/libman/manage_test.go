@@ -475,6 +475,11 @@ func TestPackageAsksEachProvider(t *testing.T) {
 		t.Errorf("cdnjs info = %+v", info)
 	}
 
+	// Not declared, so the default provider, which has no such name.
+	if _, err := a.Package(ctx, p, "@other/lib"); err == nil || !strings.Contains(err.Error(), "jsdelivr and unpkg serve npm's") {
+		t.Errorf("a scoped name asked of cdnjs: %v", err)
+	}
+
 	info, err = a.Package(ctx, p, "@scope/lib")
 	if err != nil {
 		t.Fatal(err)

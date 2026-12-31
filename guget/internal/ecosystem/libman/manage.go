@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	"github.com/nulifyer/guget/internal/ecosystem"
+	"github.com/nulifyer/guget/internal/ecosystem/fetch"
 	"github.com/nulifyer/guget/internal/edit"
 )
 
@@ -168,6 +169,10 @@ func (a *Adapter) PackageSource(ctx context.Context, project ecosystem.Project, 
 	case ProviderCdnjs:
 		doc, err := a.cdnjsLibrary(ctx, name)
 		if err != nil {
+			if fetch.IsNotFound(err) && strings.HasPrefix(name, "@") {
+				// cdnjs names libraries its own way, never with a scope.
+				err = fmt.Errorf("%w (cdnjs has no scoped names; jsdelivr and unpkg serve npm's)", err)
+			}
 			return ecosystem.PackageInfo{}, err
 		}
 		info := ecosystem.PackageInfo{Name: name, Description: doc.Description, Authors: nameOrString(doc.Author),
