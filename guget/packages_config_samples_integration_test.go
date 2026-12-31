@@ -20,8 +20,8 @@ const visualStudioSamples = "testdata/packages-config/visual-studio"
 
 // visualStudioDiffers are the files guget does not end as Visual Studio does,
 // by sample, stage and file: the lines of Visual Studio (-) and guget (+), ""
-// for a file only one of them has. All come from code of the package that
-// guget does not run.
+// for a file only one of them has. All come from code of the package or of
+// Visual Studio that guget does not run.
 var visualStudioDiffers = func() map[string]string {
 	out := map[string]string{
 		// The build target of 4.1.0 writes the compilers to Web.config when
@@ -30,6 +30,9 @@ var visualStudioDiffers = func() map[string]string {
 		// install.ps1 and uninstall.ps1 add and remove the Analyzer items.
 		"12-analyzer-library after1 App.csproj": strings.ReplaceAll(analyzerItems, "- ", "+ "),
 		"12-analyzer-library after2 App.csproj": analyzerItems,
+		// The TypeScript support of Visual Studio adds this for a .ts file.
+		"19-content-types-web after1 App.csproj": `- "    <Service Include=\"{4A0DDDB5-7A95-4FBF-97CC-616D07737A77}\" />\r\n"` + "\n" +
+			`- "  </ItemGroup>\r\n"` + "\n" + `- "  <ItemGroup>\r\n"` + "\n",
 	}
 	// jQuery's install.ps1 swaps the -vsdoc.js file for the .intellisense.js
 	// file in its tools folder, and uninstall.ps1 removes that.
@@ -130,8 +133,8 @@ func compareWithVisualStudio(t *testing.T, dir, before, after, action, packages 
 	feed := t.TempDir()
 	for id, file := range listed {
 		data, err := os.ReadFile(file)
-		if strings.HasPrefix(id, "Sample.Content ") {
-			data, err = sampleContent(), nil
+		if name, _, _ := strings.Cut(id, " "); strings.HasPrefix(name, "Sample.") {
+			data, err = samplePackage(name), nil
 		}
 		if err != nil {
 			t.Fatal(err)
@@ -258,18 +261,51 @@ func sampleFiles(t *testing.T, dir, stage string) map[string]string {
 	return out
 }
 
-// sampleContent is the package made by hand for the sample 04-content-library.
-func sampleContent() []byte {
+// samplePackage is a package made by hand for the samples: Sample.Content for
+// 04-content-library, and the two of 19-content-types with a file of each kind.
+func samplePackage(id string) []byte {
+	files := [][2]string{
+		{"a.txt", "text\r\n"},
+		{"B.cs", "namespace Fixed\r\n{\r\n    public class B { }\r\n}\r\n"},
+		{"C.cs.pp", "// root=$rootnamespace$ assembly=$assemblyname$ upper=$RootNamespace$ project=$ProjectName$ file=$FileName$ fx=$TargetFrameworkMoniker$ dollars=$$\r\nnamespace $rootnamespace$\r\n{\r\n    public class C { }\r\n}\r\n"},
+	}
+	if id != "Sample.Content" {
+		const (
+			xml   = `<?xml version="1.0" encoding="utf-8"?>` + "\r\n"
+			style = "a { color: red; }\r\n"
+			forms = ", System.Windows.Forms, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b77a5c561934e089</value></resheader>\r\n"
+		)
+		code, resources := "f.cs", "f.resx"
+		if id == "Sample.ContentNames" {
+			code, resources = "k.cs", "r.resx"
+		}
+		files = [][2]string{
+			{"f.css", style}, {"f.less", style}, {"f.scss", style}, {"sub/g.css", style},
+			{"f.html", "<!DOCTYPE html>\r\n<html></html>\r\n"}, {"f.htm", "<html></html>\r\n"}, {"f.cshtml", "<p>x</p>\r\n"},
+			{"f.aspx", "<%@ Page Language=\"C#\" %>\r\n"}, {"f.ascx", "<%@ Control Language=\"C#\" %>\r\n"}, {"f.master", "<%@ Master Language=\"C#\" %>\r\n"},
+			{"f.js", "var a = 1;\r\n"}, {"f.ts", "var b = 1;\r\n"}, {"f.tsx", "var c = 1;\r\n"}, {"f.jsx", "var d = 1;\r\n"},
+			{"f.map", "{}\r\n"}, {"f.json", "{}\r\n"}, {"f.xml", xml + "<a />\r\n"}, {"f.sample.config", xml + "<configuration />\r\n"},
+			{"f.xsd", xml + "<xs:schema xmlns:xs=\"http://www.w3.org/2001/XMLSchema\" />\r\n"},
+			{"f.xslt", xml + "<xsl:stylesheet version=\"1.0\" xmlns:xsl=\"http://www.w3.org/1999/XSL/Transform\" />\r\n"},
+			{"f.svg", "<svg xmlns=\"http://www.w3.org/2000/svg\" />\r\n"}, {"f.sql", "select 1;\r\n"}, {"f.ps1", "# nothing\r\n"},
+			{code, "namespace Fixed { public class F { } }\r\n"}, {"f.vb", "Public Class F\r\nEnd Class\r\n"},
+			{resources, xml + "<root>\r\n  <resheader name=\"resmimetype\"><value>text/microsoft-resx</value></resheader>\r\n  <resheader name=\"version\"><value>2.0</value></resheader>\r\n" +
+				"  <resheader name=\"reader\"><value>System.Resources.ResXResourceReader" + forms + "  <resheader name=\"writer\"><value>System.Resources.ResXResourceWriter" + forms + "</root>\r\n"},
+			{"LICENSE", "placeholder\r\n"}, {"sub/g.png", "placeholder png\r\n"},
+		}
+		for _, extension := range strings.Fields("txt md png jpg gif ico bmp woff woff2 ttf eot pdf dll exe") {
+			files = append(files, [2]string{"f." + extension, "placeholder " + extension + "\r\n"})
+		}
+	}
 	var out bytes.Buffer
 	z := zip.NewWriter(&out)
-	for _, f := range [][2]string{
-		{"Sample.Content.nuspec", `<?xml version="1.0"?><package><metadata><id>Sample.Content</id><version>1.0.0</version><authors>a</authors><description>d</description></metadata></package>`},
-		{"content/a.txt", "text\r\n"},
-		{"content/B.cs", "namespace Fixed\r\n{\r\n    public class B { }\r\n}\r\n"},
-		{"content/C.cs.pp", "// root=$rootnamespace$ assembly=$assemblyname$ upper=$RootNamespace$ project=$ProjectName$ file=$FileName$ fx=$TargetFrameworkMoniker$ dollars=$$\r\nnamespace $rootnamespace$\r\n{\r\n    public class C { }\r\n}\r\n"},
-	} {
-		w, _ := z.Create(f[0]) // a buffer takes all
-		_, _ = w.Write([]byte(f[1]))
+	add := func(name, text string) {
+		w, _ := z.Create(name) // a buffer takes all
+		_, _ = w.Write([]byte(text))
+	}
+	add(id+".nuspec", `<?xml version="1.0"?><package><metadata><id>`+id+`</id><version>1.0.0</version><authors>a</authors><description>d</description></metadata></package>`)
+	for _, f := range files {
+		add("content/"+f[0], f[1])
 	}
 	_ = z.Close()
 	return out.Bytes()

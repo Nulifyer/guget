@@ -1,0 +1,2 @@
+Install-Package Sample.ContentNames -Version 1.0.0 -Source C:\s\feed
+Uninstall-Package Sample.ContentNames

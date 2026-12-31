@@ -1,0 +1,101 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Project ToolsVersion="15.0" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
+  <Import Project="$(MSBuildExtensionsPath)\$(MSBuildToolsVersion)\Microsoft.Common.props" Condition="Exists('$(MSBuildExtensionsPath)\$(MSBuildToolsVersion)\Microsoft.Common.props')" />
+  <PropertyGroup>
+    <Configuration Condition=" '$(Configuration)' == '' ">Debug</Configuration>
+    <Platform Condition=" '$(Platform)' == '' ">AnyCPU</Platform>
+    <ProjectGuid>{F87EFF74-7572-4CC5-B6D5-4A42A164C5C6}</ProjectGuid>
+    <OutputType>Library</OutputType>
+    <AppDesignerFolder>Properties</AppDesignerFolder>
+    <RootNamespace>App</RootNamespace>
+    <AssemblyName>App</AssemblyName>
+    <TargetFrameworkVersion>v4.8</TargetFrameworkVersion>
+    <FileAlignment>512</FileAlignment>
+    <Deterministic>true</Deterministic>
+  </PropertyGroup>
+  <PropertyGroup Condition=" '$(Configuration)|$(Platform)' == 'Debug|AnyCPU' ">
+    <DebugSymbols>true</DebugSymbols>
+    <DebugType>full</DebugType>
+    <Optimize>false</Optimize>
+    <OutputPath>bin\Debug\</OutputPath>
+    <DefineConstants>DEBUG;TRACE</DefineConstants>
+    <ErrorReport>prompt</ErrorReport>
+    <WarningLevel>4</WarningLevel>
+  </PropertyGroup>
+  <PropertyGroup Condition=" '$(Configuration)|$(Platform)' == 'Release|AnyCPU' ">
+    <DebugType>pdbonly</DebugType>
+    <Optimize>true</Optimize>
+    <OutputPath>bin\Release\</OutputPath>
+    <DefineConstants>TRACE</DefineConstants>
+    <ErrorReport>prompt</ErrorReport>
+    <WarningLevel>4</WarningLevel>
+  </PropertyGroup>
+  <ItemGroup>
+    <Reference Include="System" />
+    <Reference Include="System.Core" />
+    <Reference Include="System.Xml.Linq" />
+    <Reference Include="System.Data.DataSetExtensions" />
+    <Reference Include="Microsoft.CSharp" />
+    <Reference Include="System.Data" />
+    <Reference Include="System.Net.Http" />
+    <Reference Include="System.Xml" />
+  </ItemGroup>
+  <ItemGroup>
+    <Compile Include="Class1.cs" />
+    <Compile Include="k.cs" />
+    <Compile Include="Properties\AssemblyInfo.cs" />
+  </ItemGroup>
+  <ItemGroup>
+    <Content Include="f.ascx" />
+    <Content Include="f.aspx" />
+    <Content Include="f.bmp" />
+    <Content Include="f.css" />
+    <Content Include="f.dll" />
+    <Content Include="f.exe" />
+    <Content Include="f.gif" />
+    <Content Include="f.htm" />
+    <Content Include="f.html" />
+    <Content Include="f.ico" />
+    <Content Include="f.jpg" />
+    <Content Include="f.js" />
+    <Content Include="f.jsx" />
+    <Content Include="f.png" />
+    <Content Include="f.sql" />
+    <Content Include="f.svg" />
+    <Content Include="f.txt" />
+    <Content Include="f.vb" />
+    <Content Include="f.xml" />
+    <Content Include="f.xslt" />
+    <Content Include="sub\g.css" />
+    <Content Include="sub\g.png" />
+  </ItemGroup>
+  <ItemGroup>
+    <EmbeddedResource Include="r.resx" />
+  </ItemGroup>
+  <ItemGroup>
+    <None Include="f.cshtml" />
+    <None Include="f.eot" />
+    <None Include="f.json" />
+    <None Include="f.less" />
+    <None Include="f.map" />
+    <None Include="f.master" />
+    <None Include="f.md" />
+    <None Include="f.pdf" />
+    <None Include="f.ps1" />
+    <None Include="f.sample.config" />
+    <None Include="f.scss" />
+    <None Include="f.ttf" />
+    <None Include="f.woff" />
+    <None Include="f.woff2" />
+    <None Include="f.xsd">
+      <SubType>Designer</SubType>
+    </None>
+    <None Include="LICENSE" />
+    <None Include="packages.config" />
+  </ItemGroup>
+  <ItemGroup>
+    <TypeScriptCompile Include="f.ts" />
+    <TypeScriptCompile Include="f.tsx" />
+  </ItemGroup>
+  <Import Project="$(MSBuildToolsPath)\Microsoft.CSharp.targets" />
+</Project>
