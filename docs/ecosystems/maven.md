@@ -283,6 +283,10 @@ Package names are `groupId:artifactId`.
   `maven-metadata.xml` from the project's repositories in the order above,
   and returns that package alone, or nothing. The query never goes to a
   search service, so it is safe for private artifacts.
+  `group:artifact:version` looks up the same package.
+- No query with a colon goes to a search service. One that is not a
+  `group:artifact`, such as a coordinate followed by another word, is
+  refused.
 - Any other query goes to Maven Central's search API at
   `search.maven.org`. It finds artifacts on Maven Central only. Nexus
   (`/service/rest/v1/search`) and Artifactory (`/api/search/gavc`) have
@@ -290,8 +294,9 @@ Package names are `groupId:artifactId`.
   artifact by its exact `group:artifact`.
 - A Gradle build that does not declare `mavenCentral()` or Central's URL
   has no search service, and neither does a Maven project whose
-  `settings.xml` mirrors Central with a private repository. Guget refuses free-text queries there and asks for the exact
-  `group:artifact`.
+  `settings.xml` mirrors Central with a private repository, whatever other
+  public repository it declares. Guget refuses free-text queries there and
+  asks for the exact `group:artifact`.
 
 In the TUI, press `/` to search and add.
 

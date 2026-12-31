@@ -33,6 +33,16 @@ func isCoordinate(query string) (group, artifact string, ok bool) {
 	return group, artifact, ok && validCoord(group) && validCoord(artifact) && !strings.Contains(artifact, ":")
 }
 
+// lookedUp is the group:artifact that query, which has a colon, names: the
+// first two parts of group:artifact:version too, as a build file writes one.
+func lookedUp(query string) (name string, ok bool) {
+	parts := strings.Split(query, ":")
+	if !validCoord(parts[0]) || !validCoord(parts[1]) || slices.ContainsFunc(parts[2:], func(part string) bool { return !validCoord(part) }) {
+		return "", false
+	}
+	return parts[0] + ":" + parts[1], true
+}
+
 // libraryDep is a stand-in declaration of name in project, for asking the
 // repositories project uses about a package it may not declare.
 func libraryDep(project ecosystem.Project, name string) ecosystem.Dependency {
@@ -45,10 +55,10 @@ func libraryDep(project ecosystem.Project, name string) ecosystem.Dependency {
 
 // Search finds libraries. A query written group:artifact is looked up
 // exactly, in the repositories project uses, as Assess asks them: it may
-// name a private artifact, so it never goes to a search service. Any other
-// query goes to Maven Central's search API, which knows Central alone;
-// private repositories (Nexus, Artifactory) have no search API guget can
-// rely on.
+// name a private artifact, so no query with a colon goes to a search
+// service. Any other query goes to Maven Central's search API, which knows
+// Central alone; private repositories (Nexus, Artifactory) have no search
+// API guget can rely on.
 func (a *Adapter) Search(ctx context.Context, project ecosystem.Project, query string, limit int) ([]ecosystem.SearchResult, error) {
 	ctx = withProxy(ctx, a.proxyFor(project))
 	query = strings.TrimSpace(query)
@@ -58,8 +68,12 @@ func (a *Adapter) Search(ctx context.Context, project ecosystem.Project, query s
 	if limit <= 0 {
 		limit = 20
 	}
-	if _, _, ok := isCoordinate(query); ok {
-		info, err := a.Package(ctx, project, query)
+	if strings.Contains(query, ":") {
+		name, ok := lookedUp(query)
+		if !ok {
+			return nil, errors.New("a query with a colon looks up one package; type it as group:artifact")
+		}
+		info, err := a.Package(ctx, project, name)
 		switch {
 		case err != nil && errors.Is(err, errNotFound):
 			return []ecosystem.SearchResult{}, nil
@@ -129,7 +143,7 @@ func latestOf(versions []ecosystem.PublishedVersion) string {
 func (a *Adapter) usesCentral(project ecosystem.Project) bool {
 	if project.Tool != "gradle" {
 		return slices.ContainsFunc(a.Registries(project), func(r ecosystem.Registry) bool {
-			return r.Public && !strings.HasPrefix(r.Scope, "plugins")
+			return r.URL == a.central && !strings.HasPrefix(r.Scope, "plugins")
 		})
 	}
 	a.mu.Lock()

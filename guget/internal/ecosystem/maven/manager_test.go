@@ -145,12 +145,54 @@ func TestSearch(t *testing.T) {
 		t.Errorf("missing coordinate = %+v, %v", got, err)
 	}
 
+	// So is one written with its version, and no other query with a colon
+	// reaches the search service either.
+	got, err = a.Search(ctx, maven, "com.corp:secret:4.0", 10)
+	if err != nil || len(got) != 1 || got[0].Name != "com.corp:secret" {
+		t.Errorf("with a version = %+v, %v", got, err)
+	}
+	for _, query := range []string{"com.corp:secret extra", "com.corp:", ":secret", "com.corp:secret:4.0 x"} {
+		if got, err := a.Search(ctx, maven, query, 10); err == nil || !strings.Contains(err.Error(), "group:artifact") {
+			t.Errorf("%q = %+v, %v", query, got, err)
+		}
+	}
+	if repo.askedFor("/search?q=com") || repo.askedFor("/search?q=%3A") {
+		t.Errorf("a query with a colon reached the search service: %v", repo.asked)
+	}
+
 	// A Gradle build that does not use Central cannot search it.
 	if _, err := a.Search(ctx, gradle, "secret", 10); err == nil || !strings.Contains(err.Error(), "group:artifact") {
 		t.Errorf("Gradle without Central = %v", err)
 	}
 	if _, err := a.Search(ctx, maven, "  ", 10); err == nil {
 		t.Error("an empty query was accepted")
+	}
+}
+
+// A Maven project whose settings.xml mirrors Central with a private
+// repository has no search service, also when it declares Google's
+// repository, which is public and is not Central.
+func TestSearchNeedsCentralItself(t *testing.T) {
+	repo := &fileRepo{files: map[string]string{"/search": `{"response":{"docs":[]}}`}}
+	srv := httptest.NewServer(repo)
+	t.Cleanup(srv.Close)
+	settings := filepath.Join(t.TempDir(), "settings.xml")
+	if err := os.WriteFile(settings, []byte(`<settings><mirrors><mirror><id>nexus</id><mirrorOf>central</mirrorOf><url>`+srv.URL+`/nexus/</url></mirror></mirrors></settings>`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	a := New(Options{
+		HTTP: srv.Client(), Central: srv.URL + "/central/", Google: srv.URL + "/google/", PluginPortal: srv.URL + "/portal/", Search: srv.URL + "/search",
+		MavenSettings: settings,
+	})
+	root := writeTree(t, map[string]string{"m/pom.xml": `<project><groupId>g</groupId><artifactId>m</artifactId><version>1</version>
+  <repositories><repository><id>google</id><url>` + srv.URL + `/google/</url></repository></repositories>
+</project>`})
+	project := findProject(t, loadTree(t, a, root), "m")
+	if got, err := a.Search(context.Background(), project, "internal lib", 10); err == nil || !strings.Contains(err.Error(), "does not use Maven Central") {
+		t.Errorf("search = %+v, %v", got, err)
+	}
+	if repo.askedFor("/search") {
+		t.Errorf("the search service was asked: %v", repo.asked)
 	}
 }
 
