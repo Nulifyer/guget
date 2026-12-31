@@ -147,16 +147,17 @@ func (r *reasons) stopsWith(m *SettledMove, own string) {
 }
 
 // keeping is what keeps users below version, about the package of before when
-// that still does, or nil.
+// that still does, else one that no version lifts, or nil.
 func (r *reasons) keeping(users []Ref, version string, before *Blocker) *Blocker {
 	var now *Blocker
 	for _, user := range users {
 		id := user.Project.Ecosystem
 		for _, need := range r.unmetBy(user, version) {
-			if about := before != nil && SamePackage(id, need.Name, before.Name); now == nil || about {
-				if now = &need; about {
-					return now
-				}
+			if before != nil && SamePackage(id, need.Name, before.Name) {
+				return &need
+			}
+			if now == nil || now.Limit == "" && need.Limit != "" {
+				now = &need
 			}
 		}
 	}

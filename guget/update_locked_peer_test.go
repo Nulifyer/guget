@@ -127,3 +127,32 @@ func TestULeavesAPackageWhereALockedOneHoldsIt(t *testing.T) {
 		}))
 	}
 }
+
+// A package that moves lifts the limit of one it brings in, and leaves that of
+// another: the update stops where that one does, and says it is that one, not
+// that react and react-dom wait for each other.
+func TestAnUpdateSaysWhatHoldsItOnceAnotherPackageMoved(t *testing.T) {
+	npmRegistryWith(t, peerDocs{
+		"react":     {{"17.0.0", ""}, {"18.0.0", ""}, {"19.0.0", ""}},
+		"react-dom": {{"17.0.0", `"react":"17.0.0"`}, {"18.0.0", `"react":"^18.0.0"`}, {"19.0.0", `"react":"^19.0.0"`}},
+		"box": {{"1.0.0", `"react":">=17"},"dependencies":{"older":"1.0.0"`},
+			{"2.0.0", `"react":">=17"},"dependencies":{"newer":"1.0.0"`}},
+		"older": {{"1.0.0", `"react":"^17.0.0"`}},
+		"newer": {{"1.0.0", `"react":"^17.0.0 || ^18.0.0"`}},
+	})
+	root := filepath.Join(t.TempDir(), "web")
+	const deps = `"dependencies":{"box":"1.0.0","react":"^17.0.0","react-dom":"^17.0.0"}`
+	mustWriteFile(t, filepath.Join(root, "package.json"), `{"name":"web",`+deps+`}`)
+	mustWriteFile(t, filepath.Join(root, ".npmrc"), strictPeerDeps)
+	mustWriteFile(t, filepath.Join(root, "package-lock.json"), `{"name":"web","lockfileVersion":3,"requires":true,"packages":{"":{"name":"web",`+deps+`},`+
+		`"node_modules/box":{"version":"1.0.0","dependencies":{"older":"1.0.0"},"peerDependencies":{"react":">=17"}},`+
+		`"node_modules/older":{"version":"1.0.0","peerDependencies":{"react":"^17.0.0"}},`+
+		`"node_modules/react":{"version":"17.0.0"},"node_modules/react-dom":{"version":"17.0.0","peerDependencies":{"react":"17.0.0"}}}}`)
+	code, _, stderr := runHermetic(t, "update", "--project", root)
+	if got, want := readFile(t, filepath.Join(root, "package.json")), `{"name":"web","dependencies":{"box":"2.0.0","react":"^18.0.0","react-dom":"^18.0.0"}}`; code != ExitSuccess || got != want {
+		t.Errorf("code %d, %s\nwant %s", code, got, want)
+	}
+	if want := "react (npm) stops at 18.0.0 in web, not 19.0.0: newer 1.0.0 allows react ^17.0.0 || ^18.0.0 only"; !strings.Contains(stderr, want) {
+		t.Errorf("stderr lacks %q:\n%s", want, stderr)
+	}
+}
