@@ -75,6 +75,14 @@ func (a *Adapter) WriteLock(ctx context.Context, lockfile string, changes []edit
 // command.
 func (a *Adapter) tidyFiles(ctx context.Context, dir string, data, oldSum []byte, changes []edit.Change, moves []ecosystem.LockMove) (sum []byte, settled edit.Change, stays []ecosystem.Stay, err error) {
 	gomod := filepath.Join(dir, "go.mod")
+	if _, err := a.newTidyRun(ctx, dir, data); err != nil {
+		return nil, settled, nil, err // before what the steps say of the same
+	}
+	for _, m := range moves {
+		if why := a.trees(ctx).goMods().unmatchedGet(gomod, module.Version{Path: m.Name, Version: m.Version}); why != "" {
+			return nil, settled, nil, refuse("%s", why)
+		}
+	}
 	kept := moves
 	joint := len(moves) > 1 && jointGet(gomod, changes, data, moves)
 	var r *tidyRun
@@ -86,7 +94,7 @@ func (a *Adapter) tidyFiles(ctx context.Context, dir string, data, oldSum []byte
 				return nil, settled, nil, err
 			}
 		}
-		if r, tidied, err = a.tidyEdit(ctx, dir, edited, changes, kept, joint); err != nil {
+		if r, tidied, err = a.tidyEdit(ctx, dir, edited, changes, kept); err != nil {
 			return nil, settled, nil, err
 		}
 		rest, dropped := keptMoves(gomod, tidied, kept)
@@ -118,25 +126,27 @@ func (a *Adapter) tidyFiles(ctx context.Context, dir string, data, oldSum []byte
 }
 
 // tidyEdit is the go.mod go mod tidy leaves of data, which changes and moves
-// made, and the run that has its packages and graph. joint is set when data is
-// goGetAll's, whatever the single edits could not match.
-func (a *Adapter) tidyEdit(ctx context.Context, dir string, data []byte, changes []edit.Change, moves []ecosystem.LockMove, joint bool) (*tidyRun, []byte, error) {
+// made, and the run that has its packages and graph.
+func (a *Adapter) tidyEdit(ctx context.Context, dir string, data []byte, changes []edit.Change, moves []ecosystem.LockMove) (*tidyRun, []byte, error) {
 	r, err := a.newTidyRun(ctx, dir, data)
 	if err != nil {
 		return nil, nil, err
 	}
 	gomod := filepath.Join(dir, "go.mod")
-	for _, m := range moves {
-		if why := a.trees(ctx).goMods().unmatchedGet(gomod, module.Version{Path: m.Name, Version: m.Version}); why != "" && !joint {
-			return nil, nil, refuse("%s", why)
-		}
-	}
-	// A removal alone is go mod edit -droprequire, and no go get.
 	r.dropped = droppedRequires(changes, gomod, data, moves)
-	if len(moves) > 0 || len(r.dropped) == 0 {
-		if err := a.followGoGet(ctx, r, dir, changes); err != nil {
+	if len(moves) == 0 && len(r.dropped) > 0 {
+		// A removal alone is go mod edit -droprequire, which makes a line of
+		// every block of one, and no go get.
+		f, err := modfile.Parse(gomod, data, nil)
+		if err != nil {
 			return nil, nil, err
 		}
+		f.Cleanup()
+		if r.laidOut, err = f.Format(); err != nil {
+			return nil, nil, err
+		}
+	} else if err := a.followGoGet(ctx, r, dir, changes); err != nil {
+		return nil, nil, err
 	}
 	tidied, err := r.tidy(ctx)
 	return r, tidied, err
@@ -194,6 +204,9 @@ func (a *Adapter) followGoGet(ctx context.Context, r *tidyRun, dir string, chang
 	if err != nil {
 		return err
 	}
+	if err := old.toolchainKnown(); err != nil {
+		return err
+	}
 	g, err := old.graph(ctx, old.roots)
 	if err != nil {
 		return err
@@ -217,9 +230,6 @@ func (a *Adapter) followGoGet(ctx context.Context, r *tidyRun, dir string, chang
 		}
 	}
 	if len(r.file.Tool) > 0 && goBefore(r.goLine, "1.24") {
-		if old.file.Toolchain != nil {
-			return refuse("go.mod has tool lines and a toolchain line, with go %s", old.file.Go.Version)
-		}
 		r.goLine = "1.24" // the first with tool lines
 	}
 	f, err := modfile.Parse(gomod, r.data, nil)
@@ -232,6 +242,16 @@ func (a *Adapter) followGoGet(ctx context.Context, r *tidyRun, dir string, chang
 	setRequires(f, f.Require)
 	r.laidOut, err = f.Format()
 	return err
+}
+
+// toolchainKnown refuses a go.mod with tool lines, a toolchain line and a go
+// line below 1.24: which toolchain line go get leaves with the go 1.24 it
+// writes depends on how it got there.
+func (r *tidyRun) toolchainKnown() error {
+	if len(r.file.Tool) > 0 && r.file.Toolchain != nil && goBefore(r.file.Go.Version, "1.24") {
+		return refuse("go.mod has tool lines and a toolchain line, with go %s", r.file.Go.Version)
+	}
+	return nil
 }
 
 // settleGoMod is the change of the go.mod at path to tidied. It refuses

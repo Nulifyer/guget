@@ -113,7 +113,11 @@ func recordSumScenario(t *testing.T, sc sumScenario, proxy string) {
 		if !sc.jointGet {
 			gets = strings.ReplaceAll(gets, " ", " && go get ")
 		}
-		if out, err := goShell(t, get, proxy, "go get "+gets+" && go mod tidy"); err != nil {
+		script := "go get " + gets
+		if name, ok := strings.CutSuffix(gets, "@droprequire"); ok {
+			script = "go mod edit -droprequire=" + name
+		}
+		if out, err := goShell(t, get, proxy, script+" && go mod tidy"); err != nil {
 			save("goget-error.txt", out)
 		}
 		save("goget.mod", readFile(t, filepath.Join(get, "go.mod")))

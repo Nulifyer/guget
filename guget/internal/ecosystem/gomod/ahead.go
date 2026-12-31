@@ -61,6 +61,17 @@ func (a *Adapter) readAhead(ctx context.Context, project ecosystem.Project, deps
 	if dry.zips < 2 {
 		return nil // the go.sum write reads the others side by side
 	}
+	disk, err := edit.ReadBefore(pending, project.Manifest)
+	if err != nil {
+		return err
+	}
+	old, err := a.newGraphRun(ctx, dir, disk, "guget writes go.sum")
+	if err != nil {
+		return err
+	}
+	if err := old.toolchainKnown(); err != nil {
+		return err // the go.sum write stops here too
+	}
 	data, err := edit.ReadAfter(pending, project.Manifest)
 	if err != nil {
 		return err

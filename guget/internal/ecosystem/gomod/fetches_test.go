@@ -299,11 +299,9 @@ func TestReadAheadChangesNothing(t *testing.T) {
 	for _, sc := range sumScenarios {
 		for shift := range 4 {
 			before := read
-			brokens := []string{""}
-			for path := range universe {
-				brokens = append(brokens, path)
-			}
-			for i, broken := range brokens {
+			brokens := []string{""} // then each module whose zip is asked for
+			for i := 0; i < len(brokens); i++ {
+				broken := brokens[i]
 				if i > 0 && read == before {
 					break // no zip is read ahead here
 				}
@@ -319,6 +317,11 @@ func TestReadAheadChangesNothing(t *testing.T) {
 					continue
 				}
 				read += with.ahead
+				for path := range without.asked {
+					if name, _, _ := strings.Cut(strings.TrimPrefix(path, "/"), "/@v/"); strings.HasSuffix(path, ".zip") && !slices.Contains(brokens, name) {
+						brokens = append(brokens, name)
+					}
+				}
 				for path := range with.asked {
 					if !without.asked[path] {
 						t.Errorf("%s, versions %d: asked for %s, which the updates do not read", sc.name, shift, path)

@@ -96,7 +96,7 @@ type sumScenario struct {
 	// such as "example.com/a@v1.2.0", or several parted by spaces, each for
 	// a go get of its own: the oracle records go.mod and go.sum after them
 	// and go mod tidy, which a scenario that writes go.sum must match byte
-	// for byte.
+	// for byte. "example.com/a@droprequire" is a go mod edit in its place.
 	goget string
 	// replayed is set when guget writes other edits than those planned one by
 	// one (goGetAll): tidy of those is not what it writes.
@@ -490,6 +490,20 @@ var sumScenarios = []sumScenario{
 		},
 		later: map[string]string{"c.go": "", "p.go": ""},
 		edit:  drop("example.com/c"),
+	},
+	{
+		// go mod edit makes a line of the block of one, which c's requirement
+		// then leaves as it becomes direct.
+		name: "remove-block-of-one",
+		project: map[string]string{"go.mod": gomodFile("example.com/m", "1.22", "example.com/a v1.0.0", "example.com/c v1.0.0", "example.com/j v1.0.0"), "main.go": goFile("main", "example.com/a", "example.com/j"),
+			"c.go": goFile("main", "example.com/c")},
+		mod: func(string) string {
+			return "module example.com/m\n\ngo 1.22\n\nrequire (\n\texample.com/a v1.0.0\n\texample.com/c v1.0.0\n\texample.com/j v1.0.0\n)\n\nrequire (\n\texample.com/b v1.0.0 // indirect\n)\n"
+		},
+		later:    map[string]string{"c.go": "", "b.go": goFile("main", "example.com/b")},
+		edit:     drop("example.com/c"),
+		goget:    "example.com/c@droprequire",
+		replayed: true,
 	},
 	{
 		name:    "unpruned-dependency",
