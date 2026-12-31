@@ -26,7 +26,7 @@ type AssemblyReference struct {
 	AnyCPU  bool
 	// Path is the file under the packages folder: "Id.1.0.0/lib/net45/A.dll".
 	// It is "" for one of the framework's, which is added when the project has
-	// none and otherwise left.
+	// none once those of the old version are gone, and otherwise left.
 	Path string
 }
 
@@ -200,15 +200,6 @@ func (e *element) text(data []byte) (string, bool) {
 	return strings.TrimSpace(string(data[e.tagEnd:e.innerEnd])), len(e.children) == 0 && !e.commented
 }
 
-// HasReference reports whether the project file in data has a Reference of
-// assembly.
-func HasReference(data []byte, assembly string) bool {
-	root, err := parseElements(data, "Project")
-	return err == nil && slices.ContainsFunc(root.references(), func(ref *element) bool {
-		return ref.lists(assembly) || strings.EqualFold(ref.assembly(), assembly)
-	})
-}
-
 // Newline is what ends the lines of data.
 func Newline(data []byte) string { return newlineOf(data) }
 
@@ -288,7 +279,7 @@ func SetReferences(pending []editplan.Change, path string, was []string, now []A
 		if err != nil {
 			return editplan.Change{}, err
 		}
-		if ref == nil || slices.ContainsFunc(now, func(n AssemblyReference) bool { return strings.EqualFold(n.Assembly, assembly) }) {
+		if ref == nil || slices.ContainsFunc(now, func(n AssemblyReference) bool { return n.Path != "" && strings.EqualFold(n.Assembly, assembly) }) {
 			continue
 		}
 		patches = append(patches, removal(data, ref))
@@ -297,6 +288,9 @@ func SetReferences(pending []editplan.Change, path string, was []string, now []A
 	var added []AssemblyReference
 	for _, n := range now {
 		ref, err := find(n.Assembly)
+		if include, edited := includes[ref]; n.Path == "" && ref != nil && edited && include == "" {
+			ref = nil // the old version's file, just removed
+		}
 		if n.Path == "" && (err != nil || ref != nil) {
 			continue
 		}

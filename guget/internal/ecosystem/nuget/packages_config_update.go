@@ -26,7 +26,7 @@ import (
 // and those of the packages the new version adds, and the project file's
 // References of their assemblies, the Imports of their build files and their
 // content files, as nuget.exe update leaves them, but for the files of
-// configContent. What only Visual Studio does is a warning. It refuses an
+// configContent and the framework's assemblies, which Visual Studio adds. What only Visual Studio does is a warning. It refuses an
 // update that would leave a need of a listed package unmet once all of
 // project.Moved is made. The packages are read from the project's own
 // sources; nothing is unpacked.
@@ -148,16 +148,16 @@ func (e *configEdit) write(ctx context.Context, old *msbuild.ConfigPackage, now 
 			return update, err
 		}
 	}
-	missing := missingFrameworkReferences(data, assets[1:])
-	if old == nil {
-		// Visual Studio adds them, as an install does; nuget.exe update
-		// does not.
-		for _, name := range missing {
-			references = append(references, projectedit.AssemblyReference{Assembly: name, Include: name})
+	// Visual Studio adds the framework's assemblies in an update too, which
+	// it does as a removal and an install. nuget.exe update does not.
+	for _, read := range assets[1:] {
+		for _, name := range read.frameworkReferences {
+			if !slices.ContainsFunc(references, func(r projectedit.AssemblyReference) bool { return strings.EqualFold(r.Assembly, name) }) {
+				references = append(references, projectedit.AssemblyReference{Assembly: name, Include: name})
+			}
 		}
-		missing = nil
 	}
-	update.Warnings = configWarnings(assets, data, missing)
+	update.Warnings = configWarnings(assets, data)
 	// Each edit of the project file is planned on top of the one before.
 	whole := slices.Clone(e.pending)
 	var last *edit.Change
@@ -202,25 +202,10 @@ func (e *configEdit) write(ctx context.Context, old *msbuild.ConfigPackage, now 
 	return update, nil
 }
 
-// missingFrameworkReferences are the assemblies of .NET Framework that
-// packages name and the project file in data has no Reference of.
-func missingFrameworkReferences(data []byte, packages []configAssets) []string {
-	var out []string
-	for _, read := range packages {
-		for _, name := range read.frameworkReferences {
-			if !projectedit.HasReference(data, name) && !slices.ContainsFunc(out, func(o string) bool { return strings.EqualFold(o, name) }) {
-				out = append(out, name)
-			}
-		}
-	}
-	return out
-}
-
 // configWarnings say what only Visual Studio does for the packages of an
 // edit from assets[0] to the rest, a line for each: "A 2.0.0: install.ps1
-// not run, analyzers not added". project is the project file, and missing are
-// the framework's assemblies it lacks.
-func configWarnings(assets []configAssets, project []byte, missing []string) []string {
+// not run, analyzers not added". project is the project file.
+func configWarnings(assets []configAssets, project []byte) []string {
 	var out []string
 	old, now := assets[0], assets[1:]
 	if len(now) == 0 {
@@ -244,15 +229,6 @@ func configWarnings(assets []configAssets, project []byte, missing []string) []s
 			parts = append(parts, "Analyzer items stay at "+old.version)
 		} else if read.analyzers {
 			parts = append(parts, "analyzers not added")
-		}
-		var lacks []string
-		for _, name := range read.frameworkReferences {
-			if slices.Contains(missing, name) {
-				lacks = append(lacks, name)
-			}
-		}
-		if len(lacks) > 0 {
-			parts = append(parts, "framework references not added: "+strings.Join(lacks, ", "))
 		}
 		if len(parts) > 0 {
 			out = append(out, read.named().String()+": "+strings.Join(parts, ", "))

@@ -28,8 +28,7 @@ type configAssets struct {
 	development bool
 	// references are its assemblies under lib/ that a project references.
 	references []projectedit.AssemblyReference
-	// frameworkReferences are the assemblies of .NET Framework it names, which
-	// only Visual Studio adds.
+	// frameworkReferences are the assemblies of .NET Framework it names.
 	frameworkReferences []string
 	// content are its files under content/, and contentAny whether they are
 	// those for any framework.

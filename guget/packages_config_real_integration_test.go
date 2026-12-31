@@ -28,6 +28,7 @@ var realPackagesConfig = []struct {
 	update   string
 	to       string
 	needed   bool
+	adds     string // the framework's assembly guget adds
 	config   string // the name of the config file, Web.config when empty
 	library  bool
 }{
@@ -40,8 +41,8 @@ var realPackagesConfig = []struct {
 	{name: "popper", from: []string{"popper.js 1.14.0"}, at: []string{"popper.js 1.14.3"}, update: "popper.js", to: "1.16.1"},
 	{name: "webpages", from: []string{"Microsoft.AspNet.WebPages 3.2.0", "Microsoft.AspNet.Razor 3.2.9", "Microsoft.Web.Infrastructure 1.0.0"}, at: []string{"Microsoft.AspNet.WebPages 3.2.3"}, update: "Microsoft.AspNet.WebPages", to: "3.2.9"},
 	{name: "mvc", from: []string{"Microsoft.AspNet.Mvc 5.2.0", "Microsoft.AspNet.WebPages 3.2.0", "Microsoft.AspNet.Razor 3.2.0", "Microsoft.Web.Infrastructure 1.0.0"}, at: []string{"Microsoft.AspNet.Mvc 5.2.3"}, update: "Microsoft.AspNet.Mvc", to: "5.2.9", needed: true},
-	{name: "entityframework", from: []string{"EntityFramework 6.1.3"}, at: []string{"EntityFramework 6.2.0"}, update: "EntityFramework", to: "6.5.1"},
-	{name: "entityframework-library", from: []string{"EntityFramework 6.1.3"}, at: []string{"EntityFramework 6.2.0"}, update: "EntityFramework", to: "6.5.1", config: "App.config", library: true},
+	{name: "entityframework", from: []string{"EntityFramework 6.1.3"}, at: []string{"EntityFramework 6.2.0"}, update: "EntityFramework", to: "6.5.1", adds: "System.ComponentModel.DataAnnotations"},
+	{name: "entityframework-library", from: []string{"EntityFramework 6.1.3"}, at: []string{"EntityFramework 6.2.0"}, update: "EntityFramework", to: "6.5.1", adds: "System.ComponentModel.DataAnnotations", config: "App.config", library: true},
 	{name: "codedom", from: []string{"Microsoft.CodeDom.Providers.DotNetCompilerPlatform 1.0.8"}, at: []string{"Microsoft.CodeDom.Providers.DotNetCompilerPlatform 2.0.1"}, update: "Microsoft.CodeDom.Providers.DotNetCompilerPlatform", to: "4.1.0", config: "web.config"},
 	{name: "codedom-library", from: []string{"Microsoft.CodeDom.Providers.DotNetCompilerPlatform 1.0.8"}, at: []string{"Microsoft.CodeDom.Providers.DotNetCompilerPlatform 2.0.1"}, update: "Microsoft.CodeDom.Providers.DotNetCompilerPlatform", to: "4.1.0", config: "app.config", library: true},
 }
@@ -96,7 +97,8 @@ const realConfig = `<?xml version="1.0" encoding="utf-8"?>
 // endings, and the project file as text. nuget.exe runs with
 // -FileConflictAction Overwrite, since without it it loses each file that both
 // versions have. It adds and removes no Content items: those are left out. So
-// is the app.config it writes in a web project, and the web.config in another.
+// is the app.config it writes in a web project, and the web.config in another,
+// and the framework's assemblies, which only Visual Studio adds in an update.
 func TestPackagesConfigRealPackages(t *testing.T) {
 	nugetExe, packages := os.Getenv("GUGET_NUGET_EXE"), os.Getenv("GUGET_NUPKG_DIR")
 	if nugetExe == "" || packages == "" {
@@ -195,6 +197,13 @@ func TestPackagesConfigRealPackages(t *testing.T) {
 					}
 					continue
 				case file == "App.csproj":
+					if c.adds != "" {
+						line := "    <Reference Include=\"" + c.adds + "\" />\n"
+						if strings.Count(mine, line) != 1 || strings.Contains(text, line) {
+							t.Errorf("the Reference of %s is not only guget's", c.adds)
+						}
+						mine = strings.Replace(mine, line, "", 1)
+					}
 					mine, text = comparedProject(mine), comparedProject(text)
 				case strings.EqualFold(file, map[bool]string{true: "web.config", false: "app.config"}[c.library]):
 					continue // Visual Studio leaves it alone in such a project

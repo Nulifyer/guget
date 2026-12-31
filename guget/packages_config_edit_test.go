@@ -146,24 +146,47 @@ func TestPackagesConfigAddAndRemove(t *testing.T) {
 	}
 }
 
-// Add writes the framework's assemblies a package names, as Visual Studio
-// does. Update names those it leaves out, as nuget.exe does. Not compared with
-// Visual Studio.
+// Add and update write the framework's assemblies a package names once each,
+// as Visual Studio does, but not those the project has or the package brings.
+// Not compared with Visual Studio.
 func TestPackagesConfigFrameworkReferences(t *testing.T) {
 	packages := editPackages()
 	for i := range packages.Packages {
 		packages.Packages[i].Framework = []string{"System", "System.Net.Http"}
 	}
-	root := nugetWorkspace(t, configFeed(t, packages))
-	project, _ := madeUpProject(t, root, "A.Lib")
-	editText(t, project, "    <None", "    <Reference Include=\"System\" />\n    <None")
-	code, _, stderr := runHermetic(t, "update", "A.Lib", "--project", root)
-	if code != ExitSuccess || !strings.Contains(stderr, "A.Lib 2.0.0: framework references not added: System.Net.Http") {
-		t.Errorf("update: code %d\n%s", code, stderr)
+	const added, present = `<Reference Include="System.Net.Http" />`, `<Reference Include="System" />`
+	for _, args := range [][]string{{"update", "A.Lib"}, {"add", "D.Lib"}} {
+		root := nugetWorkspace(t, configFeed(t, packages))
+		project, _ := madeUpProject(t, root, "A.Lib")
+		editText(t, project, "    <None", "    "+present+"\n    <None")
+		code, _, stderr := runHermetic(t, append(args, "--project", root)...)
+		if text := readText(t, project); code != ExitSuccess || strings.Count(text, added) != 1 || strings.Count(text, present) != 1 || strings.Contains(stderr, "framework references") {
+			t.Errorf("%s: code %d\n%s\n%s", args[0], code, stderr, text)
+		}
 	}
-	code, _, stderr = runHermetic(t, "add", "D.Lib", "--project", root)
-	if text := readText(t, project); code != ExitSuccess || strings.Count(text, `<Reference Include="System.Net.Http" />`) != 1 || strings.Count(text, `<Reference Include="System" />`) != 1 || strings.Contains(stderr, "framework references") {
-		t.Errorf("add: code %d\n%s\n%s", code, stderr, text)
+
+	brings := func(version string) configPackage {
+		p := madeUp("System.Net.Http", version, nil)
+		p.Framework = []string{"System.Net.Http"}
+		return p
+	}
+	facade := brings("2.0.0")
+	facade.Assemblies = nil
+	facade.Files = []string{"lib/net48/_._"}
+	for _, c := range []struct {
+		name  string
+		new   configPackage
+		plain int // References without a file
+	}{
+		{"the new version has the file", brings("2.0.0"), 0},
+		{"only the old version has the file", facade, 1},
+	} {
+		root := nugetWorkspace(t, configFeed(t, configPackages{Packages: []configPackage{brings("1.0.0"), c.new}}))
+		project, _ := madeUpProject(t, root, "System.Net.Http")
+		code, _, stderr := runHermetic(t, "update", "System.Net.Http", "--project", root)
+		if text := readText(t, project); code != ExitSuccess || strings.Count(text, added) != c.plain || strings.Count(text, "<Reference ") != 1 || strings.Contains(text, "1.0.0") {
+			t.Errorf("%s: code %d\n%s\n%s", c.name, code, stderr, text)
+		}
 	}
 }
 

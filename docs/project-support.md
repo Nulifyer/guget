@@ -420,9 +420,9 @@ there.
   condition, is there twice, or has no `HintPath` into the packages folder.
 - `add` and `/` write the same for a new package, with the packages it needs.
   They move no package the file lists: `add` stops at the newest version that
-  works with those, and refuses a `--version` that does not. They also add
-  the `Reference` of each .NET Framework assembly the package names, which
-  `update` only warns of (`framework references not added: System.Net.Http`).
+  works with those, and refuses a `--version` that does not.
+- `add` and `update` also add a `Reference` for each .NET Framework assembly the
+  package names, if the project has none.
 - The first package of a .NET Framework project that is not SDK-style goes in a
   new `packages.config`, as in Visual Studio. To get a `PackageReference`, pass
   `--kind PackageReference`, or set `format` to `1` under `packageManagement` in
