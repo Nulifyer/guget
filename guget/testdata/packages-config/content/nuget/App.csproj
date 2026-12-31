@@ -12,12 +12,12 @@
     <Reference Include="System" />
   </ItemGroup>
   <ItemGroup>
-    <Compile Include="Con/Start.cs" />
+    <Compile Include="Conf/Start.cs" />
     <Content Include="Old/gone.txt" />
     <Content Include="own.txt" />
     <Content Include="same.txt" />
     <Content Include="Scripts/con-1.0.0.js" />
-    <Content Include="Scripts/con.map.js" />
+    <Content Include="Scripts/conf.map.js" />
     <Content Include="web.config" />
     <None Include="packages.config" />
   </ItemGroup>
