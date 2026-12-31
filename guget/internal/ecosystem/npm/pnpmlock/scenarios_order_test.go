@@ -100,5 +100,70 @@ func init() {
 			},
 			refused: []int{11, 12},
 		},
+		scenario{
+			// pnpm 11 resolves y again as its catalog entry changes, and
+			// keeps the a it had.
+			name: "catalog-entry-widens",
+			registry: []fakePackage{
+				pkg("a", ver("1.0.0"), ver("2.0.0")),
+				pkg("y", ver("1.1.0", "a", "^1.0.0 || ^2.0.0")),
+			},
+			files: map[string]string{
+				"package.json":        app(`"y":"catalog:"`),
+				"pnpm-workspace.yaml": "packages: []\ncatalog:\n  y: ~1.1.0\n",
+			},
+			after: map[string]string{
+				"package.json":        app(`"a":"1.0.0","y":"catalog:"`),
+				"pnpm-workspace.yaml": "packages: []\ncatalog:\n  y: ^1.0.0\n",
+			},
+			majors:  []int{10, 11, 12},
+			refused: []int{12},
+		},
+		scenario{
+			// w's d is the one i has, or the lockfile's highest under u.
+			name: "resolved-above-decides",
+			registry: []fakePackage{
+				pkg("d", ver("1.0.0"), ver("1.1.0"), ver("2.0.0")),
+				pkg("w", ver("2.0.0", "d", "^1.0.0 || ^2.0.0")),
+				pkg("i", ver("1.0.0", "d", "^1.0.0"), ver("2.0.0", "d", "1.0.0", "w", "*")),
+				pkg("u", ver("2.0.0", "w", "*")),
+				pkg("g", ver("1.2.0", "d", "^1.0.0 || ^2.0.0"), ver("1.0.0", "u", "^2.0.0")),
+				pkg("p", ver("1.0.0", "d", "1.0.0")),
+			},
+			files:   map[string]string{"package.json": app(`"g":"1.2.0","i":"1.0.0","p":"1.0.0"`)},
+			after:   map[string]string{"package.json": app(`"g":"1.0.0","i":"2.0.0","p":"1.0.0","u":"2.0.0"`)},
+			majors:  []int{10, 11, 12},
+			refused: []int{11, 12},
+		},
+		scenario{
+			// The override had y at 1.0.0, which pnpm 11 and 12 forget.
+			name: "override-gone-below-new",
+			registry: []fakePackage{
+				pkg("y", ver("1.0.0"), ver("2.0.0")),
+				pkg("d", ver("1.0.0", "y", "^1.0.0"), ver("2.0.0", "y", "*")),
+			},
+			files: map[string]string{
+				"package.json":        app(`"d":"1.0.0"`),
+				"pnpm-workspace.yaml": "packages: []\noverrides:\n  y: 1.0.0\n",
+			},
+			after: map[string]string{
+				"package.json":        app(`"d":"2.0.0"`),
+				"pnpm-workspace.yaml": "packages: []\n",
+			},
+			majors: []int{10, 11, 12},
+		},
+		scenario{
+			// zq stays as zj's peer, and pnpm 11 moves its ze.
+			name: "dependency-becomes-missing-peer",
+			registry: []fakePackage{
+				pkg("zj", fakeVersion{v: "2.0.0", peer: map[string]string{"zq": "*"}}),
+				pkg("zq", ver("1.1.0", "ze", "*")),
+				pkg("ze", ver("1.0.0"), ver("1.1.0"), ver("2.0.0")),
+			},
+			files:   map[string]string{"package.json": app(`"ze":"~1.1.0","zj":"2.0.0","zq":"~1.1.0"`)},
+			after:   map[string]string{"package.json": app(`"ze":"1.0.0","zj":"2.0.0"`)},
+			majors:  []int{10, 11, 12},
+			refused: []int{11, 12},
+		},
 	)
 }

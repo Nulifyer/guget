@@ -285,6 +285,8 @@ type builder struct {
 	// the names it resolved afresh (direct[i] for project i's own).
 	updated map[string]bool
 	direct  []map[string]bool
+	// moved are the packages those are now.
+	moved map[string]bool
 	// resolves is set when a project's own dependency is added or changes
 	// to a version the lockfile does not have yet.
 	resolves bool
@@ -447,7 +449,7 @@ func build(ctx context.Context, reg Registry, in Input) (*Result, error) {
 		return nil, err
 	}
 	final, err := b.peerLockfile(out)
-	if errors.Is(err, errHoists) {
+	for round := 0; errors.Is(err, errHoists) && round < 4; round++ {
 		if out, err = b.build(projects); err != nil {
 			return nil, err
 		}
@@ -655,6 +657,10 @@ func (b *builder) staticPrefs(projects []*project) map[string]*prefs {
 		if name == "" {
 			continue
 		}
+		if _, now := b.overrides[name]; b.changedOverrides[name] && !now && (b.in.since(11, "11.28.0") || b.in.Major >= 12) {
+			// pnpm forgets what an override that is gone had it lock.
+			continue
+		}
 		if p := get(name); b.in.Major == 11 {
 			p.raise(version, selector{kindVersion, b.lockWeight()})
 		} else {
@@ -713,6 +719,9 @@ func (b *builder) prefsKey(names []string, sc *scope, imp int) string {
 	var sb strings.Builder
 	for _, n := range names {
 		p := b.prefsFor(n, sc, imp)
+		if b.in.Major >= 12 {
+			b.preferResolved(p, n, sc)
+		}
 		sb.WriteString(n)
 		sb.WriteByte('{')
 		for _, k := range p.keys {

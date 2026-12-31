@@ -1533,6 +1533,9 @@ func (b *builder) peerLockfile(out *Node) (*Node, error) {
 	if err := b.checkOptional(res); err != nil {
 		return nil, err
 	}
+	if err := b.checkWithheld(res); err != nil {
+		return nil, err
+	}
 	if err := b.checkRaised(res); err != nil {
 		return nil, err
 	}
@@ -1855,6 +1858,51 @@ func (b *builder) checkStrict(res *peerResult) error {
 				rng := v.pkg.taken[name].rng
 				if ok, _ := peerSatisfies(version, rng); !ok {
 					return unsupported("strictPeerDependencies is set, and %s takes the peer %s %s, which is at %s", v.pkg.id, name, rng, version)
+				}
+			}
+		}
+	}
+	return nil
+}
+
+// checkWithheld refuses where a package goes without an optional peer that
+// the project has installed outside its range, and pnpm may give it: below
+// a package that had it in the lockfile, or in a project that sees the
+// version the workspace root picked.
+func (b *builder) checkWithheld(res *peerResult) error {
+	if b.in.Major < 11 {
+		return nil
+	}
+	oldSnaps := index(b.peers.lf.Get("snapshots"))
+	for _, p := range res.projects {
+		for name, pr := range p.root {
+			if !pr.hoisted {
+				continue
+			}
+			_, own := p.hoisted[name]
+			other := !own && len(res.below["."][name]) == 0
+			type at struct {
+				v    *variant
+				kept bool
+			}
+			seen := map[at]bool{}
+			var gives func(v *variant, kept bool) bool
+			gives = func(v *variant, kept bool) bool {
+				if s := oldSnaps[v.old]; s != nil && (s.Path("dependencies", name) != nil || s.Path("optionalDependencies", name) != nil) {
+					kept = true
+				}
+				if seen[at{v, kept}] {
+					return false
+				}
+				seen[at{v, kept}] = true
+				if d, missing := v.ownMissing[name]; missing && d.optional && (kept || other) {
+					return true
+				}
+				return slices.ContainsFunc(v.kids, func(k *variant) bool { return gives(k, kept) })
+			}
+			for _, d := range p.root {
+				if d.v != nil && gives(d.v, false) {
+					return unsupported("pnpm may give %s to a package it does not fit in %s", name, projectLabel(p.id))
 				}
 			}
 		}

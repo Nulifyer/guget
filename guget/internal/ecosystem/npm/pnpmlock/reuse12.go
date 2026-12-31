@@ -72,15 +72,15 @@ func (b *builder) keepsLocked(id, what string) (bool, error) {
 }
 
 // keepsHigher refuses, for pnpm 12, moving parent's dependency alias down
-// from version to v: pnpm 12 keeps a locked version above the one a
-// project now names where pnpm 11 moves it down.
+// from version to v, or up to one no project now names: pnpm 12 keeps the
+// locked version in some edits where pnpm 11 moves it.
 func (b *builder) keepsHigher(parent, alias, version, v string) error {
 	if b.in.Major < 12 {
 		return nil
 	}
 	old, ok1 := parseVersion(version)
 	now, ok2 := parseVersion(v)
-	if ok1 && ok2 && npmsemver.Compare(now, old) >= 0 {
+	if ok1 && ok2 && npmsemver.Compare(now, old) >= 0 && (v == version || b.moved[alias+"@"+v]) {
 		return nil
 	}
 	return unsupported("pnpm 12 may keep %s's %s at %s", parent, alias, version)

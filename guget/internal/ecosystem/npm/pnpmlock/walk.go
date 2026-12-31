@@ -35,6 +35,7 @@ type walkState struct {
 	keyNames []string        // last round's picked names, which tell scopes apart
 	seen     map[string]bool
 	ahead    map[string]bool // kept packages lookahead has been through
+	hoisting bool            // in the missing peers, which pnpm meets last
 }
 
 // round walks every project's tree once. updated are the names pnpm
@@ -43,7 +44,7 @@ type walkState struct {
 func (b *builder) round(projects []*project, updated map[string]bool, keyNames []string) ([][]directDep, map[string]bool, map[string]bool, error) {
 	ws := &walkState{projects: projects, updated: updated, next: map[string]bool{}, picked: map[string]bool{},
 		keyNames: keyNames, seen: map[string]bool{}, ahead: map[string]bool{}}
-	b.direct = make([]map[string]bool, len(projects))
+	b.direct, b.moved = make([]map[string]bool, len(projects)), map[string]bool{}
 	all := make([][]directDep, len(projects))
 	// Every project's own dependencies first, as pnpm resolves them all
 	// before any dependency of theirs.
@@ -67,6 +68,7 @@ func (b *builder) round(projects []*project, updated map[string]bool, keyNames [
 			if d.reach != reachKept {
 				b.direct[i][d.alias] = true
 				ws.next[d.alias] = true
+				b.moved[d.depPath] = true
 			}
 		}
 	}
@@ -103,9 +105,10 @@ func (b *builder) round(projects []*project, updated map[string]bool, keyNames [
 		// new one after it resolved the rest, so what that brings does not
 		// have others resolved again.
 		hoisted := b.hoists[projects[i].id]
+		ws.hoisting = true
 		for _, name := range slices.Sorted(maps.Keys(hoisted)) {
 			how, next := reachKept, ws.next
-			if hoisted[name][1] == "" {
+			if hoisted[name][1] == "" || b.in.since(11, "11.29.0") {
 				how, ws.next = reachFresh, maps.Clone(next)
 			}
 			if err := b.visit(ws, hoisted[name][0], how, "", sc, 0, i); err != nil {
@@ -113,6 +116,7 @@ func (b *builder) round(projects []*project, updated map[string]bool, keyNames [
 			}
 			ws.next = next
 		}
+		ws.hoisting = false
 	}
 	return all, ws.next, ws.picked, nil
 }
@@ -186,7 +190,7 @@ func (b *builder) directDeps(p *project, ws *walkState) ([]directDep, error) {
 				wanted = v
 			}
 			lockedDP := ""
-			if ref != "" && (lockedSpec[alias] == spec || b.in.Major >= 12) {
+			if ref != "" && (lockedSpec[alias] == spec && !(b.in.Major == 11 && b.entryChanged(alias, spec)) || b.in.Major >= 12) {
 				lockedDP = refDepPath(ref, alias)
 			}
 			if lockedDP != "" && b.refSatisfies(lockedDP, alias, wanted) {
@@ -245,6 +249,21 @@ func (b *builder) effectiveSpec(alias, spec string) (string, error) {
 		return "", unsupported("catalog %s has no %s", name, alias)
 	}
 	return entry, nil
+}
+
+// entryChanged reports whether the catalog entry that spec names for alias
+// is another than the lockfile has: pnpm 11 then resolves the dependency
+// again, as it does when the project's own range changes.
+func (b *builder) entryChanged(alias, spec string) bool {
+	name, ok := strings.CutPrefix(spec, "catalog:")
+	if !ok {
+		return false
+	}
+	if name == "" {
+		name = "default"
+	}
+	was := b.peers.lf.Path("catalogs", name, alias)
+	return was != nil && was.Str("specifier") != b.in.Catalogs[name][alias]
 }
 
 // pinFor is the version project id's own dependency on name moves to, or "".
@@ -331,7 +350,7 @@ func (b *builder) visit(ws *walkState, depPath string, how reach, prev string, s
 	}
 	if b.in.Major >= 12 {
 		from := visited{depPath, how != reachKept}
-		if depth == 0 {
+		if depth == 0 && !ws.hoisting {
 			b.visits[visited{}] = append(b.visits[visited{}], from)
 		}
 		for i, c := range kids {
@@ -693,6 +712,12 @@ func (b *builder) freshChildren(ws *walkState, n *gnode, prevDeps map[string]str
 		}
 		locked := lockedChild(n.old, alias, spec)
 		if locked != "" && b.in.since(11, "11.28.0") {
+			if ws.hoisting {
+				// pnpm does not always keep it under a missing peer.
+				if v, err := b.pick(alias, spec, p); err != nil || v != locked {
+					return nil, nil, nil, unsupported("pnpm may resolve %s's %s again", n.depPath, alias)
+				}
+			}
 			p = &prefs{}
 			p.add(locked, selector{kindVersion, 1})
 		}

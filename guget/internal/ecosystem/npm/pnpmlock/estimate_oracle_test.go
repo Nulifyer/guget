@@ -34,6 +34,10 @@ func TestEstimateMatchesPnpm(t *testing.T) {
 		"override-same-as-spec-removed/10/outdated":                   "pnpm 10 keeps the locked version when an override goes",
 		"catalog-moves-down-elsewhere/11/outdated":                    "the estimate does not weigh what another project's catalog entry names",
 		"optional-peer-root-version-withheld/*/outdated":              "the estimate gives a member the root's version for an optional peer it does not fit",
+		"catalog-entry-widens/10/outdated":                            "pnpm 10 moves a dependency down to the version a project names",
+		"resolved-above-decides/*/outdated":                           "the order in which pnpm resolves packages decides",
+		"override-gone-below-new/10/outdated":                         "pnpm 10 keeps the locked version when an override goes",
+		"dependency-becomes-missing-peer/*/outdated":                  "pnpm moves the dependency of a peer it installs down to the version the project names",
 		"peer-raises-dependency/12/outdated":                          "pnpm 12 moves a project's own dependency for a peer",
 	})
 }
