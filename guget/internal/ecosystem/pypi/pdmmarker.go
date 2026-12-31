@@ -14,7 +14,7 @@ import (
 // on or guget does not read. readLock recovers it.
 type lockUnread string
 
-// readPDM runs f and reports what it could not read.
+// readLock runs f and reports what it could not read.
 func readLock(f func()) (why string) {
 	defer func() {
 		if r := recover(); r != nil {

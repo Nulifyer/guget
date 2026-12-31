@@ -294,6 +294,7 @@ type packageMeta struct {
 	authors                []string
 	repository, homepage   string
 	requires               []string
+	python                 string // Requires-Python
 	// uploaded holds the JSON API's upload times by normalized version.
 	uploaded map[string]time.Time
 }
@@ -337,6 +338,7 @@ func (a *Adapter) jsonAPI(ctx context.Context, index, name, version string) (*pa
 			ProjectURLs       map[string]string `json:"project_urls"`
 			Classifiers       []string          `json:"classifiers"`
 			RequiresDist      []string          `json:"requires_dist"`
+			RequiresPython    string            `json:"requires_python"`
 		} `json:"info"`
 		Releases map[string][]struct {
 			UploadTime string `json:"upload_time_iso_8601"`
@@ -346,7 +348,7 @@ func (a *Adapter) jsonAPI(ctx context.Context, index, name, version string) (*pa
 		return nil, fmt.Errorf("%s: unreadable metadata for %s", displayIndex(index), name)
 	}
 	in := doc.Info
-	m := &packageMeta{name: in.Name, summary: in.Summary, requires: in.RequiresDist, uploaded: map[string]time.Time{}}
+	m := &packageMeta{name: in.Name, summary: in.Summary, requires: in.RequiresDist, python: in.RequiresPython, uploaded: map[string]time.Time{}}
 	m.authors = people(in.Author, in.AuthorEmail, in.Maintainer, in.MaintainerEmail)
 	m.license = licenseOf(in.LicenseExpression, in.License, in.Classifiers)
 	var labeled [][2]string
@@ -384,6 +386,11 @@ func (a *Adapter) coreMetadata(ctx context.Context, index string, page *projectP
 			pick = f
 		}
 	}
+	return a.fileMetadata(ctx, index, pick, version)
+}
+
+// fileMetadata is coreMetadata from the file pick, nil for none.
+func (a *Adapter) fileMetadata(ctx context.Context, index string, pick *distFile, version Version) (*packageMeta, error) {
 	if pick == nil {
 		return nil, unpublishedMetadata{fmt.Errorf("%s does not publish the metadata of %s (PEP 658), and Guget does not download whole distributions to read it", displayIndex(index), version.raw)}
 	}
@@ -400,7 +407,7 @@ func (a *Adapter) coreMetadata(ctx context.Context, index string, page *projectP
 		return nil, fmt.Errorf("%s: %w", displayIndex(index), err)
 	}
 	h := parseCoreMetadata(body)
-	m := &packageMeta{name: h.get("Name"), summary: h.get("Summary"), requires: h["requires-dist"]}
+	m := &packageMeta{name: h.get("Name"), summary: h.get("Summary"), requires: h["requires-dist"], python: h.get("Requires-Python")}
 	m.authors = people(h.get("Author"), h.get("Author-email"), h.get("Maintainer"), h.get("Maintainer-email"))
 	license := h.get("License")
 	if strings.Contains(license, "\n") {

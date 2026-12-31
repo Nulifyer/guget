@@ -51,8 +51,7 @@ func poetryScenarios() []lockScenario {
 		{name: "two moves", stages: two, manifest: poetryDeps("requests>=2", "rich>=13") + dev,
 			moves: []ecosystem.LockMove{{Name: "urllib3", Version: "2.2.2", Refresh: true}, {Name: "packaging", Version: "24.1", Refresh: true}}},
 		{name: "move that changes requirements", stages: two, manifest: poetryDeps("rich>=13"),
-			moves:  []ecosystem.LockMove{{Name: "rich", Version: "14.0.0", Refresh: true}},
-			refuse: "rich 14.0.0 requires other packages than 13.7.1: typing-extensions is no longer required"},
+			moves: []ecosystem.LockMove{{Name: "rich", Version: "14.0.0", Refresh: true}}},
 		{name: "manifest edit past range", stages: two, manifest: poetryDeps("idna>=3.6,<3.8", "rich>=13"), after: poetryDeps("idna>=3.8,<4", "rich>=13"),
 			moves: []ecosystem.LockMove{{Name: "idna", Version: "3.8"}}},
 		{name: "manifest edit the lock already meets", stages: two, manifest: poetryDeps("rich>=13.7.0"), after: poetryDeps("rich>=13.7.1"),
@@ -62,19 +61,17 @@ func poetryScenarios() []lockScenario {
 		{name: "add to a dev group", stages: two, manifest: poetryDeps("rich>=13") + "\n[tool.poetry.group.dev.dependencies]\nmdurl = \">=0.1\"\n",
 			after: poetryDeps("rich>=13") + "\n[tool.poetry.group.dev.dependencies]\nmdurl = \">=0.1\"\npackaging = \">=23\"\n",
 			moves: []ecosystem.LockMove{{Name: "packaging", Version: "24.1"}}},
-		{name: "add with dependencies", stages: two, manifest: poetryDeps("certifi"), after: poetryDeps("certifi", "click"),
-			refuse: "poetry.lock needs a full resolution: click requires other packages: colorama is not locked"},
+		{name: "add with dependencies", stages: two, manifest: poetryDeps("certifi"), after: poetryDeps("certifi", "click")},
 		{name: "remove a dependency", stages: two, manifest: poetryDeps("click", "rich>=13"), after: poetryDeps("rich>=13")},
 		{name: "remove the last dependency", stages: two, manifest: poetryDeps("packaging>=23"), after: poetryDeps()},
 		{name: "add to a project of none", stages: two, manifest: poetryDeps(), after: poetryDeps("packaging>=23"),
 			moves: []ecosystem.LockMove{{Name: "packaging", Version: "24.1"}}},
-		{name: "remove a shared dependency", stages: two, manifest: poetryDeps("click", "rich>=13") + dev, after: poetryDeps("rich>=13") + dev,
-			refuse: "poetry.lock needs a full resolution: colorama is also required elsewhere"},
+		{name: "remove a shared dependency", stages: two, manifest: poetryDeps("click", "rich>=13") + dev, after: poetryDeps("rich>=13") + dev},
 		{name: "legacy tool.poetry project", stages: two, manifest: legacy,
 			moves: []ecosystem.LockMove{{Name: "certifi", Version: "2024.6.2", Refresh: true}}},
 		{name: "caret python and a new requires-python", stages: two, manifest: legacy,
 			moves: []ecosystem.LockMove{{Name: "mdurl", Version: "0.1.3", Refresh: true}}},
-	}, slices.Concat(pickScenarios("poetry", poetryDeps), staleScenarios("poetry", poetryDeps), poetryShapes(poetryFakeSource, poetryDeps))...)
+	}, slices.Concat(pickScenarios("poetry", poetryDeps), staleScenarios("poetry", poetryDeps), relockScenarios("poetry", poetryDeps), poetryApart(poetryFakeSource, poetryDeps), poetryShapes(poetryFakeSource, poetryDeps))...)
 }
 
 // TestPoetryLockScenarios replays each recorded Poetry run.

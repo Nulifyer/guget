@@ -23,6 +23,8 @@ type lockRelease struct {
 	version  string
 	summary  string   // "The NAME package" when empty
 	requires []string // Requires-Dist lines
+	// api are those PyPI's JSON API gives, requires when nil.
+	api []string
 	// provides are extras it declares beyond those requires names.
 	provides []string
 	// python is the Requires-Python of every file, or empty.
@@ -252,8 +254,12 @@ func (x *lockIndex) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 				urls = append(urls, map[string]any{"filename": f.filename, "url": x.base + "files/" + f.filename, "packagetype": kind,
 					"digests": map[string]string{"sha256": sha(f.data)}, "size": len(f.data), "yanked": f.yanked})
 			}
+			requires := rel.requires
+			if rel.api != nil {
+				requires = rel.api
+			}
 			json.NewEncoder(w).Encode(map[string]any{"urls": urls, "info": map[string]any{"name": name, "version": rel.version,
-				"summary": rel.summaryOf(name), "requires_dist": rel.requires, "requires_python": rel.python, "yanked": rel.yanked}})
+				"summary": rel.summaryOf(name), "requires_dist": requires, "requires_python": rel.python, "yanked": rel.yanked}})
 			return
 		}
 		http.NotFound(w, r)

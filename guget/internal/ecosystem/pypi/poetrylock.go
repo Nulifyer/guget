@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"math"
 	"path/filepath"
@@ -40,6 +41,14 @@ type poetryBlock struct {
 	requires map[string][]string
 	// markers are the markers of dependencies that have one.
 	markers map[string]string
+	// asks are the dependencies in full.
+	asks            []poetryAsk
+	summary, python string
+}
+
+type poetryAsk struct {
+	requirement
+	optional bool
 }
 
 type poetryLockSource struct {
@@ -50,6 +59,7 @@ type poetryLockSource struct {
 type poetryLockFile struct {
 	header   string
 	blocks   []*poetryBlock
+	extras   string // the project's "[extras]", up to metadata
 	metadata string // from "[metadata]" to the end
 	python   string // [metadata] python-versions
 	hash     string // [metadata] content-hash
@@ -96,6 +106,8 @@ func parsePoetryLock(data []byte) (*poetryLockFile, string, error) {
 		Package []struct {
 			Name         string         `toml:"name"`
 			Version      string         `toml:"version"`
+			Description  string         `toml:"description"`
+			Python       string         `toml:"python-versions"`
 			Source       map[string]any `toml:"source"`
 			Dependencies map[string]any `toml:"dependencies"`
 		} `toml:"package"`
@@ -144,6 +156,9 @@ func parsePoetryLock(data []byte) (*poetryLockFile, string, error) {
 	} else if !legacy {
 		body = strings.TrimPrefix(body, "\n")
 	}
+	if i := strings.LastIndex(body, "\n\n[extras]\n"); i >= 0 {
+		body, l.extras = body[:i+2], body[i+2:]
+	}
 	parts := strings.Split(body, "[[package]]\n")
 	if parts[0] != "" || len(parts)-1 != len(doc.Package) {
 		return nil, "poetry.lock has tables guget does not write", nil
@@ -156,7 +171,7 @@ func parsePoetryLock(data []byte) (*poetryLockFile, string, error) {
 		if l.v1 && strings.Contains(text, "\ncategory = ") != (l.minor < 5) {
 			return nil, "poetry.lock has tables guget does not write", nil
 		}
-		b := &poetryBlock{text: text, name: normalize(p.Name), version: p.Version, index: DefaultIndex, requires: map[string][]string{}, markers: map[string]string{}}
+		b := &poetryBlock{text: text, name: normalize(p.Name), version: p.Version, summary: p.Description, python: p.Python, index: DefaultIndex, requires: map[string][]string{}, markers: map[string]string{}}
 		if p.Source != nil {
 			kind, _ := p.Source["type"].(string)
 			u, _ := p.Source["url"].(string)
@@ -179,6 +194,13 @@ func parsePoetryLock(data []byte) (*poetryLockFile, string, error) {
 					return nil, p.Name + " has a dependency guget does not read: " + dep, nil
 				}
 				specs = append(specs, spec)
+				q := poetryAsk{requirement: requirement{name: dep, spec: spec}}
+				if table, ok := alt.(map[string]any); ok {
+					q.marker, _ = table["markers"].(string)
+					q.extras, _ = stringList(table["extras"])
+					q.optional, _ = table["optional"].(bool)
+				}
+				b.asks = append(b.asks, q)
 				if table, _ := alt.(map[string]any); table["markers"] != nil {
 					b.markers[normalize(dep)], _ = table["markers"].(string)
 				}
@@ -270,7 +292,7 @@ func (l *poetryLockFile) render() string {
 	for _, p := range l.blocks {
 		b.WriteString(p.text)
 	}
-	b.WriteString(l.metadata)
+	b.WriteString(l.extras + l.metadata)
 	for _, k := range sortedStrings(keysOf(boolSet(l.files))) {
 		b.WriteString(l.files[k])
 	}
@@ -617,12 +639,12 @@ func pyJSON(b *strings.Builder, v any) bool {
 // which takes the newest version every requirement allows. Either way
 // Poetry reads every locked version's files from its index again.
 //
-// guget writes only what keeps the shape of the graph: a package moving
-// to a version that requires the same packages as the old one, a new
+// For Poetry 2, relock resolves the whole project as Poetry does and writes
+// every entry from that. For Poetry 1, and where guget cannot follow the
+// resolution, edit writes only what keeps the shape of the graph: a package
+// moving to a version that requires the same packages as the old one, a new
 // package that requires only locked ones, and a removed package whose
-// dependencies nothing else needs. When an old entry does not fit the edit,
-// settle finds the versions Poetry moves to. Every other change is left to
-// Poetry.
+// dependencies nothing else needs. Every other change is left to Poetry.
 func writePoetryLock(ctx context.Context, a *Adapter, lockfile string, read, readOld func(string) ([]byte, error), moves []ecosystem.LockMove) ([]byte, []string, bool, string, error) {
 	data, err := read(lockfile)
 	if err != nil {
@@ -663,24 +685,10 @@ func writePoetryLock(ctx context.Context, a *Adapter, lockfile string, read, rea
 		return nil, nil, false, "the project's sources changed", nil
 	}
 	w := &poetryWriter{a: a, ctx: ctx, lock: l, project: after, byName: map[string]*poetryBlock{}, scope: newLockScope(after.python)}
-	for _, b := range l.blocks {
-		if w.byName[b.name] != nil {
-			return nil, nil, false, "poetry.lock has several versions of " + b.name, nil
-		}
-		w.byName[b.name] = b
-	}
-	why, err = w.plan(before, moves)
-	if err == nil && why == "" {
-		why, err = w.write()
-	}
-	if err == nil && why != "" && w.shaped {
-		// The old entries stand in the way: Poetry's search may go past them.
-		var stopped string
-		if stopped, err = w.settle(moves); stopped == "" && err == nil {
-			why, err = w.write()
-		} else {
-			why = because(why, stopped)
-		}
+	if l.v1 {
+		why, err = w.edit(before, moves)
+	} else {
+		why, err = w.lockAgain(oldManifest, newManifest, before, moves)
 	}
 	if err != nil || why != "" {
 		return nil, nil, false, why, err
@@ -694,6 +702,54 @@ func writePoetryLock(ctx context.Context, a *Adapter, lockfile string, read, rea
 		noteRebuilt(ctx, lockfile, data, out, moves)
 	}
 	return out, nil, true, "", nil
+}
+
+// lockAgain resolves the project again as Poetry does. When guget cannot
+// follow that, it writes an edit that leaves the other packages as they are.
+func (w *poetryWriter) lockAgain(oldManifest, manifest []byte, before *poetryProject, moves []ecosystem.LockMove) (string, error) {
+	stopped, fails, relockErr := w.relock(oldManifest, manifest, before, moves)
+	if err := w.ctx.Err(); err != nil {
+		return "", err
+	} else if relockErr == nil && stopped == "" {
+		return "", nil
+	}
+	why, err := w.edit(before, moves)
+	switch {
+	case errors.As(err, new(unpublishedMetadata)) && stopped != "":
+		return stopped, nil
+	case err != nil:
+		return "", err
+	case why == "" && fails:
+		return stopped, nil
+	case why == "":
+		return "", nil
+	case relockErr != nil:
+		return "", relockErr
+	}
+	return relockWhy(why, stopped), nil
+}
+
+// edit writes an edit that keeps the shape of the graph.
+func (w *poetryWriter) edit(before *poetryProject, moves []ecosystem.LockMove) (string, error) {
+	for _, b := range w.lock.blocks {
+		if w.byName[b.name] != nil {
+			return "poetry.lock has several versions of " + b.name, nil
+		}
+		w.byName[b.name] = b
+	}
+	why, err := w.plan(before, moves)
+	if err == nil && why == "" {
+		why, err = w.write()
+	}
+	if err == nil && why != "" && w.shaped && w.lock.v1 {
+		// The old entries stand in the way: Poetry's search may go past them.
+		var stopped string
+		if stopped, err = w.settle(moves); stopped == "" && err == nil {
+			return w.write()
+		}
+		why = because(why, stopped)
+	}
+	return why, err
 }
 
 // poetryWriter plans and makes the changes of one poetry.lock.
@@ -1013,10 +1069,10 @@ func (w *poetryWriter) write() (string, error) {
 			} else {
 				index, _, _ = w.newSource()
 			}
-			m, err := w.a.coreMetadata(w.ctx, index, w.pages[name], v)
+			m, err := w.a.poetryMetadata(w.ctx, index, w.pages[name], name, v)
 			python := ""
 			if err == nil {
-				python = w.requiresPython(name, v)
+				python = m.python
 			}
 			mu.Lock()
 			defer mu.Unlock()

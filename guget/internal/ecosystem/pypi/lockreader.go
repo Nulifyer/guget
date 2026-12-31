@@ -12,6 +12,8 @@ type lockReader struct {
 	a     *Adapter
 	ctx   context.Context
 	index func(name string) string
+	// read is the metadata of a version as the tool reads it.
+	read func(ctx context.Context, index string, page *projectPage, name string, v Version) (*packageMeta, error)
 
 	mu    sync.Mutex
 	pages map[string]*projectPage
@@ -20,7 +22,10 @@ type lockReader struct {
 }
 
 func newLockReader(ctx context.Context, a *Adapter, index func(string) string) *lockReader {
-	return &lockReader{a: a, ctx: ctx, index: index, pages: map[string]*projectPage{}, metas: map[string]*packageMeta{}, lists: map[string][]requirement{}}
+	read := func(ctx context.Context, index string, page *projectPage, _ string, v Version) (*packageMeta, error) {
+		return a.coreMetadata(ctx, index, page, v)
+	}
+	return &lockReader{a: a, ctx: ctx, index: index, read: read, pages: map[string]*projectPage{}, metas: map[string]*packageMeta{}, lists: map[string][]requirement{}}
 }
 
 // page is name's page. why is set when the index has none.
@@ -58,7 +63,7 @@ func (r *lockReader) meta(name string, v Version) (m *packageMeta, why string, e
 	if err != nil || why != "" {
 		return nil, why, err
 	}
-	m, err = r.a.coreMetadata(r.ctx, r.index(name), page, v)
+	m, err = r.read(r.ctx, r.index(name), page, name, v)
 	if errors.As(err, new(unpublishedMetadata)) {
 		return nil, "the index does not serve the metadata of " + name + " " + v.String(), nil
 	}

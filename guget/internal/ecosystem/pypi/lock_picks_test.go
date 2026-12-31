@@ -55,12 +55,11 @@ func pickScenarios(tool string, deps func(deps ...string) string) []lockScenario
 	switch tool {
 	case "uv":
 		blocked.refuse = "needs a full resolution: idna 3.6 is ruled out later"
-	case "pip-tools", "pdm":
+	case "pip-tools", "pdm", "poetry":
 	default:
-		changes.refuse = "rich 13.7.1 requires other packages than 14.0.0: typing-extensions is not locked"
-		if poetry, is1 := strings.CutPrefix(tool, "poetry-1."); is1 && poetry < "5" {
+		if strings.TrimPrefix(tool, "poetry-1.") < "5" {
 			changes.refuse = "rich 13.7.1 requires other packages than 14.0.0: guget does not search as this version of Poetry does"
-		} else if is1 {
+		} else {
 			changes.refuse = "rich 13.7.1 requires other packages than 14.0.0: rich requires a package under a marker"
 		}
 	}

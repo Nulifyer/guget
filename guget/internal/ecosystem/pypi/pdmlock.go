@@ -398,8 +398,10 @@ func writePDMLock(ctx context.Context, a *Adapter, lockfile string, read, readOl
 // that, it writes an edit that leaves the other packages as they are.
 func (w *pdmWriter) lockAgain(before *pdmProject, moves []ecosystem.LockMove) (string, error) {
 	stopped, fails, relockErr := w.relock(before, moves)
-	if w.ctx.Err() != nil || relockErr == nil && stopped == "" {
-		return "", relockErr
+	if err := w.ctx.Err(); err != nil {
+		return "", err
+	} else if relockErr == nil && stopped == "" {
+		return "", nil
 	}
 	why, err := w.plan(before, moves)
 	if err == nil && why == "" {

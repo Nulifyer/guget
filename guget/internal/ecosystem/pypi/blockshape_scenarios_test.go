@@ -125,3 +125,33 @@ func poetryShapes(source string, deps func(deps ...string) string) []lockScenari
 	return append(out, lockScenario{name: "add a block with both from PyPI", stages: []map[string][]lockRelease{add, add},
 		manifest: bare("lib>=1.0"), after: bare("lib>=1.0", "zzz>=1.0"), moves: []ecosystem.LockMove{{Name: "zzz", Version: "1.0"}}})
 }
+
+// poetryApart are projects of Poetry 2 on PyPI, whose API says of app what
+// its wheel does not, with a package without a wheel, and with requirements
+// that need a package twice.
+func poetryApart(source string, deps func(deps ...string) string) []lockScenario {
+	bare := func(list ...string) string { return strings.Replace(deps(list...), source, "", 1) + onPyPI }
+	r := func(version string, requires ...string) lockRelease {
+		return lockRelease{version: version, requires: requires}
+	}
+	spelled := r("1.0", "low-er>=1", `ex-tra>=1; extra == "fast"`)
+	spelled.api = []string{"Low_er>=1", `Ex_tra>=1; extra == "fast"`}
+	apart := map[string][]lockRelease{
+		"app": {spelled}, "low-er": {r("1.0")}, "solo": {{version: "1.0", sdistOnly: true, api: []string{}}}, "lib": {r("1.0"), r("1.1")},
+		"num":    {r("1.0"), r("1.5"), r("2.0", "lib")},
+		"frame":  {r("1.0", "num"), r("2.0", `num<2; python_version < "3.11"`, `num>=2; python_version >= "3.11"`)},
+		"winapp": {r("1.0", "num<2")}, "linapp": {r("1.0", "num>=2")},
+	}
+	two := []map[string][]lockRelease{apart, apart}
+	pin := func(name, version string) []ecosystem.LockMove {
+		return []ecosystem.LockMove{{Name: name, Version: version}}
+	}
+	return []lockScenario{
+		{name: "add a package PyPI spells otherwise", stages: two, manifest: bare("lib"), after: bare("lib", "app"), moves: pin("app", "1.0")},
+		{name: "edit beside a package without a wheel", stages: two, manifest: bare("solo", "lib<1.1"), after: bare("solo", "lib>=1.1"), moves: pin("lib", "1.1")},
+		{name: "move to a package locked twice", stages: two, manifest: deps("frame<2"), after: deps("frame>=2"), moves: pin("frame", "2.0")},
+		{name: "move from a package locked twice", stages: two, manifest: deps("frame>=2", "app"), after: deps("frame<2", "app"), moves: pin("frame", "1.0")},
+		{name: "add what conflicts on another platform", stages: two, manifest: deps("winapp; sys_platform == 'win32'"),
+			after: deps("winapp; sys_platform == 'win32'", "linapp; sys_platform != 'win32'"), moves: pin("linapp", "1.0")},
+	}
+}

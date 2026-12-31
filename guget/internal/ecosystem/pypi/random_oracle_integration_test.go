@@ -29,7 +29,7 @@ var randomTools = map[string]randomTool{
 		first: "PDM_PYPI_URL=BASE/simple PDM_CACHE_DIR=/tmp/c/NAME pdm lock -q",
 		again: "PDM_PYPI_URL=BASE/simple PDM_CACHE_DIR=/tmp/c/NAME pdm lock -q --update-reuse"},
 	"poetry": {lock: "poetry.lock", input: "pyproject.toml",
-		first: "POETRY_CACHE_DIR=/tmp/c/NAME python3 /w/poetry.py BASE/ lock -n -q"},
+		first: "POETRY_CACHE_DIR=/tmp/c/NAME python3 /w/at_index.py BASE/ lock -n -q"},
 	"uv": {lock: "uv.lock", input: "pyproject.toml",
 		first: "UV_INDEX_URL=BASE/simple/ UV_NO_CACHE=1 uv lock -q"},
 }
@@ -83,7 +83,7 @@ func TestRandomLockWrites(t *testing.T) {
 			if keep := os.Getenv("GUGET_ORACLE_KEEP"); keep != "" {
 				dir = filepath.Join(keep, name+"-"+shape)
 			}
-			putFile(t, filepath.Join(dir, "poetry.py"), randomPoetry)
+			putFile(t, filepath.Join(dir, "at_index.py"), randomPoetry)
 			putFile(t, filepath.Join(dir, "run.py"), randomRun)
 			cases := map[string]lockScenario{}
 			indexes := map[string]*lockIndex{}
@@ -145,6 +145,9 @@ func TestRandomLockWrites(t *testing.T) {
 				}
 				lock0[id], _ = os.ReadFile(at(id, "lock0"))
 				lock1[id], _ = os.ReadFile(at(id, "lock1"))
+			}
+			if len(cases) == 0 {
+				t.Fatalf("%s locked no project", name)
 			}
 			same, fails := 0, 0
 			left := map[string][]string{}

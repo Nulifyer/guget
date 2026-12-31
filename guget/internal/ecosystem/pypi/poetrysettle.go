@@ -7,8 +7,8 @@ import (
 	"github.com/nulifyer/guget/internal/ecosystem"
 )
 
-// settle finds the versions poetry.lock ends with when its old entries
-// conflict with the edit, as Poetry's version solver does: each locked
+// settle finds the versions a poetry.lock of Poetry 1 ends with when its old
+// entries conflict with the edit, as its version solver does: each locked
 // version stays while something it does not rule out allows it. fits is
 // false when no versions do, when the graph would lose or gain packages,
 // or when Poetry weighs something guget does not read.
@@ -29,7 +29,7 @@ func (w *poetryWriter) settle(moves []ecosystem.LockMove) (why string, err error
 		s.root = append(s.root, d)
 	}
 	picks := lockPicks(moves)
-	if w.lock.v1 && (w.lock.minor < 3 || w.lock.minor < 5 && len(picks) > 0) {
+	if w.lock.minor < 3 || w.lock.minor < 5 && len(picks) > 0 {
 		return "guget does not search as this version of Poetry does", nil // these search in another order, or poetry add moves more
 	}
 	for _, name := range sortedKeys(picks) {
@@ -89,16 +89,15 @@ func (w *poetryWriter) settle(moves []ecosystem.LockMove) (why string, err error
 				specs := b.requires[dep]
 				if len(specs) != 1 {
 					return nil, name + " requires " + dep + " twice, for different Pythons", nil
-				} else if w.lock.v1 && strings.Contains(b.text, "markers = ") {
+				} else if strings.Contains(b.text, "markers = ") {
 					return nil, name + " requires a package under a marker", nil
 				} else if why := add(dep, specs[0]); why != "" {
 					return nil, why, nil
 				}
-				out[len(out)-1].partly = w.scope.partly(b.markers[dep]) || w.scope.partly(blockMark(b.text, "markers"))
 			}
 			return out, "", nil
 		}
-		meta, err := w.a.coreMetadata(w.ctx, w.indexOf(name), w.pages[name], v)
+		meta, err := w.a.poetryMetadata(w.ctx, w.indexOf(name), w.pages[name], name, v)
 		if err != nil {
 			return nil, "", err
 		}
@@ -111,40 +110,19 @@ func (w *poetryWriter) settle(moves []ecosystem.LockMove) (why string, err error
 			dep := normalize(q.name)
 			if seen[dep] {
 				return nil, name + " requires " + dep + " twice, for different Pythons", nil
-			} else if w.lock.v1 && q.marker != "" {
+			} else if q.marker != "" {
 				return nil, name + " requires a package under a marker", nil
 			} else if why := add(dep, q.spec); why != "" {
 				return nil, why, nil
 			}
-			out[len(out)-1].partly = w.scope.partly(q.marker)
 			seen[dep] = true
 		}
 		return out, "", nil
 	}
-	// weighed are the ranges Poetry ranks name at v by: a new version's
-	// count for Pythons the project does not support too.
-	weighed := func(name string, v Version) (specs []string, err error) {
-		if at, ok := locked(name); ok && CompareVersions(at, v) == 0 {
-			for _, alt := range w.byName[name].requires {
-				specs = append(specs, alt...)
-			}
-			return specs, nil
-		}
-		meta, err := w.a.coreMetadata(w.ctx, w.indexOf(name), w.pages[name], v)
-		if err != nil {
-			return nil, err
-		}
-		for _, r := range meta.requires {
-			if q, err := parseRequirement(r); err == nil && !extraOnly(r) {
-				specs = append(specs, q.spec)
-			}
-		}
-		return specs, nil
-	}
 	s.next = func(open []string, deps map[string][]lockDep) (string, string, error) {
 		best, bestKey := "", []int(nil)
 		for _, name := range open {
-			key := []int{4, 0, 1, 0}
+			key := []int{4, 0}
 			v, ok := locked(name)
 			n := 1
 			if ok && !latest[name] && allowedBy(deps[name], v) {
@@ -155,33 +133,15 @@ func (w *poetryWriter) settle(moves []ecosystem.LockMove) (why string, err error
 					return "", why, nil
 				}
 				vs = append(vs, unfit...)
-				if n = len(vs); n > 0 {
-					v = slices.MaxFunc(vs, CompareVersions)
-				}
-				if n < 2 {
+				if n = len(vs); n < 2 {
 					key[0] = 1
 				} else if latest[name] {
 					key[0] = 2
 				}
 			}
-			key[3] = -n
-			if w.lock.v1 { // Poetry 1 weighs no requirements, and before 1.6 takes the fewest versions first
-				if w.lock.minor < 6 {
-					key[3] = n
-				}
-			} else if n > 0 {
-				specs, err := weighed(name, v)
-				if err != nil {
-					return "", "", err
-				}
-				if len(specs) > 0 {
-					key[2] = 0
-				}
-				for _, spec := range specs {
-					if cappedSpec(spec) {
-						key[1]--
-					}
-				}
+			key[1] = -n
+			if w.lock.minor < 6 { // before 1.6 the fewest versions come first
+				key[1] = n
 			}
 			if best == "" || slices.Compare(key, bestKey) < 0 {
 				best, bestKey = name, key
@@ -239,14 +199,6 @@ func (w *poetryWriter) indexOf(name string) string {
 	}
 	index, _, _ := w.newSource()
 	return index
-}
-
-// cappedSpec reports whether spec sets an upper bound.
-func cappedSpec(spec string) bool {
-	c, err := parseConstraint(spec)
-	return err == nil && len(c.alts) > 0 && slices.ContainsFunc(c.alts[len(c.alts)-1], func(cl clause) bool {
-		return !cl.any && cl.op != ">=" && cl.op != ">" && cl.op != "!="
-	})
 }
 
 // dependencies is a block's text once its [package.dependencies] are now
