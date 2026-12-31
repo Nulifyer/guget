@@ -5,6 +5,9 @@ package clrnametest
 import (
 	"bytes"
 	"encoding/binary"
+	"encoding/hex"
+	"strconv"
+	"strings"
 
 	"github.com/nulifyer/guget/internal/ecosystem/nuget/clrname"
 )
@@ -15,8 +18,9 @@ const (
 	cliSize    = 72
 )
 
-// Assembly is a PE image with a manifest for n and no code.
-func Assembly(n clrname.Name) []byte {
+// Assembly is a PE image with a manifest for n, which refers to references, and
+// no code.
+func Assembly(n clrname.Name, references ...clrname.Reference) []byte {
 	le := binary.LittleEndian
 	text := []byte{0}
 	str := func(s string) uint16 {
@@ -39,9 +43,16 @@ func Assembly(n clrname.Name) []byte {
 	}
 	var tables []byte
 	tables = append(tables, 0, 0, 0, 0, 2, 0, 0, 1)
-	tables = le.AppendUint64(tables, 1<<0|1<<0x20) // Module and Assembly
+	valid := uint64(1<<0 | 1<<0x20) // Module and Assembly
+	if len(references) > 0 {
+		valid |= 1 << 0x23 // AssemblyRef
+	}
+	tables = le.AppendUint64(tables, valid)
 	tables = le.AppendUint64(tables, 0)
 	tables = le.AppendUint32(le.AppendUint32(tables, 1), 1)
+	if len(references) > 0 {
+		tables = le.AppendUint32(tables, uint32(len(references)))
+	}
 	for _, v := range []uint16{0, str(n.Name + ".dll"), 1, 0, 0} {
 		tables = le.AppendUint16(tables, v)
 	}
@@ -59,6 +70,21 @@ func Assembly(n clrname.Name) []byte {
 	tables = le.AppendUint32(tables, flags)
 	for _, v := range []uint16{key, str(n.Name), str(n.Culture)} {
 		tables = le.AppendUint16(tables, v)
+	}
+	for _, r := range references {
+		for part := range strings.SplitSeq(r.Version, ".") {
+			v, _ := strconv.ParseUint(part, 10, 16)
+			tables = le.AppendUint16(tables, uint16(v))
+		}
+		tables = le.AppendUint32(tables, 0)
+		at := uint16(0)
+		if token, _ := hex.DecodeString(r.Token); len(token) > 0 {
+			at = uint16(len(blob))
+			blob = append(append(blob, byte(len(token))), token...)
+		}
+		for _, v := range []uint16{at, str(r.Name), 0, 0} {
+			tables = le.AppendUint16(tables, v)
+		}
 	}
 
 	streams := []struct {

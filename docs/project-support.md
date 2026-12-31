@@ -396,13 +396,21 @@ there.
 - Guget puts nothing in the `packages` folder. The new `HintPath` points to a
   folder that `nuget.exe restore` or Visual Studio fills, and `update` names
   the projects to restore.
-- A `bindingRedirect` that `Web.config` or `App.config` has for a strong-named
-  assembly follows it to the new version, as in Visual Studio
-  (`oldVersion="0.0.0.0-13.0.0.0" newVersion="13.0.0.0"`). Guget adds none.
-  When an assembly moves that has no redirect, a warning says `binding redirects
-  not checked in App.csproj`: Visual Studio adds one if another assembly needs
-  it. Guget also leaves, with that warning, a redirect that is there twice or
-  names a processor architecture. `nuget.exe update` changes no redirects.
+- `Web.config` or `App.config` gets the binding redirects the project needs, as
+  in Visual Studio. An assembly needs one when another assembly of the project,
+  or of a project it references, was built with a different version of it, and
+  .NET Framework has no version as new. Guget moves that redirect
+  (`oldVersion="0.0.0.0-13.0.0.0" newVersion="13.0.0.0"`), removes duplicates, or
+  adds it, and creates `app.config` or `web.config` when there is none. A redirect
+  nothing needs stays as it is. Set `skip` to `true` under `bindingRedirects` in
+  `NuGet.Config` to leave them all alone. `nuget.exe update` changes no redirects.
+- To find them, Guget reads the assemblies from the `packages` folder, or from the
+  package when it is not restored. What it cannot read gets a warning, such as
+  `binding redirects not checked in App.csproj: Other.dll`. This can be a file
+  outside the packages, a referenced project with `PackageReference` items, or a
+  target older than .NET Framework 4. A redirect the config file has for an
+  assembly that moved then follows it. A `packages.config` project that references
+  the edited one gets the warning too, because Guget does not edit its config file.
 - `update` refuses a package it cannot write whole, such as one with a content
   file it cannot place. Without `PACKAGE`, it leaves that package with the
   reason (`A.Lib stays at 1.0.0: ...`), moves the others, and exits 7. When

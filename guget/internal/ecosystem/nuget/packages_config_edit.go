@@ -89,6 +89,7 @@ type configEdit struct {
 	disk, now *msbuild.ParsedProject
 	scope     scope
 	state     *configState
+	moved     *ecosystem.Moves // what the whole update moves, nil for an add or a removal
 }
 
 // startConfig reads project as pending leaves it, and what each package its

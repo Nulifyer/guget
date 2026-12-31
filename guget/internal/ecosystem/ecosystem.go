@@ -438,9 +438,10 @@ type Adapter interface {
 	// updates of one file are planned one on top of another. A change it
 	// returns of a file pending changes too has pending's Before, the file
 	// on disk, and an After with both edits, so it takes the pending
-	// change's place. Files pending does not change are planned as with nil
-	// pending. Guards describe the disk, and those in pending are passed
-	// over. project and dep are as Load read them from disk, before pending;
+	// change's place. An edit of a file pending creates is a creation whose
+	// Before is pending's After. Files pending does not change are planned
+	// as with nil pending. Guards describe the disk, and those in pending
+	// are passed over. project and dep are as Load read them from disk, before pending;
 	// the declaration must still be there in the pending files, or the
 	// update is refused.
 	//

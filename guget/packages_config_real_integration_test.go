@@ -238,20 +238,6 @@ func copyContent(t *testing.T, nupkg, dir string) {
 	}
 }
 
-func zipText(t *testing.T, f *zip.File) []byte {
-	t.Helper()
-	r, err := f.Open()
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer r.Close()
-	data, err := io.ReadAll(r)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return data
-}
-
 // nupkgFolderFeed is the index URL of a feed with the .nupkg files in dir.
 func nupkgFolderFeed(t *testing.T, dir string) string {
 	t.Helper()

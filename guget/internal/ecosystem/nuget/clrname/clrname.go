@@ -42,21 +42,31 @@ func (n Name) Token() string {
 	return hex.EncodeToString(token)
 }
 
+// VersionText is the version, "1.0.0.0".
+func (n Name) VersionText() string { return versionText(n.Version) }
+
+func versionText(v [4]uint16) string { return fmt.Sprintf("%d.%d.%d.%d", v[0], v[1], v[2], v[3]) }
+
 // String is AssemblyName.FullName.
 func (n Name) String() string {
 	culture := n.Culture
 	if culture == "" {
 		culture = "neutral"
 	}
-	s := fmt.Sprintf("%s, Version=%d.%d.%d.%d, Culture=%s, PublicKeyToken=%s", n.Name, n.Version[0], n.Version[1], n.Version[2], n.Version[3], culture, n.Token())
+	s := fmt.Sprintf("%s, Version=%s, Culture=%s, PublicKeyToken=%s", n.Name, n.VersionText(), culture, n.Token())
 	if n.Retargetable {
 		s += ", Retargetable=Yes"
 	}
 	return s
 }
 
+// Reference is an assembly that another one refers to.
+type Reference struct{ Name, Version, Token string } // Token is "" without a key
+
 const (
 	assemblyTable    = 0x20
+	referenceTable   = 0x23
+	flagPublicKey    = 0x1
 	flagRetargetable = 0x100
 	corILOnly        = 0x1
 	cor32BitRequired = 0x2
@@ -66,9 +76,20 @@ const (
 // Read is the identity of the assembly in data. A file that is no PE image, or
 // has no assembly manifest, is ErrNotAssembly.
 func Read(data []byte) (Name, error) {
+	name, _, err := ReadReferences(data)
+	if name.Name != "" {
+		return name, nil
+	}
+	return name, err
+}
+
+// ReadReferences is Read with the assemblies the one in data refers to, in the
+// order it has them. When only those cannot be read, it returns the name with
+// the error.
+func ReadReferences(data []byte) (Name, []Reference, error) {
 	file, err := pe.NewFile(bytes.NewReader(data))
 	if err != nil {
-		return Name{}, ErrNotAssembly
+		return Name{}, nil, ErrNotAssembly
 	}
 	defer file.Close()
 	var dir pe.DataDirectory
@@ -79,7 +100,7 @@ func Read(data []byte) (Name, error) {
 		dir = header.DataDirectory[pe.IMAGE_DIRECTORY_ENTRY_COM_DESCRIPTOR]
 	}
 	if dir.VirtualAddress == 0 {
-		return Name{}, ErrNotAssembly
+		return Name{}, nil, ErrNotAssembly
 	}
 	// at is size bytes of the image at the relative virtual address rva.
 	at := func(rva, size uint32) (reader, bool) {
@@ -96,18 +117,18 @@ func Read(data []byte) (Name, error) {
 	}
 	cli, ok := at(dir.VirtualAddress, 72)
 	if !ok {
-		return Name{}, errMalformed
+		return Name{}, nil, errMalformed
 	}
 	cli.skip(8)
 	rva, size := cli.u32(), cli.u32()
 	flags := cli.u32()
 	metadata, ok := at(rva, size)
 	if !ok {
-		return Name{}, errMalformed
+		return Name{}, nil, errMalformed
 	}
-	name, err := readMetadata(metadata.data)
+	name, references, err := readMetadata(metadata.data)
 	name.AnyCPU = file.Machine == pe.IMAGE_FILE_MACHINE_I386 && flags&corILOnly != 0 && (flags&cor32BitRequired == 0 || flags&cor32BitPrefer != 0)
-	return name, err
+	return name, references, err
 }
 
 // reader reads little-endian values. Past the end it gives zeros and sets
@@ -139,11 +160,11 @@ func (r *reader) index(wide bool) uint32 {
 	return uint32(r.u16())
 }
 
-// readMetadata reads the Assembly row of a metadata root (ECMA-335 II.24.2).
-func readMetadata(data []byte) (Name, error) {
+// readMetadata reads the Assembly and AssemblyRef rows of a metadata root (ECMA-335 II.24.2).
+func readMetadata(data []byte) (Name, []Reference, error) {
 	r := &reader{data: data}
 	if r.u32() != 0x424A5342 {
-		return Name{}, errMalformed
+		return Name{}, nil, errMalformed
 	}
 	r.skip(8)
 	r.skip(int(min(r.u32(), 1<<20))) // the version string
@@ -161,13 +182,13 @@ func readMetadata(data []byte) (Name, error) {
 			}
 		}
 		if r.failed || offset+size > uint64(len(data)) {
-			return Name{}, errMalformed
+			return Name{}, nil, errMalformed
 		}
 		streams[string(name)] = data[offset : offset+size]
 	}
 	tables, ok := streams["#~"]
 	if !ok {
-		return Name{}, errMalformed
+		return Name{}, nil, errMalformed
 	}
 	t := &reader{data: tables}
 	t.skip(6)
@@ -182,25 +203,33 @@ func readMetadata(data []byte) (Name, error) {
 		}
 	}
 	if t.failed {
-		return Name{}, errMalformed
+		return Name{}, nil, errMalformed
 	}
 	if rows[assemblyTable] == 0 {
-		return Name{}, ErrNotAssembly // a module
+		return Name{}, nil, ErrNotAssembly // a module
 	}
 	if heaps&0x40 != 0 {
 		t.skip(4)
 	}
 	wideString, wideGUID, wideBlob := heaps&1 != 0, heaps&2 != 0, heaps&4 != 0
-	for i := range assemblyTable {
-		if rows[i] == 0 {
-			continue
+	// skip passes the tables from one to another.
+	skip := func(from, to int) bool {
+		for i := from; i < to; i++ {
+			if rows[i] == 0 {
+				continue
+			}
+			width := rowWidth(i, &rows, wideString, wideGUID, wideBlob)
+			if width == 0 || uint64(width)*uint64(rows[i]) > uint64(len(tables)) {
+				return false
+			}
+			t.skip(width * int(rows[i]))
 		}
-		width := rowWidth(i, &rows, wideString, wideGUID, wideBlob)
-		if width == 0 || uint64(width)*uint64(rows[i]) > uint64(len(tables)) {
-			return Name{}, errMalformed
-		}
-		t.skip(width * int(rows[i]))
+		return true
 	}
+	if !skip(0, assemblyTable) {
+		return Name{}, nil, errMalformed
+	}
+	start := t.pos
 	var out Name
 	t.skip(4) // the hash algorithm
 	for i := range out.Version {
@@ -209,16 +238,39 @@ func readMetadata(data []byte) (Name, error) {
 	out.Retargetable = t.u32()&flagRetargetable != 0
 	key, name, culture := t.index(wideBlob), t.index(wideString), t.index(wideString)
 	if t.failed {
-		return Name{}, errMalformed
+		return Name{}, nil, errMalformed
 	}
 	var okKey, okName, okCulture bool
 	out.PublicKey, okKey = blobAt(streams["#Blob"], key)
 	out.Name, okName = stringAt(streams["#Strings"], name)
 	out.Culture, okCulture = stringAt(streams["#Strings"], culture)
 	if !okKey || !okName || !okCulture || out.Name == "" {
-		return Name{}, errMalformed
+		return Name{}, nil, errMalformed
 	}
-	return out, nil
+	t.pos = start
+	if !skip(assemblyTable, referenceTable) || uint64(rows[referenceTable]) > uint64(len(tables)) {
+		return out, nil, errMalformed
+	}
+	references := make([]Reference, rows[referenceTable])
+	for i := range references {
+		var version [4]uint16
+		for part := range version {
+			version[part] = t.u16()
+		}
+		signed := t.u32()&flagPublicKey != 0
+		key, okKey := blobAt(streams["#Blob"], t.index(wideBlob))
+		name, okName := stringAt(streams["#Strings"], t.index(wideString))
+		t.index(wideString) // the culture
+		t.index(wideBlob)   // the hash
+		if t.failed || !okKey || !okName {
+			return out, nil, errMalformed
+		}
+		references[i] = Reference{Name: name, Version: versionText(version), Token: hex.EncodeToString(key)}
+		if signed && len(key) > 0 {
+			references[i].Token = Name{PublicKey: key}.Token()
+		}
+	}
+	return out, references, nil
 }
 
 func stringAt(heap []byte, at uint32) (string, bool) {
@@ -254,10 +306,10 @@ func blobAt(heap []byte, at uint32) ([]byte, bool) {
 	return blob, !r.failed
 }
 
-// columns are the columns of the tables before Assembly (ECMA-335 II.22): "2"
+// columns are the columns of the tables up to AssemblyRef (ECMA-335 II.22): "2"
 // and "4" are bytes, "s", "g" and "b" heap indexes, "t" and a hex number a row
 // of that table, and "c" and a name a coded index.
-var columns = [assemblyTable]string{
+var columns = [referenceTable + 1]string{
 	0x00: "2 s g g g",
 	0x01: "cResolutionScope s s",
 	0x02: "4 s s cTypeDefOrRef t04 t06",
@@ -290,6 +342,10 @@ var columns = [assemblyTable]string{
 	0x1D: "4 t06",
 	0x1E: "4 4",
 	0x1F: "4",
+	0x20: "4 2 2 2 2 4 b s s",
+	0x21: "4",
+	0x22: "4 4 4",
+	0x23: "2 2 2 2 4 b s s b",
 }
 
 // coded are the tables each coded index may name, and the bits its tag takes

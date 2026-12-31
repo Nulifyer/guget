@@ -70,6 +70,7 @@ func (a *Adapter) planConfig(ctx context.Context, pending []edit.Change, project
 		}
 		return project.Moved.To(manifest, name)
 	}}
+	e.moved = moved
 	adds, err := e.brings(d.Name, to, moved)
 	if err != nil {
 		return ecosystem.Update{}, err
@@ -181,7 +182,7 @@ func (e *configEdit) write(ctx context.Context, old *msbuild.ConfigPackage, now 
 			return ecosystem.Update{}, err
 		}
 	}
-	files, kept, err := e.a.planContent(ctx, whole, e.scope, e.state, manifest, assets)
+	files, kept, err := e.planContent(ctx, whole, assets)
 	if err != nil {
 		return ecosystem.Update{}, err
 	}

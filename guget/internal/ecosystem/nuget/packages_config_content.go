@@ -96,10 +96,9 @@ type configContent struct {
 	files   map[string]*contentState // by lower-cased path
 	order   []string
 	// old are the paths of the old version's files.
-	old       []string
-	warnings  []string
-	name      string // the project file's
-	redirects string // the warning of redirect, or ""
+	old      []string
+	warnings []string
+	name     string // the project file's
 }
 
 // configID names a package of one version.
@@ -121,6 +120,8 @@ type contentState struct {
 	// config is set for a config file packages edit, which is no package's.
 	by     configID
 	config bool
+	// item is set for a file that gets an item if it has none.
+	item bool
 }
 
 func newConfigContent(pending []edit.Change, manifest string, project []byte) *configContent {
@@ -271,6 +272,7 @@ func (c *configContent) add(assets configAssets) error {
 			if state.now, err = configmerge.Merge(state.now, fragment); err != nil {
 				return fail(err)
 			}
+			state.now = c.lines(state, state.now)
 		case extInstall:
 			if state.now == nil {
 				continue
@@ -423,84 +425,12 @@ func scanLine(data []byte, atEOF bool) (int, []byte, error) {
 	return at + 1, data[:at], nil
 }
 
-// movedAssembly is a strong-named assembly an update writes, and whether the
-// version before had it at another version.
-type movedAssembly struct {
-	configmerge.Assembly
-	moved bool
-}
-
-// movedAssemblies are the strong-named assemblies of the update of assets[0]
-// to the rest.
-func movedAssemblies(assets []configAssets) []movedAssembly {
-	var out []movedAssembly
-	if len(assets) == 0 {
-		return nil
+// lines is a file guget creates, with the line endings of the project file.
+func (c *configContent) lines(state *contentState, data []byte) []byte {
+	if state.before != nil || projectedit.Newline(c.project) == "\n" || bytes.Contains(data, []byte("\r\n")) {
+		return data
 	}
-	for _, read := range assets[1:] {
-		for _, r := range read.references {
-			now := assemblyOf(r)
-			if now.Token == "" {
-				continue
-			}
-			was := slices.IndexFunc(assets[0].references, func(o projectedit.AssemblyReference) bool { return strings.EqualFold(o.Assembly, r.Assembly) })
-			out = append(out, movedAssembly{now, was >= 0 && assemblyOf(assets[0].references[was]).Version != now.Version})
-		}
-	}
-	return out
-}
-
-// assemblyOf is the identity in r's Include, without a Token for an assembly
-// that is not strong-named.
-func assemblyOf(r projectedit.AssemblyReference) configmerge.Assembly {
-	parts := strings.Split(r.Include, ", ")
-	out := configmerge.Assembly{Name: parts[0]}
-	for _, part := range parts[1:] {
-		switch key, value, _ := strings.Cut(part, "="); key {
-		case "Version":
-			out.Version = value
-		case "Culture":
-			out.Culture = value
-		case "PublicKeyToken":
-			if value != "null" {
-				out.Token = value
-			}
-		}
-	}
-	return out
-}
-
-// redirect brings the binding redirects the project's config file has for the
-// assemblies to their versions. It adds none, which only Visual Studio can,
-// as it reads what every assembly of the project refers to: a warning says
-// so when an assembly moved and has none.
-func (c *configContent) redirect(assemblies []movedAssembly) error {
-	if len(assemblies) == 0 {
-		return nil
-	}
-	name := "app.config"
-	if c.web {
-		name = "web.config"
-	}
-	state, err := c.file(name)
-	if err != nil {
-		return err
-	}
-	unchecked := false
-	for _, a := range assemblies {
-		found := false
-		if state.now != nil {
-			var after []byte
-			if after, found, err = configmerge.Redirect(state.now, a.Assembly); err == nil && found && !bytes.Equal(after, state.now) {
-				state.now, state.config = after, true
-			}
-		}
-		unchecked = unchecked || a.moved && !found
-	}
-	if unchecked {
-		c.redirects = "binding redirects not checked in " + c.name
-	}
-	return nil
+	return bytes.ReplaceAll(data, []byte("\n"), []byte("\r\n"))
 }
 
 // changes are the edits of the files of an update to moves, and the files
@@ -521,13 +451,17 @@ func (c *configContent) changes(moves configID) (changes []edit.Change, removed 
 			added = append(added, projectedit.AddedFile{Path: state.path, Follows: c.follows(state.path)})
 		default:
 			var disk []byte
-			if disk, err = edit.ReadBefore(c.pending, file); errors.Is(err, fs.ErrNotExist) {
+			disk, err = edit.ReadBefore(c.pending, file)
+			switch {
+			case err == nil:
+				change, err = edit.NewChange(file, disk, state.now)
+			case errors.Is(err, fs.ErrNotExist) && state.config: // a step before creates it
+				change, err = edit.NewCreationWithFolders(file, state.now)
+				change.Before = state.before
+			case errors.Is(err, fs.ErrNotExist):
 				err = fmt.Errorf("another update writes %s", state.path)
 			}
-			if err == nil {
-				change, err = edit.NewChange(file, disk, state.now)
-			}
-			if !state.kept && slices.ContainsFunc(c.old, func(old string) bool { return strings.EqualFold(old, state.path) }) {
+			if state.item || !state.kept && slices.ContainsFunc(c.old, func(old string) bool { return strings.EqualFold(old, state.path) }) {
 				added = append(added, projectedit.AddedFile{Path: state.path})
 			}
 		}
@@ -576,11 +510,11 @@ func (c *configContent) itemType(file string) (string, error) {
 
 // planContent plans what the update of assets[0] to the rest does to the
 // files of a project, and the project file's items for them.
-func (a *Adapter) planContent(ctx context.Context, pending []edit.Change, s scope, state *configState, manifest string, assets []configAssets) (_ []edit.Change, warnings []string, err error) {
-	moved := movedAssemblies(assets)
-	if len(moved) == 0 && !slices.ContainsFunc(assets, func(read configAssets) bool { return len(read.content) > 0 }) {
+func (e *configEdit) planContent(ctx context.Context, pending []edit.Change, assets []configAssets) (_ []edit.Change, warnings []string, err error) {
+	if !slices.ContainsFunc(assets, func(read configAssets) bool { return len(read.content)+len(read.assemblies) > 0 }) {
 		return nil, nil, nil
 	}
+	manifest, state := e.now.FilePath, e.state
 	project, err := edit.ReadAfter(pending, manifest)
 	if err != nil {
 		return nil, nil, err
@@ -599,7 +533,7 @@ func (a *Adapter) planContent(ctx context.Context, pending []edit.Change, s scop
 			}
 		}
 		var err error
-		others, err = a.configAssets(ctx, s, reads)
+		others, err = e.a.configAssets(ctx, e.scope, reads)
 		read = err == nil
 		return others, err
 	})
@@ -617,7 +551,8 @@ func (a *Adapter) planContent(ctx context.Context, pending []edit.Change, s scop
 			return nil, nil, err
 		}
 	}
-	if err := c.redirect(moved); err != nil {
+	redirects, err := e.redirect(ctx, c, pending, assets)
+	if err != nil {
 		return nil, nil, err
 	}
 	changes, removed, added, err := c.changes(assets[min(1, len(assets)-1)].named())
@@ -631,8 +566,5 @@ func (a *Adapter) planContent(ctx context.Context, pending []edit.Change, s scop
 	for _, warning := range c.warnings {
 		warnings = append(warnings, assets[min(1, len(assets)-1)].named().String()+": "+warning)
 	}
-	if c.redirects != "" {
-		warnings = append(warnings, c.redirects)
-	}
-	return append([]edit.Change{change}, changes...), warnings, nil
+	return append([]edit.Change{change}, changes...), append(warnings, redirects...), nil
 }

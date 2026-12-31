@@ -70,16 +70,25 @@ func resolve(files []*configFile, userStart, machineStart int, defaults *configF
 	}
 	settings.GlobalPackagesFolder = resolveFolder(files, "globalPackagesFolder", env)
 	settings.RepositoryPath = resolveFolder(files, "repositoryPath", env)
+	settings.NewPackageReference = firstValue(files, "format", func(file *configFile) *section[sourceItem] { return &file.management }) == "1"
+	skip := firstValue(files, "skip", func(file *configFile) *section[sourceItem] { return &file.redirects })
+	settings.SkipBindingRedirects = skip == "1" || strings.EqualFold(skip, "true")
+	return settings
+}
+
+// firstValue is the value of key in the closest file that has it in the
+// section pick gives.
+func firstValue(files []*configFile, key string, pick func(*configFile) *section[sourceItem]) string {
 	for _, file := range files {
-		at := slices.IndexFunc(file.management.items, func(item sourceItem) bool { return strings.EqualFold(item.key, "format") })
-		if at >= 0 {
-			settings.NewPackageReference = strings.TrimSpace(file.management.items[at].value) == "1"
+		section := pick(file)
+		if at := slices.IndexFunc(section.items, func(item sourceItem) bool { return strings.EqualFold(item.key, key) }); at >= 0 {
+			return strings.TrimSpace(section.items[at].value)
 		}
-		if at >= 0 || file.management.cleared {
+		if section.cleared {
 			break
 		}
 	}
-	return settings
+	return ""
 }
 
 // resolveFolder reads the folder <config> key as NuGet

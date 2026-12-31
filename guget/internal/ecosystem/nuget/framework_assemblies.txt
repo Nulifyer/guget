@@ -1,0 +1,237 @@
+Accessibility net40=4.0.0.0
+CustomMarshalers net40=4.0.0.0
+ISymWrapper net40=4.0.0.0
+Microsoft.Activities.Build net45=4.0.0.0
+Microsoft.Build net40=4.0.0.0
+Microsoft.Build.Conversion.v4.0 net40=4.0.0.0
+Microsoft.Build.Engine net40=4.0.0.0
+Microsoft.Build.Framework net40=4.0.0.0
+Microsoft.Build.Tasks.v4.0 net40=4.0.0.0
+Microsoft.Build.Utilities.v4.0 net40=4.0.0.0
+Microsoft.CSharp net40=4.0.0.0
+Microsoft.JScript net40=10.0.0.0
+Microsoft.VisualBasic net40=10.0.0.0
+Microsoft.VisualBasic.Compatibility net40=10.0.0.0
+Microsoft.VisualBasic.Compatibility.Data net40=10.0.0.0
+Microsoft.VisualC net40=10.0.0.0
+Microsoft.VisualC.STLCLR net40=2.0.0.0
+Microsoft.Win32.Primitives net471=4.0.3.0
+mscorlib net40=4.0.0.0
+netstandard net471=2.0.0.0
+PresentationBuildTasks net40=4.0.0.0
+PresentationCore net40=4.0.0.0
+PresentationFramework net40=4.0.0.0
+PresentationFramework.Aero net40=4.0.0.0
+PresentationFramework.Aero2 net45=4.0.0.0
+PresentationFramework.AeroLite net45=4.0.0.0
+PresentationFramework.Classic net40=4.0.0.0
+PresentationFramework.Luna net40=4.0.0.0
+PresentationFramework.Royale net40=4.0.0.0
+ReachFramework net40=4.0.0.0
+sysglobl net40=4.0.0.0
+System net40=4.0.0.0
+System.Activities net40=4.0.0.0
+System.Activities.Core.Presentation net40=4.0.0.0
+System.Activities.DurableInstancing net40=4.0.0.0
+System.Activities.Presentation net40=4.0.0.0
+System.Activities.Statements net45=4.0.0.0
+System.AddIn net40=4.0.0.0
+System.AddIn.Contract net40=4.0.0.0
+System.AppContext net471=4.1.2.0
+System.Collections net45=4.0.0.0 net46=4.0.10.0 net471=4.0.11.0
+System.Collections.Concurrent net45=4.0.0.0 net46=4.0.10.0 net471=4.0.11.0
+System.Collections.NonGeneric net471=4.0.3.0
+System.Collections.Specialized net471=4.0.3.0
+System.ComponentModel net45=4.0.0.0 net471=4.0.1.0
+System.ComponentModel.Annotations net45=4.0.0.0 net46=4.0.10.0 net471=4.0.0.0 net472=4.0.10.0
+System.ComponentModel.Composition net40=4.0.0.0
+System.ComponentModel.Composition.Registration net45=4.0.0.0
+System.ComponentModel.DataAnnotations net40=4.0.0.0
+System.ComponentModel.EventBasedAsync net45=4.0.0.0 net46=4.0.10.0 net471=4.0.11.0
+System.ComponentModel.Primitives net471=4.1.2.0
+System.ComponentModel.TypeConverter net471=4.1.2.0
+System.Configuration net40=4.0.0.0
+System.Configuration.Install net40=4.0.0.0
+System.Console net471=4.0.2.0
+System.Core net40=4.0.0.0
+System.Data net40=4.0.0.0
+System.Data.Common net471=4.1.2.0 net472=4.2.0.0
+System.Data.DataSetExtensions net40=4.0.0.0
+System.Data.Entity net40=4.0.0.0
+System.Data.Entity.Design net40=4.0.0.0
+System.Data.Linq net40=4.0.0.0
+System.Data.OracleClient net40=4.0.0.0
+System.Data.Services net40=4.0.0.0
+System.Data.Services.Client net40=4.0.0.0
+System.Data.Services.Design net40=4.0.0.0
+System.Data.SqlXml net40=4.0.0.0
+System.Deployment net40=4.0.0.0
+System.Design net40=4.0.0.0
+System.Device net40=4.0.0.0
+System.Diagnostics.Contracts net45=4.0.0.0 net471=4.0.1.0
+System.Diagnostics.Debug net45=4.0.0.0 net46=4.0.10.0 net471=4.0.11.0
+System.Diagnostics.FileVersionInfo net471=4.0.2.0
+System.Diagnostics.Process net471=4.1.2.0
+System.Diagnostics.StackTrace net471=4.0.4.0 net472=4.1.0.0
+System.Diagnostics.TextWriterTraceListener net471=4.0.2.0
+System.Diagnostics.Tools net45=4.0.0.0 net471=4.0.1.0
+System.Diagnostics.TraceSource net471=4.0.2.0
+System.Diagnostics.Tracing net45=4.0.0.0 net451=4.0.10.0 net46=4.0.20.0 net471=4.1.2.0 net472=4.2.0.0
+System.DirectoryServices net40=4.0.0.0
+System.DirectoryServices.AccountManagement net40=4.0.0.0
+System.DirectoryServices.Protocols net40=4.0.0.0
+System.Drawing net40=4.0.0.0
+System.Drawing.Design net40=4.0.0.0
+System.Drawing.Primitives net471=4.0.2.0
+System.Dynamic net40=4.0.0.0
+System.Dynamic.Runtime net45=4.0.0.0 net46=4.0.10.0 net471=4.0.11.0
+System.EnterpriseServices net40=4.0.0.0
+System.Globalization net45=4.0.0.0 net46=4.0.10.0 net471=4.0.11.0
+System.Globalization.Calendars net471=4.0.3.0
+System.Globalization.Extensions net471=4.0.3.0 net472=4.1.0.0
+System.IdentityModel net40=4.0.0.0
+System.IdentityModel.Selectors net40=4.0.0.0
+System.IdentityModel.Services net45=4.0.0.0
+System.IO net45=4.0.0.0 net46=4.0.10.0 net471=4.1.2.0
+System.IO.Compression net45=4.0.0.0 net472=4.2.0.0
+System.IO.Compression.FileSystem net45=4.0.0.0
+System.IO.Compression.ZipFile net471=4.0.3.0
+System.IO.FileSystem net471=4.0.3.0
+System.IO.FileSystem.DriveInfo net471=4.0.2.0
+System.IO.FileSystem.Primitives net471=4.0.3.0
+System.IO.FileSystem.Watcher net471=4.0.2.0
+System.IO.IsolatedStorage net471=4.0.2.0
+System.IO.Log net40=4.0.0.0
+System.IO.MemoryMappedFiles net471=4.0.2.0
+System.IO.Pipes net471=4.0.2.0
+System.IO.UnmanagedMemoryStream net471=4.0.3.0
+System.Linq net45=4.0.0.0 net471=4.1.2.0
+System.Linq.Expressions net45=4.0.0.0 net46=4.0.10.0 net471=4.1.2.0
+System.Linq.Parallel net45=4.0.0.0 net471=4.0.1.0
+System.Linq.Queryable net45=4.0.0.0 net471=4.0.1.0
+System.Management net40=4.0.0.0
+System.Management.Instrumentation net40=4.0.0.0
+System.Messaging net40=4.0.0.0
+System.Net net40=4.0.0.0
+System.Net.Http net45=4.0.0.0 net472=4.2.0.0
+System.Net.Http.Rtc net472=4.0.0.0
+System.Net.Http.WebRequest net45=4.0.0.0
+System.Net.NameResolution net471=4.0.2.0
+System.Net.NetworkInformation net45=4.0.0.0 net46=4.0.10.0 net471=4.1.2.0
+System.Net.Ping net471=4.0.2.0
+System.Net.Primitives net45=4.0.0.0 net46=4.0.10.0 net471=4.0.11.0
+System.Net.Requests net45=4.0.0.0 net46=4.0.10.0 net471=4.0.11.0
+System.Net.Security net471=4.0.2.0
+System.Net.Sockets net471=4.1.2.0 net472=4.2.0.0
+System.Net.WebHeaderCollection net46=4.0.0.0 net471=4.0.1.0
+System.Net.WebSockets net471=4.0.2.0
+System.Net.WebSockets.Client net471=4.0.2.0
+System.Numerics net40=4.0.0.0
+System.Numerics.Vectors net46=4.0.0.0 net462=none
+System.ObjectModel net45=4.0.0.0 net46=4.0.10.0 net471=4.0.11.0
+System.Printing net40=4.0.0.0
+System.Reflection net45=4.0.0.0 net46=4.0.10.0 net471=4.1.2.0
+System.Reflection.Context net45=4.0.0.0
+System.Reflection.Emit net45=4.0.0.0
+System.Reflection.Emit.ILGeneration net45=4.0.0.0
+System.Reflection.Emit.Lightweight net45=4.0.0.0
+System.Reflection.Extensions net45=4.0.0.0 net471=4.0.1.0
+System.Reflection.Primitives net45=4.0.0.0 net471=4.0.1.0
+System.Resources.Reader net471=4.0.2.0
+System.Resources.ResourceManager net45=4.0.0.0 net471=4.0.1.0
+System.Resources.Writer net471=4.0.2.0
+System.Runtime net45=4.0.0.0 net451=4.0.10.0 net46=4.0.20.0 net471=4.1.2.0
+System.Runtime.Caching net40=4.0.0.0
+System.Runtime.CompilerServices.VisualC net471=4.0.2.0
+System.Runtime.DurableInstancing net40=4.0.0.0
+System.Runtime.Extensions net45=4.0.0.0 net46=4.0.10.0 net471=4.1.2.0
+System.Runtime.Handles net46=4.0.0.0 net471=4.0.1.0
+System.Runtime.InteropServices net45=4.0.0.0 net451=4.0.10.0 net46=4.0.20.0 net471=4.1.2.0
+System.Runtime.InteropServices.RuntimeInformation net471=4.0.2.0
+System.Runtime.InteropServices.WindowsRuntime net45=4.0.0.0
+System.Runtime.Numerics net45=4.0.0.0 net471=4.0.1.0
+System.Runtime.Remoting net40=4.0.0.0
+System.Runtime.Serialization net40=4.0.0.0
+System.Runtime.Serialization.Formatters net471=4.0.2.0
+System.Runtime.Serialization.Formatters.Soap net40=4.0.0.0
+System.Runtime.Serialization.Json net45=4.0.0.0 net471=4.0.1.0
+System.Runtime.Serialization.Primitives net45=4.0.0.0 net46=4.0.10.0 net471=4.1.3.0 net472=4.2.0.0
+System.Runtime.Serialization.Xml net45=4.0.0.0 net46=4.0.10.0 net471=4.1.3.0
+System.Security net40=4.0.0.0
+System.Security.Claims net471=4.0.3.0
+System.Security.Cryptography.Algorithms net471=4.2.2.0 net472=4.3.0.0
+System.Security.Cryptography.Csp net471=4.0.2.0
+System.Security.Cryptography.Encoding net471=4.0.2.0
+System.Security.Cryptography.Primitives net471=4.0.2.0
+System.Security.Cryptography.X509Certificates net471=4.1.2.0
+System.Security.Principal net45=4.0.0.0 net471=4.0.1.0
+System.Security.SecureString net471=4.0.2.0 net472=4.1.0.0
+System.ServiceModel net40=4.0.0.0
+System.ServiceModel.Activation net40=4.0.0.0
+System.ServiceModel.Activities net40=4.0.0.0
+System.ServiceModel.Channels net40=4.0.0.0
+System.ServiceModel.Discovery net40=4.0.0.0
+System.ServiceModel.Duplex net45=4.0.0.0
+System.ServiceModel.Http net45=4.0.0.0 net46=4.0.10.0
+System.ServiceModel.NetTcp net45=4.0.0.0
+System.ServiceModel.Primitives net45=4.0.0.0
+System.ServiceModel.Routing net40=4.0.0.0
+System.ServiceModel.Security net45=4.0.0.0
+System.ServiceModel.Web net40=4.0.0.0
+System.ServiceProcess net40=4.0.0.0
+System.Speech net40=4.0.0.0
+System.Text.Encoding net45=4.0.0.0 net46=4.0.10.0 net471=4.0.11.0
+System.Text.Encoding.Extensions net45=4.0.0.0 net46=4.0.10.0 net471=4.0.11.0
+System.Text.RegularExpressions net45=4.0.0.0 net46=4.0.10.0 net471=4.1.1.0
+System.Threading net45=4.0.0.0 net46=4.0.10.0 net471=4.0.11.0
+System.Threading.Overlapped net471=4.0.3.0 net472=4.1.0.0
+System.Threading.Tasks net45=4.0.0.0 net46=4.0.10.0 net471=4.0.11.0
+System.Threading.Tasks.Parallel net45=4.0.0.0 net471=4.0.1.0
+System.Threading.Thread net471=4.0.2.0
+System.Threading.ThreadPool net471=4.0.12.0
+System.Threading.Timer net451=4.0.0.0 net471=4.0.1.0
+System.Transactions net40=4.0.0.0
+System.ValueTuple net471=4.0.2.0
+System.Web net40=4.0.0.0
+System.Web.Abstractions net40=4.0.0.0
+System.Web.ApplicationServices net40=4.0.0.0
+System.Web.DataVisualization net40=4.0.0.0
+System.Web.DataVisualization.Design net40=4.0.0.0
+System.Web.DynamicData net40=4.0.0.0
+System.Web.DynamicData.Design net40=4.0.0.0
+System.Web.Entity net40=4.0.0.0
+System.Web.Entity.Design net40=4.0.0.0
+System.Web.Extensions net40=4.0.0.0
+System.Web.Extensions.Design net40=4.0.0.0
+System.Web.Mobile net40=4.0.0.0
+System.Web.RegularExpressions net40=4.0.0.0
+System.Web.Routing net40=4.0.0.0
+System.Web.Services net40=4.0.0.0
+System.Windows net45=4.0.0.0
+System.Windows.Controls.Ribbon net45=4.0.0.0
+System.Windows.Forms net40=4.0.0.0
+System.Windows.Forms.DataVisualization net40=4.0.0.0
+System.Windows.Forms.DataVisualization.Design net40=4.0.0.0
+System.Windows.Input.Manipulations net40=4.0.0.0
+System.Windows.Presentation net40=4.0.0.0
+System.Workflow.Activities net40=4.0.0.0
+System.Workflow.ComponentModel net40=4.0.0.0
+System.Workflow.Runtime net40=4.0.0.0
+System.WorkflowServices net40=4.0.0.0
+System.Xaml net40=4.0.0.0
+System.Xml net40=4.0.0.0
+System.Xml.Linq net40=4.0.0.0
+System.Xml.ReaderWriter net45=4.0.0.0 net46=4.0.10.0 net471=4.1.1.0
+System.Xml.Serialization net45=4.0.0.0
+System.Xml.XDocument net45=4.0.0.0 net46=4.0.10.0 net471=4.0.11.0
+System.Xml.XmlDocument net471=4.0.3.0
+System.Xml.XmlSerializer net45=4.0.0.0 net46=4.0.10.0 net471=4.0.11.0
+System.Xml.XPath net471=4.0.3.0
+System.Xml.XPath.XDocument net471=4.0.3.0 net472=4.1.0.0
+UIAutomationClient net40=4.0.0.0
+UIAutomationClientsideProviders net40=4.0.0.0
+UIAutomationProvider net40=4.0.0.0
+UIAutomationTypes net40=4.0.0.0
+WindowsBase net40=4.0.0.0
+WindowsFormsIntegration net40=4.0.0.0
+XamlBuildTask net40=4.0.0.0

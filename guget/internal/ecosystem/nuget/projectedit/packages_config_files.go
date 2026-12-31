@@ -394,3 +394,61 @@ func AnalyzersOf(data []byte, folder string) bool {
 		return item.name == "Analyzer" && strings.Contains("/"+strings.ToLower(strings.ReplaceAll(include, `\`, "/")), "/"+strings.ToLower(folder)+"/")
 	})
 }
+
+// ReferencedFile is a Reference of a project to an assembly it copies beside
+// its output.
+type ReferencedFile struct {
+	Assembly string // the name in its Include
+	Path     string // its HintPath, with slashes, or "" for none
+	// Unclear is set when guget cannot tell what is referenced, or whether.
+	Unclear bool
+}
+
+// ReferencedFiles are the References of the project file in data but for
+// those with Private False, in order.
+func ReferencedFiles(data []byte) ([]ReferencedFile, error) {
+	root, err := parseElements(data, "Project")
+	if err != nil {
+		return nil, err
+	}
+	var out []ReferencedFile
+	for _, ref := range root.references() {
+		include, _ := ref.attr("Include")
+		value := func(name string) string {
+			text, _ := ref.attr(name)
+			if child := ref.child(name); child != nil {
+				raw, plain := child.text(data)
+				if text = unescape(raw); !plain || child.conditional {
+					text = "$"
+				}
+			}
+			return strings.TrimSpace(text)
+		}
+		private, hint := value("Private"), strings.ReplaceAll(value("HintPath"), `\`, "/")
+		if strings.EqualFold(private, "false") {
+			continue
+		}
+		r := ReferencedFile{Assembly: ref.assembly(), Path: hint}
+		if ref.conditional || r.Assembly == "" || strings.ContainsAny(private+hint, "$%@;*?") {
+			r = ReferencedFile{Assembly: include, Unclear: true}
+		}
+		out = append(out, r)
+	}
+	return out, nil
+}
+
+// LinkedItem is the path of an item of the project file in data that is a file
+// called name in another folder, or "".
+func LinkedItem(data []byte, name string) string {
+	root, err := parseElements(data, "Project")
+	if err != nil {
+		return ""
+	}
+	for _, item := range root.items() {
+		include, _ := item.attr("Include")
+		if at := strings.LastIndexAny(include, `\/`); at >= 0 && strings.EqualFold(include[at+1:], name) {
+			return include
+		}
+	}
+	return ""
+}

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"fmt"
 	"slices"
@@ -116,9 +117,13 @@ func (f *filePlan) plan(planned func(pending []edit.Change) ([]edit.Change, erro
 			}
 		case at < 0:
 			next = append(next, change)
+		case change.Create && next[at].Create && len(change.Before) > 0 && bytes.Equal(change.Before, next[at].After):
+			// Planned on top of the file a step creates: one creation.
+			next[at].After = change.After
+			change.Create, change.MakeFolders = false, false
 		case change.Delete || next[at].Delete || next[at].Create:
-			// Adapters edit no file a step creates or deletes, and delete
-			// none twice.
+			// Adapters edit no other file a step creates or deletes, and
+			// delete none twice.
 			if !change.Same(next[at]) {
 				return nil, fmt.Errorf("%s: another edit not written yet creates or deletes it", change.Path)
 			}

@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"encoding/xml"
 	"fmt"
+	"io"
 	"io/fs"
 	"maps"
 	"net/http"
@@ -53,6 +54,8 @@ type configAssembly struct {
 	Token   string `json:"token"`
 	X86     bool   `json:"x86"`
 	Native  bool   `json:"native"`
+	// Refers are the assemblies it refers to: "Name 1.0.0.0 token".
+	Refers []string `json:"refers"`
 }
 
 type configPackages struct {
@@ -134,7 +137,12 @@ func (ps configPackages) nupkg(p configPackage) ([]byte, error) {
 			if n.PublicKey, err = hex.DecodeString(ps.Keys[a.Token]); err != nil {
 				return nil, err
 			}
-			data = clrnametest.Assembly(n)
+			var refers []clrname.Reference
+			for _, r := range a.Refers {
+				fields := append(strings.Fields(r), "")
+				refers = append(refers, clrname.Reference{Name: fields[0], Version: fields[1], Token: fields[2]})
+			}
+			data = clrnametest.Assembly(n, refers...)
 		}
 		write(a.Path, data)
 	}
@@ -556,4 +564,18 @@ func sameFormat(t *testing.T, before, after string) {
 	if strings.Contains(before, "\r\n") && strings.Count(after, "\n") != strings.Count(after, "\r\n") {
 		t.Errorf("mixed line endings:\n%q", after)
 	}
+}
+
+func zipText(t *testing.T, f *zip.File) []byte {
+	t.Helper()
+	r, err := f.Open()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer r.Close()
+	data, err := io.ReadAll(r)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return data
 }

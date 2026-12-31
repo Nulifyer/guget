@@ -2,9 +2,11 @@ package clrname_test
 
 import (
 	"bytes"
+	"encoding/binary"
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 
 	"github.com/nulifyer/guget/internal/ecosystem/nuget/clrname"
@@ -78,5 +80,35 @@ func TestReadBuilt(t *testing.T) {
 		if err != nil || got.String() != n.String() || got.AnyCPU != n.AnyCPU || !bytes.Equal(got.PublicKey, n.PublicKey) {
 			t.Errorf("got %+v, %v; want %+v", got, err, n)
 		}
+	}
+}
+
+// What an assembly refers to: of one the compiler made, and of one with all
+// that the reader follows. Damaged references leave the name.
+func TestReadReferences(t *testing.T) {
+	data, err := os.ReadFile("testdata/Lib.X86.assembly")
+	if err != nil {
+		t.Fatal(err)
+	}
+	mscorlib := clrname.Reference{Name: "mscorlib", Version: "4.0.0.0", Token: "b77a5c561934e089"}
+	if _, got, err := clrname.ReadReferences(data); err != nil || !slices.Contains(got, mscorlib) {
+		t.Errorf("got %+v, %v", got, err)
+	}
+	n := clrname.Name{Name: "A", Version: [4]uint16{1}, PublicKey: bytes.Repeat([]byte{7}, 160)}
+	want := []clrname.Reference{mscorlib, {Name: "B", Version: "1.2.3.4"}}
+	built := clrnametest.Assembly(n, want...)
+	if _, got, err := clrname.ReadReferences(built); err != nil || !slices.Equal(got, want) {
+		t.Errorf("got %+v, %v", got, err)
+	}
+	at := bytes.Index(built, append([]byte{4, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0}, binary.LittleEndian.AppendUint16(nil, 163)...))
+	if at < 0 {
+		t.Fatal("no row of mscorlib")
+	}
+	binary.LittleEndian.PutUint16(built[at+12:], 0xffff) // its token
+	if name, got, err := clrname.ReadReferences(built); err == nil || got != nil || name.Name != "A" {
+		t.Errorf("damaged: %+v, %+v, %v", name, got, err)
+	}
+	if name, err := clrname.Read(built); err != nil || name.Name != "A" {
+		t.Errorf("damaged: %+v, %v", name, err)
 	}
 }

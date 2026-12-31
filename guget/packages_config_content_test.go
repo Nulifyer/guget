@@ -1,6 +1,8 @@
 package main
 
 import (
+	"archive/zip"
+	"bytes"
 	"fmt"
 	"path/filepath"
 	"slices"
@@ -209,19 +211,34 @@ func TestPackagesConfigFoldsContentFiles(t *testing.T) {
 	}
 }
 
-// signed is madeUp with a strong name.
-func signed(id, version string) configPackage {
+const signedToken = "30ad4fe6b2a6aeed"
+
+// signed is madeUp with a strong name, and an assembly that refers to refers,
+// each "Name 1.0.0.0" and strong-named too.
+func signed(id, version string, refers ...string) configPackage {
 	p := madeUp(id, version, nil)
-	p.Assemblies[0].Token = "30ad4fe6b2a6aeed"
+	p.Assemblies[0].Token = signedToken
+	for _, r := range refers {
+		p.Assemblies[0].Refers = append(p.Assemblies[0].Refers, r+" "+signedToken)
+	}
 	return p
 }
 
-// The binding redirect a config file has for a strong-named assembly follows
-// it. One warning for the project says when an assembly moved without one.
-// Not compared with Visual Studio.
+// An edit gives the config file the binding redirects the project's assemblies
+// need, in the CLI and the TUI. The samples 07 to 11 and 17 of visual-studio
+// show the same of Visual Studio.
 func TestPackagesConfigBindingRedirects(t *testing.T) {
 	packages := packagesConfigCases(t)
-	packages.Packages = []configPackage{signed("A.Lib", "1.0.0"), signed("A.Lib", "2.0.0"), signed("B.Lib", "1.0.0"), signed("B.Lib", "2.0.0"), madeUp("C.Lib", "1.0.0", nil), madeUp("C.Lib", "2.0.0", nil)}
+	packages.Packages = []configPackage{
+		signed("A.Lib", "1.0.0"), signed("A.Lib", "2.0.0"),
+		madeUp("B.Lib", "1.0.0", nil), madeUp("B.Lib", "2.0.0", nil),
+		signed("System.IO", "1.0.0"), signed("System.IO", "2.0.0"),
+		// Those that refer to them, of which Both moves with A.Lib.
+		signed("User", "1.0.0", "A.Lib 1.0.0.0", "System.IO 1.0.0.0"), signed("Both", "1.0.0", "A.Lib 1.0.0.0"), signed("Both", "2.0.0", "A.Lib 2.0.0.0"),
+	}
+	unsigned := madeUp("User.B", "1.0.0", nil)
+	unsigned.Assemblies[0].Refers = []string{"B.Lib 1.0.0.0"}
+	packages.Packages = append(packages.Packages, unsigned)
 	const redirect = `<configuration>
   <runtime>
     <assemblyBinding xmlns="urn:schemas-microsoft-com:asm.v1">
@@ -232,61 +249,143 @@ func TestPackagesConfigBindingRedirects(t *testing.T) {
     </assemblyBinding>
   </runtime>
 </configuration>`
-	const warning = "binding redirects not checked in App.csproj"
+	moved := "\ufeff" + `<?xml version="1.0" encoding="utf-8"?>` + "\n" + strings.Replace(redirect, `0.0.0.0-1.0.0.0" newVersion="1.0.0.0"`, `0.0.0.0-2.0.0.0" newVersion="2.0.0.0"`, 1)
+	reference := func(hint string) func(t *testing.T, root string) {
+		return func(t *testing.T, root string) {
+			editText(t, filepath.Join(root, "App", "App.csproj"), "    <None", "    <Reference Include=\"Other\">"+hint+"</Reference>\n    <None")
+		}
+	}
+	// other writes a second project with a Reference of User on disk.
+	other := func(t *testing.T, root, references string) string {
+		data, err := packages.nupkg(packages.Packages[6])
+		if err != nil {
+			t.Fatal(err)
+		}
+		archive, err := zip.NewReader(bytes.NewReader(data), int64(len(data)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, f := range archive.File {
+			mustWriteFile(t, filepath.Join(root, "packages", "User.1.0.0", f.Name), string(zipText(t, f)))
+		}
+		mustWriteFile(t, filepath.Join(root, "Other", "packages.config"), `<packages><package id="User" version="1.0.0" targetFramework="net48" /></packages>`)
+		return writeCLIProject(t, root, "Other", `<Project><PropertyGroup><TargetFrameworkVersion>v4.8</TargetFrameworkVersion></PropertyGroup><ItemGroup><Reference Include="User"><HintPath>..\packages\User.1.0.0\lib\net48\User.dll</HintPath></Reference>`+references+`</ItemGroup></Project>`)
+	}
 	for _, c := range []struct {
-		name, file string
-		web        bool
-		listed     []string
-		moves      bool // the redirect
-		warns      int
+		name   string
+		listed []string
+		web    bool
+		has    string // the config file there is
+		setup  func(t *testing.T, root string)
+		ends   map[string]string // the config files after it
+		item   string            // of a new one
+		says   string            // the warning
 	}{
-		{"web", "Web.config", true, []string{"A.Lib"}, true, 0},
-		{"library", "App.config", false, []string{"A.Lib"}, true, 0},
-		{"the other kind's file", "App.config", true, []string{"A.Lib"}, false, 1},
-		{"one without", "Web.config", true, []string{"A.Lib", "B.Lib"}, true, 1},
-		{"no file", "", false, []string{"A.Lib", "B.Lib"}, false, 1},
-		{"no strong name", "", false, []string{"C.Lib"}, false, 0},
+		{name: "web", listed: []string{"A.Lib", "User"}, web: true, has: "Web.config", ends: map[string]string{"Web.config": moved}},
+		{name: "library", listed: []string{"A.Lib", "User"}, has: "App.config", ends: map[string]string{"App.config": moved}},
+		{name: "no file", listed: []string{"A.Lib", "User"}, ends: map[string]string{"app.config": moved}, item: `<None Include="app.config" />`},
+		{name: "the other kind's file", listed: []string{"A.Lib", "User"}, web: true, has: "App.config", ends: map[string]string{"App.config": redirect, "web.config": moved}, item: `<Content Include="web.config" />`},
+		{name: "not needed", listed: []string{"A.Lib"}, has: "App.config", ends: map[string]string{"App.config": redirect}},
+		{name: "not needed, no file", listed: []string{"A.Lib"}},
+		{name: "no strong name", listed: []string{"B.Lib", "User.B"}},
+		{name: "the framework has a newer one", listed: []string{"System.IO", "User"}},
+		{name: "both move", listed: []string{"A.Lib", "Both"}},
+		{name: "an assembly not there", listed: []string{"A.Lib"}, has: "App.config", setup: reference(`<HintPath>..\lib\Other.dll</HintPath>`), ends: map[string]string{"App.config": moved}, says: "App.csproj: Other.dll"},
+		{name: "an assembly without a file", listed: []string{"A.Lib"}, setup: reference(""), says: "App.csproj: Other"},
+		{name: "an assembly not copied", listed: []string{"A.Lib"}, setup: reference(`<HintPath>..\lib\Other.dll</HintPath><Private>False</Private>`)},
+		{name: "skipped", listed: []string{"A.Lib", "User"}, setup: func(t *testing.T, root string) {
+			editText(t, filepath.Join(root, "NuGet.Config"), "</configuration>", `<bindingRedirects><add key="skip" value="True" /></bindingRedirects></configuration>`)
+		}},
+		{name: "a linked config file", listed: []string{"A.Lib", "User"}, setup: func(t *testing.T, root string) {
+			editText(t, filepath.Join(root, "App", "App.csproj"), "    <None", "    <None Include=\"..\\app.config\" />\n    <None")
+		}, says: `App.csproj: ..\app.config`},
+		{name: "a project it references", listed: []string{"A.Lib"}, setup: func(t *testing.T, root string) {
+			other(t, root, "")
+			editText(t, filepath.Join(root, "App", "App.csproj"), "    <None", "    <ProjectReference Include=\"..\\Other\\Other.csproj\" />\n    <None")
+		}, ends: map[string]string{"app.config": moved}, item: `<None Include="app.config" />`},
+		{name: "a project that references it", listed: []string{"A.Lib"}, setup: func(t *testing.T, root string) {
+			other(t, root, `<ProjectReference Include="..\App\App.csproj" />`)
+		}, says: "Other.csproj: it references App.csproj"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
-			workspace := func() (root, config string) {
+			workspace := func() (root, project string) {
 				root = nugetWorkspace(t, configFeed(t, packages))
-				project, _ := madeUpProject(t, root, c.listed...)
+				project, _ = madeUpProject(t, root, c.listed...)
 				if c.web {
 					webProject(t, project, "")
 				}
-				config = filepath.Join(filepath.Dir(project), c.file)
-				if c.file != "" {
-					mustWriteFile(t, config, redirect)
+				if c.has != "" {
+					mustWriteFile(t, filepath.Join(filepath.Dir(project), c.has), redirect)
 				}
-				return root, config
+				if c.setup != nil {
+					c.setup(t, root)
+				}
+				return root, project
 			}
-			check := func(config, said string) {
+			check := func(project, said string) {
 				t.Helper()
-				if strings.Count(said, warning) != c.warns {
-					t.Errorf("want %d warnings:\n%s", c.warns, said)
+				const warning = "binding redirects not checked in "
+				if count := strings.Count(said, warning); (c.says == "") != (count == 0) || count > 1 || !strings.Contains(said, c.says) {
+					t.Errorf("want the warning %q:\n%s", c.says, said)
 				}
-				if c.file == "" {
-					return
+				files := folderFiles(t, filepath.Dir(project))
+				for name, text := range files {
+					if ext := filepath.Ext(name); ext == ".config" && name != "packages.config" && c.ends[name] != text {
+						t.Errorf("%s\n%s\nwant\n%s", name, text, c.ends[name])
+					}
 				}
-				want := redirect
-				if c.moves {
-					want = strings.Replace(`<?xml version="1.0" encoding="utf-8"?>`+"\n"+redirect, `oldVersion="0.0.0.0-1.0.0.0" newVersion="1.0.0.0"`, `oldVersion="0.0.0.0-2.0.0.0" newVersion="2.0.0.0"`, 1)
+				for name := range c.ends {
+					if files[name] == "" {
+						t.Errorf("no %s", name)
+					}
 				}
-				if got := strings.TrimPrefix(readText(t, config), "\ufeff"); got != want {
-					t.Errorf("%s\n%s\nwant\n%s", c.file, got, want)
+				if !strings.Contains(files["App.csproj"], c.item) || !strings.Contains(files["App.csproj"], "2.0.0.0") {
+					t.Errorf("no %s:\n%s", c.item, files["App.csproj"])
 				}
 			}
-			root, config := workspace()
+			root, project := workspace()
 			code, stdout, stderr := runHermetic(t, "update", "--project", root)
 			if code != ExitSuccess {
 				t.Fatalf("code %d\n%s%s", code, stdout, stderr)
 			}
-			check(config, stderr)
-			root, config = workspace()
+			check(project, stderr)
+			root, project = workspace()
 			g := newGoldenApp(t, root, 200, 40)
 			g.selectProject("All Projects")
 			g.press("ctrl+u", "y")
-			check(config, g.m.ctx.StatusLine)
+			check(project, g.m.ctx.StatusLine)
 		})
 	}
+}
+
+// A later step of a bulk update adds its redirect to the config file that an
+// earlier one creates.
+func TestPackagesConfigRedirectsOfTwoSteps(t *testing.T) {
+	packages := packagesConfigCases(t)
+	with := signed("Z.Lib", "2.0.0")
+	with.Groups[0].Needs = []string{"New.Lib 1.0.0"}
+	packages.Packages = []configPackage{
+		signed("A.Lib", "1.0.0"), signed("A.Lib", "2.0.0"), signed("User", "1.0.0", "A.Lib 1.0.0.0"), signed("Old", "1.0.0"),
+		signed("Z.Lib", "1.0.0"), with, signed("New.Lib", "1.0.0", "Old 0.9.0.0"),
+	}
+	check := func(project string) {
+		t.Helper()
+		files := folderFiles(t, filepath.Dir(project))
+		if text := files["app.config"]; strings.Count(text, "<dependentAssembly>") != 2 || strings.Count(text, `newVersion="2.0.0.0"`) != 1 || strings.Count(files["App.csproj"], `<None Include="app.config" />`) != 1 || !strings.Contains(files["App.csproj"], "Z.Lib.2.0.0") {
+			t.Errorf("app.config\n%s\n%s", text, files["App.csproj"])
+		}
+	}
+	root := nugetWorkspace(t, configFeed(t, packages))
+	project, _ := madeUpProject(t, root, "A.Lib", "Old", "User", "Z.Lib")
+	code, stdout, stderr := runHermetic(t, "update", "--project", root)
+	if code != ExitSuccess || strings.Count(stdout, "create file") != 1 {
+		t.Errorf("code %d\n%s%s", code, stdout, stderr)
+	}
+	check(project)
+	root = nugetWorkspace(t, configFeed(t, packages))
+	project, _ = madeUpProject(t, root, "A.Lib", "Old", "User", "Z.Lib")
+	g := newGoldenApp(t, root, 200, 40)
+	g.selectProject("All Projects")
+	g.press("ctrl+u", "y")
+	check(project)
 }

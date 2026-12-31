@@ -28,6 +28,8 @@ type configAssets struct {
 	development bool
 	// references are its assemblies under lib/ that a project references.
 	references []projectedit.AssemblyReference
+	// assemblies are those that are .NET assemblies.
+	assemblies []configAssembly
 	// fits is false when NuGet refuses to install it in such a project.
 	fits bool
 	// frameworkReferences are the assemblies of .NET Framework it names.
@@ -163,7 +165,7 @@ func readConfigAssets(data []byte, target framework.TargetFramework) (configAsse
 		if err != nil {
 			return configAssets{}, err
 		}
-		reference, err := assemblyReference(name, data)
+		reference, assembly, err := assemblyReference(name, data)
 		if err != nil {
 			return configAssets{}, err
 		}
@@ -174,6 +176,10 @@ func readConfigAssets(data []byte, target framework.TargetFramework) (configAsse
 		}
 		reference.Path = out.id + "." + out.version + "/" + name
 		out.references = append(out.references, reference)
+		if assembly.Name != "" {
+			assembly.file = reference.Path
+			out.assemblies = append(out.assemblies, assembly)
+		}
 	}
 	return out, nil
 }
@@ -259,28 +265,29 @@ func readEntry(f *zip.File, limit int64) ([]byte, error) {
 }
 
 // assemblyReference is the Reference nuget.exe writes for the file name of a
-// package: the assembly's full name, or the file's for one that is none.
-func assemblyReference(name string, data []byte) (projectedit.AssemblyReference, error) {
+// package, and the assembly in it: the assembly's full name, or the file's for
+// one that is none.
+func assemblyReference(name string, data []byte) (projectedit.AssemblyReference, configAssembly, error) {
 	file := path.Base(name)
 	out := projectedit.AssemblyReference{Assembly: strings.TrimSuffix(file, path.Ext(file))}
 	if strings.EqualFold(path.Ext(file), ".winmd") {
-		return out, fmt.Errorf("the package has %s, a Windows Runtime component", file)
+		return out, configAssembly{}, fmt.Errorf("the package has %s, a Windows Runtime component", file)
 	}
 	if !folderName.MatchString(out.Assembly) {
-		return out, fmt.Errorf("the package has an assembly named %q", file)
+		return out, configAssembly{}, fmt.Errorf("the package has an assembly named %q", file)
 	}
-	identity, err := clrname.Read(data)
+	assembly, identity, err := readAssembly(file, data)
 	switch {
 	case errors.Is(err, clrname.ErrNotAssembly):
 		out.Include = out.Assembly
 	case err != nil:
-		return out, fmt.Errorf("read %s: %w", file, err)
+		return out, configAssembly{}, fmt.Errorf("read %s: %w", file, err)
 	case !strings.EqualFold(identity.Name, out.Assembly):
-		return out, fmt.Errorf("%s has the assembly %s", file, identity.Name)
+		return out, configAssembly{}, fmt.Errorf("%s has the assembly %s", file, identity.Name)
 	default:
 		out.Include, out.AnyCPU = identity.String(), identity.AnyCPU
 	}
-	return out, nil
+	return out, assembly, nil
 }
 
 // fileGroup is the files of a package's folder for one target framework.

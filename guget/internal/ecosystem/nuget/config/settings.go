@@ -104,7 +104,10 @@ type Settings struct {
 	// PackageReference the format of a project that has no packages yet
 	// (format 1), and not packages.config, Visual Studio's default.
 	NewPackageReference bool
-	Warnings            []string // non-fatal problems; never contain secret values
+	// SkipBindingRedirects is set when <bindingRedirects> has skip, and an
+	// edit of a packages.config then writes none.
+	SkipBindingRedirects bool
+	Warnings             []string // non-fatal problems; never contain secret values
 }
 
 // Load resolves the configuration NuGet restore uses for a project whose

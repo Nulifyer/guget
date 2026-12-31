@@ -99,6 +99,7 @@ type Adapter struct {
 	dependenciesAsked map[string]bool
 
 	// configPackages are the packages of packages.config files read so far.
+	configFiles    configFiles
 	configPackages configAssetsCache
 	// newConfigs are the projects, by manifest, the last add planned for which
 	// creates a packages.config.
