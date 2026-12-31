@@ -113,6 +113,9 @@ func (e *configEdit) write(ctx context.Context, old *msbuild.ConfigPackage, now 
 	var references []projectedit.AssemblyReference
 	var entries []projectedit.ConfigEntry
 	for _, read := range assets[1:] {
+		if !read.fits {
+			return update, fmt.Errorf("%s: the package has nothing for %s", read.named(), e.state.target)
+		}
 		for _, r := range read.references {
 			if slices.ContainsFunc(references, func(o projectedit.AssemblyReference) bool { return strings.EqualFold(o.Assembly, r.Assembly) }) {
 				return update, fmt.Errorf("%s has %s.dll, which another package the update writes has too", read.named(), r.Assembly)

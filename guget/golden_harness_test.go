@@ -469,7 +469,7 @@ func (f *goldenFeed) nupkg(w http.ResponseWriter, r *http.Request) {
 	p := f.packages[parts[0]]
 	for _, v := range p.versions {
 		if len(parts) == 3 && v.version == parts[1] {
-			out := configPackage{ID: p.id, Version: v.version}
+			out := configPackage{ID: p.id, Version: v.version, Files: []string{"tools/readme.txt"}}
 			if v.assembly {
 				out.Assemblies = []configAssembly{{Path: "lib/net45/" + p.id + ".dll", Version: v.version + ".0"}}
 			}

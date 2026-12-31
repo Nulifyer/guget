@@ -126,6 +126,60 @@ func TestPackagesConfigUpdateRefusals(t *testing.T) {
 	}
 }
 
+// Add and update refuse a package that has nothing for the project's framework,
+// and only that. Each case was compared with an install by nuget.exe 8.0.1.
+func TestPackagesConfigNothingForTheFramework(t *testing.T) {
+	const net8 = "content/net8.0/a.txt"
+	for _, c := range []struct {
+		name   string
+		files  []string
+		needs  bool // it needs C.Lib
+		names  bool // it names a framework assembly
+		refuse bool
+	}{
+		{name: "nothing", refuse: true},
+		{name: "content", files: []string{net8}, refuse: true},
+		{name: "build", files: []string{"build/net8.0/B.Lib.targets"}, refuse: true},
+		{name: "build of another name", files: []string{"build/x.targets"}, refuse: true},
+		{name: "ref", files: []string{"ref/net8.0/a.dll"}, refuse: true},
+		{name: "analyzers", files: []string{"analyzers/dotnet/cs/a.dll"}, refuse: true},
+		{name: "tools of another framework", files: []string{"tools/net8.0/a.exe"}, refuse: true},
+		{name: "content and tools", files: []string{net8, "tools/a.exe"}, refuse: true},
+		{name: "content and a need", files: []string{net8}, needs: true, refuse: true},
+		{name: "tools", files: []string{"tools/a.exe"}},
+		{name: "a need", needs: true},
+		{name: "empty content", files: []string{net8, "content/net45/_._"}},
+		{name: "empty lib", files: []string{"lib/net8.0/a.dll", "lib/net45/_._"}},
+		{name: "content and any build", files: []string{net8, "build/B.Lib.targets"}},
+		{name: "content and a framework assembly", files: []string{net8}, names: true},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			b := configPackage{ID: "B.Lib", Version: "2.0.0", Files: c.files}
+			if c.needs {
+				b.Groups = madeUp("", "", []string{"C.Lib 1.0.0"}).Groups
+			}
+			if c.names {
+				b.Framework = []string{"System.Net.Http"}
+			}
+			feed := configFeed(t, configPackages{Packages: []configPackage{madeUp("B.Lib", "1.0.0", nil), b, madeUp("C.Lib", "1.0.0", nil)}})
+			for verb, listed := range map[string][]string{"add": {"C.Lib"}, "update": {"B.Lib", "C.Lib"}} {
+				root := nugetWorkspace(t, feed)
+				_, config := madeUpProject(t, root, listed...)
+				unchanged := nothingWritten(t, root)
+				code, _, stderr := runHermetic(t, verb, "B.Lib", "--version", "2.0.0", "--project", root)
+				if c.refuse {
+					if code != ExitRefused || !strings.Contains(stderr, "B.Lib 2.0.0: the package has nothing for net48") {
+						t.Errorf("%s: code %d\n%s", verb, code, stderr)
+					}
+					unchanged()
+				} else if code != ExitSuccess || configEntries(t, readText(t, config))["B.Lib"] == "" {
+					t.Errorf("%s: code %d\n%s", verb, code, stderr)
+				}
+			}
+		})
+	}
+}
+
 // Of a bulk update, a package guget does not write stays with a line, and so
 // does one whose new version needs it; the others move.
 func TestPackagesConfigBulkSkipsWhatItCannotWrite(t *testing.T) {

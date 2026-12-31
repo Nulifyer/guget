@@ -28,6 +28,8 @@ type configAssets struct {
 	development bool
 	// references are its assemblies under lib/ that a project references.
 	references []projectedit.AssemblyReference
+	// fits is false when NuGet refuses to install it in such a project.
+	fits bool
 	// frameworkReferences are the assemblies of .NET Framework it names.
 	frameworkReferences []string
 	// content are its files under content/, and contentAny whether they are
@@ -52,6 +54,10 @@ type configNuspec struct {
 			Name    string `xml:"assemblyName,attr"`
 			Targets string `xml:"targetFramework,attr"`
 		} `xml:"frameworkAssemblies>frameworkAssembly"`
+		Dependencies struct {
+			Plain  []struct{} `xml:"dependency"`
+			Groups []struct{} `xml:"group"`
+		} `xml:"dependencies"`
 		References *struct {
 			Plain  []configNuspecReference `xml:"reference"`
 			Groups []struct {
@@ -134,7 +140,18 @@ func readConfigAssets(data []byte, target framework.TargetFramework) (configAsse
 	if err := out.readFiles(names, files, target); err != nil {
 		return configAssets{}, err
 	}
-	if out.frameworkReferences, err = frameworkReferences(&nuspec, target); err != nil {
+	frameworks, err := frameworkGroups(&nuspec)
+	if err != nil {
+		return configAssets{}, err
+	}
+	nearest, err := nearestGroup(frameworks, target)
+	if err != nil {
+		return configAssets{}, err
+	}
+	if nearest != nil {
+		out.frameworkReferences = nearest.files
+	}
+	if out.fits, err = fits(names, out.id, frameworks, &nuspec, target); err != nil {
 		return configAssets{}, err
 	}
 	assemblies, err := libAssemblies(names, &nuspec, target)
@@ -161,9 +178,40 @@ func readConfigAssets(data []byte, target framework.TargetFramework) (configAsse
 	return out, nil
 }
 
-// frameworkReferences are the assemblies nuspec names for the framework
-// nearest to target (GetFrameworkItems).
-func frameworkReferences(nuspec *configNuspec, target framework.TargetFramework) ([]string, error) {
+// fits reports whether NuGet installs the package id with the files names in a
+// project of target: something it has for a project is for target, or it has
+// nothing for any project but tools for target or dependencies
+// (InstallPackageAsync).
+func fits(names []string, id string, frameworks []fileGroup, nuspec *configNuspec, target framework.TargetFramework) (bool, error) {
+	some := false
+	for _, groups := range [][]fileGroup{fileGroups(names, "lib"), frameworks, fileGroups(names, "content"), fileGroups(buildFiles(names, id), "build")} {
+		if nearest, err := nearestGroup(groups, target); err != nil || nearest != nil {
+			return err == nil, err
+		}
+		some = some || len(groups) > 0
+	}
+	if some {
+		return false, nil
+	}
+	tools, err := nearestGroup(fileGroups(names, "tools"), target)
+	needs := nuspec.Metadata.Dependencies
+	return tools != nil || len(needs.Plain)+len(needs.Groups) > 0, err
+}
+
+// buildFiles are those of names a project may import for the package id.
+func buildFiles(names []string, id string) []string {
+	var out []string
+	for _, name := range names {
+		if file := path.Base(name); strings.EqualFold(file, id+".props") || strings.EqualFold(file, id+".targets") {
+			out = append(out, name)
+		}
+	}
+	return out
+}
+
+// frameworkGroups are the assemblies of .NET Framework nuspec names, by
+// framework (GetFrameworkItems).
+func frameworkGroups(nuspec *configNuspec) ([]fileGroup, error) {
 	var groups []fileGroup
 	add := func(f framework.TargetFramework, name string) {
 		at := slices.IndexFunc(groups, func(g fileGroup) bool { return framework.SameFramework(g.framework, f) })
@@ -182,11 +230,7 @@ func frameworkReferences(nuspec *configNuspec, target framework.TargetFramework)
 			add(framework.ParsePackageFramework(strings.TrimSpace(target)), name)
 		}
 	}
-	nearest, err := nearestGroup(groups, target)
-	if err != nil || nearest == nil {
-		return nil, err
-	}
-	return nearest.files, nil
+	return groups, nil
 }
 
 // folderVersion is the text of version in the name of a package's folder: as
@@ -312,14 +356,8 @@ func (out *configAssets) readFiles(names []string, files map[string]*zip.File, t
 		}
 		out.content = append(out.content, contentFile{name: name, path: contentPath(name, forAny), data: data})
 	}
-	var imports []string
-	for _, name := range names {
-		file := strings.ToLower(path.Base(name))
-		if id := strings.ToLower(out.id); file == id+".props" || file == id+".targets" {
-			imports = append(imports, name)
-		}
-	}
-	if imports, _, err = under("build", imports); err != nil {
+	imports, _, err := under("build", buildFiles(names, out.id))
+	if err != nil {
 		return err
 	}
 	for _, name := range imports {

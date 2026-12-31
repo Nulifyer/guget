@@ -422,7 +422,9 @@ there.
   They move no package the file lists: `add` stops at the newest version that
   works with those, and refuses a `--version` that does not.
 - `add` and `update` also add a `Reference` for each .NET Framework assembly the
-  package names, if the project has none.
+  package names, if the project has none. They refuse a package that has nothing
+  for the project's framework, as NuGet does (`A 2.0.0: the package has nothing
+  for net48`).
 - The first package of a .NET Framework project that is not SDK-style goes in a
   new `packages.config`, as in Visual Studio. To get a `PackageReference`, pass
   `--kind PackageReference`, or set `format` to `1` under `packageManagement` in
