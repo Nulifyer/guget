@@ -242,8 +242,10 @@ func (e *configEdit) reads(id string, to nugetversion.SemVer, adds []*configVers
 }
 
 // MissingPackages reports whether the packages folder lacks a package that
-// project's packages.config lists once changes are written. It only lists the
-// folder. A folder guget cannot tell lacks nothing.
+// project's packages.config lists once changes are written. A folder is that of
+// a package when NuGet takes its version for the same (1.0.0, 1.0.0.0). So is
+// one without a version that a HintPath names. It only looks for folders, and
+// a packages folder guget cannot tell lacks nothing.
 func (a *Adapter) MissingPackages(project ecosystem.Project, changes []edit.Change) bool {
 	a.mu.Lock()
 	p := a.parsed[project.Manifest]
@@ -283,9 +285,40 @@ func (a *Adapter) MissingPackages(project ecosystem.Project, changes []edit.Chan
 	for _, entry := range entries {
 		there[strings.ToLower(entry.Name())] = true
 	}
+	references, _ := projectedit.ReferencedFiles(data)
 	return slices.ContainsFunc(listed, func(entry msbuild.ConfigPackage) bool {
-		return !there[strings.ToLower(entry.ID+"."+folderVersion(entry.Version))]
+		return !there[strings.ToLower(entry.ID+"."+folderVersion(entry.Version))] &&
+			!slices.ContainsFunc(entries, func(f os.DirEntry) bool { return isFolderOf(f.Name(), entry) }) &&
+			!slices.ContainsFunc(references, func(r projectedit.ReferencedFile) bool { return hintedFolder(project.Manifest, r.Path, entry) })
 	})
+}
+
+// isFolderOf reports whether name is <id>.<version> of entry, as NuGet
+// compares the two.
+func isFolderOf(name string, entry msbuild.ConfigPackage) bool {
+	n := len(entry.ID)
+	return len(name) > n && name[n] == '.' && strings.EqualFold(name[:n], entry.ID) &&
+		nugetversion.ParseSemVer(name[n+1:]).Equal(nugetversion.ParseSemVer(entry.Version))
+}
+
+// hintedFolder reports whether hint, a HintPath of the project at manifest,
+// leads through a folder of entry's that is there, wherever it is: one of its
+// version, or one named by the ID alone.
+func hintedFolder(manifest, hint string, entry msbuild.ConfigPackage) bool {
+	parts := strings.Split(hint, "/")
+	for i, part := range parts {
+		if !strings.EqualFold(part, entry.ID) && !isFolderOf(part, entry) {
+			continue
+		}
+		folder := filepath.FromSlash(strings.Join(parts[:i+1], "/"))
+		if !filepath.IsAbs(folder) {
+			folder = filepath.Join(filepath.Dir(manifest), folder)
+		}
+		if info, err := os.Stat(folder); err == nil && info.IsDir() {
+			return true
+		}
+	}
+	return false
 }
 
 // packagesFolderOf is the packages folder of the project at manifest that no
