@@ -37,6 +37,24 @@ func (g *graph) resolvePeers13(ctx context.Context) error {
 	return g.checkPeers13(ctx, g.appended[first:], had)
 }
 
+// rebindProjects13 binds an out of range peer of a changed workspace to a copy
+// in range that the edit brought.
+func (g *graph) rebindProjects13(projects []*project) {
+	for _, p := range projects {
+		if !p.moves {
+			continue
+		}
+		for i, d := range p.n.deps {
+			if t := p.n.res[i]; d.Behavior&Peer == 0 || d.Behavior.isOptionalPeer() || t == nil || inRange(d, t) {
+				continue
+			}
+			if c := g.highestSatisfying(d); c != nil {
+				p.n.res[i] = c
+			}
+		}
+	}
+}
+
 // checkPeers13 refuses a peer whose copy depends on the order the registry
 // answers in: one of a name the peers of new packages brought (in fresh)
 // that would have got another version, or another copy, before that one

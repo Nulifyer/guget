@@ -1389,6 +1389,9 @@ func build(ctx context.Context, reg Registry, in Input, held heldFunc, rel relea
 		p.ws.Deps = deps
 	}
 	if rel == bun13 {
+		if err := g.checkTwice(); err != nil {
+			return nil, err
+		}
 		// bun 1.3 moves a workspace's unchanged dependency along with that
 		// of the root or a workspace named before it to a higher version
 		// when their paths are at most two characters long, and leaves it
@@ -1416,6 +1419,9 @@ func build(ctx context.Context, reg Registry, in Input, held heldFunc, rel relea
 		return nil, err
 	}
 	clear(g.late)
+	if rel == bun13 {
+		g.rebindProjects13(projects)
+	}
 	resolvePeers := g.resolvePeers13
 	if rel == bun14 {
 		resolvePeers = g.resolvePeers14
@@ -1682,16 +1688,8 @@ func (g *graph) all() []*node {
 // checkDedupe refuses, for bun 1.3, a graph where a new package's
 // dependency binds to whichever version bun resolved first, which depends
 // on the order the registry answers in: a dependency that more than one
-// version of its name satisfies, or a name resolved in this build at more
-// than one version.
+// version of its name satisfies.
 func (g *graph) checkDedupe() error {
-	count := map[string]int{}
-	for _, n := range g.appended {
-		count[n.pkg.Name]++
-		if count[n.pkg.Name] > 1 {
-			return unsupported("bun 1.3 dedupes the new versions of %s", n.pkg.Name)
-		}
-	}
 	for _, n := range g.appended {
 		for i, d := range n.deps {
 			if n.res[i] == nil || d.Behavior&Peer != 0 {

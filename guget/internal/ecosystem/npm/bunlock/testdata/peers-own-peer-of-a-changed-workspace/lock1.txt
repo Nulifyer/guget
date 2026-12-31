@@ -1,0 +1,49 @@
+{
+  "lockfileVersion": 2,
+  "configVersion": 1,
+  "workspaces": {
+    "": {
+      "name": "root",
+      "dependencies": {
+        "p2": "^2.1.0",
+        "p5": "^2.0.0",
+      },
+    },
+    "packages/w0": {
+      "name": "w0",
+      "version": "1.0.0",
+      "dependencies": {
+        "p3": "^1.0.0",
+        "p5": "*",
+      },
+      "peerDependencies": {
+        "p4": "~2.0.0",
+      },
+    },
+  },
+  "packages": {
+    "p0": ["p0@2.0.0", "http://registry.test/p0/-/p0-2.0.0.tgz", { "peerDependencies": { "p2": "^2.1.0", "p4": "^1.1.0" }, "optionalPeers": ["p2"] }, "sha512-IjN4nQp6Awde/c3v382tqctwHQUW9DuI5aYsHEcUO7AYUMo4EEFpjfGGRG77Art3PaY1qttD6n7eejPEWvfoHg=="],
+
+    "p1": ["p1@3.0.0", "http://registry.test/p1/-/p1-3.0.0.tgz", { "dependencies": { "p4": "~1.1.0" }, "peerDependencies": { "p0": "~2.0.0", "p3": "*" } }, "sha512-OPZGC4eyYKqGCr9Aw7ucAVNFxsV9Pgpxf3lylNbN5OCh0PW6B5Rmo8h3WgZEkFOqjUix45tjpCuIFsoVlEf0Pw=="],
+
+    "p2": ["p2@2.1.0", "http://registry.test/p2/-/p2-2.1.0.tgz", { "dependencies": { "p3": ">=3.0.0" } }, "sha512-2casoAA3cBdVR9cfkpz26Oo7i6sNSXVFBt7+Zfr40ttMj8tOsY5C5kHnYfiXsjmZ1melZDfbXvJumIP5QAWNYQ=="],
+
+    "p3": ["p3@1.1.0", "http://registry.test/p3/-/p3-1.1.0.tgz", { "dependencies": { "p4": ">=2.0.0", "p5": "^2.0.0" } }, "sha512-V/+VEbaXeiS8Pr/Ta9L8ZEgeHZKDkr1YI9sodmS1CwLBKrjFG8Zo4pDp4XZCAzk0l2qt2UFxfqby6SSwhPfjtg=="],
+
+    "p4": ["p4@2.0.0", "http://registry.test/p4/-/p4-2.0.0.tgz", { "dependencies": { "p5": "^2.0.0" }, "peerDependencies": { "p0": "2.0.0", "p1": "1.0.0" } }, "sha512-TGm6HhJo7gDcCAKb+raNACH8SImk0R1FmRS+r3IGv0ft/3mQuT9FsE1JNtCFWWW9jM3Pvw8PvQOjwTKVaiQisg=="],
+
+    "p5": ["p5@2.0.0", "http://registry.test/p5/-/p5-2.0.0.tgz", { "peerDependencies": { "p1": "^3.0.0", "p4": "^2.0.0" } }, "sha512-K4X94Ln/gxflozEKVTKGmXBiS+7wB3jtWp4u22HpSnWF2PKfbbL1UW/UZ2BCn0ks4njhNbcGU/9L77Xf6wKM+Q=="],
+
+    "w0": ["w0@workspace:packages/w0"],
+
+    "p0/p4": ["p4@1.1.0", "http://registry.test/p4/-/p4-1.1.0.tgz", { "peerDependencies": { "p0": "^2.0.0" } }, "sha512-T88xpKwgr5FRM7zgwIGQKFFvfg7H0ZTAM+vpXQbEsRNzu67/BDCK5HpnZj6E0YTbZAy88q+eKBZPwYVG5QOOog=="],
+
+    "p1/p0": ["p0@2.0.0", "http://registry.test/p0/-/p0-2.0.0.tgz", { "peerDependencies": { "p2": "^2.1.0", "p4": "^1.1.0" }, "optionalPeers": ["p2"] }, "sha512-IjN4nQp6Awde/c3v382tqctwHQUW9DuI5aYsHEcUO7AYUMo4EEFpjfGGRG77Art3PaY1qttD6n7eejPEWvfoHg=="],
+
+    "p1/p4": ["p4@1.1.0", "http://registry.test/p4/-/p4-1.1.0.tgz", { "peerDependencies": { "p0": "^2.0.0" } }, "sha512-T88xpKwgr5FRM7zgwIGQKFFvfg7H0ZTAM+vpXQbEsRNzu67/BDCK5HpnZj6E0YTbZAy88q+eKBZPwYVG5QOOog=="],
+
+    "p2/p3": ["p3@3.0.0", "http://registry.test/p3/-/p3-3.0.0.tgz", {}, "sha512-PrN6i5L80IUAp4K2Wp/vFOqdMxU1wCfaHq4kchW/4jDWCV/1AOLLAEZUrxpjVWoGyX+UuXVvj4rPi7CWEpztYA=="],
+
+    "p0/p4/p0": ["p0@2.0.0", "http://registry.test/p0/-/p0-2.0.0.tgz", { "peerDependencies": { "p2": "^2.1.0", "p4": "^1.1.0" }, "optionalPeers": ["p2"] }, "sha512-IjN4nQp6Awde/c3v382tqctwHQUW9DuI5aYsHEcUO7AYUMo4EEFpjfGGRG77Art3PaY1qttD6n7eejPEWvfoHg=="],
+  }
+}
