@@ -217,7 +217,10 @@ func TestSetFiles(t *testing.T) {
 		{name: "wildcard", before: "    <Content Include=\"Sub\\**\\*.txt\" />\n", after: "    <Content Include=\"Sub\\**\\*.txt\" />\n", removed: []string{"Sub/a.txt"}, added: []AddedFile{{Path: "Sub/x/y.txt"}}},
 		{name: "list", before: "    <Content Include=\"a.txt;b.txt\" />\n", removed: []string{"a.txt"}, err: "has the item of a.txt in a list"},
 		{name: "condition", before: "    <Content Include=\"b.txt\" Condition=\"'$(X)' == ''\" />\n", removed: []string{"b.txt"}, err: "has a condition"},
-		{name: "a name items cannot have", before: other, added: []AddedFile{{Path: "a;b.txt"}}, err: "does not write an item of a;b.txt"},
+		// As Visual Studio writes them (the samples 20-content-chars).
+		{name: "characters MSBuild reads", before: other, after: "    <Content Include=\"a%3bb %281%29.txt\" />\n" + other + "    <Content Include=\"c%40%24%25%27.txt\" />\n",
+			added: []AddedFile{{Path: "a;b (1).txt"}, {Path: "c@$%'.txt"}}},
+		{name: "characters MSBuild reads, removed", before: "    <Content Include=\"a%3bb %281%29.txt\" />\n" + other, after: other, removed: []string{"a;b (1).txt"}},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			path := writeProject(t, "App.csproj", frameworkProject(c.before))

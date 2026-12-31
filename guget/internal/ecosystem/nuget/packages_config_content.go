@@ -576,9 +576,6 @@ func (e *configEdit) planContent(ctx context.Context, pending []edit.Change, ass
 		return nil, nil, err
 	}
 	change, err := projectedit.SetFiles(pending, manifest, removed, added, c.itemType)
-	if named := (*projectedit.ItemNameError)(nil); errors.As(err, &named) {
-		err = fmt.Errorf("%s: %w", c.files[strings.ToLower(named.Path)].by, err)
-	}
 	if err != nil {
 		return nil, nil, err
 	}

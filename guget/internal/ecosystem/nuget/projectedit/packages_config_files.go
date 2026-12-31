@@ -62,10 +62,9 @@ type ItemType struct {
 	Under string
 }
 
-// ItemNameError is an added file whose name guget does not write in an item.
-type ItemNameError struct{ Path string }
-
-func (e *ItemNameError) Error() string { return "guget does not write an item of " + e.Path }
+// itemEscape writes a file's name in an item as Visual Studio does, so that
+// MSBuild reads no property, list or pattern in it (EscapingUtilities.Escape).
+var itemEscape = strings.NewReplacer("%", "%25", "*", "%2a", "?", "%3f", "@", "%40", "$", "%24", "(", "%28", ")", "%29", ";", "%3b", "'", "%27")
 
 // SetFiles plans the items of the project file at path for the files an
 // update removes from disk and adds, in the order they come. An added file
@@ -139,10 +138,7 @@ func SetFiles(pending []editplan.Change, path string, removed []string, added []
 		} else if item != nil && !slices.Contains(gone, item) {
 			continue
 		}
-		include := strings.ReplaceAll(add.Path, "/", `\`)
-		if strings.ContainsAny(include, "%*?@$();'") {
-			return editplan.Change{}, &ItemNameError{add.Path}
-		}
+		include := itemEscape.Replace(strings.ReplaceAll(add.Path, "/", `\`))
 		t := typeOf(add.Path)
 		var follows *element
 		if add.Follows != "" {

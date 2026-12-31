@@ -8,6 +8,7 @@ import (
 	"crypto/sha256"
 	"fmt"
 	"maps"
+	"net/url"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -262,14 +263,28 @@ func sampleFiles(t *testing.T, dir, stage string) map[string]string {
 }
 
 // samplePackage is a package made by hand for the samples: Sample.Content for
-// 04-content-library, and the two of 19-content-types with a file of each kind.
+// 04-content-library, the two of 19-content-types with a file of each kind,
+// and Sample.ContentChars for 20-content-chars with the characters MSBuild
+// escapes in an item.
 func samplePackage(id string) []byte {
 	files := [][2]string{
 		{"a.txt", "text\r\n"},
 		{"B.cs", "namespace Fixed\r\n{\r\n    public class B { }\r\n}\r\n"},
 		{"C.cs.pp", "// root=$rootnamespace$ assembly=$assemblyname$ upper=$RootNamespace$ project=$ProjectName$ file=$FileName$ fx=$TargetFrameworkMoniker$ dollars=$$\r\nnamespace $rootnamespace$\r\n{\r\n    public class C { }\r\n}\r\n"},
 	}
-	if id != "Sample.Content" {
+	if id == "Sample.ContentChars" {
+		files = nil
+		for i, name := range []string{
+			"a (1).txt", "b@c.txt", "d$e.txt", "f%g.txt", "h;i.txt", "j'k.txt", "l%20m.txt", "n&o.txt",
+			"p (1).cs", "q@r.cs", "sub (x)/s.txt", "t$(u).txt", "v@(w).txt", "x%(y).txt", "plain.txt", "z #1.txt",
+		} {
+			text := "text of content/" + name + "\r\n"
+			if strings.HasSuffix(name, ".cs") {
+				text = fmt.Sprintf("namespace App { class C%d { } }\r\n", i)
+			}
+			files = append(files, [2]string{name, text})
+		}
+	} else if id != "Sample.Content" {
 		const (
 			xml   = `<?xml version="1.0" encoding="utf-8"?>` + "\r\n"
 			style = "a { color: red; }\r\n"
@@ -305,7 +320,8 @@ func samplePackage(id string) []byte {
 	}
 	add(id+".nuspec", `<?xml version="1.0"?><package><metadata><id>`+id+`</id><version>1.0.0</version><authors>a</authors><description>d</description></metadata></package>`)
 	for _, f := range files {
-		add("content/"+f[0], f[1])
+		// A package's entries are written as a URI's path.
+		add("content/"+strings.ReplaceAll(url.PathEscape(f[0]), "%2F", "/"), f[1])
 	}
 	_ = z.Close()
 	return out.Bytes()
