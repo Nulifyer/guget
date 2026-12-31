@@ -12,7 +12,7 @@ Guget writes the lockfile itself in the cases the supervisor listed as left to r
 
 ## Acceptance checks
 - [ ] Python: Poetry, PDM and pip-compile lockfiles are written when an edit adds or drops packages other than the one edited
-- [ ] deno: `deno.lock` is written for packages with peer dependencies and for workspaces
+- [x] deno: `deno.lock` is written for packages with peer dependencies and for workspaces
 - [ ] bun: `bun.lock` is written when a new package's peer has no copy in the tree that fits
 - [ ] pnpm: `pnpm-lock.yaml` is written for the real cases left on 2026-12-30 (MUI's optional `@types/react`, `ajv-formats` in a webpack project, the release-age gate)
 - [ ] Go: `go.mod` and `go.sum` are written as `go mod tidy` leaves them where an edit needs it
@@ -40,11 +40,15 @@ Next action: review each worker's return (Python, deno, bun, pnpm and Go run sin
 ## Findings
 | Finding | Evidence | Status |
 | --- | --- | --- |
+| Two wrong writes the deno worker found and fixed before merge: deno 2.9 holds back versions under a day old and guget did not; deno walks some tables in an order guget cannot know, so guget tries 64 orders and leaves the file when they disagree | the worker's report on c5e390c8 | fixed |
+| guget does not see a deno project without a `package.json`: the `npm:` imports of `deno.json` are not read as dependencies | the supervisor's run: `no .NET projects or package manifests` | open, outside this task; recorded in docs/ecosystems/npm.md Limits |
+| Left for deno: jsr packages that need an npm package resolved again; lockfile version 4 (deno 2.2 resolves differently and the file does not say which deno reads it) | the worker's report | open, not planned |
 | Where each gap stood on 2026-12-30 | [one-update-flow.md](one-update-flow.md) Findings and Changes; lockfile-refusals.md | input |
 
 ## Changes
 | Path or artifact | Change | Verification |
 | --- | --- | --- |
+| `guget/internal/ecosystem/npm` deno files (`deno_graph.go`, `deno_range.go`, `deno_registry.go`, `deno_workspace.go`, `deno_gate.go`, `lock_deno.go`), `docs/ecosystems/npm.md` (63d8dc35..c5e390c8) | `deno.lock` version 5 is written for packages with peers and in workspaces; update targets in deno projects wait one day by default as deno 2.9 does | gofmt, every vet and the race suite on the rebased branch (47 packages ok). The supervisor's real-registry run with deno 2.9.9: 13 single-project cases and 4 workspace cases, 15 written the same as `deno install`, 2 by-design questions, 0 different, `deno install --frozen` accepts each. The worker's counts, not rerun: recorded 77 same, 1 left; 1,750 random projects 1,664 same, 86 left; 1,300 random workspaces 1,138 same, 84 left; 0 different |
 
 ## Risks and unknowns
 - Each tool's resolver has cases a port will not match; the rule stays that guget leaves a lockfile it cannot write as the tool would.

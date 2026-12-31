@@ -912,8 +912,10 @@ from](../cli.md#where-a-package-graph-comes-from).
 
 ## Limits
 
-- Guget does not read a tree from `deno.lock`, or from a
-  `package-lock.json` of lockfile version 1.
+- Guget does not read a tree from a `deno.lock` before version 4, or from
+  a `package-lock.json` of lockfile version 1.
+- A deno project needs a `package.json`: Guget does not read the `npm:`
+  imports of `deno.json`.
 - Aliases (`npm:`), workspace links, local paths, git, and URL specs cannot
   be updated, but can be removed.
 - `add` writes the save prefix and the version you give. It does not write
