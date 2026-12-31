@@ -155,6 +155,10 @@ func (b *builder) directDeps(p *project, ws *walkState) ([]directDep, error) {
 					}
 				}
 			}
+			// It does so even where the spec comes out as it was.
+			if kind, _ := selectorKind(spec); b.changedOverrides[alias] && b.in.Major >= 11 && kind != kindVersion {
+				return nil, unsupported("pnpm %d resolves %s again as its override changes", b.in.Major, alias)
+			}
 			d := directDep{section: s, alias: alias, specifier: spec}
 			ref := locked[alias]
 			eff, err := b.effectiveSpec(alias, spec)
@@ -281,7 +285,13 @@ func (b *builder) refSatisfies(depPath, alias, wanted string) bool {
 // how in scope sc at depth (a project's own dependency is depth 0) under
 // project imp, then visits them.
 func (b *builder) visit(ws *walkState, depPath string, how reach, prev string, sc *scope, depth, imp int) error {
-	key := fmt.Sprintf("%s|%d|%s|%s", depPath, how, prev, b.prefsKey(ws.keyNames, sc, imp))
+	at := -1
+	if depth == 0 {
+		// Which names moved by then differs from project to project
+		// (seesUpdate).
+		at = imp
+	}
+	key := fmt.Sprintf("%s|%d|%s|%d|%s", depPath, how, prev, at, b.prefsKey(ws.keyNames, sc, imp))
 	if ws.seen[key] {
 		return nil
 	}

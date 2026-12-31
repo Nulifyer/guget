@@ -714,7 +714,8 @@ restore when:
 - a new package lists a name as both a peer and a dependency;
 - a package only a missing peer reaches would get other dependencies, as
   pnpm resolves it again;
-- pnpm's result would depend on the order its downloads finish;
+- pnpm's result would depend on the order its downloads finish, or on the order
+  it resolves packages;
 - an override names a parent (`a>b`) or a version, changes to a range, or
   is removed;
 - an override names a package's peer and is added, changed, or removed, or the
@@ -745,7 +746,8 @@ restore when:
   package needs a locked one whose own dependency pnpm 12 may resolve again;
   a project's new range allows the locked version and a higher one that pnpm
   12 may take; a package may share the version pnpm 12 installs for a missing
-  peer; or a package links to the workspace root.
+  peer; a new package's peer is outside the version a project has of it, and the
+  project's range allows others; or a package links to the workspace root.
 
 When an edit rules out the version `pnpm-lock.yaml` has for a missing peer,
 Guget picks it again as pnpm does and logs its name. Projects the lockfile

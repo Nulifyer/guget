@@ -30,5 +30,8 @@ func TestEstimateMatchesPnpm(t *testing.T) {
 		"older-*/*/outdated":                                          "the estimate weighs versions, peers and in-place edits as the newest release of a major does, or keeps what the lockfile has",
 		"peer-optional-from-root-gone/*/no-lockfile":                  "the estimate does not give a member an optional peer pnpm installed for the workspace root",
 		"compat-*/*/*":                                                compat,
+		"workspace-order-per-project/*/*":                             "the order in which pnpm resolves the projects decides",
+		"override-same-as-spec-removed/10/outdated":                   "pnpm 10 keeps the locked version when an override goes",
+		"peer-raises-dependency/12/outdated":                          "pnpm 12 moves a project's own dependency for a peer",
 	})
 }

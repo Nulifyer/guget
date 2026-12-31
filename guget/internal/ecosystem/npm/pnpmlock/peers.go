@@ -1525,6 +1525,9 @@ func (b *builder) peerLockfile(out *Node) (*Node, error) {
 	if err := b.checkOptional(res); err != nil {
 		return nil, err
 	}
+	if err := b.checkRaised(res); err != nil {
+		return nil, err
+	}
 	if err := b.checkStrict(res); err != nil {
 		return nil, err
 	}
@@ -1837,6 +1840,38 @@ func (b *builder) checkStrict(res *peerResult) error {
 				rng := v.pkg.taken[name].rng
 				if ok, _ := peerSatisfies(version, rng); !ok {
 					return unsupported("strictPeerDependencies is set, and %s takes the peer %s %s, which is at %s", v.pkg.id, name, rng, version)
+				}
+			}
+		}
+	}
+	return nil
+}
+
+// checkRaised refuses where pnpm 12 may move a project's own dependency to
+// a version in the range a new package requires as a peer.
+func (b *builder) checkRaised(res *peerResult) error {
+	if b.in.Major < 12 {
+		return nil
+	}
+	for _, p := range res.projects {
+		specs := map[string]string{}
+		for _, sec := range sections {
+			m := p.im.Get(sec)
+			for i, alias := range m.KeyList() {
+				specs[alias] = m.Vals[i].Str("specifier")
+			}
+		}
+		for _, v := range res.reachable(p) {
+			for _, name := range v.pkg.takenNames {
+				pr, d := v.ownProv[name], v.pkg.taken[name]
+				if pr == nil || pr != p.root[name] || pr.link != "" || d.optional || b.snap.Get(v.pkg.id) != nil {
+					continue
+				}
+				if kind, _ := selectorKind(specs[name]); specs[name] == "" || kind == kindVersion {
+					continue
+				}
+				if ok, _ := peerSatisfies(res.g.pkgs[pr.id].version, d.rng); !ok {
+					return unsupported("pnpm 12 may move %s's %s for %s's peer", projectLabel(p.id), name, v.pkg.id)
 				}
 			}
 		}
