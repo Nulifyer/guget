@@ -111,6 +111,9 @@ func TestRandomLockWrites(t *testing.T) {
 				if out, err := inOracle(dir, env, "python3", "/w/run.py", workers); err != nil {
 					t.Fatalf("%v\n%s", err, out)
 				}
+				for id := range cases { // a kept folder runs each case once
+					os.Remove(at(id, "cmd"))
+				}
 			}
 			for i := range count {
 				id := fmt.Sprintf("u%d", seed+i)
