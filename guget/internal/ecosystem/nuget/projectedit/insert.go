@@ -146,11 +146,6 @@ func addXMLElementData(data []byte, filePath, elementTag, pkgName, version, cond
 	if bytes.Contains(data, []byte("\r\n")) {
 		newline = "\r\n"
 	}
-	escape := func(value string) string {
-		var out bytes.Buffer
-		_ = xml.EscapeText(&out, []byte(value))
-		return out.String()
-	}
 	prefix := root.prefix
 	indent := root.indent + "    "
 	if group != nil {
@@ -199,4 +194,11 @@ func addXMLElementData(data []byte, filePath, elementTag, pkgName, version, cond
 // its single quotes as written: MSBuild conditions are full of them.
 func conditionAttribute(condition string) string {
 	return strings.NewReplacer("&", "&amp;", "<", "&lt;", ">", "&gt;", `"`, "&quot;").Replace(condition)
+}
+
+// escape is value as XML attribute or element text.
+func escape(value string) string {
+	var out bytes.Buffer
+	_ = xml.EscapeText(&out, []byte(value))
+	return out.String()
 }
