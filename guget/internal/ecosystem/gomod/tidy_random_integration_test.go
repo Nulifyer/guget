@@ -64,8 +64,9 @@ func TestRandomTidy(t *testing.T) {
 	t.Cleanup(func() { srv.Close() })
 	proxy := "http://" + ln.Addr().String()
 
+	// The go command does not end on some of the modules: they count as failed.
 	each := func(script string) {
-		out, err := goShell(t, root, proxy, `ls -d c* | xargs -P 6 -I{} sh -c 'cd /work/{} && sh ./`+script+` > `+script+`.out 2>&1; echo $? > `+script+`.code'`)
+		out, err := goShell(t, root, proxy, `ls -d c* | xargs -P 6 -I{} sh -c 'cd /work/{} && timeout -k 1 20 sh ./`+script+` > `+script+`.out 2>&1; echo $? > `+script+`.code'`)
 		if err != nil {
 			t.Fatalf("%v\n%s", err, out)
 		}
