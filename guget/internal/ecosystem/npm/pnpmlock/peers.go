@@ -1018,6 +1018,14 @@ type peerProject struct {
 	hoisted map[string][2]string
 }
 
+// takesRoots reports whether v, in p, takes its peer name from the workspace
+// root's dependencies. v is shared with the root where all it takes is the
+// same, so its own providers do not tell.
+func (p *peerProject) takesRoots(v *variant, name string) bool {
+	pr, own := p.root[name], v.ownProv[name]
+	return p.id != "." && pr != nil && pr.fromRoot && pr.link == "" && own != nil && !own.kid && own.of == nil && pr.v == v.own[name]
+}
+
 // peerResult is what the peer pass resolved.
 type peerResult struct {
 	g        *peerPass
@@ -2147,7 +2155,7 @@ func sameRanges(a, b []string) bool {
 // versions they brought, or for a project whose peer guget takes from the
 // workspace root.
 func (b *builder) checkOptional(out *Node, first, res *peerResult) error {
-	old, now := b.peers.full.versions(), res.versions()
+	old, now, g := b.peers.full.versions(), res.versions(), res.g
 	for _, p := range res.projects {
 		for _, name := range slices.Sorted(maps.Keys(res.missingOptional[p.id])) {
 			was, had := b.peers.full.missingOptional[p.id][name]
@@ -2165,9 +2173,19 @@ func (b *builder) checkOptional(out *Node, first, res *peerResult) error {
 		}
 		fromRoot := map[string][]string{}
 		for _, v := range res.reachable(p) {
-			for name, pr := range v.ownProv {
-				if p.id != "." && v.ownOptional[name] && pr.fromRoot {
+			for name := range v.ownProv {
+				if !p.takesRoots(v, name) {
+					continue
+				}
+				if v.ownOptional[name] {
 					fromRoot[name] = append(fromRoot[name], v.pkg.taken[name].rng)
+				}
+				if b.in.Major < 11 && !b.in.since(10, "10.20.0") {
+					// Before, pnpm installs the highest version it knows, and
+					// not the root's.
+					if best := maxSatisfying(slices.Concat(now[name], b.locked(name)), "*"); best != g.pkgs[p.root[name].id].version {
+						return unsupported("pnpm may install %s@%s for %s's missing peer", name, best, projectLabel(p.id))
+					}
 				}
 			}
 		}

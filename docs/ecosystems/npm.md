@@ -713,7 +713,8 @@ restore when:
   version in common under pnpm 9 and 10, or a package below a project brings
   another version;
 - before pnpm 10.20.0, a project misses a peer that a package below it got at
-  another version, which pnpm may install for the project;
+  another version, which pnpm may install for the project, or that the workspace
+  root has at a lower version than pnpm knows of;
 - a project took an optional peer from the workspace root under pnpm 9 or 10,
   and the root no longer has it;
 - under pnpm 11 and 12, a package has an optional peer installed outside its

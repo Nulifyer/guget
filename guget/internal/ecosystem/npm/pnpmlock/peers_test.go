@@ -50,6 +50,10 @@ func TestPeerPassReproducesRecorded(t *testing.T) {
 			// Before 11.28.12 and 12.21.0 pnpm writes two packages under one name.
 			continue
 		}
+		if strings.Contains(f, "rootpeer-drops/lock1.9") || strings.Contains(f, "rootpeer-drops-10.4.0") {
+			// Before 10.20.0 pnpm takes the highest version, not the root's.
+			continue
+		}
 		err := checkPeersOf(t, f)
 		if err != nil && !strings.Contains(err.Error(), "to the workspace root") {
 			t.Errorf("%s: %v", f, err)

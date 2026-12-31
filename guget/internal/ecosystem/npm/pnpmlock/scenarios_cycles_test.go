@@ -93,4 +93,6 @@ func init() {
 	ws("rootpeer-moves", `"p":"1.0.0","r":"2.0.0"`, `"r":"2.0.0","x":"1.0.0"`, `"r":"1.0.0","x":"1.0.0"`)
 	ws("rootpeer-optional", `"p":"1.0.0","r":"2.0.0"`, `"n":"1.0.0"`, `"r":"1.0.0","xo":"1.0.0"`)
 	ws("rootpeer-two", `"p":"1.0.0","q":"1.0.0","r":"2.0.0"`, `"n":"1.0.0"`, `"r":"1.0.0","xq":"1.0.0"`)
+	// Older pnpm releases take the highest version they know, not the root's.
+	ws("rootpeer-drops", `"r":"1.0.0"`, `"p":"1.0.0","r":"2.0.0"`, `"p":"1.0.0"`, "9", "10.4.0", "11.18.0", "11.28.5", "12.15.0")
 }
