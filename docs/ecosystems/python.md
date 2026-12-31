@@ -559,40 +559,53 @@ keeps the others. The log names them: `uv.lock: old entries removed to
 resolve: idna, urllib3`. It says nothing when no old entry was in the way, also
 when `uv.lock` moves other packages along with the edit.
 
-Guget resolves `uv.lock` again the way uv does, in each fork the lock records
-(`resolution-markers`). It leaves `uv.lock` to the restore when the
-resolution would split further, or when no versions fit.
+Guget resolves the whole project again, with the locked versions preferred,
+and writes the file from the result. An edit can bring in packages, drop the
+ones nothing needs any more, and change extras, markers, or pre-releases. A
+package can end up locked twice for different Pythons in `uv.lock` and
+`poetry.lock`, as the tools lock it. This goes for `uv.lock`, `pdm.lock`,
+pip-compile output, and `poetry.lock` of Poetry 2. Lockfiles of Poetry 1 are
+covered [below](#lockfiles-of-poetry-1).
 
-For the other three, Guget writes only changes that keep the same packages in
-the lockfile. New version ranges, markers, and extras nobody asks for do not
-stand in the way. It leaves the lockfile to the restore when:
+For all but uv, Guget first resolves the project as it was before the edit. If
+that does not give the lockfile you have, it leaves the lockfile alone, because
+something it cannot see went into it.
+
+Guget leaves the lockfile to the restore when:
+
+- no versions fit, or none runs on the project's Pythons. `pip-compile` keeps an
+  old pin unless the conflict names it, so it can fail where the other tools
+  move a package
+- in `poetry.lock`, the resolution can end with several answers, of which
+  Poetry takes one by chance
+- the index does not serve the requirements of a version it has to weigh
+- in `poetry.lock` of Poetry 2.0 to 2.4, the edit adds or drops packages you
+  did not name, or a package would be locked twice
+- in `pdm.lock`, a marker depends on the Python that PDM runs on
+- in pip-compile output, a marker names a patch release
+  (`python_full_version < "3.12.4"`), or stands in an extra of
+  `pyproject.toml`. Platform markers count for the system Guget runs on, as
+  `pip-compile` counts them
+- in `uv.lock`, a marker combines conditions in a way Guget cannot write as uv
+  does, or a package is locked at several versions and one of its extras brings
+  in nothing
+- Guget cannot tell which single index the project uses.
+
+### Lockfiles of Poetry 1
+
+Guget writes only changes that keep the same packages in the lockfile. It
+leaves the lockfile to the restore when:
 
 - an edit brings in a package the lockfile does not have, or drops one it has,
   other than the package you add or remove
-- a package that has to move is asked for with extras (`httpx[socks]`) in
-  `poetry.lock` or `pdm.lock`
-- a package that has to move, or its new version, asks for a pre-release
-  (`>=0.43.0dev0`, `==0.46b0`), or the lockfile holds a pre-release while old
-  entries are in the way. An upper bound such as `<2.0a0` is fine, unless
-  Guget must choose a version and the index has a pre-release in that range
-- a package gets a marker made of several conditions, or one Guget cannot
-  merge with what other packages say about it
-- in `poetry.lock`, a new version requires one package twice for different
-  Pythons the project supports, or changes a range written with `~=`, `>`,
-  `<=`, or `==1.*`. Before Poetry 2.5 this goes for `!=` too
+- a package that has to move is asked for with extras, or it or its new version
+  asks for a pre-release
+- a package gets a marker, or a new version requires one package twice
 - in a lockfile of Poetry 1.1 or 1.2, a new version requires other version
   ranges of the same packages, or an added package requires anything. For
-  Poetry 1.3 and 1.4 this goes for a version you pick. In any lockfile of
-  Poetry 1, it goes for requirements with a marker
-- the tool finds no versions either. `pip-compile` keeps an old pin unless
-  the conflict names it, so it can fail where the other tools move a package
-- in `poetry.lock` or `pdm.lock`, a removed package leaves behind one that
-  something else still needs.
+  Poetry 1.3 and 1.4 this goes for a version you pick
 
-All four are left when the version you move to does not run on every Python
-the project supports, or when Guget cannot tell which single index the project uses.
-
-It also leaves lockfiles it does not write:
+### Lockfiles Guget does not write
 
 - `uv.lock` older than revision 2, or with `[manifest]`, `[options]`
   other than `exclude-newer`, workspace members, or git, URL, or path
@@ -605,33 +618,24 @@ It also leaves lockfiles it does not write:
   (`PyYAML`) or a pick past a yanked release, which Poetry 1.1 and 1.2
   write differently
 - `pdm.lock` older than lock version 4.5.0, with a strategy other than
-  `inherit_metadata` alone, locked for several targets, with no recorded
-  groups or with a locked group the edit removes, or a change to a
-  package locked with extras. A lock of some groups keeps them: an edit
-  in another group changes only its `content_hash`.
+  `inherit_metadata` alone, locked for several targets, or with no recorded
+  groups or a locked group the edit removes. A lock of some groups keeps
+  them: an edit in another group changes only its `content_hash`.
 - pip-compile output with line annotations, or header options other than
   the input, `--output-file`, `--resolver=backtracking`,
   `--generate-hashes`, and, for `pyproject.toml`, `--extra` and
-  `--all-extras`; a removal from one that lists packages pip-compile calls
-  unsafe, or a move of `pip`, `setuptools`, or `distribute`; and `uv pip
-  compile` output
-- in pip-compile output, a package added with extras, a change to the
-  extras a package is asked for, a removal that leaves a package pinned
-  with extras, and, with hashes, a new pin whose files guget cannot list
+  `--all-extras`; and `uv pip compile` output
+- pip-compile output with hashes, when a new pin has files Guget cannot list
   as pip does (a local version, files for other Pythons, no sha256)
 - pip-compile output of a `pyproject.toml` whose requirements have
-  markers or URLs, whose dependencies are dynamic, or that
+  URLs, whose dependencies are dynamic, or that
   pip-compile reads through the build backend (no `[project]` name, or
   `setup.py` or `setup.cfg` input). An edit that leaves the `[project]`
   and `[build-system]` tables as they were leaves such output as it is.
 
-In `pip-compile` output, a `# via` comment can name one package more than a
-new `pip-compile` run would, when that package's requirement counted only
-while the old file was compiled; the pins are the same.
-
-The status line then says why, as in `pdm.lock is left to restore: pdm.lock
-locks for several targets`, and the lockfile stays behind until the
-restore above updates it. When the edit was inside the requirement, that
+When Guget leaves a lockfile, the status line says why, as in `pdm.lock is left
+to restore: pdm.lock locks for several targets`, and the lockfile stays behind
+until the restore above updates it. When the edit was inside the requirement, that
 restore makes the move:
 
 | Tool | What the restore runs |
