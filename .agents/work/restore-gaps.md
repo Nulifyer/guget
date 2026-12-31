@@ -25,11 +25,11 @@ In: the six items above, one worker each, in `guget/internal/ecosystem/{pypi,npm
 Out: `packages.config` editing ([packages-config.md](packages-config.md)); the older counts in lockfile-refusals.md that the supervisor did not list (NuGet package pruning, bun `trustedDependencies`, yarn `resolutions`, Gradle plugins).
 
 ## Current state
-Phase: every lockfile gap of this task is merged; the release checks wait for the packages.config work
+Phase: the release checks pass on local main (d7d90c65); the push, CI on GitHub and the rc.27 tag remain
 Plan: one worker per item in its own worktree; the supervisor reviews each return, reruns real packages against the tool in containers, merges; then the release steps of CONTRIBUTING.md.
 Dependencies: none
-Integration: local main is 54 commits ahead of origin/main; nothing after rc.26 is pushed. The owner's word for rc.27 is given for the moment no question or item is open (DECISIONS.md 2026-12-30-follow-the-tools).
-Next action: once [packages-config](packages-config.md) has no open item, run the full checks, the integration build, the v1.12.0 comparison and the suite in the Windows VM on main, then the reviews, then rc.27
+Integration: nothing after rc.26 is pushed. The owner's word for rc.27 is given for the moment no question or item is open (DECISIONS.md 2026-12-30-follow-the-tools).
+Next action: push main, wait for CI, run the Integration workflow on main, then `.scripts/release.sh v2.0.0-rc.27`
 
 ## Decisions
 | Decision | Reason | Evidence |
@@ -54,6 +54,8 @@ Next action: once [packages-config](packages-config.md) has no open item, run th
 | Go, a wrong write the supervisor's first run found: a bulk update of a module that imports viper and cobra added `github.com/stretchr/testify v1.11.1 // indirect`, which `go get` and `go mod tidy` do not; the bulk update raised a module tidy then dropped and its raise stayed. A bulk update is now one joint `go get` | the supervisor's runs before and after | fixed |
 | Go, a fault in the first round: a waiting download could start after another had failed (`TestAFailedZipStopsTheOthers`, 17 zips where 16 were expected); `loadAll` now cancels before it frees its slot | the supervisor's race run; the worker's `-race -count=20` | fixed |
 | Go, most random edits left are removals of a module the code still imports (1,618 of 2,339) and lower versions another module rules out (634) | the worker's report | by design |
+| Release checks on main d7d90c65: gofmt, every vet and the race suite (48 packages ok); the integration build in the .NET SDK container (48 ok); the Visual Studio sample test with real packages (59 subtests); the suite in the Windows VM (48 ok; 31 unchanged packages reused their pass from the run on 4df51cdd). The v1.12.0 comparison ran on 4df51cdd, before three small fixes that touch no CLI path it covers: 423 scenarios, 268 different, 59 same, 96 same but for the restore note, as in the run before | the supervisor's runs of 2026-12-31 | done |
+| The first Windows run on 4df51cdd failed in three tests: one real fault (see [packages-config.md](packages-config.md), content file spelling) and two tests that compared paths with `/` (the pnpm peer scenarios' skip list, the JSON output of the peer hold test) | 82ea112c, e012326c | done |
 | Where each gap stood on 2026-12-30 | [one-update-flow.md](one-update-flow.md) Findings and Changes; lockfile-refusals.md | input |
 
 ## Changes
