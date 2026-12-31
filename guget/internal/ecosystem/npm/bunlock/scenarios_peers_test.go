@@ -82,7 +82,7 @@ var peerScenarios = []struct {
 		t@3.0.0:
 		k@1.0.0:
 		root: k ^1.0.0 => k ^1.0.0, m ^1.0.0`},
-	{name: "of-an-installed-peer-provided", text: `
+	{name: "of-an-installed-peer-provided", refusedFor: map[string]string{"1.3": "bun 1.3 dedupes"}, text: `
 		m@1.0.0+: ; ^p ^1.0.0
 		p@1.0.0+: s ^1.0.0, t ^3.0.0
 		s@1.0.0+: ; ^t ^1.0.0
@@ -90,7 +90,7 @@ var peerScenarios = []struct {
 		t@3.0.0:
 		k@1.0.0:
 		root: k ^1.0.0 => k ^1.0.0, m ^1.0.0`},
-	// A copy above, out of range.
+	// A copy above, out of range. bun 1.3 hangs on the first two.
 	{name: "provided-by-the-root", text: `
 		m@1.0.0+: ; ^p ^1.0.0
 		p@1.0.0+: ; ^t ^1.0.0

@@ -3,6 +3,7 @@
 package bunlock
 
 import (
+	"errors"
 	"maps"
 	"net"
 	"net/http"
@@ -89,6 +90,10 @@ func writeProject(t *testing.T, dir, pkg string, workspaces map[string]string) {
 	}
 }
 
+// bunHangs is runBun's output for a bun that never finishes, as bun 1.3 does
+// on some projects with peers out of range.
+const bunHangs = "bun hangs"
+
 func runBun(t *testing.T, image, dir, registry string, args ...string) (string, bool) {
 	t.Helper()
 	if len(args) == 0 {
@@ -96,9 +101,13 @@ func runBun(t *testing.T, image, dir, registry string, args ...string) (string, 
 	}
 	argv := []string{"run", "--rm", "--pull=never", "--network=host", "-v", dir + ":/w:Z", "-w", "/w",
 		"-e", "BUN_CONFIG_REGISTRY=" + registry, "-e", "BUN_INSTALL_CACHE_DIR=/tmp/bun-cache",
-		"-e", "NO_COLOR=1", image, "bun"}
+		"-e", "NO_COLOR=1", image, "sh", "-c", `timeout 20 bun "$@"; exit $?`, "sh"}
 	argv = append(append(argv, args...), "--lockfile-only", "--no-progress")
 	out, err := exec.Command("podman", argv...).CombinedOutput()
+	var exit *exec.ExitError
+	if errors.As(err, &exit) && (exit.ExitCode() == 124 || exit.ExitCode() == 143) {
+		return bunHangs, false
+	}
 	return string(out), err == nil
 }
 
@@ -215,6 +224,10 @@ func recordScenario(t *testing.T, sc scenario) {
 		}
 		// Another release: record only what differs.
 		tag := image[strings.LastIndex(image, ":")+1:]
+		if failed == bunHangs {
+			t.Logf("%s hangs, nothing recorded", tag)
+			continue
+		}
 		if lock0 != first[0] {
 			write("lock0."+tag+".txt", lock0)
 			t.Logf("%s writes stage 0 differently", tag)
