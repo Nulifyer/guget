@@ -452,6 +452,16 @@ func updateRows(up ecoUpdate, packageID string) []nuget.PlanRow {
 			continue // only checked, not written
 		}
 		dep := up.changeRefs[i].project.project.Dependencies[up.changeRefs[i].index]
+		if change.Of.Name != "" {
+			row := fileRow(change)
+			if slices.Contains(up.with, up.changeRefs[i]) || !strings.EqualFold(change.Of.Name, dep.Name) {
+				row.RaisedBy = packageID
+			}
+			if !slices.Contains(rows, row) {
+				rows = append(rows, row)
+			}
+			continue
+		}
 		refs, versions := up.writtenWith(up.changeRefs[i], up.changeVersions[i])
 		if up.changeVersions[i] == "" {
 			refs = nil // what a tool rewrites with its lockfile (settle)
@@ -461,11 +471,8 @@ func updateRows(up ecoUpdate, packageID string) []nuget.PlanRow {
 				continue
 			}
 			row := updateVersionRow(up, ref, versions[k], change.Path)
-			switch { // a content file of the package
-			case change.Create:
-				row.Operation = "create file"
-			case change.Delete:
-				row.Operation = "delete file"
+			if change.Create {
+				row.Operation = "create file" // a config file its first package writes
 			}
 			if slices.Contains(up.with, ref) {
 				row.RaisedBy = packageID

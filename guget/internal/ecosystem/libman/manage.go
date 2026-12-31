@@ -539,6 +539,7 @@ func (a *Adapter) RemoveDependency(_ context.Context, pending []edit.Change, pro
 		if err != nil {
 			return nil, err
 		}
+		deletion.Of = edit.PackageFile{Name: dep.Name, Version: dep.Resolved, Project: dir}
 		changes = append(changes, deletion)
 	}
 	return changes, nil

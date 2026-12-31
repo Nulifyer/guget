@@ -68,6 +68,9 @@ type PlanRow struct {
 	// TargetFramework names the target frameworks the row's version is for,
 	// comma-separated, when the package has a version for each.
 	TargetFramework string `json:"targetFramework,omitempty"`
+	// FileOf is the project's folder for a row of a file the package puts in
+	// it (edit.Change.Of), which a table folds.
+	FileOf string `json:"-"`
 }
 
 // PinnedSkipOperation marks a plan row for an exact pin that a bulk update left

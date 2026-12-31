@@ -41,7 +41,11 @@ type Change struct {
 	// file still has the contents the plan read, and refuses with ErrStale
 	// otherwise; it is never written. Guard makes one.
 	ReadOnly bool
-	hash     [sha256.Size]byte
+	// Of is set for a file a package puts in a project, such as a script or a
+	// style sheet, and not for one the project declares its packages in. It
+	// is for what is said of the change.
+	Of   PackageFile
+	hash [sha256.Size]byte
 	// resolved is Path with symbolic links resolved, set by NewPlan or
 	// Resolve: the file the plan locks, checks and writes. Path stays as
 	// the caller named it, and every path a plan reports is that one, so a
@@ -49,6 +53,10 @@ type Change struct {
 	// reported as it was opened.
 	resolved string
 }
+
+// PackageFile says whose file a change is: a package with its version, in the
+// project whose folder is Project.
+type PackageFile struct{ Name, Version, Project string }
 
 // target is the file the change reads and writes: resolved when NewPlan
 // set it, otherwise Path.

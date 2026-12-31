@@ -59,8 +59,8 @@ func (r *cliRuntime) updateTogether(ctx context.Context, inv *cliInvocation, doc
 	apply := func(ctx context.Context, plan edit.Plan) (edit.Result, error) {
 		result, err := plan.ApplyContext(ctx)
 		if err == nil {
-			for _, path := range result.Changed {
-				fmt.Fprintf(r.stderr, "update: changed %s\n", show(path))
+			for _, line := range writtenLines(plan.Changes(), result.Changed, show, func(folder string) string { return folderIn(doc.Workspace)(show(folder)) }) {
+				fmt.Fprintf(r.stderr, "update: %s\n", line)
 			}
 		}
 		return result, err
@@ -146,7 +146,7 @@ func (r *cliRuntime) updateTogether(ctx context.Context, inv *cliInvocation, doc
 	done.note = packagesConfigNote(batch.touched)
 	done.dotnet = len(workspaceRestoreSteps(written, batch.touched, projects, nil, doc.LockfilesBehind))
 	for i := range doc.Changes {
-		doc.Changes[i].Path = show(doc.Changes[i].Path)
+		doc.Changes[i].Path, doc.Changes[i].FileOf = show(doc.Changes[i].Path), show(doc.Changes[i].FileOf)
 	}
 	if ctx.Err() != nil {
 		return done, ExitInterrupted, failure

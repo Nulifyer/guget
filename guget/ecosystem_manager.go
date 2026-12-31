@@ -206,14 +206,20 @@ func (c *ecoChangePlan) addTo(p *ecoProject, planned func(pending []edit.Change)
 	for _, change := range own {
 		op, at := operation, version
 		switch {
-		case change.Delete:
-			op = "delete file" // a LibMan library's installed file
+		case change.Of.Name != "":
 		case change.ReadOnly, !change.Create && bytes.Equal(change.Before, change.After):
 			continue // a guard, or what an earlier target already writes
 		case operation == addOperation:
 			op, at = addRow(p, own, change, version)
 		}
-		c.rows = append(c.rows, nuget.PlanRow{Operation: op, Package: name, Version: at, Path: change.Path})
+		row := nuget.PlanRow{Operation: op, Package: name, Version: at, Path: change.Path}
+		if change.Of.Name != "" {
+			row = fileRow(change)
+			if change.Delete && operation != addOperation {
+				row.Version = version // "" for a removal, as in its other rows
+			}
+		}
+		c.rows = append(c.rows, row)
 		for _, row := range raisedRows(p.adapter, change, name) {
 			if row.Package != name { // the row above has a removal of name
 				c.rows = append(c.rows, row)
@@ -224,6 +230,12 @@ func (c *ecoChangePlan) addTo(p *ecoProject, planned func(pending []edit.Change)
 		c.touched = append(c.touched, p)
 	}
 	return nil
+}
+
+// fileRow is the row of change, to a file of a package (edit.Change.Of).
+func fileRow(change edit.Change) nuget.PlanRow {
+	op := map[string]string{"created": "create file", "deleted": "delete file", "changed": "change file"}[fileVerb(change)]
+	return nuget.PlanRow{Operation: op, Package: change.Of.Name, Version: change.Of.Version, Path: change.Path, FileOf: change.Of.Project}
 }
 
 const (

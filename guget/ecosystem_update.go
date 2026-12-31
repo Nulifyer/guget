@@ -431,16 +431,30 @@ func (up *ecoUpdate) leftNotes() []string {
 // staysNote says why up, refused whole, leaves name where it is: "A stays at
 // 1.0.0: App.csproj has the Reference of A in a list".
 func (up *ecoUpdate) staysNote(name, reason string) string {
-	var at []string
+	at := up.staysAt()
+	if len(at) == 0 {
+		return name + " not updated: " + reason
+	}
+	return name + " stays at " + strings.Join(at, ", ") + ": " + reason
+}
+
+// nameAt is name with where up, refused whole, leaves it: "A at 1.0.0".
+func (up *ecoUpdate) nameAt(name string) string {
+	at := up.staysAt()
+	if len(at) == 0 {
+		return name
+	}
+	return name + " at " + strings.Join(at, " and ")
+}
+
+// staysAt are the versions of up's declarations before it.
+func (up *ecoUpdate) staysAt() (at []string) {
 	for _, ref := range up.edited {
 		if version := model.CurrentVersion(model.Ref{Project: ref.project.modelProject(), Dep: ref.index}); version != "" && !slices.Contains(at, version) {
 			at = append(at, version)
 		}
 	}
-	if len(at) == 0 {
-		return name + " not updated: " + reason
-	}
-	return name + " stays at " + strings.Join(at, ", ") + ": " + reason
+	return at
 }
 
 // refusedRef is a refused step's error, with its declaration.

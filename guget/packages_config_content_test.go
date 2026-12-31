@@ -1,7 +1,9 @@
 package main
 
 import (
+	"fmt"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -110,7 +112,80 @@ func TestPackagesConfigWarningInTheTUI(t *testing.T) {
 	g := newGoldenApp(t, root, 200, 40)
 	g.selectProject("All Projects")
 	g.press("ctrl+u", "y")
+	for _, note := range []string{warning, "B.Lib 2.0.0: install.ps1 not run"} {
+		if !strings.Contains(g.logged(), note) {
+			t.Errorf("the log lacks %q:\n%s", note, g.logged())
+		}
+	}
 	if status := g.m.ctx.StatusLine; !strings.Contains(status, "2 warnings, l for logs") {
 		t.Errorf("two warnings: status %q", status)
+	}
+}
+
+// A package's content files are one line and one row for each operation when
+// there are more than three; JSON lists each.
+func TestPackagesConfigFoldsContentFiles(t *testing.T) {
+	old, now := map[string]string{"content/one.txt": "1"}, map[string]string{"content/web.config.transform": "<configuration><a /></configuration>"}
+	for i := range 5 {
+		old[fmt.Sprintf("content/old%d.txt", i)], old[fmt.Sprintf("content/both%d.txt", i)] = "1", "1"
+		now[fmt.Sprintf("content/new%d.txt", i)], now[fmt.Sprintf("content/both%d.txt", i)] = "2", "2"
+		now[fmt.Sprintf("content/more%d.txt", i)] = "2"
+	}
+	few := configPackages{Packages: []configPackage{madeUp("B.Lib", "1.0.0", nil), madeUp("B.Lib", "2.0.0", nil)}}
+	few.Packages[1].Texts = map[string]string{"content/b.txt": "2"}
+	packages := contentVersions(old, now)
+	packages.Packages = append(packages.Packages, few.Packages...)
+	workspace := func(t *testing.T) string {
+		root := nugetWorkspace(t, configFeed(t, packages))
+		project, _ := madeUpProject(t, root, "A.Lib", "B.Lib")
+		webProject(t, project, "")
+		for file, text := range old {
+			mustWriteFile(t, filepath.Join(filepath.Dir(project), filepath.Base(file)), text)
+		}
+		return root
+	}
+	const folded = "A.Lib 2.0.0: 10 files created, 6 deleted, 5 changed in App"
+	for _, args := range [][]string{{"A.Lib"}, {}} {
+		root := workspace(t)
+		update := append(append([]string{"update"}, args...), "--project", root)
+		code, stdout, _ := runHermetic(t, append(update, "--dry-run", "--format", "json")...)
+		operations := map[string]int{}
+		for _, row := range decodePlan(t, stdout).Changes {
+			if row.Package == "A.Lib" {
+				operations[row.Operation]++
+			}
+		}
+		if code != ExitSuccess || operations["create file"] != 11 || operations["delete file"] != 6 || operations["change file"] != 5 || operations["update version"] != 2 {
+			t.Errorf("%v: JSON rows %v", args, operations)
+		}
+		code, stdout, stderr := runHermetic(t, append(update, "--format", "table")...)
+		if code != ExitSuccess || strings.Count(stderr, "update: "+folded+"\n") != 1 || strings.Contains(stderr, "both1.txt") {
+			t.Errorf("%v: code %d\n%s", args, code, stderr)
+		}
+		app := filepath.Join(root, "App")
+		for _, line := range []string{"created " + filepath.Join(app, "web.config"), "changed " + filepath.Join(app, "App.csproj"), "changed " + filepath.Join(app, "packages.config")} {
+			if strings.Count(stderr, "update: "+line+"\n") != 1 {
+				t.Errorf("%v: no one line %q:\n%s", args, line, stderr)
+			}
+		}
+		if len(args) == 0 && !strings.Contains(stderr, "update: created "+filepath.Join(app, "b.txt")) {
+			t.Errorf("no line of the one file of B.Lib:\n%s", stderr)
+		}
+		var rows []string
+		for _, line := range strings.Split(stdout, "\n") {
+			if fields := strings.Fields(line); strings.Contains(line, " files in App") {
+				rows = append(rows, strings.Join(fields, " "))
+			}
+		}
+		slices.Sort(rows)
+		if want := []string{"change file A.Lib 2.0.0 5 files in App", "create file A.Lib 2.0.0 10 files in App", "delete file A.Lib 2.0.0 6 files in App"}; !slices.Equal(rows, want) {
+			t.Errorf("%v: rows %q, want %q\n%s", args, rows, want, stdout)
+		}
+	}
+	g := newGoldenApp(t, workspace(t), 200, 40)
+	g.selectProject("All Projects")
+	g.press("ctrl+u", "y")
+	if log := g.logged(); strings.Count(log, folded) != 1 || strings.Contains(log, "both1.txt") || !strings.Contains(log, "created App/web.config") || !strings.Contains(log, "Saved App/packages.config, App/App.csproj: ") {
+		t.Errorf("log:\n%s", log)
 	}
 }

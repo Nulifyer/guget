@@ -380,6 +380,9 @@ func renderCLIResult(format cliFormat, noHeaders bool, result cliResult) ([]byte
 		if source == nil {
 			source = result.Items
 		}
+		if format.kind == formatTable {
+			source = tableRows(source, result.Base)
+		}
 		rows, err := cliRowMaps(source)
 		if err != nil {
 			return nil, err

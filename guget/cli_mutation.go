@@ -185,7 +185,7 @@ func (r *cliRuntime) runMutation(ctx context.Context, verb string, inv *cliInvoc
 	if plan.show == nil {
 		plan.show = newPathDisplay(snapshot).show
 		for i := range doc.Changes {
-			doc.Changes[i].Path = plan.show(doc.Changes[i].Path)
+			doc.Changes[i].Path, doc.Changes[i].FileOf = plan.show(doc.Changes[i].Path), plan.show(doc.Changes[i].FileOf)
 		}
 	}
 	return r.applyMutation(ctx, inv, doc, verb, plan)
@@ -252,8 +252,12 @@ func (r *cliRuntime) applyMutation(ctx context.Context, inv *cliInvocation, doc 
 		return code
 	}
 	doc.Changed = append(doc.Changed, showAll(result.Changed)...)
-	for _, path := range doc.Changed {
-		fmt.Fprintf(r.stderr, "%s: changed %s\n", verb, path)
+	show := plan.show
+	if show == nil {
+		show = func(path string) string { return path }
+	}
+	for _, line := range writtenLines(plan.changes, result.Changed, show, func(folder string) string { return folderIn(doc.Workspace)(show(folder)) }) {
+		fmt.Fprintf(r.stderr, "%s: %s\n", verb, line)
 	}
 	code := ExitSuccess
 	restoring := args.bools["restore"] && plan.restore != nil && (len(doc.Changed) > 0 || len(plan.moves) > 0)

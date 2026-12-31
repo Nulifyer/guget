@@ -100,6 +100,13 @@ type configContent struct {
 	warnings []string
 }
 
+// configID names a package of one version.
+type configID struct{ id, version string }
+
+func (id configID) String() string { return id.id + " " + id.version }
+
+func (a configAssets) named() configID { return configID{a.id, a.version} }
+
 // contentState is a file of the project's folder in an update.
 type contentState struct {
 	path   string // from the project's folder, as on disk
@@ -108,7 +115,10 @@ type contentState struct {
 	// kept is set for a file that is not the package's: changed, or there
 	// before it.
 	kept bool
-	by   string // the package that put it there, "A 2.0.0"
+	// by is the package that put it there, else the one that moves, and
+	// config is set for a config file packages edit, which is no package's.
+	by     configID
+	config bool
 }
 
 func newConfigContent(pending []edit.Change, manifest string, project []byte) *configContent {
@@ -186,7 +196,7 @@ func (c *configContent) remove(assets configAssets, others func() ([]configAsset
 		if err != nil {
 			return err
 		}
-		if extension != extUninstall && extension != extMerge {
+		if state.config = state.config || extension == extUninstall || extension == extMerge; extension != extUninstall && extension != extMerge {
 			c.old = append(c.old, target)
 		}
 		if state.now == nil {
@@ -248,6 +258,7 @@ func (c *configContent) add(assets configAssets) error {
 		if err != nil {
 			return err
 		}
+		state.config = state.config || extension == extInstall || extension == extMerge
 		fail := func(err error) error { return fmt.Errorf("%s: %s: %w", state.path, path.Base(f.name), err) }
 		switch extension {
 		case extMerge:
@@ -271,7 +282,7 @@ func (c *configContent) add(assets configAssets) error {
 			case err != nil:
 				return fail(err)
 			case state.now == nil:
-				state.now, state.by = data, assets.id+" "+assets.version
+				state.now, state.by = data, assets.named()
 			case !state.kept && !sameContent(state.now, data):
 				c.keep(state)
 			}
@@ -394,8 +405,9 @@ func scanLine(data []byte, atEOF bool) (int, []byte, error) {
 	return at + 1, data[:at], nil
 }
 
-// changes are the edits of the files, and the files whose items go and come.
-func (c *configContent) changes() (changes []edit.Change, removed []string, added []projectedit.AddedFile, err error) {
+// changes are the edits of the files of an update to moves, and the files
+// whose items go and come.
+func (c *configContent) changes(moves configID) (changes []edit.Change, removed []string, added []projectedit.AddedFile, err error) {
 	for _, key := range c.order {
 		state := c.files[key]
 		file := filepath.Join(c.dir, filepath.FromSlash(state.path))
@@ -423,6 +435,9 @@ func (c *configContent) changes() (changes []edit.Change, removed []string, adde
 		}
 		if err != nil {
 			return nil, nil, nil, err
+		}
+		if !state.config {
+			change.Of = edit.PackageFile{Name: cmp.Or(state.by, moves).id, Version: cmp.Or(state.by, moves).version, Project: c.dir}
 		}
 		changes = append(changes, change)
 	}
@@ -496,7 +511,7 @@ func (a *Adapter) planContent(ctx context.Context, pending []edit.Change, s scop
 			return nil, nil, err
 		}
 	}
-	changes, removed, added, err := c.changes()
+	changes, removed, added, err := c.changes(assets[min(1, len(assets)-1)].named())
 	if err != nil {
 		return nil, nil, err
 	}

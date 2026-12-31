@@ -116,10 +116,11 @@ func (f *filePlan) plan(planned func(pending []edit.Change) ([]edit.Change, erro
 			continue
 		default:
 			change.Path = next[at].Path
-			whole := change
+			whole, of := change, change.Of
 			if change, err = edit.NewChange(change.Path, next[at].After, change.After); err != nil {
 				return nil, err
 			}
+			change.Of = of
 			next[at] = whole
 		}
 		own = append(own, change)

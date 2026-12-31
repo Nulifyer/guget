@@ -549,7 +549,7 @@ func (m *App) handleShownWritten(msg shownWrittenMsg) ui.Effect {
 		it := &s.items[i]
 		if reason, ok := msg.refused[i]; ok {
 			it.ended = true
-			s.refused = addProblem(s.refused, reason, it.name)
+			s.refused = addProblem(s.refused, reason, it.up.nameAt(it.name))
 			s.action.Note(logging.LevelWarn, it.up.staysNote(it.name, reason))
 		} else if reason, ok := msg.failed[i]; ok {
 			// One saved in some projects counts as updated too.
@@ -568,15 +568,26 @@ func (m *App) handleShownWritten(msg shownWrittenMsg) ui.Effect {
 		if save.err != nil || len(save.result.Changed) == 0 {
 			continue
 		}
-		files := make([]string, len(save.result.Changed))
-		for i, file := range save.result.Changed {
-			files[i] = m.workspacePath(file)
-		}
 		names := make([]string, len(save.items))
 		for i, item := range save.items {
 			names[i] = s.items[item].name
 		}
-		s.action.Note(logging.LevelInfo, "Saved "+strings.Join(files, ", ")+": "+strings.Join(names, ", "))
+		// The files changed in one line, and what came, went or is folded in
+		// its own.
+		var changed, rest []string
+		for _, line := range writtenLines(save.changes, save.result.Changed, m.workspacePath, folderIn(m.projectDir)) {
+			if file, ok := strings.CutPrefix(line, "changed "); ok {
+				changed = append(changed, file)
+			} else {
+				rest = append(rest, line)
+			}
+		}
+		if len(changed) > 0 {
+			s.action.Note(logging.LevelInfo, "Saved "+strings.Join(changed, ", ")+": "+strings.Join(names, ", "))
+		}
+		for _, line := range rest {
+			s.action.Note(logging.LevelInfo, line)
+		}
 	}
 	for _, problem := range s.failed {
 		s.action.Note(logging.LevelError, strings.Join(problem.names, ", ")+": "+problem.reason)

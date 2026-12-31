@@ -150,6 +150,17 @@ func TestPackagesConfigBulkSkipsWhatItCannotWrite(t *testing.T) {
 	if doc := decodePlan(t, stdout); !slices.ContainsFunc(doc.Warnings, func(w string) bool { return strings.HasPrefix(w, "B.Build stays at 1.0.0: ") }) {
 		t.Errorf("JSON warnings %q", doc.Warnings)
 	}
+	root = nugetWorkspace(t, configFeed(t, packages))
+	madeUpProject(t, root, "A.Needs", "B.Build", "C.Lib")
+	g := newGoldenApp(t, root, 300, 40)
+	g.selectProject("All Projects")
+	g.press("ctrl+u", "y")
+	if status := g.m.ctx.StatusLine; !strings.Contains(status, "B.Build at 1.0.0 (B.Build 2.0.0: guget cannot tell") {
+		t.Errorf("status %q", status)
+	}
+	if !strings.Contains(g.logged(), "B.Build stays at 1.0.0: B.Build 2.0.0: guget cannot tell") {
+		t.Errorf("log:\n%s", g.logged())
+	}
 }
 
 // A package guget does not write in a packages.config still moves in the other
