@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/nulifyer/guget/internal/ecosystem"
+	"github.com/nulifyer/guget/internal/ecosystem/npm/bunlock"
 	"github.com/nulifyer/guget/internal/ecosystem/npm/npmsemver"
 )
 
@@ -52,6 +53,10 @@ func lockOutdated(project ecosystem.Project, lock lockfile, linked map[string]bo
 			return why
 		}
 		recorded, listed = l.recorded(rel)
+		// bun 1.3 keeps the range it wrote for one that means the same.
+		fits = func(d ecosystem.Dependency) bool {
+			return l.version == 1 && slices.ContainsFunc(recorded[d.Name], func(was string) bool { return bunlock.SameRange(was, d.EffectiveSpec) })
+		}
 	case *pnpmLock:
 		if slices.ContainsFunc(project.Loads, func(f string) bool { return strings.HasPrefix(filepath.Base(f), ".pnpmfile") }) {
 			return "" // its hooks may have changed what the lockfile records

@@ -51,6 +51,14 @@ func TestLockfileStillFits(t *testing.T) {
 			"package.json":   `{"name":"app","packageManager":"pnpm@10.0.0","peerDependencies":{"react":"^18"},"devDependencies":{"react":"18.0.0"}}`,
 			"pnpm-lock.yaml": pnpm + importer("19.0.0") + packages,
 		}, want: "pnpm-lock.yaml is out of date: it has react 19.0.0, not 18.0.0"},
+		"range bun 1.3 takes for the same": {files: map[string]string{
+			"package.json": `{"name":"app","packageManager":"bun@1.3.14","dependencies":{"dep":"~0.9.0"}}`,
+			"bun.lock":     `{"lockfileVersion":1,"workspaces":{"":{"name":"app","dependencies":{"dep":"^0.9.0"}}},"packages":{"dep":["dep@0.9.0","",{},"sha512-a"]}}`,
+		}, nodes: "dep@0.9.0"},
+		"range bun 1.4 writes again": {files: map[string]string{
+			"package.json": `{"name":"app","packageManager":"bun@1.4.5","dependencies":{"dep":"~0.9.0"}}`,
+			"bun.lock":     `{"lockfileVersion":2,"workspaces":{"":{"name":"app","dependencies":{"dep":"^0.9.0"}}},"packages":{"dep":["dep@0.9.0","",{},"sha512-a"]}}`,
+		}, want: "bun.lock is out of date: it has dep ^0.9.0, not ~0.9.0"},
 		"yarn patch and catalog": {files: map[string]string{
 			"package.json": `{"name":"app","packageManager":"yarn@4.10.0","dependencies":{"tool":"patch:tool@npm%3A1.0.0#~/tool.patch","ts":"catalog:"}}`,
 			".yarnrc.yml":  "catalog:\n  ts: ^5.0.0\n",

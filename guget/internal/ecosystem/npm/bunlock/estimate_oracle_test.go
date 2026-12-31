@@ -30,6 +30,8 @@ func TestEstimateMatchesBun(t *testing.T) {
 		"bundle-peer-on-a-prerelease/*/*":               copies,
 		"peer-copies-upper-range-both-sides/*/*":        copies,
 		"peers-*/1.3*/outdated":                         older,
+		"peers-workspace-gains-a-package/1.3*/*":        older,
+		"peers-workspace-change-moves-another/*/*":      "without a lockfile guget resolves a project apart from the others of its workspace",
 		"peers-beside-a-locked-unmet-peer/*/*":          above,
 		"peers-new-copy-beside-a-locked-range/*/*":      above,
 		"peers-of-an-installed-peer-provided/*/*":       above,

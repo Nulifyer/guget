@@ -762,6 +762,52 @@ type project struct {
 	ws   *WorkspaceEntry
 	n    *node
 	deps []Dep
+	// moves is set for bun 1.3 on a changed workspace: its other
+	// dependencies go to the highest copy in their range that bun.lock has
+	// or a project before it added.
+	moves bool
+}
+
+// settle13 compares the project with the lockfile as bun 1.3 does: a range
+// that means the same as before is no change, and a project without another
+// keeps the text it had.
+func (p *project) settle13() {
+	old := map[string]Dep{}
+	for _, d := range p.n.deps {
+		if d.Behavior&Workspace == 0 {
+			old[depKey(d)] = d
+		}
+	}
+	same := len(old) == len(p.deps)
+	for _, d := range p.deps {
+		was, ok := old[depKey(d)]
+		same = same && ok && was.Behavior == d.Behavior && was.Catalog == d.Catalog && plainRange(was.Range) == plainRange(d.Range)
+	}
+	if !same {
+		p.moves = p.ws.Path != ""
+		return
+	}
+	for i, d := range p.deps {
+		p.deps[i] = old[depKey(d)]
+	}
+}
+
+// SameRange reports whether bun 1.3, which then writes nothing, takes two
+// ranges for one.
+func SameRange(a, b string) bool { return plainRange(a) == plainRange(b) }
+
+// plainRange writes a range the way bun 1.3 compares it: =1.0.0 is 1.0.0,
+// and ^0.9.0 is ~0.9.0.
+func plainRange(s string) string {
+	if _, ok := exactVersion(s); ok {
+		return strings.TrimPrefix(s, "=")
+	}
+	if rest, ok := strings.CutPrefix(s, "^0."); ok && !strings.HasPrefix(rest, "0") && strings.Count(rest, ".") == 1 {
+		if _, ok := exactVersion("0." + rest); ok {
+			return "~0." + rest
+		}
+	}
+	return s
 }
 
 // cachedRegistry asks for each document once across builds, and fetches
@@ -1154,6 +1200,11 @@ func build(ctx context.Context, reg Registry, in Input, held heldFunc, rel relea
 		old, new *node
 		by       *WorkspaceEntry
 	}
+	if rel == bun13 {
+		for _, p := range projects {
+			p.settle13()
+		}
+	}
 	var pairs []moved
 	var queue []*node
 	changed := joined
@@ -1189,6 +1240,16 @@ func build(ctx context.Context, reg Registry, in Input, held heldFunc, rel relea
 		for _, d := range p.deps {
 			was, ok := old[depKey(d)]
 			if ok && was.d.Behavior == d.Behavior && was.d.Range == d.Range && was.d.Catalog == d.Catalog && (!catChanged || d.Catalog == "") && !g.outOfRange(was.n, d) {
+				if p.moves && was.n != nil && was.n.pkg != nil && !was.n.pkg.Workspace {
+					if r, ok := parseRange(g.want(d)); ok {
+						for _, c := range g.byName[was.n.pkg.Name] {
+							if r.Satisfies(c.semver) {
+								was.n = c
+								break
+							}
+						}
+					}
+				}
 				deps = append(deps, d)
 				res = append(res, was.n)
 				continue

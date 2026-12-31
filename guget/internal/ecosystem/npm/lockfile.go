@@ -132,6 +132,7 @@ func (l *packageLock) resolved(projectDir, _, name, _ string) string {
 // bunLock reads the text bun.lock. Its packages map is keyed by the package
 // name, or by "<dependent>/<name>" for a copy nested under one dependent.
 type bunLock struct {
+	version    int
 	packages   map[string][]json.RawMessage
 	workspaces map[string]lockDeps
 	overrides  map[string]string
@@ -163,6 +164,7 @@ func (l *bunLock) catalogSpec(catalog, name string) (string, bool) {
 
 func parseBunLock(data []byte) (*bunLock, error) {
 	var doc struct {
+		Version    int                          `json:"lockfileVersion"`
 		Workspaces map[string]lockDeps          `json:"workspaces"`
 		Overrides  looseStrings                 `json:"overrides"`
 		Catalog    map[string]string            `json:"catalog"`
@@ -172,7 +174,7 @@ func parseBunLock(data []byte) (*bunLock, error) {
 	if err := json.Unmarshal(stripJSONCTrailingCommas(data), &doc); err != nil {
 		return nil, err
 	}
-	return &bunLock{packages: doc.Packages, workspaces: doc.Workspaces, overrides: doc.Overrides, catalog: doc.Catalog, catalogs: doc.Catalogs}, nil
+	return &bunLock{version: doc.Version, packages: doc.Packages, workspaces: doc.Workspaces, overrides: doc.Overrides, catalog: doc.Catalog, catalogs: doc.Catalogs}, nil
 }
 
 func (l *bunLock) resolved(_, projectName, name, _ string) string {

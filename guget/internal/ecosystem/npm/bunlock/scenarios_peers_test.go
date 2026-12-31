@@ -186,6 +186,34 @@ var peerScenarios = []struct {
 		p5@3.0.0:
 		root: x 1.0.0 => x 1.0.0, p5 ~2.0.0
 		w1: => p5 >=2.0.0`},
+	// A changed workspace, and ranges that mean the same.
+	{name: "workspace-change-moves-another", text: `
+		a@1.0.0:
+		a@1.5.0:
+		k@1.0.0: a 1.5.0
+		z@1.0.0:
+		z@1.1.0+:
+		root: a 1.0.0, k 1.0.0 => a 1.0.0, k 1.0.0
+		w0: a ^1.0.0, z 1.0.0 => a ^1.0.0, z 1.1.0`},
+	{name: "workspace-gains-a-package", text: `
+		p0@1.1.0: p2 ^3.0.0
+		p0@3.0.0:
+		p2@1.1.0:
+		p2@3.0.0:
+		root: p2 ^1.1.0 => p2 ^1.1.0
+		w0: p2 * => p2 *, p0 >=2.1.0
+		w1: p0 1.1.0 =>`},
+	{name: "equal-range", text: `
+		a@0.9.0:
+		b@1.0.0:
+		b@1.1.0+:
+		root: a ^0.9.0 => a ~0.9.0`},
+	{name: "equal-range-and-a-move", text: `
+		a@0.9.0:
+		b@1.0.0:
+		b@1.1.0+:
+		root:
+		w1: a ^0.9.0, b ^1.0.0 => a ~0.9.0, b ^1.1.0`},
 }
 
 // parseScenario reads a scenario of peerScenarios.
