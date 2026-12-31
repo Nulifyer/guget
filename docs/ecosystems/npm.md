@@ -716,6 +716,9 @@ restore when:
 - pnpm's result would depend on the order its downloads finish;
 - an override names a parent (`a>b`) or a version, changes to a range, or
   is removed;
+- an override names a package's peer and is added, changed, or removed, or the
+  edit brings such a package, because pnpm writes the override into the peer
+  range it records;
 - a dependency of a dependency has to move without an override;
 - `packageManager` names no exact pnpm 11 release, or no pnpm at all, and only
   later 11 releases add dependencies to a package the edit brings, such as

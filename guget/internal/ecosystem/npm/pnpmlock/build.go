@@ -446,6 +446,9 @@ func build(ctx context.Context, reg Registry, in Input) (*Result, error) {
 		return nil, err
 	}
 	out = final
+	if err := b.checkOverriddenPeers(out); err != nil {
+		return nil, err
+	}
 	b.wholesale = len(b.changedOverrides) > 0 || !equalNodes(lf.Get("catalogs"), out.Get("catalogs"))
 	data, err := Write(out)
 	if err == nil && string(data) != string(in.Lockfile) {

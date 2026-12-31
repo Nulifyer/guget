@@ -101,6 +101,26 @@ func (b *builder) overrideMove(alias, spec, version string) (string, error) {
 	return b.pick(alias, after, nil)
 }
 
+// checkOverriddenPeers refuses where pnpm writes an override into the range
+// a package of out asks its peer for, or takes a removed one out of it.
+func (b *builder) checkOverriddenPeers(out *Node) error {
+	pkgs := out.Get("packages")
+	for i, id := range pkgs.KeyList() {
+		peers := pkgs.Vals[i].Get("peerDependencies")
+		same := Equal(peers, b.pkgs.Get(id).Get("peerDependencies"))
+		for _, name := range peers.KeyList() {
+			spec, overridden := b.overrides[name]
+			if overridden && peers.Str(name) == spec || same && !b.changedOverrides[name] {
+				continue
+			}
+			if overridden || b.changedOverrides[name] {
+				return unsupported("the override of %s changes the peer range pnpm records for %s", name, id)
+			}
+		}
+	}
+	return nil
+}
+
 // overridesNode is the overrides section pnpm writes, in the order it
 // reads them.
 func (b *builder) overridesNode() *Node {
