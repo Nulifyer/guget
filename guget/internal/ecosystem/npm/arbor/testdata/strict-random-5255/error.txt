@@ -1,0 +1,31 @@
+npm error code ERESOLVE
+npm error ERESOLVE could not resolve
+npm error
+npm error While resolving: p08@2.0.0
+npm error Found: p20@3.0.0
+npm error node_modules/p20
+npm error   p20@"^3.0.0" from p06@3.2.0
+npm error   node_modules/p06
+npm error     p06@"^3.1.0" from the root project
+npm error
+npm error Could not resolve dependency:
+npm error peer p20@"^2.0.0" from p08@2.0.0
+npm error node_modules/p06/node_modules/p08
+npm error   p08@"~2.0.0" from p06@3.2.0
+npm error   node_modules/p06
+npm error     p06@"^3.1.0" from the root project
+npm error
+npm error Conflicting peer dependency: p20@2.0.0
+npm error node_modules/p20
+npm error   peer p20@"^2.0.0" from p08@2.0.0
+npm error   node_modules/p06/node_modules/p08
+npm error     p08@"~2.0.0" from p06@3.2.0
+npm error     node_modules/p06
+npm error       p06@"^3.1.0" from the root project
+npm error
+npm error Fix the upstream dependency conflict, or retry this command with --no-strict-peer-deps, --force, or --legacy-peer-deps to accept an incorrect (and potentially broken) dependency resolution.
+npm error
+npm error
+npm error For a full report see:
+npm error /tmp/npm-cache/_logs/2026-12-31T06_40_13_711Z-eresolve-report.txt
+npm error A complete log of this run can be found in: /tmp/npm-cache/_logs/2026-12-31T06_40_13_711Z-debug-0.log

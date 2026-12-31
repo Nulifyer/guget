@@ -1,0 +1,21 @@
+npm error code ERESOLVE
+npm error ERESOLVE unable to resolve dependency tree
+npm error
+npm error While resolving: p00@2.1.0
+npm error Found: p17@1.1.0
+npm error node_modules/p17
+npm error   p17@"^1.1.0" from p00@2.1.0
+npm error   node_modules/p00
+npm error
+npm error Could not resolve dependency:
+npm error peer p17@"^2.1.0" from p11@1.0.0
+npm error node_modules/p11
+npm error   p11@"^1.0.0" from p00@2.1.0
+npm error   node_modules/p00
+npm error
+npm error Fix the upstream dependency conflict, or retry this command with --no-strict-peer-deps, --force, or --legacy-peer-deps to accept an incorrect (and potentially broken) dependency resolution.
+npm error
+npm error
+npm error For a full report see:
+npm error /tmp/npm-cache/_logs/2026-12-31T06_40_16_613Z-eresolve-report.txt
+npm error A complete log of this run can be found in: /tmp/npm-cache/_logs/2026-12-31T06_40_16_613Z-debug-0.log

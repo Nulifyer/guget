@@ -1,0 +1,48 @@
+npm error code ERESOLVE
+npm error ERESOLVE could not resolve
+npm error
+npm error While resolving: p07@3.2.0
+npm error Found: p13@2.1.0
+npm error node_modules/p06/node_modules/p13
+npm error   p13@"2.x" from p06@1.0.0
+npm error   node_modules/p06
+npm error     p06@"1.x" from p03@2.1.0
+npm error     node_modules/p03
+npm error       p03@"^2.1.0" from p00@1.0.0
+npm error       node_modules/p00
+npm error         p00@"^1.0.0" from the root project
+npm error     p06@"1.x" from p04@1.0.0
+npm error     node_modules/p04
+npm error       p04@"^1.0.0" from p01@1.0.0
+npm error       node_modules/p01
+npm error         p01@"^1.0.0" from the root project
+npm error
+npm error Could not resolve dependency:
+npm error peerOptional p13@"^1.0.0" from p07@3.2.0
+npm error node_modules/p06/node_modules/p07
+npm error   p07@"^3.2.0" from p06@1.0.0
+npm error   node_modules/p06
+npm error     p06@"1.x" from p03@2.1.0
+npm error     node_modules/p03
+npm error       p03@"^2.1.0" from p00@1.0.0
+npm error       node_modules/p00
+npm error     1 more (p04)
+npm error
+npm error Conflicting peer dependency: p13@1.1.0
+npm error node_modules/p13
+npm error   peerOptional p13@"^1.0.0" from p07@3.2.0
+npm error   node_modules/p06/node_modules/p07
+npm error     p07@"^3.2.0" from p06@1.0.0
+npm error     node_modules/p06
+npm error       p06@"1.x" from p03@2.1.0
+npm error       node_modules/p03
+npm error         p03@"^2.1.0" from p00@1.0.0
+npm error         node_modules/p00
+npm error       1 more (p04)
+npm error
+npm error Fix the upstream dependency conflict, or retry this command with --no-strict-peer-deps, --force, or --legacy-peer-deps to accept an incorrect (and potentially broken) dependency resolution.
+npm error
+npm error
+npm error For a full report see:
+npm error /tmp/npm-cache/_logs/2026-12-31T06_40_20_571Z-eresolve-report.txt
+npm error A complete log of this run can be found in: /tmp/npm-cache/_logs/2026-12-31T06_40_20_571Z-debug-0.log

@@ -232,6 +232,8 @@ type scenario struct {
 	lockfileVersion int
 	// refuses is the why the builder gives for leaving stage 1 to npm.
 	refuses string
+	// strict makes npm run stage 1 with strict-peer-deps.
+	strict bool
 }
 
 func (s scenario) workspaceDirs() []string {

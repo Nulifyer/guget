@@ -58,7 +58,7 @@ func TestScenariosRoundTrip(t *testing.T) {
 				t.Fatal(err)
 			}
 			want, _ := os.ReadFile(filepath.Join("testdata", sc.name, "lock0.json"))
-			rerunName := "rerun-" + strings.TrimPrefix(sc.name, "rerun-")
+			rerunName := "rerun-" + strings.TrimPrefix(strings.TrimPrefix(sc.name, "rerun-"), "strict-")
 			if rerun, err := os.ReadFile(filepath.Join("testdata", rerunName, "lock1.json")); err == nil {
 				// npm itself changes this lockfile when it runs again.
 				want = rerun
@@ -88,7 +88,7 @@ func TestScenariosMatchNpm(t *testing.T) {
 			if err == nil {
 				reg := newFakeRegistry("http://registry.test/", sc.registry...)
 				reg.stage = 1
-				req := Request{Update: map[string]string{}}
+				req := Request{Update: map[string]string{}, StrictPeers: sc.strict}
 				for _, name := range sc.update {
 					req.Update[name] = ""
 				}

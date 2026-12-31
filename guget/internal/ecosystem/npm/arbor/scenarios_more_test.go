@@ -34,7 +34,7 @@ func init() {
 
 // rerunChanges are the random scenarios whose first lockfile npm changes
 // when it runs again on the same package.json.
-var rerunChanges = []uint64{29, 35}
+var rerunChanges = []uint64{29, 35, 5357}
 
 // devs gives a version devDependencies, which its manifest lists but npm
 // installs only for a project's own packages.

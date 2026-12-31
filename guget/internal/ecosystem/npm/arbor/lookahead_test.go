@@ -49,7 +49,7 @@ func TestLookaheadAsksWhatTheBuildReads(t *testing.T) {
 		reg := newFakeRegistry("http://registry.test/", sc.registry...)
 		reg.stage = 1
 		asked := &askedRegistry{Registry: reg, asked: map[string]int{}}
-		req := Request{Update: map[string]string{}}
+		req := Request{Update: map[string]string{}, StrictPeers: sc.strict}
 		for _, name := range sc.update {
 			req.Update[name] = ""
 		}

@@ -305,7 +305,7 @@ func (b *builder) placeDep(edge *Edge, dep *Node, parent *placeDep) (*placeDep, 
 		}
 	}
 	if pd.canPlace == nil {
-		if pd.isMine() {
+		if pd.isMine() || b.req.StrictPeers {
 			return nil, pd.conflictError()
 		}
 		if pd.canPlaceSelf == nil {

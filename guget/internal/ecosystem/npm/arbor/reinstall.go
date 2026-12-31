@@ -25,7 +25,7 @@ func Reinstall(ctx context.Context, reg Registry, lock *Object, load func(lock *
 	if names = tree.detachMoved(req); len(names) == 0 {
 		return Result{}, nil, nil
 	}
-	left, err := Build(ctx, reg, tree, Request{}, f)
+	left, err := Build(ctx, reg, tree, Request{StrictPeers: req.StrictPeers}, f)
 	if err != nil {
 		return Result{}, nil, err
 	}

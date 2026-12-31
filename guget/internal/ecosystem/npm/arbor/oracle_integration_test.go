@@ -4,6 +4,7 @@ package arbor
 
 import (
 	"encoding/json"
+	"fmt"
 	"maps"
 	"net"
 	"net/http"
@@ -15,6 +16,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"testing"
 )
 
@@ -85,13 +87,17 @@ func writeProject(t *testing.T, dir, pkg string, workspaces map[string]string) {
 	}
 }
 
+var npmRuns atomic.Int64
+
 func runNpm(t *testing.T, dir, registry string, args ...string) (string, bool) {
 	t.Helper()
 	image := os.Getenv("GUGET_ORACLE_NPM_IMAGE")
 	if image == "" {
 		image = "docker.io/library/node:24-alpine"
 	}
-	argv := []string{"run", "--rm", "--network=host", "-v", dir + ":/w:Z", "-w", "/w",
+	name := fmt.Sprintf("guget-npm-oracle-%d-%d", os.Getpid(), npmRuns.Add(1))
+	defer exec.Command("podman", "rm", "--force", "--ignore", name).Run()
+	argv := []string{"run", "--rm", "--pull=never", "--name", name, "--network=host", "-v", dir + ":/w:Z", "-w", "/w",
 		"-e", "npm_config_update_notifier=false", image, "npm"}
 	argv = append(argv, args...)
 	argv = append(argv, "--package-lock-only", "--ignore-scripts", "--no-audit", "--no-fund",
@@ -154,6 +160,9 @@ func recordScenario(t *testing.T, sc scenario) {
 	if len(sc.update) > 0 {
 		args = append([]string{"update"}, sc.update...)
 		args = append(args, "--no-save")
+	}
+	if sc.strict {
+		args = append(args, "--strict-peer-deps")
 	}
 	if sc.reinstall != nil {
 		if out, ok := runNpm(t, dir, registry, args...); ok || !strings.Contains(out, "ERESOLVE") {

@@ -1,0 +1,35 @@
+npm error code ERESOLVE
+npm error ERESOLVE could not resolve
+npm error
+npm error While resolving: p08@1.0.0
+npm error Found: p11@1.2.0
+npm error node_modules/p11
+npm error   p11@"1.x" from the root project
+npm error
+npm error Could not resolve dependency:
+npm error peerOptional p11@"^2.2.0" from p08@1.0.0
+npm error node_modules/p08
+npm error   p08@"1.x" from p01@1.0.0
+npm error   node_modules/p01
+npm error     p01@"^1.0.0" from the root project
+npm error   p08@"^1.0.0" from p07@1.0.0
+npm error   node_modules/p07
+npm error     dev p07@"^1.0.0" from the root project
+npm error
+npm error Conflicting peer dependency: p11@2.2.0
+npm error node_modules/p11
+npm error   peerOptional p11@"^2.2.0" from p08@1.0.0
+npm error   node_modules/p08
+npm error     p08@"1.x" from p01@1.0.0
+npm error     node_modules/p01
+npm error       p01@"^1.0.0" from the root project
+npm error     p08@"^1.0.0" from p07@1.0.0
+npm error     node_modules/p07
+npm error       dev p07@"^1.0.0" from the root project
+npm error
+npm error Fix the upstream dependency conflict, or retry this command with --no-strict-peer-deps, --force, or --legacy-peer-deps to accept an incorrect (and potentially broken) dependency resolution.
+npm error
+npm error
+npm error For a full report see:
+npm error /tmp/npm-cache/_logs/2026-12-31T06_40_15_151Z-eresolve-report.txt
+npm error A complete log of this run can be found in: /tmp/npm-cache/_logs/2026-12-31T06_40_15_151Z-debug-0.log

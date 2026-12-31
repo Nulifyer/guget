@@ -1,0 +1,30 @@
+npm error code ERESOLVE
+npm error ERESOLVE could not resolve
+npm error
+npm error While resolving: framework@1.0.0
+npm error Found: host@2.0.0
+npm error node_modules/host
+npm error   host@"^2.0.0" from the root project
+npm error   peer host@">=1" from framework@1.0.0
+npm error   node_modules/framework
+npm error     framework@"^1.0.0" from the root project
+npm error
+npm error Could not resolve dependency:
+npm error plugin@"^1.0.0" from framework@1.0.0
+npm error node_modules/framework
+npm error   framework@"^1.0.0" from the root project
+npm error
+npm error Conflicting peer dependency: host@1.0.0
+npm error node_modules/host
+npm error   peer host@"^1.0.0" from plugin@1.0.0
+npm error   node_modules/plugin
+npm error     plugin@"^1.0.0" from framework@1.0.0
+npm error     node_modules/framework
+npm error       framework@"^1.0.0" from the root project
+npm error
+npm error Fix the upstream dependency conflict, or retry this command with --no-strict-peer-deps, --force, or --legacy-peer-deps to accept an incorrect (and potentially broken) dependency resolution.
+npm error
+npm error
+npm error For a full report see:
+npm error /tmp/npm-cache/_logs/2026-12-31T06_40_09_332Z-eresolve-report.txt
+npm error A complete log of this run can be found in: /tmp/npm-cache/_logs/2026-12-31T06_40_09_332Z-debug-0.log

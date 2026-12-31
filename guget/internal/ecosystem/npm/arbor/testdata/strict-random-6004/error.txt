@@ -1,0 +1,25 @@
+npm error code ERESOLVE
+npm error ERESOLVE could not resolve
+npm error
+npm error While resolving: p00@2.1.0
+npm error Found: p14@1.2.0
+npm error node_modules/p14
+npm error   peer p14@"~1.2.0" from p03@1.1.0
+npm error   node_modules/p03
+npm error     p03@"^1.1.0" from the root project
+npm error
+npm error Could not resolve dependency:
+npm error peerOptional p14@"~3.0.0" from p00@2.1.0
+npm error node_modules/p00
+npm error
+npm error Conflicting peer dependency: p14@3.0.0
+npm error node_modules/p14
+npm error   peerOptional p14@"~3.0.0" from p00@2.1.0
+npm error   node_modules/p00
+npm error
+npm error Fix the upstream dependency conflict, or retry this command with --no-strict-peer-deps, --force, or --legacy-peer-deps to accept an incorrect (and potentially broken) dependency resolution.
+npm error
+npm error
+npm error For a full report see:
+npm error /tmp/npm-cache/_logs/2026-12-31T06_40_29_249Z-eresolve-report.txt
+npm error A complete log of this run can be found in: /tmp/npm-cache/_logs/2026-12-31T06_40_29_249Z-debug-0.log

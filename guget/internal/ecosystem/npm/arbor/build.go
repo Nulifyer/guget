@@ -29,6 +29,9 @@ type Request struct {
 	// Exact has the version each dependency on a name takes, wherever the
 	// tree has it. The build is refused when one cannot.
 	Exact map[string]string
+	// StrictPeers has the build refused over any peer npm would override
+	// (strict-peer-deps), not the project's own alone.
+	StrictPeers bool
 	// Lockfile is the lockfile's file name, for Held.
 	Lockfile string
 }
@@ -544,7 +547,7 @@ func (b *builder) loadPeerSet(node *Node, required map[*Node]bool) (*Node, error
 			if e.valid() {
 				continue
 			}
-			if !isMine || !required[dep] {
+			if !isMine && !b.req.StrictPeers || !required[dep] {
 				e.PeerConflicted = true
 				continue
 			}
@@ -561,7 +564,7 @@ func (b *builder) loadPeerSet(node *Node, required map[*Node]bool) (*Node, error
 			}
 			continue
 		}
-		if !isMine || !required[e.From] {
+		if !isMine && !b.req.StrictPeers || !required[e.From] {
 			continue
 		}
 		return nil, peerConflict(e, parentEdge)
