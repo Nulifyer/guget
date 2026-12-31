@@ -159,13 +159,17 @@ func (c *configContent) file(rel string) (*contentState, error) {
 		if !localName.MatchString(part) {
 			return nil, fmt.Errorf("the package has the path %q", rel)
 		}
+		// The folder's own spelling, so the result is the same where the
+		// file system ignores case.
 		name := part
-		if _, err := os.Lstat(filepath.Join(at, part)); err != nil {
-			entries, _ := os.ReadDir(at) // none in a folder that is not there
-			for _, entry := range entries {
-				if strings.EqualFold(entry.Name(), part) {
-					name = entry.Name()
-				}
+		entries, _ := os.ReadDir(at) // none in a folder that is not there
+		for _, entry := range entries {
+			if entry.Name() == part {
+				name = part
+				break
+			}
+			if strings.EqualFold(entry.Name(), part) {
+				name = entry.Name()
 			}
 		}
 		at = filepath.Join(at, name)
