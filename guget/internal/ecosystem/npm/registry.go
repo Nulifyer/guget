@@ -552,6 +552,7 @@ func (a *Adapter) assessAll(ctx context.Context, projects []ecosystem.Project) [
 		}(jb)
 	}
 	wg.Wait()
+	a.readLockedPeers(ctx, projects)
 	a.assessAdvisories(ctx, projects, out)
 	return out
 }

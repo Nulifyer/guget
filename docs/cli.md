@@ -1247,7 +1247,7 @@ when the project's own tool would refuse the result: `X 2.0.0: it needs Y
 | Project | `--version` warns when |
 | --- | --- |
 | NuGet | A package the version needs is missing from every source or declared lower. Or a package your project declares, or one of a project it references, needs a newer version than the one you name (NU1605, unless `NoWarn` lists it). A version above what a declared package allows (NU1608) counts only where the project makes that an error, with `TreatWarningsAsErrors` or `WarningsAsErrors`, or when the package that sets the limit is in a project that references yours (NU1107). |
-| npm | A peer dependency is not met, unless `legacy-peer-deps` or `force` is set. |
+| npm | A peer dependency is not met, unless `legacy-peer-deps` or `force` is set. For a package only the lockfile has, this counts with `strict-peer-deps` alone. |
 | pnpm | The same, only with `strictPeerDependencies: true` in `pnpm-workspace.yaml`, or with `strict-peer-dependencies=true` in `.npmrc` for pnpm 10 and earlier. |
 | yarn, bun | Never: they install the package with a warning of their own. |
 | Go | Another member of the `go.work` needs a newer version, which builds with `go.work` use instead. A version below what the module's own build needs is refused with exit 4, since the build uses the newer one already. |

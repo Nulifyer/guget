@@ -36,6 +36,12 @@ type Adapter struct {
 	reachMu sync.Mutex
 	// reaches are the answers of reachOf since Load.
 	reaches map[reachKey]*reachMemo
+
+	peerTreeMu sync.Mutex
+	// peerTrees are those of the projects' lockfiles, by manifest
+	// (peerTreeOf).
+	peerTrees map[string]peerTreeMemo
+	peerMemo  peerMemo
 }
 
 // Options configures an Adapter. The zero value uses the real registries.
@@ -91,6 +97,7 @@ func (a *Adapter) Load(root string, files []string) ([]ecosystem.Project, []stri
 	a.client.resetConfig()
 	a.reachMu.Lock()
 	a.reaches = nil
+	a.peerMemo.clear()
 	a.reachMu.Unlock()
 	var warnings []string
 	manifests := map[string]*manifest{}

@@ -154,6 +154,12 @@ type lockReader struct {
 
 // openLockGraph parses data, the content of project's lockfile.
 func openLockGraph(data []byte, project ecosystem.Project) (*lockReader, error) {
+	return openLockGraphWith(data, project, readManifest)
+}
+
+// openLockGraphWith is openLockGraph with project's package.json, where the
+// lockfile leaves the declarations to it, as manifestOf reads it.
+func openLockGraphWith(data []byte, project ecosystem.Project, manifestOf func(string) (*manifest, error)) (*lockReader, error) {
 	lockDir := filepath.Dir(project.Lockfile)
 	switch base := filepath.Base(project.Lockfile); base {
 	case "package-lock.json", "npm-shrinkwrap.json":
@@ -164,7 +170,7 @@ func openLockGraph(data []byte, project ecosystem.Project) (*lockReader, error) 
 		if isYarnBerryLock(project.Lockfile) {
 			return berryGraph(data, lockDir)
 		}
-		return yarnClassicGraph(parseYarnClassicEntries(data), lockDir, flavorYarn)
+		return yarnClassicGraph(parseYarnClassicEntries(data), lockDir, flavorYarn, manifestOf)
 	case "bun.lock":
 		return bunGraph(data)
 	case "bun.lockb":
@@ -172,7 +178,7 @@ func openLockGraph(data []byte, project ecosystem.Project) (*lockReader, error) 
 		if err != nil {
 			return nil, err
 		}
-		return yarnClassicGraph(l.yarnEntries(), lockDir, flavorBun)
+		return yarnClassicGraph(l.yarnEntries(), lockDir, flavorBun, manifestOf)
 	case "deno.lock":
 		return denoGraph(data, lockDir)
 	default:
@@ -226,6 +232,9 @@ type graphBuilder struct {
 	// needs, when set, collects what each node asks for. Of a package at
 	// several places, each has a say.
 	needs map[int][]need
+	// peers are the ranges a lockfile records apart from the dependencies, by
+	// name@version: yarn 4's. Nil when it does not.
+	peers map[string]map[string]string
 	// hoisted is the location of the copy of a name every project reaches.
 	hoisted func(name string) string
 }
@@ -572,6 +581,7 @@ type yarnEntry struct {
 	name, version, resolution string
 	deps                      map[string]string // name -> range, dependencies and optionalDependencies
 	optional                  map[string]bool   // those of optionalDependencies
+	peers                     map[string]string // yarn 4's alone
 }
 
 // parseYarnClassicEntries reads a yarn 1 lockfile into its entries, keyed
@@ -631,7 +641,7 @@ func parseYarnClassicEntries(data []byte) map[string]*yarnEntry {
 // bun.lockb, as bun prints it in yarn 1's format) from project's
 // package.json. A dependency the lockfile does not list but a workspace
 // package provides is that workspace package.
-func yarnClassicGraph(entries map[string]*yarnEntry, lockDir, tool string) (*lockReader, error) {
+func yarnClassicGraph(entries map[string]*yarnEntry, lockDir, tool string, manifestOf func(string) (*manifest, error)) (*lockReader, error) {
 	members, workspaces := workspaceManifests(lockDir)
 	look := &yarnLookup{entries: entries, rules: depRules(lockDir, tool), names: map[string]string{}}
 	look.index()
@@ -671,7 +681,7 @@ func yarnClassicGraph(entries map[string]*yarnEntry, lockDir, tool string) (*loc
 	b.local = local
 	look.missing = &b.missing
 	return &lockReader{b, func(p ecosystem.Project) ([]graphChild, error) {
-		self, err := readManifest(p.Manifest)
+		self, err := manifestOf(p.Manifest)
 		if err != nil {
 			return nil, err
 		}
@@ -782,6 +792,12 @@ func parseBerryEntries(data []byte) map[string]*yarnEntry {
 				}
 			}
 		}
+		if peers := node.get("peerDependencies"); peers != nil && peers.isMap {
+			e.peers = map[string]string{}
+			for _, name := range peers.keys {
+				e.peers[name] = strings.TrimPrefix(peers.values[name].scalar, "npm:")
+			}
+		}
 		if meta := node.get("dependenciesMeta"); meta != nil && meta.isMap {
 			for _, name := range meta.keys {
 				e.optional[name] = meta.values[name].str("optional") == "true"
@@ -835,7 +851,10 @@ func berryGraph(data []byte, lockDir string) (*lockReader, error) {
 		}
 		return e.name, version, children(e), true
 	})
-	b.local = local
+	b.local, b.peers = local, map[string]map[string]string{}
+	for _, e := range entries {
+		b.peers[e.name+"@"+e.version] = e.peers
+	}
 	look.missing = &b.missing
 	return &lockReader{b, func(p ecosystem.Project) ([]graphChild, error) {
 		wsPath := cmp.Or(projectDir(p), ".")

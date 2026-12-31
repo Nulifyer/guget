@@ -98,6 +98,9 @@ func (a *Adapter) WriteLock(ctx context.Context, lockfile string, changes []edit
 	if string(after) == string(before) {
 		return edit.Change{}, held, true, "", nil
 	}
+	if note := a.unmetNote(lockfile, before, after, read); note != "" {
+		held = append(held, note)
+	}
 	change, err := edit.NewChange(lockfile, before, after)
 	if err != nil {
 		return edit.Change{}, nil, false, "", err
@@ -195,6 +198,7 @@ func writePackageLock(ctx context.Context, a *Adapter, lockfile string, content 
 		// npm then leaves peerDependencies out of the tree it resolves.
 		return nil, nil, false, "legacy-peer-deps is set", nil
 	}
+	req.StrictPeers = cfg.peers.deep
 	reg := &lockRegistry{c: a.client, cfg: cfg}
 	format := arbor.DetectFormat(rootData)
 	res, err := arbor.Build(ctx, reg, tree, req, format)

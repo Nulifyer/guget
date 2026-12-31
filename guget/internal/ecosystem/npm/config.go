@@ -447,7 +447,7 @@ func (c *registryClient) config(dir, flavor string) *registryConfig {
 	// .npmrc do not act on it.
 	switch flavor {
 	case flavorNPM:
-		cfg.peers.refused = !cfg.peers.force
+		cfg.peers.refused, cfg.peers.deep = !cfg.peers.force, cfg.peers.strict && !cfg.peers.force
 	case flavorPnpm: // its .npmrc may set strict-peer-dependencies
 		cfg.peers.legacy = false
 	default:
@@ -458,6 +458,9 @@ func (c *registryClient) config(dir, flavor string) *registryConfig {
 		applyPnpmPeerRules(cfg, dir, true)
 	case flavorPnpm11:
 		applyPnpmPeerRules(cfg, dir, false)
+	}
+	if flavor != flavorNPM {
+		cfg.peers.deep = cfg.peers.refused
 	}
 	c.configs[key] = cfg
 	return cfg
@@ -610,6 +613,9 @@ func (c *registryClient) applyNpmrcFiles(cfg *registryConfig, dir string, withGl
 	}
 	if force := firstEnv(c.env, "npm_config_force", "NPM_CONFIG_FORCE"); force != "" {
 		cfg.peers.force = npmOn(force)
+	}
+	if strict := firstEnv(c.env, "npm_config_strict_peer_deps", "NPM_CONFIG_STRICT_PEER_DEPS"); strict != "" {
+		cfg.peers.strict = npmOn(strict)
 	}
 	return minAge
 }
@@ -823,6 +829,8 @@ func applyNpmrcEntries(cfg *registryConfig, f npmrcFile, creds map[string]*npmrc
 			cfg.peers.legacy = npmOn(e.value)
 		case key == "force":
 			cfg.peers.force = npmOn(e.value)
+		case key == "strict-peer-deps":
+			cfg.peers.strict = npmOn(e.value)
 		case key == "strict-peer-dependencies":
 			cfg.peers.refused = e.value == "true"
 		case strings.HasPrefix(key, "@") && strings.HasSuffix(key, ":registry"):

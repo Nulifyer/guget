@@ -513,14 +513,15 @@ it holds nothing back:
 | pnpm | `peerDependencyRules.allowedVersions` | A peer whose version the entry allows counts as matching: `vitest: "3"`, or for one package `"@vitest/coverage-v8@4>vitest": "3"`. |
 
 pnpm's rules are read from `pnpm-workspace.yaml`, and for pnpm 10 and
-earlier from the `pnpm` field of the root `package.json` too. Settings that
-only change how a mismatch is reported make no difference: npm's
-`strict-peer-deps` and `force`, and pnpm's `strictPeerDependencies`. Nor do
-settings about peers the project does not declare, such as pnpm's
-`autoInstallPeers` and `peerDependencyRules.ignoreMissing`. yarn and bun
-have no setting that accepts a mismatched peer. Guget does not read pnpm
-`overrides` with a `:peer` suffix, yarn `packageExtensions`, or
+earlier from the `pnpm` field of the root `package.json` too. pnpm's
+`autoInstallPeers` and `peerDependencyRules.ignoreMissing` change nothing here.
+yarn and bun have no setting that accepts a mismatched peer. Guget does not read
+pnpm `overrides` with a `:peer` suffix, yarn `packageExtensions`, or
 `.pnpmfile.cjs` when it checks peers.
+
+npm's `strict-peer-deps` and `force`, and pnpm's `strictPeerDependencies`, make
+no difference for the packages your project declares. They do for
+[the others](#peers-of-packages-you-do-not-declare).
 
 The CLI's `guget update vitest` asks once for all of them, as `u` does; see
 [packages that must move too](../cli.md#packages-that-must-move-too).
@@ -571,6 +572,48 @@ that npm ships:
   [update target](../settings.md#update-target).
 - An installed version that is deprecated is marked deprecated, with the
   registry's message.
+
+### Peers of packages you do not declare
+
+Some packages are only in the lockfile, and their peer ranges can leave out a
+version too. `swagger-ui-react` 5.36.0 brings in `react-debounce-input` 3.3.0,
+which allows `react` up to 18. Guget holds `react` back only where your tool's
+install would fail:
+
+| Tool | Setting | Install | What the tool says |
+| --- | --- | --- | --- |
+| npm 10, 11 | none | Warns | `npm warn ERESOLVE overriding peer dependency` |
+| npm 10, 11 | `strict-peer-deps` | Fails | `npm error code ERESOLVE` |
+| npm 10, 11 | `force`, with `strict-peer-deps` or without | Warns | `npm warn ERESOLVE overriding peer dependency` |
+| npm 10, 11 | `legacy-peer-deps` | Succeeds | Nothing |
+| pnpm 10, 11, 12 | none, or `autoInstallPeers: false` | Warns | pnpm 10 and 11: `Issues with peer dependencies found`. pnpm 12: `1 peer dependency has issues` |
+| pnpm 10, 11, 12 | `strictPeerDependencies: true`, also with `autoInstallPeers: false` or `ignoreMissing` | Fails | `ERR_PNPM_PEER_DEP_ISSUES` |
+| pnpm 10, 11, 12 | `strictPeerDependencies: true`, and `allowedVersions` or `allowAny` accepts the peer | Succeeds | Nothing |
+| pnpm 10 | `strict-peer-dependencies=true` in `.npmrc` | Fails | `ERR_PNPM_PEER_DEP_ISSUES` |
+| pnpm 11, 12 | `strict-peer-dependencies=true` in `.npmrc` | Warns | As without a setting |
+| yarn 1 | | Warns | `has incorrect peer dependency` |
+| yarn 4 | | Warns | `YN0086: Some peer dependencies are incorrectly met by your project` |
+| bun 1.3, 1.5 | | Succeeds | Nothing |
+| deno 2.9 | | Warns | `The following peer dependency issues were found` |
+
+Where the install fails, the range holds the update as that of a declared
+package does. The row and `guget update` say why: `react (npm) stops at 18.3.1
+in web, not 19.3.1: react-debounce-input 3.3.0 allows react ^15.3.0 || 16 || 17
+|| 18 only`. `v` and `--version` go past it with a warning. These do not hold an
+update:
+
+- a package that the same update removes or replaces with a version that fits;
+- under npm, a package whose dependents allow another version that fits, because
+  npm resolves it again;
+- under npm, a package below one that does not ask for the peer itself, because
+  npm installs a second copy of the peer there.
+
+Everywhere else the update goes on. When Guget writes the lockfile, it warns once
+and counts the others: `react-debounce-input 3.3.0 allows react ^15.3.0 || 16 ||
+17 || 18 only, gets 19.3.1 (+1 more)`. It says nothing when a setting accepts the
+peer, or when the lockfile is left to a restore, where the tool gives its own
+warning. `yarn.lock` of yarn 1 records no peers, so there Guget warns only about
+packages it has looked up or finds in `node_modules`.
 
 ## Restore and update the lockfile
 

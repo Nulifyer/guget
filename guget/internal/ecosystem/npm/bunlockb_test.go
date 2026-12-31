@@ -154,7 +154,7 @@ func TestBunLockbIsReadWithoutBun(t *testing.T) {
 		if g.From != "bun.lockb" {
 			t.Errorf("From = %q", g.From)
 		}
-		want, err := yarnClassicGraph(parseYarnClassicEntries(bunPrint(t)), filepath.Dir(p.Lockfile), flavorBun)
+		want, err := yarnClassicGraph(parseYarnClassicEntries(bunPrint(t)), filepath.Dir(p.Lockfile), flavorBun, readManifest)
 		if err != nil {
 			t.Fatal(err)
 		}

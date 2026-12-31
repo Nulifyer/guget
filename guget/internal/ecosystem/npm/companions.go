@@ -42,8 +42,11 @@ func (a *Adapter) Companions(project ecosystem.Project, dep int, to ecosystem.Pu
 	cfg := a.client.projectConfig(project)
 	rules, lands := cfg.peers, landsOn(cfg, project, r.dep, r.doc, to.Version)
 	for _, b := range a.Blockers(project, dep, to) {
+		if b.Minimum == "" || b.Dep < 0 {
+			continue // no version lifts it
+		}
 		partner := memo.pkgs[project.Dependencies[b.Dep].Name]
-		if b.Minimum == "" || partner == nil {
+		if partner == nil {
 			continue
 		}
 		b.Ceiling = partner.at

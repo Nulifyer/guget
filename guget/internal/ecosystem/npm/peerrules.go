@@ -21,12 +21,12 @@ import (
 //     "button>react", "button@2>react"). See filter_peer_issues in pnpm's
 //     deps-inspection-peers.
 //
-// pnpm's strictPeerDependencies does not change what blocks, only whether an
-// install fails over it (refused). npm's strict-peer-deps changes nothing
-// here: npm fails over the project's own declarations without it.
-// Nor do those about peers the project does not declare (pnpm's
-// autoInstallPeers and peerDependencyRules.ignoreMissing), which Blockers
-// does not look at.
+// For a declared package, pnpm's strictPeerDependencies does not change what
+// blocks, only whether an install fails over it (refused), and npm's
+// strict-peer-deps changes nothing: npm fails over the project's own
+// declarations without it. With either, the peers of the packages no project
+// declares block too (deep). pnpm's autoInstallPeers and
+// peerDependencyRules.ignoreMissing change nothing here.
 type peerRules struct {
 	// legacy is npm's legacy-peer-deps.
 	legacy bool
@@ -36,6 +36,10 @@ type peerRules struct {
 	// does not match a peer: npm's does without force, and pnpm's under
 	// strictPeerDependencies. The other tools warn.
 	refused bool
+	// deep reports that it fails over an undeclared package too: npm's does
+	// under strict-peer-deps, without force, and pnpm's whenever refused is
+	// set. strict is npm's setting.
+	deep, strict bool
 	// allowAny are pnpm's allowAny patterns.
 	allowAny []string
 	// allowed are pnpm's allowedVersions entries.

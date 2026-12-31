@@ -42,6 +42,9 @@ import (
 // The reverse counts too (peerLimits): a declaration whose installed
 // version's peer range the move leaves.
 //
+// So does a package no project declares, where the tool's install fails over
+// its peers (lockedBlockers).
+//
 // Without a lockfile an install takes the newest version the written range
 // allows, not to (landsOn), so that version's peers count as well where the
 // project is already past them: ^8.1.11 brings in
@@ -65,7 +68,8 @@ func (a *Adapter) Blockers(project ecosystem.Project, dep int, to ecosystem.Publ
 		return nil
 	}
 	out := a.peerBlockers(cfg, project, d, to.Version)
-	return append(out, a.peerLimits(cfg, project, dep, to.Version)...)
+	out = append(out, a.peerLimits(cfg, project, dep, to.Version)...)
+	return append(out, a.lockedBlockers(cfg, project, dep, to.Version)...)
 }
 
 var _ ecosystem.AddLimiter = (*Adapter)(nil)
@@ -76,7 +80,7 @@ var _ ecosystem.AddLimiter = (*Adapter)(nil)
 // only warns of an unmet peer (peerRules.refused). It reads only documents
 // Assess and Package fetched, and returns the declared peers it has none of.
 // For a name the project declares, that declaration moves to version, and what
-// may stand in its way is read (readPeers).
+// may stand in its way is read (readPeers, readPeerDocs).
 func (a *Adapter) AddLimits(ctx context.Context, project ecosystem.Project, name, version, _ string, _ bool) ([]ecosystem.Blocker, []ecosystem.ReadFailure) {
 	cfg := a.client.projectConfig(project)
 	spec := a.client.savePrefix(project) + version
@@ -99,6 +103,11 @@ func (a *Adapter) AddLimits(ctx context.Context, project ecosystem.Project, name
 	var failed []ecosystem.ReadFailure
 	if declared && cfg.peers.refused && !cfg.peers.legacy {
 		failed = a.readPeers(ctx, cfg, project, name, version, doc.Versions[lands].PeerDependencies.strings())
+	}
+	if a.failsOverLocked(cfg, project) {
+		moved := a.declaredVersions(cfg, project)
+		moved[name] = lands
+		a.readPeerDocs(ctx, cfg, project, map[string]bool{}, moved)
 	}
 	out := a.Blockers(project, at, ecosystem.PublishedVersion{Version: lands})
 	for i := range out {

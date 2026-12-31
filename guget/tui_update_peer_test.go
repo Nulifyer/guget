@@ -26,6 +26,12 @@ type peerDocs map[string][][2]string
 // with every row loaded and All Projects shown. It returns the manifest.
 func newPeerApp(t *testing.T, manifestText string, docs peerDocs) (*App, string) {
 	t.Helper()
+	return newPeerAppWith(t, manifestText, docs, nil)
+}
+
+// newPeerAppWith is newPeerApp with more files beside the package.json.
+func newPeerAppWith(t *testing.T, manifestText string, docs peerDocs, more map[string]string) (*App, string) {
+	t.Helper()
 	registry := serveHTTP(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method == http.MethodPost {
 			io.WriteString(w, `{}`)
@@ -49,6 +55,9 @@ func newPeerApp(t *testing.T, manifestText string, docs peerDocs) (*App, string)
 	root := filepath.Dir(project)
 	manifest := filepath.Join(root, "web", "package.json")
 	mustWriteFile(t, manifest, manifestText)
+	for name, content := range more {
+		mustWriteFile(t, filepath.Join(filepath.Dir(manifest), name), content)
+	}
 	env := map[string]string{"npm_config_registry": registry.URL}
 	adapter := npm.New(npm.Options{Home: t.TempDir(), Env: func(k string) string { return env[k] }, OSV: osv.New(osv.Options{API: "http://127.0.0.1:1"})})
 	projects, warnings := adapter.Load(root, []string{manifest})
