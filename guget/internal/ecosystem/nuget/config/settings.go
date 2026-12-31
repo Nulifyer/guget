@@ -97,7 +97,14 @@ type Settings struct {
 	// closest file that sets it, made absolute against that file's
 	// folder, or "" when none does. NUGET_PACKAGES overrides it.
 	GlobalPackagesFolder string
-	Warnings             []string // non-fatal problems; never contain secret values
+	// RepositoryPath is the <config> repositoryPath, the packages folder of
+	// packages.config projects, the same way.
+	RepositoryPath string
+	// NewPackageReference is set when <packageManagement> makes
+	// PackageReference the format of a project that has no packages yet
+	// (format 1), and not packages.config, Visual Studio's default.
+	NewPackageReference bool
+	Warnings            []string // non-fatal problems; never contain secret values
 }
 
 // Load resolves the configuration NuGet restore uses for a project whose

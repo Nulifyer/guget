@@ -23,6 +23,7 @@ type configFile struct {
 	credentials  []credentialItem
 	mapping      section[mappingItem]
 	config       section[sourceItem] // <config> key/value items
+	management   section[sourceItem] // those of <packageManagement>
 	// certificates names the sources <clientCertificates> gives a
 	// certificate to.
 	certificates []string
@@ -97,6 +98,8 @@ func parseConfigFile(path string, data []byte) (*configFile, error) {
 			err = parseSources(sectionElement, &file.auditSources)
 		case "config":
 			parseConfig(sectionElement, &file.config)
+		case "packageManagement":
+			parseConfig(sectionElement, &file.management)
 		case "clientCertificates":
 			for _, child := range sectionElement.Children {
 				if name, ok := child.attr("packageSource"); ok && strings.TrimSpace(name) != "" {

@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 )
 
@@ -67,17 +68,27 @@ func resolve(files []*configFile, userStart, machineStart int, defaults *configF
 	if mapping.configured() {
 		settings.Mapping = mapping
 	}
-	settings.GlobalPackagesFolder = resolveGlobalPackagesFolder(files, env)
+	settings.GlobalPackagesFolder = resolveFolder(files, "globalPackagesFolder", env)
+	settings.RepositoryPath = resolveFolder(files, "repositoryPath", env)
+	for _, file := range files {
+		at := slices.IndexFunc(file.management.items, func(item sourceItem) bool { return strings.EqualFold(item.key, "format") })
+		if at >= 0 {
+			settings.NewPackageReference = strings.TrimSpace(file.management.items[at].value) == "1"
+		}
+		if at >= 0 || file.management.cleared {
+			break
+		}
+	}
 	return settings
 }
 
-// resolveGlobalPackagesFolder reads <config> globalPackagesFolder as NuGet
+// resolveFolder reads the folder <config> key as NuGet
 // SettingsUtility.GetGlobalPackagesFolder does: the closest file that sets
 // it wins, and a relative path is taken against that file's folder.
-func resolveGlobalPackagesFolder(files []*configFile, env Environment) string {
+func resolveFolder(files []*configFile, key string, env Environment) string {
 	for _, file := range files {
 		for _, item := range file.config.items {
-			if !strings.EqualFold(item.key, "globalPackagesFolder") {
+			if !strings.EqualFold(item.key, key) {
 				continue
 			}
 			value := strings.TrimSpace(expandEnv(item.value, env))

@@ -1,62 +1,29 @@
 package main
 
 import (
-	"bytes"
-	"encoding/xml"
 	"os"
 	"path/filepath"
-	"regexp"
 	"slices"
 	"strings"
 
+	"github.com/nulifyer/guget/internal/ecosystem/nuget/msbuild"
 	"github.com/nulifyer/guget/internal/gitignore"
 	"github.com/nulifyer/guget/internal/logging"
 )
 
-// solutionProjectLine is a project's line in a .sln file:
-// Project("{type}") = "Name", "dir\Name.csproj", "{id}".
-var solutionProjectLine = regexp.MustCompile(`(?m)^\s*Project\("[^"]*"\)\s*=\s*"[^"]*"\s*,\s*"([^"]*)"`)
-
 // solutionProjects returns the project files a .sln or .slnx file lists. A
 // .slnf only filters a solution, so it adds none.
 func solutionProjects(path string) []string {
-	var listed []string
-	switch strings.ToLower(filepath.Ext(path)) {
-	case ".sln":
-		data, err := os.ReadFile(path)
-		if err != nil {
-			logging.Debug("Couldn't read %s; the projects it lists are not searched for: %v", path, err)
-			return nil
-		}
-		for _, match := range solutionProjectLine.FindAllSubmatch(data, -1) {
-			listed = append(listed, string(match[1]))
-		}
-	case ".slnx":
-		data, err := os.ReadFile(path)
-		if err != nil {
-			logging.Debug("Couldn't read %s; the projects it lists are not searched for: %v", path, err)
-			return nil
-		}
-		decoder := xml.NewDecoder(bytes.NewReader(data))
-		for {
-			token, err := decoder.Token()
-			if err != nil {
-				break
-			}
-			element, ok := token.(xml.StartElement)
-			if !ok || element.Name.Local != "Project" {
-				continue
-			}
-			for _, attr := range element.Attr {
-				if attr.Name.Local == "Path" {
-					listed = append(listed, attr.Value)
-				}
-			}
-		}
+	if ext := strings.ToLower(filepath.Ext(path)); ext != ".sln" && ext != ".slnx" {
+		return nil
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		logging.Debug("Couldn't read %s; the projects it lists are not searched for: %v", path, err)
+		return nil
 	}
 	var projects []string
-	for _, project := range listed {
-		project = strings.ReplaceAll(strings.TrimSpace(project), `\`, "/")
+	for _, project := range msbuild.SolutionProjects(path, data) {
 		if isProjectFile(project) {
 			projects = append(projects, resolveRelative(filepath.Dir(path), project))
 		}
