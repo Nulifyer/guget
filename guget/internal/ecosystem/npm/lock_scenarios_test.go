@@ -755,18 +755,6 @@ func denoScenarios() []lockScenario {
 	}
 	for _, sc := range slices.Concat(pickedScenarios, denoProbes, denoJsrScenarios, denoNameScenarios, denoRefreshScenarios, denoRemoveProbes, denoSharedScenarios, denoPeerProbes) {
 		switch sc.name {
-		case "probe-ranges":
-			sc.why = `guget does not know how deno writes ">=1.0.0 <2"`
-		case "probe-ranges-2":
-			sc.why = `guget does not know how deno writes ">=1.0.0 <2"`
-		case "peers-optional-joins":
-			// x joins as op's optional peer: op@1.0.0 becomes op@1.0.0_x@1.0.0.
-			sc.why = "deno resolves the peers of x again"
-		case "locked-package-returns-with-peers":
-			sc.why = "x@1.0.0 has peer dependencies"
-		case "peers-target-moves":
-			// r moves, and with it every id that names it.
-			sc.why = "deno resolves the peers of r again"
 		case "jsr-npm-dependency-named-once-again":
 			// Dropping s@1.1 unlocks s 1.1.0, which @x/n's npm:s@1 had
 			// too: deno resolves it again, to 1.2.0.

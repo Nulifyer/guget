@@ -1,0 +1,50 @@
+{
+  "version": "5",
+  "specifiers": {
+    "npm:bp@~1.2.1": "1.2.1_cp@1.2.1",
+    "npm:cp@^1.2.1": "1.2.1"
+  },
+  "npm": {
+    "@s/ap@1.0.0": {
+      "integrity": "sha512-x9FcmbNSayizM9F/7rVJJgoZRFgBXvRhZj9DkUT7kua1JAd3w9QU88KMoYJGlqFpYdM0GeO8Cshi7vtW1Fv2xw==",
+      "dependencies": [
+        "cp"
+      ],
+      "tarball": "http://registry.test/@s/ap/-/ap-1.0.0.tgz"
+    },
+    "bp@1.2.1_cp@1.2.1": {
+      "integrity": "sha512-3JzskaND6OaQfNBUmGpY3ptbOVrsR7/nuXS6DvgcxGkcR7COs+7nZskEi7J48AkamVgn1eS/Ui90Gdnba9wLMw==",
+      "dependencies": [
+        "@s/ap",
+        "cp"
+      ],
+      "optionalPeers": [
+        "cp"
+      ],
+      "tarball": "http://registry.test/bp/-/bp-1.2.1.tgz"
+    },
+    "cp@1.2.1": {
+      "integrity": "sha512-wvbA8jmgu846zkIQP7l9eXfgNyEdBvVNo8siIUpSUt1ZLMgI4h39yewVXxfwkbhQV3RuYojuERikPR01736fOw==",
+      "dependencies": [
+        "bp",
+        "ep"
+      ],
+      "tarball": "http://registry.test/cp/-/cp-1.2.1.tgz"
+    },
+    "ep@1.0.0_bp@1.2.1_cp@1.2.1": {
+      "integrity": "sha512-+sLC1bHg8yXMezD81RIi7psMw1sANBNv23f6B9yj4OuOnW2W97dwy4yNKdI3dK+ODQF+GD8hmGBq8hIzysJnQg==",
+      "dependencies": [
+        "bp"
+      ],
+      "tarball": "http://registry.test/ep/-/ep-1.0.0.tgz"
+    }
+  },
+  "workspace": {
+    "packageJson": {
+      "dependencies": [
+        "npm:bp@~1.2.1",
+        "npm:cp@^1.2.1"
+      ]
+    }
+  }
+}

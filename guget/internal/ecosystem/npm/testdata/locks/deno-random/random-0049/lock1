@@ -1,0 +1,28 @@
+{
+  "version": "5",
+  "specifiers": {
+    "npm:ep@>=2.0.0": "2.0.0",
+    "npm:ip@^2.1.0": "2.1.0"
+  },
+  "npm": {
+    "ep@2.0.0": {
+      "integrity": "sha512-3AMuK09syT/yE1buA7wTUsJRRQxtHOVenodexAliqs8+bclKgmZYE83684GGWfsxIpGQpa3fML9YmpKpJ+Rsrw==",
+      "optionalDependencies": [
+        "ip"
+      ],
+      "tarball": "http://registry.test/ep/-/ep-2.0.0.tgz"
+    },
+    "ip@2.1.0": {
+      "integrity": "sha512-A2RFhjAqXSAU785KjrPVa4g+k/f0mlqMLkW2iIaWCmkTG/nnbfrCoURF7mtWcqgnBOOIu2SUOMZj0zUSE7sggQ==",
+      "tarball": "http://registry.test/ip/-/ip-2.1.0.tgz"
+    }
+  },
+  "workspace": {
+    "packageJson": {
+      "dependencies": [
+        "npm:ep@>=2.0.0",
+        "npm:ip@^2.1.0"
+      ]
+    }
+  }
+}

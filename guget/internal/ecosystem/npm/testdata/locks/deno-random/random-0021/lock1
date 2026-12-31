@@ -1,0 +1,19 @@
+{
+  "version": "5",
+  "specifiers": {
+    "npm:dp@2.0.0": "2.0.0"
+  },
+  "npm": {
+    "dp@2.0.0": {
+      "integrity": "sha512-Bwknw12nypPvfttGsG+SlXQtxn11xysPMF8fBdLIA3cMNJUnfLDoTVjP8u2xgiUNTrEb+zRC1Mw4MM4Waph+fg==",
+      "tarball": "http://registry.test/dp/-/dp-2.0.0.tgz"
+    }
+  },
+  "workspace": {
+    "packageJson": {
+      "dependencies": [
+        "npm:dp@2.0.0"
+      ]
+    }
+  }
+}

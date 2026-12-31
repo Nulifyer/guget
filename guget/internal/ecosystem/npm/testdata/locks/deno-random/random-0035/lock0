@@ -1,0 +1,50 @@
+{
+  "version": "5",
+  "specifiers": {
+    "npm:ap@^2.1.0": "2.1.0_dp@3.0.0",
+    "npm:cp@*": "1.2.0_dp@3.0.0",
+    "npm:ep@1.0.0": "1.0.0_dp@3.0.0"
+  },
+  "npm": {
+    "ap@2.1.0_dp@3.0.0": {
+      "integrity": "sha512-GQeqRhZB0+z7/JldiwwRFr58c3ClQcEYLUy6/X8jwHlfxKP12VkOvc56GIozWUdUKzjOV8CuOwvMmbVLsbBWQA==",
+      "dependencies": [
+        "ep"
+      ],
+      "optionalDependencies": [
+        "dp"
+      ],
+      "tarball": "http://registry.test/ap/-/ap-2.1.0.tgz"
+    },
+    "cp@1.2.0_dp@3.0.0": {
+      "integrity": "sha512-J+CGeU43unimGRqREsPzVf7EJhMK7K2Uf2i3CZvzWpslQ+g0s1HNVzstg6CntUSmtQIlifBX+w9pI2hyfmpWnw==",
+      "dependencies": [
+        "dp"
+      ],
+      "optionalPeers": [
+        "dp"
+      ],
+      "tarball": "http://registry.test/cp/-/cp-1.2.0.tgz"
+    },
+    "dp@3.0.0": {
+      "integrity": "sha512-u1x4mzCtMlaukuc5/wtzLTCinx5rkbgIM5pMd+OKqUkdbIDpX/w1rEjGrWkjQDhrPHxV+2LrRmPQDvfzZbeumw==",
+      "tarball": "http://registry.test/dp/-/dp-3.0.0.tgz"
+    },
+    "ep@1.0.0_dp@3.0.0": {
+      "integrity": "sha512-1hLBfEi+O/xzwlAUge94VmN2Nw25EQcEx006gxCdV9ORqMoHxM3tY887U9hwze/XxVI+u+FAJ3hVbGIWJU0S0A==",
+      "dependencies": [
+        "ap"
+      ],
+      "tarball": "http://registry.test/ep/-/ep-1.0.0.tgz"
+    }
+  },
+  "workspace": {
+    "packageJson": {
+      "dependencies": [
+        "npm:ap@^2.1.0",
+        "npm:cp@*",
+        "npm:ep@1.0.0"
+      ]
+    }
+  }
+}

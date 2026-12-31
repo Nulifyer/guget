@@ -832,7 +832,9 @@ Guget leaves `deno.lock` to the restore when:
   `importMap`, its imports differ from the lock, or both `deno.json` and
   `deno.jsonc` exist;
 - the edit makes deno resolve again an `npm:` package that `package.json`
-  does not name, one a jsr package needs, or a package's peers.
+  does not name, or one a jsr package needs;
+- a case where deno's own resolution order decides which peers a package
+  gets.
 
 Where one version of a package suits every requirement after the edit, deno
 moves them all to it, also those locked at a higher version. Guget does the

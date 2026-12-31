@@ -157,7 +157,7 @@ func runTool(t *testing.T, tool, dir, registry string, sc lockScenario, stage in
 	t.Helper()
 	cache := filepath.Join(os.TempDir(), "guget-oracle-corepack")
 	os.MkdirAll(cache, 0o755)
-	argv := []string{"run", "--rm", "--network=host", "-v", dir + ":/w:Z", "-w", "/w"}
+	argv := []string{"run", "--rm", "--pull=never", "--network=host", "-v", dir + ":/w:Z", "-w", "/w"}
 	var cmd []string
 	kind := tool
 	if strings.HasPrefix(tool, "berry") {

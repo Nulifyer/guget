@@ -27,7 +27,7 @@ func decodePackument(data []byte) (*packument, error) {
 
 var (
 	docFields     = []string{"name", "dist-tags", "versions", "time", "description", "license", "homepage", "repository", "author", "maintainers"}
-	versionFields = []string{"deprecated", "dependencies", "optionalDependencies", "peerDependencies", "peerDependenciesMeta", "engines", "description", "license", "homepage", "repository", "author"}
+	versionFields = []string{"deprecated", "dependencies", "optionalDependencies", "peerDependencies", "peerDependenciesMeta", "bundleDependencies", "bundledDependencies", "engines", "description", "license", "homepage", "repository", "author"}
 )
 
 // docScan scans one valid JSON document.
@@ -132,6 +132,10 @@ func (s *docScan) version(v *packumentVersion) bool {
 			v.PeerDependencies = lazyStrings(s.keep(s.value()))
 		case "peerDependenciesMeta":
 			return json.Unmarshal(s.value(), &v.PeerDependenciesMeta) == nil
+		case "bundleDependencies":
+			v.BundleDependencies = s.keep(s.value())
+		case "bundledDependencies":
+			v.BundledDependencies = s.keep(s.value())
 		case "engines":
 			v.Engines = s.keep(s.value())
 		case "description":

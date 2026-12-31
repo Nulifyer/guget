@@ -1,0 +1,26 @@
+{
+  "version": "5",
+  "specifiers": {
+    "npm:cp@1": "1.0.0"
+  },
+  "npm": {
+    "@s/ap@1.0.0": {
+      "integrity": "sha512-1no/BDg1G+bQvK/ImRBm1pQpNA59BABDo41RMYKI2T0LHC2gjmkm4tF2PvgK5r7yFHofsXCM1DSd6FNkp7LuYw==",
+      "tarball": "http://registry.test/@s/ap/-/ap-1.0.0.tgz"
+    },
+    "cp@1.0.0": {
+      "integrity": "sha512-hFf5pihAvZngaQ2sIx2IKWWSRVHy52miH8IQqoPHx5rJcHDr4yc4et3rABsADm9CTxrdmlrvFjGRAaun0LMCow==",
+      "dependencies": [
+        "@s/ap"
+      ],
+      "tarball": "http://registry.test/cp/-/cp-1.0.0.tgz"
+    }
+  },
+  "workspace": {
+    "packageJson": {
+      "dependencies": [
+        "npm:cp@1"
+      ]
+    }
+  }
+}

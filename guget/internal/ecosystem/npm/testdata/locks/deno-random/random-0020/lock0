@@ -1,0 +1,78 @@
+{
+  "version": "5",
+  "specifiers": {
+    "npm:@s/dp@1.1": "1.1.0_@s+ap@1.1.0",
+    "npm:bp@^1.1.0": "1.1.0",
+    "npm:ep@1.0": "1.0.0",
+    "npm:ip@^1.2.1": "1.2.1_bp@1.1.0_@s+ap@1.1.0",
+    "npm:jp@3": "3.0.0"
+  },
+  "npm": {
+    "@s/ap@1.1.0": {
+      "integrity": "sha512-IuFjG8SClA+pQjra43vl44EX5sWzggPP4yVlvhcZ9ioPnRYn60rPNwzn65o0jkUgaPrbJ3S+oiAev0PFq8LonA==",
+      "dependencies": [
+        "@s/dp@1.2.1_@s+ap@1.1.0",
+        "@s/fp",
+        "bp"
+      ],
+      "tarball": "http://registry.test/@s/ap/-/ap-1.1.0.tgz"
+    },
+    "@s/dp@1.1.0_@s+ap@1.1.0": {
+      "integrity": "sha512-oGMKxsROZisgildFBT6TXeddodOZahxxefKO2h23Fggrs2kIQ4g+4dk1umzlLuvM3oZF0PqARQefHSJGl7CstQ==",
+      "dependencies": [
+        "gp"
+      ],
+      "tarball": "http://registry.test/@s/dp/-/dp-1.1.0.tgz"
+    },
+    "@s/dp@1.2.1_@s+ap@1.1.0": {
+      "integrity": "sha512-3U8wN37hsWneYmAakPA9sDbjFXZIrlf5ns3FtecV0l7PRIMKkNtsXHC6zeagabzGieqpxkbN08Jkr/tGM++WhA==",
+      "dependencies": [
+        "gp"
+      ],
+      "tarball": "http://registry.test/@s/dp/-/dp-1.2.1.tgz"
+    },
+    "@s/fp@2.1.0": {
+      "integrity": "sha512-gXaPStjObg0qlDYTrF0yAJI4arOHME/M1qQvJmt9ljXKXY6DoXcNbMoOqqeZK41PryAKexU61wRaW+n5EjEdMA==",
+      "tarball": "http://registry.test/@s/fp/-/fp-2.1.0.tgz"
+    },
+    "bp@1.1.0": {
+      "integrity": "sha512-MaUTSEB60L+WRxLLywKrioZdsEhKlLfYWa8nANO4d87PTDQPavNpXVe/7MUfxo9czWaZPUipXwOCik8KAsmFOA==",
+      "tarball": "http://registry.test/bp/-/bp-1.1.0.tgz"
+    },
+    "ep@1.0.0": {
+      "integrity": "sha512-9itlr/WUd797pFJtAxzJqMo21fN0MvHBpGK0cq3+ynYIWyrIBMOqS06kd4D+yK6BJLGqxdLupZKI0UukenSqUw==",
+      "tarball": "http://registry.test/ep/-/ep-1.0.0.tgz"
+    },
+    "gp@3.0.0_@s+ap@1.1.0": {
+      "integrity": "sha512-xDhpTwiHFaPpYyzu9ceMYel/HiTum0k11CSt7d5qY82VeXxE+jZdggChUevxpHrT7jsAlR84uChTMAqFN0uIxw==",
+      "dependencies": [
+        "@s/ap",
+        "bp"
+      ],
+      "tarball": "http://registry.test/gp/-/gp-3.0.0.tgz"
+    },
+    "ip@1.2.1_bp@1.1.0_@s+ap@1.1.0": {
+      "integrity": "sha512-W1sACFH3EzZF6f6hyNkbv7cfY/3IBu3sWbGs9S9VRoJxVsQgX4sVZdEBflF+wPMf/XbVu6rf0mKXRBqHXIr9aQ==",
+      "dependencies": [
+        "@s/dp@1.1.0_@s+ap@1.1.0",
+        "bp"
+      ],
+      "tarball": "http://registry.test/ip/-/ip-1.2.1.tgz"
+    },
+    "jp@3.0.0": {
+      "integrity": "sha512-U9nIaJQ3O7Cd8UJL14qfUML8a7clnvpW42Jp5PjDc11UmThf0NegZfwyl2ue1B9bocwTMLEG8z7vfmUHmPD31Q==",
+      "tarball": "http://registry.test/jp/-/jp-3.0.0.tgz"
+    }
+  },
+  "workspace": {
+    "packageJson": {
+      "dependencies": [
+        "npm:@s/dp@1.1",
+        "npm:bp@^1.1.0",
+        "npm:ep@1.0",
+        "npm:ip@^1.2.1",
+        "npm:jp@3"
+      ]
+    }
+  }
+}

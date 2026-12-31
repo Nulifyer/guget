@@ -1,0 +1,66 @@
+{
+  "version": "5",
+  "specifiers": {
+    "npm:@s/mp@1": "1.0.0",
+    "npm:ap@*": "2.1.0_np@2.1.0_jp@1.2.1",
+    "npm:gp@1.0.0 || 1.0.0": "1.0.0",
+    "npm:jp@1.2.1 || 1.2.1": "1.2.1_@s+mp@1.0.0",
+    "npm:np@^2.1.0": "2.1.0_jp@1.2.1"
+  },
+  "npm": {
+    "@s/mp@1.0.0": {
+      "integrity": "sha512-HfEioVQLleiX+RfhROu2jsprnGv9tjVf70Oeo1MOb409ozzCCTyMjjh7ifXirYVnH28ZfxPJ33STnu1ec3oeGQ==",
+      "tarball": "http://registry.test/@s/mp/-/mp-1.0.0.tgz"
+    },
+    "ap@2.1.0_np@2.1.0_jp@1.2.1": {
+      "integrity": "sha512-7aa2gNIMwbwiRcxCu5GWmb00Vhghc817yntqefgxy87PhwGop75KoXKAxJDLO++adHCEjXZpEPaHy33P5DirJg==",
+      "dependencies": [
+        "gp",
+        "np"
+      ],
+      "tarball": "http://registry.test/ap/-/ap-2.1.0.tgz"
+    },
+    "ep@3.0.0_jp@1.2.1": {
+      "integrity": "sha512-zIRq47TDNbQE3q6Zn0fTa4eGyUYvttdiqJAxooHYbgnAte0wRFT1KRrJ1hkumHrY/Cbs8rYVek9x6ZcS0nrdCw==",
+      "dependencies": [
+        "@s/mp",
+        "jp",
+        "np"
+      ],
+      "tarball": "http://registry.test/ep/-/ep-3.0.0.tgz"
+    },
+    "gp@1.0.0": {
+      "integrity": "sha512-uz0nxIlNQxBXqEh9z1vjZlkJ9V9ZdnWUvKiKnTm8d7VYV17UlNorUy6WvWYGEg8s3yFY369pdwxLt7hCpG2bbA==",
+      "tarball": "http://registry.test/gp/-/gp-1.0.0.tgz"
+    },
+    "jp@1.2.1_@s+mp@1.0.0": {
+      "integrity": "sha512-lEiG0bV3TqOSQOrgMThKG/+psirZLpe0fxJu5MNyQ26AXuI+rul/cgEx85M7UFHKqzZWxZ+huLve5wgRe34ceQ==",
+      "dependencies": [
+        "@s/mp",
+        "np"
+      ],
+      "optionalPeers": [
+        "@s/mp"
+      ],
+      "tarball": "http://registry.test/jp/-/jp-1.2.1.tgz"
+    },
+    "np@2.1.0_jp@1.2.1": {
+      "integrity": "sha512-orxoCOjIOjS/yGJES00cxeJqyAshperYsexUn5JpfteWcdoHGOo/uzvaV7TZtlqF6fDsEgq09g+qFYtTYyTxUA==",
+      "dependencies": [
+        "ep"
+      ],
+      "tarball": "http://registry.test/np/-/np-2.1.0.tgz"
+    }
+  },
+  "workspace": {
+    "packageJson": {
+      "dependencies": [
+        "npm:@s/mp@1",
+        "npm:ap@*",
+        "npm:gp@1.0.0 || 1.0.0",
+        "npm:jp@1.2.1 || 1.2.1",
+        "npm:np@^2.1.0"
+      ]
+    }
+  }
+}

@@ -1,0 +1,19 @@
+{
+  "version": "5",
+  "specifiers": {
+    "npm:fp@2": "2.1.0"
+  },
+  "npm": {
+    "fp@2.1.0": {
+      "integrity": "sha512-2VsMgJTt+4PtorQhfsws7rGlZnkZlP0qs3Lxy4aGXCRdJi8tDVgqU8UrfB6jXABjwU7c/8bK0Ykrc+f/Att0iA==",
+      "tarball": "http://registry.test/fp/-/fp-2.1.0.tgz"
+    }
+  },
+  "workspace": {
+    "packageJson": {
+      "dependencies": [
+        "npm:fp@2"
+      ]
+    }
+  }
+}

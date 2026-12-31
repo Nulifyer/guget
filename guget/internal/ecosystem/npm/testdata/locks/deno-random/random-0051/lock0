@@ -1,0 +1,70 @@
+{
+  "version": "5",
+  "specifiers": {
+    "npm:ap@1.1": "1.1.0",
+    "npm:cp@^1.2.0": "1.2.0_fp@1.2.1",
+    "npm:ep@^1.1.0": "1.1.0",
+    "npm:fp@1.2.1": "1.2.1"
+  },
+  "npm": {
+    "ap@1.1.0": {
+      "integrity": "sha512-2insjXe8Q97dHXlRyJpRvHZRJBC0aIQnSZRd4a4Ns6eYW4r19UW1hWu4E8+Tt3apcHs0KM0w2qTdO1UitYm9fg==",
+      "dependencies": [
+        "hp@1.2.1"
+      ],
+      "tarball": "http://registry.test/ap/-/ap-1.1.0.tgz"
+    },
+    "bp@1.1.0": {
+      "integrity": "sha512-6YIvfFTxB+Q9sFRJ3Ley3OhDKGSj8KsobdRq/yQ4Aiq+L2s2a7TuXcFx9LmIXedces0mgKoSpyi/tBVdPBGNSQ==",
+      "tarball": "http://registry.test/bp/-/bp-1.1.0.tgz"
+    },
+    "cp@1.2.0_fp@1.2.1": {
+      "integrity": "sha512-OQKk6Ss9s8ilDxDu6huQ5AnFfSfUgtbPUz/Y1PEBVVDlBW9q6zkhpxW8sk285iQTqiiNuc3KmG9yf+XjsG4qWw==",
+      "dependencies": [
+        "fp"
+      ],
+      "optionalPeers": [
+        "fp"
+      ],
+      "tarball": "http://registry.test/cp/-/cp-1.2.0.tgz"
+    },
+    "ep@1.1.0": {
+      "integrity": "sha512-LDp6UWMV2G8kmUESjvnbNMwnzh24XvX6m+J15Vy9pUN0Tt6H8sxQY9NrU0mMaoi83MCDlzVs3u6lkLfsb09bxQ==",
+      "tarball": "http://registry.test/ep/-/ep-1.1.0.tgz"
+    },
+    "fp@1.2.1": {
+      "integrity": "sha512-a1EsZzCU3HTm+L3uw1PCyRVMm5NxYAqVDlVjV9at0Nu+1p1ay7rFGUvQC7uZ9jXb5dl5ZiqWhKQzSrNv0yC7jg==",
+      "dependencies": [
+        "hp@3.0.0"
+      ],
+      "optionalDependencies": [
+        "bp"
+      ],
+      "tarball": "http://registry.test/fp/-/fp-1.2.1.tgz"
+    },
+    "hp@1.2.1": {
+      "integrity": "sha512-HMgi0y8nQOirlPtz7eQx0Z/H6ziXbCN7FqPlFx+A4FVW/19dmE0bcjrAkPbztcw+s9rrW7J9KWrQn8EMdzQNDw==",
+      "dependencies": [
+        "ap"
+      ],
+      "optionalDependencies": [
+        "bp"
+      ],
+      "tarball": "http://registry.test/hp/-/hp-1.2.1.tgz"
+    },
+    "hp@3.0.0": {
+      "integrity": "sha512-EISzyugTZ6vxKcx82u0aNXtOeqLscGK9GbVhOAHDGYKSqnvxL3nnYEesxdEgz64YgCPP0iyd3zLMgBwfWYp+Rg==",
+      "tarball": "http://registry.test/hp/-/hp-3.0.0.tgz"
+    }
+  },
+  "workspace": {
+    "packageJson": {
+      "dependencies": [
+        "npm:ap@1.1",
+        "npm:cp@^1.2.0",
+        "npm:ep@^1.1.0",
+        "npm:fp@1.2.1"
+      ]
+    }
+  }
+}

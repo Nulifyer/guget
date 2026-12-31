@@ -102,6 +102,10 @@ type packumentVersion struct {
 	PeerDependenciesMeta map[string]struct {
 		Optional bool `json:"optional"`
 	} `json:"peerDependenciesMeta"`
+	// BundleDependencies and BundledDependencies name the dependencies the
+	// tarball has inside it.
+	BundleDependencies  json.RawMessage `json:"bundleDependencies"`
+	BundledDependencies json.RawMessage `json:"bundledDependencies"`
 	// Engines is the version's engines field; both document forms carry
 	// it.
 	Engines     json.RawMessage `json:"engines"`

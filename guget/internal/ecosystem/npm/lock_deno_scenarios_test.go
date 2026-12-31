@@ -345,6 +345,38 @@ const denoPeerDeps = `"r":"^1.0.0","rd":"^1.0.0","plug":"^1.0.0","pd":"^1.0.0"`
 
 var denoPeerProbes = []lockScenario{
 	{
+		// Deno 2.9 holds a version back for a day.
+		name: "young-versions-are-held-back",
+		registry: []fakePkg{
+			fpkg("a", rel("1.0.0", 0), rel("1.1.0", 0).with("b", "^1.0.0"), rel("1.2.0", 0).young()),
+			fpkg("b", rel("1.0.0", 0), rel("1.1.0", 0).young()),
+		},
+		files: map[string]string{"package.json": pkgJSON(`"dependencies":{"a":"1.0.0"}`)},
+		after: map[string]string{"package.json": pkgJSON(`"dependencies":{"a":"^1.1.0"}`)},
+	},
+	{
+		name: "young-versions-excluded",
+		registry: []fakePkg{
+			fpkg("a", rel("1.0.0", 0), rel("1.1.0", 0).with("b", "^1.0.0"), rel("1.2.0", 0).with("b", "^1.0.0").young()),
+			fpkg("b", rel("1.0.0", 0), rel("1.1.0", 0).young()),
+		},
+		files: map[string]string{
+			"package.json": pkgJSON(`"dependencies":{"a":"1.0.0"}`),
+			"deno.json":    `{"minimumDependencyAge":{"age":"P2D","exclude":["npm:a"]}}` + "\n",
+		},
+		after: map[string]string{"package.json": pkgJSON(`"dependencies":{"a":"^1.1.0"}`)},
+	},
+	{
+		name: "bundled-and-deprecated-without-a-text",
+		registry: []fakePkg{
+			fpkg("a", rel("1.0.0", 0), fakeRelease{v: "1.1.0", deps: map[string]string{"b": "^1.0.0", "c": "^1.0.0"}, extra: map[string]any{"bundleDependencies": []string{"b"}, "deprecated": ""}}),
+			fpkg("b", rel("1.0.0", 0)),
+			fpkg("c", rel("1.0.0", 0)),
+		},
+		files: map[string]string{"package.json": pkgJSON(`"dependencies":{"a":"1.0.0"}`)},
+		after: map[string]string{"package.json": pkgJSON(`"dependencies":{"a":"^1.1.0"}`)},
+	},
+	{
 		name:     "peers-untouched-edit",
 		registry: denoPeerRegistry,
 		files:    map[string]string{"package.json": pkgJSON(`"dependencies":{` + denoPeerDeps + `,"a":"^1.0.0"}`)},

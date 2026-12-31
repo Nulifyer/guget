@@ -1,0 +1,69 @@
+{
+  "version": "5",
+  "specifiers": {
+    "npm:@s/lp@^2.1.0-rc.1": "2.1.0-rc.1",
+    "npm:hp@*": "2.0.0_ep@3.0.0"
+  },
+  "npm": {
+    "@s/lp@1.1.0": {
+      "integrity": "sha512-4ECt+E/g7NqxPKGy6YLcFUnGZmzWZOK7EHADoW3J3lEg8jT3j6D+LS4hfCslvg8Mi9/lVf8GtNsisb/Qbq4NDw==",
+      "dependencies": [
+        "dp"
+      ],
+      "optionalDependencies": [
+        "cp"
+      ],
+      "tarball": "http://registry.test/@s/lp/-/lp-1.1.0.tgz"
+    },
+    "@s/lp@2.1.0-rc.1": {
+      "integrity": "sha512-RHcugd+jNB5b/4BRCuCZv1NJZOAvb2+FWAAjMCH0zUgj1CdPQzQ17P1acMsWZ1r1G7ZxjJB3da569zpJIs/dwA==",
+      "optionalDependencies": [
+        "mp"
+      ],
+      "tarball": "http://registry.test/@s/lp/-/lp-2.1.0-rc.1.tgz"
+    },
+    "cp@1.0.0": {
+      "integrity": "sha512-+1f8DD1IQZbmh0fcTjwDzxpD4RK982JfLc2Pw86Y9TamdO78iaEalBB4VCN4ImqZQqYpUutpjK4bNTsnk2oRlQ==",
+      "tarball": "http://registry.test/cp/-/cp-1.0.0.tgz"
+    },
+    "dp@1.0.0": {
+      "integrity": "sha512-aQCOJbnKe+Tib/hiIQMRZpOSwySbwQZr8ijdFnndiwjVz50Q2TBI6RdTzngBsTP7XPBCAfW0yoDHpw4H7Vmqxg==",
+      "dependencies": [
+        "@s/lp@1.1.0",
+        "gp"
+      ],
+      "tarball": "http://registry.test/dp/-/dp-1.0.0.tgz"
+    },
+    "ep@3.0.0": {
+      "integrity": "sha512-8/RWUd9RGOk7LcPWu3+wVh24VAxMIrEoOUSlqxeFON/2x5XGONeccQuzoFRNKLzWx9KZ2lbP28egSDH5Xw78tw==",
+      "optionalDependencies": [
+        "dp"
+      ],
+      "tarball": "http://registry.test/ep/-/ep-3.0.0.tgz"
+    },
+    "gp@1.1.0": {
+      "integrity": "sha512-W4iGxzfdjpn1PfjYBMvb4HAiBIfaL/EC0S/SxHLkb24/pksFnbLz/veaFKYsohZE3q2n0/mTaT9uP0KKihS6bQ==",
+      "tarball": "http://registry.test/gp/-/gp-1.1.0.tgz"
+    },
+    "hp@2.0.0_ep@3.0.0": {
+      "integrity": "sha512-09wM/gj3feGB0V9jSgwVbLuS9Tsrw2KrEo5dZfXSMhoVMkPxz3105yzSFAHdz11vPhM9swLnde2kheUNsxgDng==",
+      "dependencies": [
+        "dp",
+        "ep"
+      ],
+      "tarball": "http://registry.test/hp/-/hp-2.0.0.tgz"
+    },
+    "mp@1.2.1": {
+      "integrity": "sha512-HycqqopYC+vliZNZhnjKRTvtbGyhsrQZbkmhh3hXtAylUP5l0/N0sHEOCtJkw7TeCapHYLAaxnuvmM4th49s6A==",
+      "tarball": "http://registry.test/mp/-/mp-1.2.1.tgz"
+    }
+  },
+  "workspace": {
+    "packageJson": {
+      "dependencies": [
+        "npm:@s/lp@^2.1.0-rc.1",
+        "npm:hp@*"
+      ]
+    }
+  }
+}

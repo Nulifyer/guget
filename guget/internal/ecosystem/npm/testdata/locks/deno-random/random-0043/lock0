@@ -1,0 +1,35 @@
+{
+  "version": "5",
+  "specifiers": {
+    "npm:bp@1": "1.0.0",
+    "npm:ep@1.0": "1.0.0"
+  },
+  "npm": {
+    "bp@1.0.0": {
+      "integrity": "sha512-UQe+/N2weu06ERfbguFll/Zce/07im7drpxUHMVtx6BS5ZavEx0OVk80Oer2Tggt8TlfCe/Ruf792XROJlUKkg==",
+      "dependencies": [
+        "lp"
+      ],
+      "tarball": "http://registry.test/bp/-/bp-1.0.0.tgz"
+    },
+    "ep@1.0.0": {
+      "integrity": "sha512-8CcrGBn8R1hDjvJQRB/O3iDdLHVbcCNN+JJ4v0W+T/M8Wb9ZaqJNovyrjTEgOiRwctyNoCKtsNs3THb7kNdphw==",
+      "tarball": "http://registry.test/ep/-/ep-1.0.0.tgz"
+    },
+    "lp@2.1.0_bp@1.0.0": {
+      "integrity": "sha512-mYtB5lycnIUM2U6FWLq45rZI1XKydPVW2ZV/+jtaQ6yNW8sSuXKDMkcGlLQzD9MeSOIOhpgwjLmy/YoC7FIKKw==",
+      "dependencies": [
+        "bp"
+      ],
+      "tarball": "http://registry.test/lp/-/lp-2.1.0.tgz"
+    }
+  },
+  "workspace": {
+    "packageJson": {
+      "dependencies": [
+        "npm:bp@1",
+        "npm:ep@1.0"
+      ]
+    }
+  }
+}
