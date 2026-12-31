@@ -1,11 +1,17 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
+	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
+
+	"github.com/nulifyer/guget/internal/ecosystem"
+	"github.com/nulifyer/guget/internal/ecosystem/nuget/msbuild"
 )
 
 // useNPMDirs is a workspace of npm projects in dirs, each with left-pad.
@@ -37,6 +43,42 @@ func manifestsWith(t *testing.T, root, text string, dirs ...string) string {
 	return strings.Join(out, " ")
 }
 
+// LibMan's CDNs serve npm's packages, so a libman.json takes a name of
+// npm's form where no package.json does, also beside .NET projects.
+func TestAddTakesNPMNamesToLibMan(t *testing.T) {
+	isolateNuGetUser(t)
+	dir := t.TempDir()
+	npm, cargo, libman := ecosystem.NPM, ecosystem.Cargo, ecosystem.LibMan
+	for _, tc := range []struct {
+		others []ecosystem.ID
+		at     string // the directory of others
+		want   ecosystem.ID
+	}{
+		{[]ecosystem.ID{libman}, "", libman},
+		{[]ecosystem.ID{libman}, "web", libman},
+		{[]ecosystem.ID{libman, cargo}, "web", libman},
+		{[]ecosystem.ID{libman, npm}, "web", npm},
+		{[]ecosystem.ID{cargo}, "web", ""},
+		{nil, "", ""},
+	} {
+		var others []*ecoProject
+		for _, id := range tc.others {
+			others = append(others, &ecoProject{adapter: &fakeManager{}, project: ecosystem.Project{Ecosystem: id, Manifest: filepath.Join(dir, tc.at, string(id), "manifest")}})
+		}
+		snapshot := &workspaceSnapshot{ProjectDir: dir, ParsedProjects: []*msbuild.ParsedProject{{FilePath: filepath.Join(dir, "A.csproj")}}}
+		r := &cliRuntime{stdin: strings.NewReader(""), stdout: io.Discard, stderr: io.Discard}
+		inv := &cliInvocation{runtime: r, args: cliArgs{positionals: []string{"@contoso/ui"}}}
+		got, code := r.addTargets(context.Background(), inv, &planDocument{Workspace: dir}, cliEcosystemScope{}, others, snapshot, nil, nil)
+		want := []string{filepath.Join(dir, tc.at, string(tc.want), "manifest")}
+		if tc.want == "" {
+			want = nil
+		}
+		if !slices.Equal(got, want) || (code == ExitRefused) != (want == nil) {
+			t.Errorf("with %v in %q: code %d, %q, want %q: %s", tc.others, tc.at, code, got, want, inv.failure)
+		}
+	}
+}
+
 // add without --file writes to the project in the workspace directory, or
 // to the only one below it, and otherwise lists the choices.
 func TestAddFindsItsProject(t *testing.T) {
@@ -56,17 +98,30 @@ func TestAddFindsItsProject(t *testing.T) {
 			code, _, stderr := runHermetic(t, "add", "is-odd", "--project", root)
 			want := ExitSuccess
 			if tc.says != "" {
-				want = ExitUsage
+				want = ExitRefused
 			}
 			if got := manifestsWith(t, root, "is-odd", tc.dirs...); code != want || got != tc.want || !strings.Contains(stderr, tc.says) {
 				t.Errorf("code %d, added to %q, want %d %q: %s", code, got, want, tc.want, stderr)
 			}
 		})
 	}
+	// Whoever cannot answer reads every choice in the document.
+	t.Run("several below, as data", func(t *testing.T) {
+		dirs := []string{"a", "b", "c", "d", "e", "f", "g", "h", "i", "j", "k", "l"}
+		root := useNPMDirs(t, dirs...)
+		code, stdout, stderr := runHermetic(t, "add", "is-odd", "--project", root, "--format", "json")
+		var doc planDocument
+		if err := json.Unmarshal([]byte(stdout), &doc); err != nil {
+			t.Fatal(err)
+		}
+		if code != ExitRefused || len(doc.CouldTake) != len(dirs) || doc.CouldTake[11] != "l/package.json" || !strings.Contains(stderr, "j/package.json (+2 more)") {
+			t.Errorf("code %d, couldTake %q: %s", code, doc.CouldTake, stderr)
+		}
+	})
 	t.Run("two ecosystems here", func(t *testing.T) {
 		root := useNPMDirs(t, ".")
 		writeCLIProject(t, root, ".", `<Project Sdk="Microsoft.NET.Sdk"><PropertyGroup><TargetFramework>net8.0</TargetFramework></PropertyGroup></Project>`)
-		if code, _, stderr := runHermetic(t, "add", "is-odd", "--project", root); code != ExitUsage || !strings.Contains(stderr, "2 projects here") {
+		if code, _, stderr := runHermetic(t, "add", "is-odd", "--project", root); code != ExitRefused || !strings.Contains(stderr, "2 projects here") {
 			t.Errorf("code %d: %s", code, stderr)
 		}
 		if code, _, stderr := runHermetic(t, "add", "is-odd", "--project", root, "--ecosystem", "npm"); code != ExitSuccess || manifestsWith(t, root, "is-odd", ".") != "." {
@@ -83,7 +138,7 @@ func TestAddFindsItsProject(t *testing.T) {
 			code, _, stderr := runHermetic(t, append([]string{"add", "--project", root}, args...)...)
 			return code, stderr
 		}
-		if code, stderr := add("is-odd"); code != ExitUsage || !strings.Contains(stderr, "2 projects here could take is-odd; choose with --ecosystem or --file") {
+		if code, stderr := add("is-odd"); code != ExitRefused || !strings.Contains(stderr, "2 projects here could take is-odd; choose with --ecosystem or --file") {
 			t.Errorf("is-odd: code %d: %s", code, stderr)
 		}
 		if code, stderr := add("is-odd", "--ecosystem", "npm"); code != ExitSuccess || manifestsWith(t, root, "is-odd", ".") != "." {
@@ -123,9 +178,6 @@ func TestAddFindsItsProject(t *testing.T) {
 		useNuGetFeed(t, root, "Serilog")
 		if code, _, stderr := runHermetic(t, "add", "Serilog", "--version", "2.0.0", "--project", root); code != ExitSuccess || !strings.Contains(readFile(t, app), "Serilog") {
 			t.Errorf("code %d: %s", code, stderr)
-		}
-		if code, _, stderr := runHermetic(t, "add", "@acme/ui", "--project", root); code != ExitRefused || !strings.Contains(stderr, "no npm project here takes @acme/ui") {
-			t.Errorf("@acme/ui: code %d: %s", code, stderr)
 		}
 	})
 	t.Run("a name of an ecosystem that is not here", func(t *testing.T) {
@@ -320,7 +372,7 @@ func TestAddAsksWhichProject(t *testing.T) {
 		{"end of input", "", nil, ExitRefused, "", "nothing done"},
 		{"no such number", "2,4\n", nil, ExitUsage, "", "4 is not a number from 1 to 3"},
 		{"no number", "web\n", nil, ExitUsage, "", "web is not a number from 1 to 3"},
-		{"json", "2\n", []string{"--format", "json"}, ExitUsage, "", "choose with --file"},
+		{"json", "2\n", []string{"--format", "json"}, ExitRefused, "", "choose with --file"},
 		{"named", "", []string{"--file", "web"}, ExitSuccess, "web", ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

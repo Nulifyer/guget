@@ -84,8 +84,8 @@ func TestSearchCoversOneEcosystem(t *testing.T) {
 		stdout, says  string
 		npm, crates   int
 	}{
-		{"odd", "", []string{"--format", names}, ExitUsage, "", "choose with --ecosystem: npm, cargo", 0, 0},
-		{"odd", "1\n", []string{"--format", "json"}, ExitUsage, "", "choose with --ecosystem: npm, cargo", 0, 0},
+		{"odd", "", []string{"--format", names}, ExitRefused, "", "choose with --ecosystem: npm, cargo", 0, 0},
+		{"odd", "1\n", []string{"--format", "json"}, ExitRefused, `"couldSearch":["npm","cargo"]`, "choose with --ecosystem: npm, cargo", 0, 0},
 		{"odd", "1\n", []string{"--format", names}, ExitSuccess, "odd\nis-odd\n", "2  cargo", 1, 0},
 		{"odd", "2\n", []string{"--format", names}, ExitSuccess, "odd-rs\n", "1  npm", 0, 1},
 		{"odd", "1,2\n", []string{"--format", names}, ExitUsage, "", "one number", 0, 0},
@@ -100,7 +100,7 @@ func TestSearchCoversOneEcosystem(t *testing.T) {
 			runtime = answerOnTerminal(t, tc.answer)
 		}
 		code, stdout, stderr := runCLIWith(t, runtime, append([]string{"search", tc.query, "--project", root}, tc.args...)...)
-		if code != tc.code || tc.code == ExitSuccess && stdout != tc.stdout || !strings.Contains(stderr, tc.says) || npm.searched != tc.npm || crates.searched != tc.crates {
+		if code != tc.code || tc.code == ExitSuccess && stdout != tc.stdout || tc.code != ExitSuccess && !strings.Contains(strings.Join(strings.Fields(stdout), ""), tc.stdout) || !strings.Contains(stderr, tc.says) || npm.searched != tc.npm || crates.searched != tc.crates {
 			t.Errorf("search %s %v, answer %q: code %d, %q, npm %d, cargo %d: %s", tc.query, tc.args, tc.answer, code, stdout, npm.searched, crates.searched, stderr)
 		}
 	}
@@ -145,10 +145,15 @@ func TestSearchEcosystem(t *testing.T) {
 		{"@contoso/ui", "A.csproj", []ecosystem.ID{npm}, "web", npm},
 		{"@contoso/ui", "", []ecosystem.ID{cargo}, "web", refuse},
 		{"@contoso/ui", "", []ecosystem.ID{libman}, "web", libman},
+		{"@contoso/ui", "A.csproj", []ecosystem.ID{libman}, "", libman},
+		{"@contoso/ui", "src/A.csproj", []ecosystem.ID{libman, cargo}, "web", libman},
+		{"@contoso/ui", "A.csproj", []ecosystem.ID{libman, npm}, "", npm},
 		{"packageid:A.B", "", nil, "web", ecosystem.NuGet},
 		{"packageid:A.B", "", []ecosystem.ID{cargo}, "web", refuse},
 		{"packageid:A.B", "src/A.csproj", []ecosystem.ID{npm}, "web", ecosystem.NuGet},
-		{"example.com/a", "A.csproj", nil, "web", ecosystem.NuGet},
+		{"example.com/a", "A.csproj", nil, "web", refuse},
+		{"com.corp:lib", "A.csproj", nil, "web", refuse},
+		{"com.corp:lib", "A.csproj", []ecosystem.ID{libman}, "", refuse},
 		{"example.com/a", "A.csproj", []ecosystem.ID{npm}, "web", refuse},
 		{"example.com/a", "A.csproj", []ecosystem.ID{golang}, "web", golang},
 		{"example.com/a", "", []ecosystem.ID{cargo}, "web", refuse},
@@ -159,11 +164,12 @@ func TestSearchEcosystem(t *testing.T) {
 		}
 		r := &cliRuntime{stdin: strings.NewReader(""), stdout: io.Discard, stderr: io.Discard}
 		inv := &cliInvocation{runtime: r, args: cliArgs{positionals: []string{tc.query}}}
-		got, code := r.searchEcosystem(context.Background(), inv, cliEcosystemScope{}, project(tc.dotnet), others)
-		switch code {
-		case ExitUsage:
+		doc := &searchDocument{}
+		got, code := r.searchEcosystem(context.Background(), inv, doc, cliEcosystemScope{}, project(tc.dotnet), others)
+		switch {
+		case len(doc.CouldSearch) > 0:
 			got = ask
-		case ExitRefused:
+		case code == ExitRefused:
 			got = refuse
 		}
 		if got != tc.want {

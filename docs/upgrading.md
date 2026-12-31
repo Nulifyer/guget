@@ -29,7 +29,12 @@ time](cli.md#search-configured-sources). It searches NuGet as before when only
 .NET projects are found, or when the workspace directory itself has a .NET
 project and no other. In a
 script for a repository with other projects too, pass `--ecosystem nuget`: when
-several ecosystems could be meant, `search` asks, or exits 1 with no terminal.
+several ecosystems could be meant, `search` asks, or exits 4 with no terminal.
+
+A query in another ecosystem's form, such as `@scope/name`, `group:artifact`,
+or `example.com/mod`, is no longer sent to the NuGet sources. `search` exits 4
+when the workspace has no project of that ecosystem. `--ecosystem nuget` sends
+it to NuGet all the same.
 
 ## The `--latest-stable` flag is gone
 

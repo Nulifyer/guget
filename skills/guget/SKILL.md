@@ -29,7 +29,7 @@ guget restore --project W
 ```
 
 - Default scope: every project under `--project`. `--file F` (repeatable) narrows; F = project name from `list`, folder, or manifest path relative to `--project`. Name in several folders: exit 1 with paths.
-- `add`: project in `--project` itself, else only one below; several, or root manifest over projects of other ecosystems = exit 1 listing choices; then `--ecosystem` or `--file`.
+- `add`: project in `--project` itself, else only one below; several, or root manifest over projects of other ecosystems = exit 4 + `couldTake`; then `--ecosystem` or `--file`. `search` over several ecosystems: exit 4 + `couldSearch`; then `--ecosystem`.
 - `remove` from several projects: exit 4 + `removesFrom`; `--all` = yes to all, `--file` = choose. Asked for one project only: `--file`.
 - `update`/`remove --kind SECTION`: that section only. `remove` of a package in several sections of one project: exit 4 + `removesFromSections`.
 - No version flag: `add`/`update` write update target, newest stable version project's frameworks or platform can use. User gave exact version: `--version`.

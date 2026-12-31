@@ -41,9 +41,10 @@ func (inv *cliInvocation) defaultScope() error {
 // A package.json or the like at the root of a repository with projects of
 // other ecosystems does not say which is meant: the name may be another
 // registry's, or private to one. A .NET project file does, as it is never
-// there only for a repository's tools. When that does not leave one
-// manifest, it asks which, as the TUI does, or refuses and lists them when
-// nobody can answer. A manifest it cannot read, of unread, in the workspace
+// there only for a repository's tools. A name of npm's form is LibMan's too
+// where no npm project is. When that does not leave one manifest, it asks
+// which, as the TUI does, or refuses and lists them in doc when nobody can
+// answer. A manifest it cannot read, of unread, in the workspace
 // directory or with no other to choose, is the one meant, and fails add.
 func (r *cliRuntime) addTargets(ctx context.Context, inv *cliInvocation, doc *planDocument, scope cliEcosystemScope, projects []*ecoProject, snapshot *workspaceSnapshot, unread []unreadManifest, warnings []string) ([]string, ExitCode) {
 	workspace := doc.Workspace
@@ -69,11 +70,15 @@ func (r *cliRuntime) addTargets(ctx context.Context, inv *cliInvocation, doc *pl
 	if only == "" && len(scope.selected) == 0 {
 		manifests = slices.DeleteFunc(manifests, func(path string) bool { return cannotHave(ecosystemOf(path), name) })
 	}
-	if fits := of(only); len(fits) > 0 {
+	fits := of(only)
+	if only == ecosystem.NPM && len(fits) == 0 {
+		// LibMan's CDNs serve npm's packages.
+		fits = of(ecosystem.LibMan)
+	}
+	if len(fits) > 0 {
 		manifests = fits
-	} else if len(scope.selected) == 0 && only != "" && (only != ecosystem.NPM || len(of(ecosystem.LibMan)) < len(manifests)) {
+	} else if len(scope.selected) == 0 && only != "" {
 		// The other registries cannot have it, and it may be private.
-		// LibMan's have npm's packages.
 		if len(unread) > 0 {
 			return nil, r.failUnread(inv, &doc.Warnings, warnings, unread[0].warning)
 		}
@@ -110,7 +115,10 @@ func (r *cliRuntime) addTargets(ctx context.Context, inv *cliInvocation, doc *pl
 	if mixed {
 		choose = "--ecosystem or --file"
 	}
-	return nil, inv.fail(ExitUsage, "%d projects here could take %s; choose with %s: %s", len(all), name, choose, shownPaths(workspace, all, 10))
+	for _, path := range all {
+		doc.CouldTake = append(doc.CouldTake, relOrAbs(workspace, path))
+	}
+	return nil, inv.fail(ExitRefused, "%d projects here could take %s; choose with %s: %s", len(all), name, choose, shownPaths(workspace, all, 10))
 }
 
 // cannotHave reports whether no package of id is named name: Maven's have a

@@ -59,6 +59,10 @@ type planDocument struct {
 	// PACKAGE must move too: planned, made, or, when the command was
 	// refused, what --include-needed makes. Left out when none.
 	AlsoUpdates []alsoUpdateRow `json:"alsoUpdates,omitempty"`
+	// CouldTake are the projects add PACKAGE was refused for, as several
+	// could take it and nobody could say which: what --file takes. Left
+	// out otherwise.
+	CouldTake []string `json:"couldTake,omitempty"`
 	// RemovesFrom are the projects remove PACKAGE, given neither --file nor
 	// --all, takes it from when they are several: what it asks about, or
 	// what --all does. Left out otherwise.

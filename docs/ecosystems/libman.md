@@ -111,6 +111,11 @@ npm packages, it uses the npm registry's search at `registry.npmjs.org`. A
 library whose name matches your query exactly comes first. A project whose
 `defaultProvider` is `filesystem`, or that has none, searches cdnjs.
 
+Without `--ecosystem`, `search` and `add` take a name of npm's form, such as
+`@popperjs/core`, to the `libman.json` when the workspace has no npm project,
+also beside .NET projects. Any other name beside a .NET project is NuGet's
+unless `--ecosystem libman` or `--file` says otherwise.
+
 In the TUI, press `/` to search and add.
 
 ## Add a library

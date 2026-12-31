@@ -264,7 +264,7 @@ func TestAddOffersNoProjectThatCannotTakeTheName(t *testing.T) {
 			t.Errorf("one npm project: code %d: %s", code, stderr)
 		}
 		root = write("api", "web")
-		if code, _, stderr := runHermetic(t, "add", "zod", "--project", root); code != ExitUsage || strings.Contains(stderr, "pom.xml") || strings.Contains(stderr, "go.mod") || !strings.Contains(stderr, "api/package.json, web/package.json") {
+		if code, _, stderr := runHermetic(t, "add", "zod", "--project", root); code != ExitRefused || strings.Contains(stderr, "pom.xml") || strings.Contains(stderr, "go.mod") || !strings.Contains(stderr, "api/package.json, web/package.json") {
 			t.Errorf("two npm projects: code %d: %s", code, stderr)
 		}
 		if code, _, stderr := runHermetic(t, "add", "zod", "--ecosystem", "maven", "--project", root); code == ExitSuccess || strings.Contains(stderr, "no project here") {

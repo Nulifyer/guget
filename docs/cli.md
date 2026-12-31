@@ -431,16 +431,18 @@ applies decides:
    as `example.com/mod` to Go. So does a private NuGet package's ID, as package
    source mapping has it, alone or among other words: it goes to NuGet. When
    the workspace has no project of that ecosystem, `search` sends the query
-   nowhere and exits 4. Where all projects are .NET, NuGet's search still takes
-   the last two forms.
+   nowhere and exits 4. One case differs: LibMan's providers serve npm
+   packages, so `@scope/name` goes to LibMan when the workspace has a
+   `libman.json` and no npm project.
 3. The only ecosystem the workspace has projects of, or NuGet when it has no
    projects. A `libman.json` counts only when there is nothing else. When a
    .NET project is in the workspace directory itself, only the projects in that
    directory count, so a `package.json` further down does not raise a question.
 
 When several ecosystems are left, `search` asks which one on a terminal. With
-no terminal, or with `--format json` or `jsonl`, it lists them and exits 1. Run
-it again with `--ecosystem`:
+no terminal, or with `--format json` or `jsonl`, it searches nothing, exits 4,
+and lists them in the message and in the document's `couldSearch`. Run it again
+with `--ecosystem`:
 
 ```console
 $ guget search redis --project ./repo
@@ -1191,8 +1193,13 @@ A POM or a Gradle build is not listed for a name without a group, such as
 `--ecosystem` or `--file` still chooses one.
 
 It asks only when stdin and stderr are a terminal, and never with
-`--format json` or `jsonl`. Otherwise it exits 1 at once and lists the
-projects, and `--file` or `--ecosystem` chooses.
+`--format json` or `jsonl`. Otherwise it changes nothing and exits 4 at once.
+The message lists the first 10 projects and the document's `couldTake` lists
+all of them. `--file` or `--ecosystem` chooses.
+
+LibMan's providers serve npm packages. A name of npm's form, such as
+`@popperjs/core`, goes to a `libman.json` when no `package.json` could take it,
+also in a workspace with .NET projects.
 
 Without `--version`, `add` writes the update target of a new reference: under
 the default `compatible-stable` policy, the newest stable version that every
@@ -2279,8 +2286,8 @@ The rows sit under a key named for the command:
 | `why` | `paths` | `workspace`, `package`, `warnings` |
 | `graph` | `nodes` | `workspace`, `package`, `hops`, `warnings` |
 | `sources` | `sources` | `workspace`, `warnings` |
-| `search` | `results` | `workspace`, `query`, `warnings` |
-| `add`, `update`, `remove` | `changes` | `workspace`, `dryRun`, `updateTarget`, `skipped`, `changed`, `restore`, `rolledBack`, `conflicting`, `unrecovered`, `warnings`, `lockfilesBehind`, `notes` (when there is one), `alsoUpdates` (for [packages that must move too](#packages-that-must-move-too) and [pins](#exact-pins)), `removesFrom` and `removesFromSections` (when a [removal](#remove-a-package) asks), `fixes` (for a [transitive fix](#fix-a-vulnerable-transitive-package)) |
+| `search` | `results` | `workspace`, `query`, `warnings`, `couldSearch` (when [`search`](#search-configured-sources) cannot ask which ecosystem) |
+| `add`, `update`, `remove` | `changes` | `workspace`, `dryRun`, `updateTarget`, `skipped`, `changed`, `restore`, `rolledBack`, `conflicting`, `unrecovered`, `warnings`, `lockfilesBehind`, `notes` (when there is one), `alsoUpdates` (for [packages that must move too](#packages-that-must-move-too) and [pins](#exact-pins)), `removesFrom` and `removesFromSections` (when a [removal](#remove-a-package) asks), `couldTake` (when [`add`](#add-a-package) cannot ask which project), `fixes` (for a [transitive fix](#fix-a-vulnerable-transitive-package)) |
 | `restore` | `projects` | `workspace`, `warnings` |
 | `detect` | `projects` | `workspace`, `ecosystems`, `manifestNames`, `manifestPatterns`, `elapsedMs`, `warnings` |
 | `config show` | `settings` | `path`, `warnings` |
@@ -2358,10 +2365,10 @@ guget update Example --project ./src --file App/App.csproj --version 2.0.0 --for
 | Code | Meaning |
 | --- | --- |
 | `0` | Success, including no change needed, an empty search, an unreferenced `show` package, or an update inside the declared range without `--restore`, which changes nothing. |
-| `1` | Usage or invalid input: unknown flag, conflicting flags, invalid version string or template, unknown `--source` name, a `--file` that is not a discovered project, an `add` that several projects could take, or a `search` without `--ecosystem` where several ecosystems have projects. |
+| `1` | Usage or invalid input: unknown flag, conflicting flags, invalid version string or template, unknown `--source` name, a `--file` that is not a discovered project. |
 | `2` | Workspace failure: bad `--project`, no projects, or a project file Guget cannot read. For a manifest outside .NET, `update`, `remove`, `add`, and `restore` exit 2 when no other project has or takes the package, or can be updated or restored, or `--file` names that manifest; `list`, `why`, and `graph` when they read no other project, and `graph` when `--file` names it. Beside projects they can work on, they print a warning, and exit 7 only as that row says. |
 | `3` | Source, authentication, or metadata failure. |
-| `4` | Refused: an edit refused by ownership, pin, or version-selection policy; a package that more than one ecosystem declares, without `--ecosystem`; an update that moves other packages too, without a yes or `--include-needed`; a removal from several projects, without a yes or `--all`; a `--version` that no registry of a project has; nothing to restore; or a command or `--ecosystem` that the [`ecosystems` setting](settings.md#ecosystems) turns off. |
+| `4` | Refused: an edit refused by ownership, pin, or version-selection policy; a package that more than one ecosystem declares, without `--ecosystem`; an update that moves other packages too, without a yes or `--include-needed`; a removal from several projects, without a yes or `--all`; an `add` that several projects could take, or a `search` where several ecosystems have projects, with nobody to ask; a `--version` that no registry of a project has; nothing to restore; or a command or `--ecosystem` that the [`ecosystems` setting](settings.md#ecosystems) turns off. |
 | `5` | File write or rollback failure, or an unusable `--output`. Inspect changed files before retrying. |
 | `6` | Restore failure. An edit may already be present. |
 | `7` | Partial result: some requested data could not be produced, `add` or `remove` left a project it could not edit, or a manifest the command was asked about could not be read: any in the workspace for `list`, and for `graph`, `update`, and `restore` without `--file`; for `why`, and for `update PACKAGE` and `remove` without `--file`, one that may have the package; and one in a folder `--file` names. Inspect warnings before using it. `update PACKAGE` exits 3 and writes nothing when no registry answers for one project. |
