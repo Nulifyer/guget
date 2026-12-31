@@ -100,6 +100,9 @@ type Adapter struct {
 
 	// configPackages are the packages of packages.config files read so far.
 	configPackages configAssetsCache
+	// newConfigs are the projects, by manifest, the last add planned for which
+	// creates a packages.config.
+	newConfigs map[string]bool
 
 	// limitMu guards limits, the limits worked out for the current graph
 	// and metadataGen.
@@ -266,6 +269,7 @@ func (a *Adapter) Load(root string, files []string) ([]ecosystem.Project, []stri
 	a.mu.Lock()
 	a.readings, a.checked = nil, &projectedit.Checked{}
 	a.parsed = make(map[string]*msbuild.ParsedProject, len(parsed)+len(imported))
+	a.newConfigs = nil
 	for _, project := range parsed {
 		a.parsed[project.FilePath] = project
 	}

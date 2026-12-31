@@ -67,6 +67,8 @@ type ecoChangePlan struct {
 	raised map[*ecoProject]string
 	// stays are the removed declarations that the tool keeps, by manifest.
 	stays map[string][]ecosystem.Stay
+	// warnings are what the edits leave to do by hand.
+	warnings []string
 }
 
 // stayNotes say what a removal leaves and which package needs it:
@@ -85,6 +87,18 @@ func (c *ecoChangePlan) stayNotes() []string {
 
 func keptNote(s ecosystem.Stay) string {
 	return s.Name + " stays as indirect: " + s.By + " needs it"
+}
+
+// warned is the changes of an edit that can end with warnings, which c keeps.
+func (c *ecoChangePlan) warned(update ecosystem.Update, err error) ([]edit.Change, error) {
+	if err == nil {
+		for _, warning := range update.Warnings {
+			if !slices.Contains(c.warnings, warning) {
+				c.warnings = append(c.warnings, warning)
+			}
+		}
+	}
+	return update.Changes, err
 }
 
 // changes are what the plan writes: one change for each file, and the
@@ -253,6 +267,9 @@ const (
 func addRow(p *ecoProject, own []edit.Change, change edit.Change, version string) (string, string) {
 	inManifest := func(c edit.Change) bool { return samePath(c.Path, ownManifest(p)) }
 	writes := bytes.Count(change.After, []byte(version)) > bytes.Count(change.Before, []byte(version))
+	if restoreRefusal(p) != "" {
+		return addOperation, version // packages.config is the project's own
+	}
 	switch {
 	case inManifest(change) && !writes:
 		return addOperation, ""
@@ -632,6 +649,9 @@ func planEcoAddFrom(ctx context.Context, targets []*ecoProject, kinds []string, 
 			return plan, err
 		}
 		err = plan.addTo(p, func(pending []edit.Change) ([]edit.Change, error) {
+			if warns, ok := pm.(ecosystem.WarningManager); ok && source == "" {
+				return plan.warned(warns.AddWarned(ctx, pending, p.project, name, version, kinds[i]))
+			}
 			if source == "" {
 				return pm.AddDependency(ctx, pending, p.project, name, version, kinds[i])
 			}
@@ -664,6 +684,9 @@ func planEcoRemove(ctx context.Context, refs []ecoRef, sharers []*ecoProject) (e
 		}
 		dep := ref.project.project.Dependencies[ref.index]
 		err = plan.addTo(ref.project, func(pending []edit.Change) ([]edit.Change, error) {
+			if warns, ok := pm.(ecosystem.WarningManager); ok {
+				return plan.warned(warns.RemoveWarned(ctx, pending, ref.project.project, ref.index))
+			}
 			return pm.RemoveDependency(ctx, pending, ref.project.project, ref.index)
 		}, removeOperation, dep.Name, "")
 		if err != nil {

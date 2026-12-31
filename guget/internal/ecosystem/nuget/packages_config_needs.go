@@ -108,7 +108,9 @@ func (a *Adapter) configState(project ecosystem.Project) *configState {
 	s, known := memo.configs[p]
 	if !known {
 		infoFor := a.cachedInfo(sources)
-		s = newConfigState(p, func(id string) *feed.PackageInfo { return infoFor(p, id) })
+		if with := withPackagesConfig(p); with != nil {
+			s = newConfigState(with, func(id string) *feed.PackageInfo { return infoFor(p, id) })
+		}
 		memo.configs[p] = s
 	}
 	return s

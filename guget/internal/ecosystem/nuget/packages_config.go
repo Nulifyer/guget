@@ -16,31 +16,26 @@ import (
 	"github.com/nulifyer/guget/internal/parallel"
 )
 
-// packagesConfigKind is the Kind of a dependency from a packages.config,
+// PackagesConfigKind is the Kind of a dependency from a packages.config,
 // also when the file is packages.<ProjectName>.config.
-const packagesConfigKind = "packages.config"
+const PackagesConfigKind = "packages.config"
 
-const (
-	// PackagesConfigReason is why guget adds no package to a packages.config
-	// and removes none.
-	PackagesConfigReason = "guget only updates packages in packages.config"
-	// PackagesConfigRestore is why guget restore leaves the project out.
-	PackagesConfigRestore = "dotnet restore does not restore packages.config; use nuget.exe restore or Visual Studio"
-)
+// PackagesConfigRestore is why guget restore leaves the project out.
+const PackagesConfigRestore = "dotnet restore does not restore packages.config; use nuget.exe restore or Visual Studio"
 
 // UsesPackagesConfig reports whether NuGet restores project from its
-// packages.config.
+// packages.config, or from the one an add planned since the last Load creates.
 func (a *Adapter) UsesPackagesConfig(project ecosystem.Project) bool {
 	a.mu.Lock()
+	defer a.mu.Unlock()
 	p := a.parsed[project.Manifest]
-	a.mu.Unlock()
-	return p != nil && p.UsesPackagesConfig()
+	return p != nil && p.UsesPackagesConfig() || a.newConfigs[project.Manifest]
 }
 
 // InPackagesConfig reports whether dep is an entry of a packages.config. It
 // is at exactly the version written there, and takes part in no restore of
 // PackageReference items: only the file's other entries limit it (configState).
-func InPackagesConfig(dep ecosystem.Dependency) bool { return dep.Kind == packagesConfigKind }
+func InPackagesConfig(dep ecosystem.Dependency) bool { return dep.Kind == PackagesConfigKind }
 
 // ConfigDependencies are the entries of p's packages.config.
 // allowedVersions, the range nuget.exe update stays in, is the effective spec
@@ -55,7 +50,7 @@ func ConfigDependencies(p *msbuild.ParsedProject) []ecosystem.Dependency {
 	for _, entry := range p.PackagesConfig.Packages {
 		dep := ecosystem.Dependency{
 			Name:           entry.ID,
-			Kind:           packagesConfigKind,
+			Kind:           PackagesConfigKind,
 			Spec:           entry.Version,
 			EffectiveSpec:  entry.Version,
 			Resolved:       entry.Version,

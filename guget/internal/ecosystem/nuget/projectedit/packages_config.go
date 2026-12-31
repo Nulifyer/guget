@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -24,6 +25,8 @@ type AssemblyReference struct {
 	Include string
 	AnyCPU  bool
 	// Path is the file under the packages folder: "Id.1.0.0/lib/net45/A.dll".
+	// It is "" for one of the framework's, which is added when the project has
+	// none and otherwise left.
 	Path string
 }
 
@@ -197,6 +200,18 @@ func (e *element) text(data []byte) (string, bool) {
 	return strings.TrimSpace(string(data[e.tagEnd:e.innerEnd])), len(e.children) == 0 && !e.commented
 }
 
+// HasReference reports whether the project file in data has a Reference of
+// assembly.
+func HasReference(data []byte, assembly string) bool {
+	root, err := parseElements(data, "Project")
+	return err == nil && slices.ContainsFunc(root.references(), func(ref *element) bool {
+		return ref.lists(assembly) || strings.EqualFold(ref.assembly(), assembly)
+	})
+}
+
+// Newline is what ends the lines of data.
+func Newline(data []byte) string { return newlineOf(data) }
+
 // PackagesFolder is the packages folder the HintPaths and the Imports of the
 // project file in data name, as they write it with its last separator:
 // "..\packages\". Those of packageID come first, then those of others. It is "" when none
@@ -282,6 +297,9 @@ func SetReferences(pending []editplan.Change, path string, was []string, now []A
 	var added []AssemblyReference
 	for _, n := range now {
 		ref, err := find(n.Assembly)
+		if n.Path == "" && (err != nil || ref != nil) {
+			continue
+		}
 		if err != nil {
 			return editplan.Change{}, err
 		}
@@ -299,6 +317,10 @@ func SetReferences(pending []editplan.Change, path string, was []string, now []A
 	if len(added) > 0 {
 		var items []newItem
 		for _, n := range added {
+			if n.Path == "" {
+				items = append(items, newItem{include: n.Include})
+				continue
+			}
 			items = append(items, newItem{n.Include, [][2]string{{"HintPath", folder + strings.ReplaceAll(escape(n.Path), "/", separator)}, {"Private", "True"}}})
 		}
 		p, err := addItems(data, root, "Reference", items, includes, newline)
@@ -552,61 +574,153 @@ type ConfigEntry struct {
 // moved.ID at moved, and an entry for each of added, in the place its ID sorts
 // to. An entry keeps its other attributes, but for requireReinstallation.
 func SetConfigPackages(pending []editplan.Change, path string, moved ConfigEntry, added []ConfigEntry) (editplan.Change, error) {
+	return editConfig(pending, path, func(data []byte, root *element, entries []*element) ([]patch, error) {
+		own := entryOf(entries, moved.ID)
+		if own == nil {
+			return nil, fmt.Errorf("it no longer lists %s", moved.ID)
+		}
+		var patches []patch
+		for _, a := range []struct{ name, value string }{{"id", moved.ID}, {"version", moved.Version}, {"targetFramework", moved.TargetFramework}} {
+			if _, ok := own.attr(a.name); !ok {
+				version := attributeValue("version").FindIndex(data[own.start:own.tagEnd])
+				if version == nil {
+					return nil, fmt.Errorf("%s has no version", moved.ID)
+				}
+				at := own.start + version[1]
+				patches = append(patches, patch{at, at, fmt.Sprintf(` %s="%s"`, a.name, escape(a.value))})
+				continue
+			}
+			p, err := setAttribute(data, own, a.name, a.value)
+			if err != nil {
+				return nil, err
+			}
+			patches = append(patches, p)
+		}
+		if span := attributeValue("requireReinstallation").FindIndex(data[own.start:own.tagEnd]); span != nil {
+			patches = append(patches, patch{own.start + span[0], own.start + span[1], ""})
+		}
+		return append(patches, newEntries(data, root, entries, added)...), nil
+	})
+}
+
+// AddConfigPackages plans the packages.config at path with an entry for each
+// of added, in the place its ID sorts to. A file that is not there is created,
+// with newline between its lines.
+func AddConfigPackages(pending []editplan.Change, path string, added []ConfigEntry, newline string) (editplan.Change, error) {
+	if _, err := editplan.ReadAfter(pending, path); errors.Is(err, fs.ErrNotExist) {
+		text := "\ufeff" + `<?xml version="1.0" encoding="utf-8"?>` + newline + "<packages>" + newline
+		for _, a := range sortedEntries(added) {
+			text += "  " + entryText(a, "") + newline
+		}
+		return editplan.NewCreation(path, []byte(text+"</packages>"))
+	}
+	return editConfig(pending, path, func(data []byte, root *element, entries []*element) ([]patch, error) {
+		return newEntries(data, root, entries, added), nil
+	})
+}
+
+// RemoveConfigPackage plans the packages.config at path without the entry of
+// id. When it is the only one, NuGet deletes the file.
+func RemoveConfigPackage(pending []editplan.Change, path, id string) (editplan.Change, error) {
+	last := false
+	change, err := editConfig(pending, path, func(data []byte, _ *element, entries []*element) ([]patch, error) {
+		own := entryOf(entries, id)
+		if own == nil {
+			return nil, fmt.Errorf("it no longer lists %s", id)
+		}
+		last = len(entries) == 1
+		return []patch{removal(data, own)}, nil
+	})
+	if err != nil || !last {
+		return change, err
+	}
+	return editplan.NewDeletion(path, filepath.Dir(path))
+}
+
+// editConfig plans the edits patches gives for the packages.config at path and
+// its package elements.
+func editConfig(pending []editplan.Change, path string, patches func(data []byte, root *element, entries []*element) ([]patch, error)) (editplan.Change, error) {
 	before, data, err := readBoth(pending, path)
 	if err != nil {
 		return editplan.Change{}, err
 	}
-	fail := func(err error) (editplan.Change, error) {
+	after, err := func() ([]byte, error) {
+		root, err := parseElements(data, "packages")
+		if err != nil {
+			return nil, err
+		}
+		var entries []*element
+		for _, e := range root.children {
+			if id, _ := e.attr("id"); e.name == "package" && id != "" {
+				entries = append(entries, e)
+			}
+		}
+		edits, err := patches(data, root, entries)
+		if err != nil {
+			return nil, err
+		}
+		after, err := applyPatches(data, edits)
+		if err == nil {
+			_, err = parseElements(after, "packages")
+		}
+		return after, err
+	}()
+	if err != nil {
 		return editplan.Change{}, fmt.Errorf("%s: %w", filepath.Base(path), err)
 	}
-	root, err := parseElements(data, "packages")
-	if err != nil {
-		return fail(err)
+	return editplan.NewChange(path, before, after)
+}
+
+func entryOf(entries []*element, id string) *element {
+	at := slices.IndexFunc(entries, func(e *element) bool {
+		has, _ := e.attr("id")
+		return strings.EqualFold(strings.TrimSpace(has), id)
+	})
+	if at < 0 {
+		return nil
 	}
-	var entries []*element
-	var own *element
-	for _, e := range root.children {
-		id, _ := e.attr("id")
-		if e.name != "package" || id == "" {
-			continue
+	return entries[at]
+}
+
+func sortedEntries(entries []ConfigEntry) []ConfigEntry {
+	entries = slices.Clone(entries)
+	slices.SortFunc(entries, func(a, b ConfigEntry) int { return strings.Compare(strings.ToLower(a.ID), strings.ToLower(b.ID)) })
+	return entries
+}
+
+func entryText(a ConfigEntry, prefix string) string {
+	text := fmt.Sprintf(`<%spackage id="%s" version="%s" targetFramework="%s"`, prefix, escape(a.ID), escape(a.Version), escape(a.TargetFramework))
+	if a.Development {
+		text += ` developmentDependency="true"`
+	}
+	return text + " />"
+}
+
+// newEntries adds added to root, which has entries.
+func newEntries(data []byte, root *element, entries []*element, added []ConfigEntry) []patch {
+	newline := newlineOf(data)
+	if len(entries) == 0 {
+		if len(added) == 0 {
+			return nil
 		}
-		entries = append(entries, e)
-		if strings.EqualFold(strings.TrimSpace(id), moved.ID) {
-			own = e
+		prefix, indent := tagPrefix(data[root.start:root.tagEnd]), lineIndent(data, root.start)
+		text := ""
+		for _, a := range sortedEntries(added) {
+			text += newline + indent + "  " + entryText(a, prefix)
 		}
+		if root.tagEnd == root.end { // <packages />
+			slash := root.start + bytes.LastIndexByte(data[root.start:root.tagEnd], '/')
+			start := root.start + len(bytes.TrimRight(data[root.start:slash], " \t\r\n"))
+			return []patch{{start, root.end, ">" + text + newline + indent + "</" + prefix + "packages>"}}
+		}
+		// After a comment, or in place of the space there is.
+		start := root.tagEnd + len(bytes.TrimRight(data[root.tagEnd:root.innerEnd], " \t\r\n"))
+		return []patch{{start, root.innerEnd, text + newline + indent}}
 	}
-	if own == nil {
-		return fail(fmt.Errorf("it no longer lists %s", moved.ID))
-	}
+	prefix, indent := tagPrefix(data[entries[0].start:entries[0].tagEnd]), lineIndent(data, entries[0].start)
 	var patches []patch
-	for _, a := range []struct{ name, value string }{{"id", moved.ID}, {"version", moved.Version}, {"targetFramework", moved.TargetFramework}} {
-		if _, ok := own.attr(a.name); !ok {
-			version := attributeValue("version").FindIndex(data[own.start:own.tagEnd])
-			if version == nil {
-				return fail(fmt.Errorf("%s has no version", moved.ID))
-			}
-			at := own.start + version[1]
-			patches = append(patches, patch{at, at, fmt.Sprintf(` %s="%s"`, a.name, escape(a.value))})
-			continue
-		}
-		p, err := setAttribute(data, own, a.name, a.value)
-		if err != nil {
-			return fail(err)
-		}
-		patches = append(patches, p)
-	}
-	if span := attributeValue("requireReinstallation").FindIndex(data[own.start:own.tagEnd]); span != nil {
-		patches = append(patches, patch{own.start + span[0], own.start + span[1], ""})
-	}
-	newline, prefix, indent := newlineOf(data), tagPrefix(data[own.start:own.tagEnd]), lineIndent(data, own.start)
-	added = slices.Clone(added)
-	slices.SortFunc(added, func(a, b ConfigEntry) int { return strings.Compare(strings.ToLower(a.ID), strings.ToLower(b.ID)) })
-	for _, a := range added {
-		text := fmt.Sprintf(`<%spackage id="%s" version="%s" targetFramework="%s"`, prefix, escape(a.ID), escape(a.Version), escape(a.TargetFramework))
-		if a.Development {
-			text += ` developmentDependency="true"`
-		}
-		text += " />"
+	for _, a := range sortedEntries(added) {
+		text := entryText(a, prefix)
 		next := slices.IndexFunc(entries, func(e *element) bool {
 			id, _ := e.attr("id")
 			return strings.ToLower(id) > strings.ToLower(a.ID)
@@ -619,12 +733,5 @@ func SetConfigPackages(pending []editplan.Change, path string, moved ConfigEntry
 		at := entries[len(entries)-1].end
 		patches = append(patches, patch{at, at, newline + indent + text})
 	}
-	after, err := applyPatches(data, patches)
-	if err != nil {
-		return fail(err)
-	}
-	if _, err := parseElements(after, "packages"); err != nil {
-		return fail(err)
-	}
-	return editplan.NewChange(path, before, after)
+	return patches
 }

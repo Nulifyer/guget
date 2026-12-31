@@ -1288,8 +1288,9 @@ One add writes to one ecosystem; `--file` values in several ecosystems exit 1.
 `--kind` chooses the section, in the ecosystem's own words: `dependencies`
 or `devDependencies` for npm, `dev-dependencies` or `build-dependencies` for
 Cargo, a dependency group for Python, `testImplementation` and the other
-configurations for Gradle. For a .NET project it is `PackageReference`, or the
-name of a `.props` file the project imports. Without it, the package goes to the manifest's
+configurations for Gradle. For a .NET project it is `PackageReference`, the
+name of a `.props` file the project imports, or `packages.config` for
+[a project that uses one](project-support.md#packagesconfig-projects). Without it, the package goes to the manifest's
 regular dependencies. A new Python group, or `optional:<extra>`, is created.
 A section that no chosen project can take exits 1, and the message lists the
 ones it can. LibMan has one section, `library`.

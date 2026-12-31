@@ -103,7 +103,7 @@ func TestPackagesConfigUpdateRefusals(t *testing.T) {
 		{name: "two References", packages: plain, want: "App.csproj has more than one Reference of A.Lib", change: func(t *testing.T, project, config string) {
 			editText(t, project, reference, reference+"</Reference>\n"+reference)
 		}},
-		{name: "no HintPath", packages: plain, want: "no HintPath in App.csproj shows the packages folder", change: func(t *testing.T, project, config string) {
+		{name: "no HintPath", packages: plain, want: "no HintPath, repositoryPath or solution shows the packages folder of App.csproj", change: func(t *testing.T, project, config string) {
 			editText(t, project, `<HintPath>..\packages\A.Lib.1.0.0\lib\net48\A.Lib.dll</HintPath>`, "")
 		}},
 		{name: "allowedVersions", packages: plain, args: []string{"--version", "2.0.0"}, want: "[1.0,2.0)", change: func(t *testing.T, project, config string) {

@@ -852,7 +852,7 @@ func (m *App) removeEcoPackage(name string, refs []ecoRef) ui.Effect {
 			return ecoWrite{notice: name + " unchanged"}
 		}
 		hint := ecoLockfileHint(plan.touched, plan.locked...)
-		refused, refusal, touched, lockLeft := plan.refused, plan.refusal, plan.touched, lockNotesAt(dir, plan.lockLeft, plan.lockLeftFiles)
+		refused, refusal, touched, lockLeft := plan.refused, plan.refusal, plan.touched, append(slices.Clip(plan.warnings), lockNotesAt(dir, plan.lockLeft, plan.lockLeftFiles)...)
 		stays, removed := plan.stayNotes(), len(touched)-len(plan.stays)
 		return ecoWrite{changes: changes, restores: slices.ContainsFunc(touched, workspaceRestore), eco: refs[0].project.project.Ecosystem, touched: touched, locked: plan.locked, summary: func(changed int) string {
 			summary := mutationSummary("remove", name, "", changed, 0)
@@ -944,7 +944,7 @@ func (m *App) addEcoPackageKinds(name, version string, kinds []string, targets [
 			return ecoWrite{notice: name + " unchanged"}
 		}
 		hint := ecoLockfileHint(plan.touched, plan.locked...)
-		refused, refusal, touched, lockLeft := plan.refused, plan.refusal, plan.touched, lockNotesAt(dir, plan.lockLeft, plan.lockLeftFiles)
+		refused, refusal, touched, lockLeft := plan.refused, plan.refusal, plan.touched, append(slices.Clip(plan.warnings), lockNotesAt(dir, plan.lockLeft, plan.lockLeftFiles)...)
 		for _, p := range req.targets {
 			if note := newSections[p]; note != "" {
 				unasked = append(unasked, note)

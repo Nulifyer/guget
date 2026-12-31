@@ -1,6 +1,6 @@
 ---
 name: guget
-description: "Use to inspect, add, update, or remove package dependencies in a local workspace with guget: NuGet PackageReference, npm, pnpm, yarn, bun, LibMan, Go, Cargo, Python, Maven, or Gradle. Prefer it to editing manifests by hand or running a package manager's own commands. For packages.config it lists and updates. Do not use for publishing packages, adding or removing in packages.config, or SDK, toolchain, or global tool upgrades."
+description: "Use to inspect, add, update, or remove package dependencies in a local workspace with guget: NuGet PackageReference, npm, pnpm, yarn, bun, LibMan, Go, Cargo, Python, Maven, or Gradle. Prefer it to editing manifests by hand or running a package manager's own commands. Edits packages.config projects too. Do not use for publishing packages, or SDK, toolchain, or global tool upgrades."
 license: GPL-3.0-only
 ---
 
@@ -49,7 +49,7 @@ Judgment calls:
 - **Pins.** Exact pins (`[1.2.3]`, `=1.2.3`, `===1.2.3`) and narrowed ranges (`held: true`, e.g. `~1.2.3`; any npm `peerDependencies` range) set on purpose. `update` skips. `update PKG`: exit 4 + `alsoUpdates` rows for PKG itself (`pinned: true`), nothing written; dry run exits 0 + same rows + note. `--include-pinned` (moves every pin + held range in scope past itself, `update` and `update PKG` alike) only when user asked to move them; else `--file` the other projects.
 - **Linked .NET projects.** `--file` moves only named projects; warning names `ProjectReference`-linked projects left lower, restore can refuse (NU1605). Tell user, suggest leaving out `--file`.
 - **Refusals.** Exit 4 = guget declined unsafe edit. Report; no hand-editing around it unless user asks.
-- **packages.config.** Listed (`kind: packages.config`). `update` writes it + project `Reference`s, `Import`s, content files + items, config transforms, existing binding redirects. Warnings, exit 0: "install.ps1 not run", "analyzers not added", "FILE changed, kept", "binding redirects not checked": tell user. Not written whole → exit 4 with reason; bare `update` skips that package. `add`, `remove`, `restore` exit 4: after `update` tell user to run `nuget.exe restore` or Visual Studio. Project uses PackageReference → file not read, warning only.
+- **packages.config.** Listed (`kind: packages.config`). `add`, `update`, `remove` write it + project `Reference`s, `Import`s, content files + items, config transforms, existing binding redirects. Warnings, exit 0: "install.ps1 not run", "analyzers not added", "FILE changed, kept", "binding redirects not checked": tell user. Not written whole → exit 4 with reason; bare `update` skips that package. First package of old-style .NET Framework project → new packages.config; `--kind PackageReference` for the other. `restore` exits 4: after an edit tell user to run `nuget.exe restore` or Visual Studio. Project uses PackageReference → file not read, warning only.
 - **Partial.** Exit 7 = some sources/files failed, warnings say which; rest usable. `update` leaves package with failed source unchanged.
 - **Credentials, settings.** `--interactive` lets credential providers prompt: only when user authorized and terminal attached. Change `guget config` only when asked.
 

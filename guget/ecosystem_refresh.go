@@ -422,8 +422,10 @@ const packagesConfigRestorers = "nuget.exe or Visual Studio"
 
 // addRefusal is why p takes no new package, or nil.
 func addRefusal(p *ecoProject) error {
-	if adapter, ok := p.adapter.(*nuget.Adapter); ok && adapter.UsesPackagesConfig(p.project) {
-		return errors.New(nuget.PackagesConfigReason)
+	if adapter, ok := p.adapter.(*nuget.Adapter); ok {
+		if reason := adapter.AddRefusal(p.project); reason != "" {
+			return errors.New(reason)
+		}
 	}
 	return nil
 }

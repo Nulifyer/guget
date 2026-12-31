@@ -359,7 +359,7 @@ projects work the same way: the edit, then `r` restores.
 | `PackageDownload` | Listed as read-only (`download: true`); it is restore-only and not a dependency. |
 | `Directory.Build.targets` declarations | Listed and edited where written. |
 | `packages.lock.json` | Written by Guget with the edit, as restore would; when Guget leaves it to restore, restore regenerates it, with `--force-evaluate` in locked mode. |
-| `packages.config`, `packages.<ProjectName>.config` beside a project | Listed with versions, vulnerabilities, and deprecation. `update` writes them; see [packages.config projects](#packagesconfig-projects). |
+| `packages.config`, `packages.<ProjectName>.config` beside a project | Listed with versions, vulnerabilities, and deprecation. `add`, `update`, and `remove` write them; see [packages.config projects](#packagesconfig-projects). |
 | .NET tools | Manage through .NET tool commands; Guget's package commands target project references. |
 
 ### packages.config projects
@@ -410,7 +410,21 @@ there.
 - `update` also refuses a project whose `packages.config` another project
   uses, or that has a `packages.lock.json`, and a `Reference` that has a
   condition, is there twice, or has no `HintPath` into the packages folder.
-- `add` and `remove` refuse these projects.
+- `add` and `/` write the same for a new package, with the packages it needs.
+  They move no package the file lists: `add` stops at the newest version that
+  works with those, and refuses a `--version` that does not. They also add
+  the `Reference` of each .NET Framework assembly the package names, which
+  `update` only warns of (`framework references not added: System.Net.Http`).
+- The first package of a .NET Framework project that is not SDK-style goes in a
+  new `packages.config`, as in Visual Studio. To get a `PackageReference`, pass
+  `--kind PackageReference`, or set `format` to `1` under `packageManagement` in
+  `NuGet.Config`. The packages folder is the one a `HintPath` in the project
+  shows, else `repositoryPath` in `NuGet.Config`, else `packages` beside the
+  solution that lists the project. Without any of them, Guget refuses.
+- `remove` and `d` take out all that the package brought, except content files
+  you changed. They refuse a package that another one in the file needs (`B.Lib
+  1.0.0 needs A.Lib >=1.0.0`). Packages that only the removed one needed stay,
+  as in Visual Studio. The last package takes `packages.config` with it.
 - `why`, `graph`, and `T` show which listed package requires which, from the
   package source. A required package that the file does not list is left out.
   `list` does not warn of one, nor of a listed version outside the range

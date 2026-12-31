@@ -41,25 +41,13 @@ func (a *Adapter) updateConfig(ctx context.Context, pending []edit.Change, proje
 
 // planConfig is updateConfig, with its refusals not marked.
 func (a *Adapter) planConfig(ctx context.Context, pending []edit.Change, project ecosystem.Project, d ecosystem.Dependency, version string) (ecosystem.Update, error) {
-	disk, now, err := readOn(pending, project)
+	e, err := a.startConfig(ctx, pending, project)
 	if err != nil {
 		return ecosystem.Update{}, err
 	}
-	s, err := a.scopeOf(project)
-	if err != nil {
-		return ecosystem.Update{}, err
-	}
-	info := s.configInfo(ctx)
-	state := newConfigState(now, info)
-	if state == nil {
-		return ecosystem.Update{}, fmt.Errorf("%s changed; reload", now.FileName)
-	}
-	if err := a.configUnsupported(now); err != nil {
-		return ecosystem.Update{}, err
-	}
-	file := filepath.Base(now.PackagesConfig.Path)
+	file := filepath.Base(e.now.PackagesConfig.Path)
 	id, to := strings.ToLower(d.Name), nugetversion.ParseSemVer(version)
-	entry, listed := state.listed[id]
+	entry, listed := e.state.listed[id]
 	if !listed {
 		return ecosystem.Update{}, fmt.Errorf("%s no longer lists %s; reload", file, d.Name)
 	}
@@ -82,85 +70,96 @@ func (a *Adapter) planConfig(ctx context.Context, pending []edit.Change, project
 		}
 		return project.Moved.To(manifest, name)
 	}}
-	state.mu.Lock()
-	followed := state.follow(id, to, moved, true)
-	state.mu.Unlock()
-	for _, name := range followed.unread {
-		if strings.EqualFold(name, d.Name) {
-			return ecosystem.Update{}, fmt.Errorf("no source has %s %s", d.Name, version)
-		}
-		return ecosystem.Update{}, ecosystem.NoAnswer(fmt.Sprintf("no source supplied %s, which %s %s needs", name, d.Name, version))
-	}
-	if followed.err != nil {
-		return ecosystem.Update{}, followed.err
-	}
-	for _, lack := range followed.lacks {
-		return ecosystem.Update{}, fmt.Errorf("%s %s needs %s, and no version of it fits", d.Name, version, lack)
-	}
-	if problem := state.broken(id, followed.adds, moved); problem != "" {
-		return ecosystem.Update{}, errors.New(problem)
-	}
-	return a.writeConfig(ctx, pending, project, disk, state, s, entry, to, followed.adds)
-}
-
-// writeConfig is planConfig's edits, of entry to to with adds.
-func (a *Adapter) writeConfig(ctx context.Context, pending []edit.Change, project ecosystem.Project, disk *msbuild.ParsedProject, state *configState, s scope, entry msbuild.ConfigPackage, to nugetversion.SemVer, adds []*configVersion) (ecosystem.Update, error) {
-	// The assemblies the old version brought are those for the framework the
-	// project had then.
-	was := framework.ParseTargetFramework(entry.TargetFramework)
-	if entry.TargetFramework == "" || was.IsUnsupported() {
-		was = state.target
-	}
-	reads := []configRead{{entry.ID, nugetversion.ParseSemVer(entry.Version), was}, {entry.ID, to, state.target}}
-	for _, add := range adds {
-		reads = append(reads, configRead{add.id, add.info.SemVer, state.target})
-	}
-	assets, err := a.configAssets(ctx, s, reads)
+	adds, err := e.brings(d.Name, to, moved)
 	if err != nil {
 		return ecosystem.Update{}, err
 	}
-	var old []string
-	for _, r := range assets[0].references {
-		old = append(old, r.Assembly)
+	if problem := e.state.broken(id, adds, moved); problem != "" {
+		return ecosystem.Update{}, errors.New(problem)
 	}
+	return e.write(ctx, &entry, e.reads(entry.ID, to, adds))
+}
+
+// write plans the edits that take out the package of the entry old and put in
+// those of now: its new version first, or without old the package to add. now
+// is empty for a removal.
+func (e *configEdit) write(ctx context.Context, old *msbuild.ConfigPackage, now []configRead) (ecosystem.Update, error) {
+	var update ecosystem.Update
+	reads, own := now, ""
+	if old != nil {
+		// The assemblies the old version brought are those for the framework
+		// the project had then.
+		was := framework.ParseTargetFramework(old.TargetFramework)
+		if old.TargetFramework == "" || was.IsUnsupported() {
+			was = e.state.target
+		}
+		reads, own = append([]configRead{{old.ID, nugetversion.ParseSemVer(old.Version), was}}, now...), old.ID
+	} else {
+		own = now[0].name
+	}
+	assets, err := e.a.configAssets(ctx, e.scope, reads)
+	if err != nil {
+		return update, err
+	}
+	if old == nil {
+		assets = append([]configAssets{{}}, assets...)
+	}
+	var was []string
+	for _, r := range assets[0].references {
+		was = append(was, r.Assembly)
+	}
+	oldImports := assets[0].imports
+	var imports []string
 	var references []projectedit.AssemblyReference
 	var entries []projectedit.ConfigEntry
 	for _, read := range assets[1:] {
 		for _, r := range read.references {
 			if slices.ContainsFunc(references, func(o projectedit.AssemblyReference) bool { return strings.EqualFold(o.Assembly, r.Assembly) }) {
-				return ecosystem.Update{}, fmt.Errorf("%s %s has %s.dll, which another package the update writes has too", read.id, read.version, r.Assembly)
+				return update, fmt.Errorf("%s has %s.dll, which another package the update writes has too", read.named(), r.Assembly)
 			}
 			references = append(references, r)
 		}
-		entries = append(entries, projectedit.ConfigEntry{ID: read.id, Version: read.version, TargetFramework: configFolder(state.target), Development: read.development})
+		entries = append(entries, projectedit.ConfigEntry{ID: read.id, Version: read.version, TargetFramework: configFolder(e.state.target), Development: read.development})
+		imports = append(imports, read.imports...)
 	}
-	config, err := projectedit.SetConfigPackages(pending, state.project.PackagesConfig.Path, entries[0], entries[1:])
+	manifest, file := e.now.FilePath, filepath.Base(e.now.FilePath)
+	data, err := edit.ReadAfter(e.pending, manifest)
 	if err != nil {
-		return ecosystem.Update{}, err
+		return update, err
 	}
-	manifest := state.project.FilePath
-	data, err := edit.ReadAfter(pending, manifest)
+	var config edit.Change
+	switch path := e.now.PackagesConfig.Path; {
+	case len(now) == 0:
+		config, err = projectedit.RemoveConfigPackage(e.pending, path, own)
+	case old == nil:
+		config, err = projectedit.AddConfigPackages(e.pending, path, entries, projectedit.Newline(data))
+	default:
+		config, err = projectedit.SetConfigPackages(e.pending, path, entries[0], entries[1:])
+	}
 	if err != nil {
-		return ecosystem.Update{}, err
+		return update, err
 	}
-	warnings := configWarnings(assets, data)
-	var oldImports, imports []string
-	for i, read := range assets {
-		if i == 0 {
-			oldImports = read.imports
-		} else {
-			imports = append(imports, read.imports...)
-		}
-	}
-	folder, err := projectedit.PackagesFolder(data, entry.ID, state.order)
+	folder, err := projectedit.PackagesFolder(data, own, e.state.order)
 	if err != nil {
-		return ecosystem.Update{}, fmt.Errorf("read %s: %w", filepath.Base(manifest), err)
+		return update, fmt.Errorf("read %s: %w", file, err)
 	}
 	if folder == "" && len(references)+len(imports) > 0 {
-		return ecosystem.Update{}, fmt.Errorf("no HintPath in %s shows the packages folder", filepath.Base(manifest))
+		if folder, err = packagesFolderOf(manifest); err != nil {
+			return update, err
+		}
 	}
+	missing := missingFrameworkReferences(data, assets[1:])
+	if old == nil {
+		// Visual Studio adds them, as an install does; nuget.exe update
+		// does not.
+		for _, name := range missing {
+			references = append(references, projectedit.AssemblyReference{Assembly: name, Include: name})
+		}
+		missing = nil
+	}
+	update.Warnings = configWarnings(assets, data, missing)
 	// Each edit of the project file is planned on top of the one before.
-	whole := slices.Clone(pending)
+	whole := slices.Clone(e.pending)
 	var last *edit.Change
 	step := func(change edit.Change, err error) error {
 		if err == nil {
@@ -168,12 +167,17 @@ func (a *Adapter) writeConfig(ctx context.Context, pending []edit.Change, projec
 		}
 		return err
 	}
-	if len(old)+len(references) > 0 {
-		if err := step(projectedit.SetReferences(whole, manifest, old, references, folder)); err != nil {
+	if config.Create || config.Delete {
+		if err := step(itemOf(whole, manifest, config)); err != nil {
 			return ecosystem.Update{}, err
 		}
 	}
-	files, kept, err := a.planContent(ctx, whole, s, state, manifest, assets)
+	if len(was)+len(references) > 0 {
+		if err := step(projectedit.SetReferences(whole, manifest, was, references, folder)); err != nil {
+			return ecosystem.Update{}, err
+		}
+	}
+	files, kept, err := e.a.planContent(ctx, whole, e.scope, e.state, manifest, assets)
 	if err != nil {
 		return ecosystem.Update{}, err
 	}
@@ -186,37 +190,72 @@ func (a *Adapter) writeConfig(ctx context.Context, pending []edit.Change, projec
 			return ecosystem.Update{}, err
 		}
 	}
-	changes := []edit.Change{config}
-	if last != nil && !bytes.Equal(last.Before, last.After) {
-		changes = append(changes, *last)
+	if config.Create {
+		e.a.noteNewConfig(manifest, true)
 	}
-	changes = append(append(changes, files...), a.inputGuards([]*msbuild.ParsedProject{disk})...)
-	return ecosystem.Update{Changes: changes, Warnings: append(warnings, kept...)}, nil
+	update.Changes = []edit.Change{config}
+	if last != nil && !bytes.Equal(last.Before, last.After) {
+		update.Changes = append(update.Changes, *last)
+	}
+	update.Changes = append(append(update.Changes, files...), e.a.inputGuards([]*msbuild.ParsedProject{e.disk})...)
+	update.Warnings = append(update.Warnings, kept...)
+	return update, nil
+}
+
+// missingFrameworkReferences are the assemblies of .NET Framework that
+// packages name and the project file in data has no Reference of.
+func missingFrameworkReferences(data []byte, packages []configAssets) []string {
+	var out []string
+	for _, read := range packages {
+		for _, name := range read.frameworkReferences {
+			if !projectedit.HasReference(data, name) && !slices.ContainsFunc(out, func(o string) bool { return strings.EqualFold(o, name) }) {
+				out = append(out, name)
+			}
+		}
+	}
+	return out
 }
 
 // configWarnings say what only Visual Studio does for the packages of an
-// update from assets[0] to the rest, a line for each: "A 2.0.0: install.ps1
-// not run, analyzers not added". project is the project file.
-func configWarnings(assets []configAssets, project []byte) []string {
+// edit from assets[0] to the rest, a line for each: "A 2.0.0: install.ps1
+// not run, analyzers not added". project is the project file, and missing are
+// the framework's assemblies it lacks.
+func configWarnings(assets []configAssets, project []byte, missing []string) []string {
 	var out []string
-	for i, read := range assets[1:] {
-		old := i == 0
+	old, now := assets[0], assets[1:]
+	if len(now) == 0 {
+		now = []configAssets{{id: old.id, version: old.version}}
+	}
+	for i, read := range now {
 		var parts []string
-		switch {
-		case read.install && old && assets[0].uninstall:
-			parts = append(parts, "install.ps1 and "+assets[0].version+" uninstall.ps1 not run")
+		uninstall := "uninstall.ps1 not run"
+		if read.version != old.version {
+			uninstall = old.version + " " + uninstall
+		}
+		switch old := i == 0 && old.uninstall; {
+		case read.install && old:
+			parts = append(parts, "install.ps1 and "+uninstall)
 		case read.install:
 			parts = append(parts, "install.ps1 not run")
-		case old && assets[0].uninstall:
-			parts = append(parts, assets[0].version+" uninstall.ps1 not run")
+		case old:
+			parts = append(parts, uninstall)
 		}
-		if old && assets[0].analyzers && projectedit.AnalyzersOf(project, assets[0].id+"."+assets[0].version) {
-			parts = append(parts, "Analyzer items stay at "+assets[0].version)
+		if i == 0 && old.analyzers && projectedit.AnalyzersOf(project, old.id+"."+old.version) {
+			parts = append(parts, "Analyzer items stay at "+old.version)
 		} else if read.analyzers {
 			parts = append(parts, "analyzers not added")
 		}
+		var lacks []string
+		for _, name := range read.frameworkReferences {
+			if slices.Contains(missing, name) {
+				lacks = append(lacks, name)
+			}
+		}
+		if len(lacks) > 0 {
+			parts = append(parts, "framework references not added: "+strings.Join(lacks, ", "))
+		}
 		if len(parts) > 0 {
-			out = append(out, read.id+" "+read.version+": "+strings.Join(parts, ", "))
+			out = append(out, read.named().String()+": "+strings.Join(parts, ", "))
 		}
 	}
 	return out

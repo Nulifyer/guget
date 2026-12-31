@@ -12,7 +12,7 @@ func TestEcoChangePlanLabelsDeletedFiles(t *testing.T) {
 	var plan ecoChangePlan
 	removal := []edit.Change{
 		{Path: "/w/libman.json", Before: []byte("jquery")},
-		{Path: "/w/wwwroot/lib/jquery/jquery.js", Delete: true},
+		{Path: "/w/wwwroot/lib/jquery/jquery.js", Delete: true, Of: edit.PackageFile{Name: "jquery", Version: "3.7.1", Project: "/w"}},
 	}
 	if err := plan.addTo(&ecoProject{}, func([]edit.Change) ([]edit.Change, error) { return removal, nil }, "remove reference", "jquery", ""); err != nil {
 		t.Fatal(err)

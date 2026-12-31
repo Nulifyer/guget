@@ -450,13 +450,18 @@ func (a *Adapter) Registries(project ecosystem.Project) []ecosystem.Registry {
 // place is Directory.Packages.props, which takes the PackageVersion while
 // the project takes the reference. An imported file of its own takes a
 // PackageReference, unless it is a central package file, whose projects
-// must each reference the package. A packages.config project has none.
+// must each reference the package. For a packages.config project see
+// configPlaces.
 func (a *Adapter) AddPlaces(project ecosystem.Project) []ecosystem.AddPlace {
 	parsed, err := a.parsedProject(project)
-	if err != nil || parsed.UsesPackagesConfig() {
+	if err != nil {
 		return nil
 	}
-	if project.Imported {
+	if !project.Imported {
+		if places := configPlaces(parsed); places != nil {
+			return places
+		}
+	} else {
 		a.mu.Lock()
 		workspace := a.workspace
 		a.mu.Unlock()
@@ -509,12 +514,34 @@ func placeKind(project *msbuild.ParsedProject, target msbuild.AddTarget) string 
 // project. With pending edits the project is evaluated from the files as they
 // leave them.
 func (a *Adapter) AddDependency(ctx context.Context, pending []edit.Change, project ecosystem.Project, name, version, kind string) ([]edit.Change, error) {
+	update, err := a.AddWarned(ctx, pending, project, name, version, kind)
+	return update.Changes, err
+}
+
+var _ ecosystem.WarningManager = (*Adapter)(nil)
+
+// AddWarned is AddDependency, with the warnings of an add to a
+// packages.config.
+func (a *Adapter) AddWarned(ctx context.Context, pending []edit.Change, project ecosystem.Project, name, version, kind string) (ecosystem.Update, error) {
+	if !project.Imported {
+		parsed, err := a.planReading(project, pending, false)
+		if err != nil {
+			return ecosystem.Update{}, err
+		}
+		if addsToConfig(parsed, kind) {
+			return a.addConfig(ctx, pending, project, name, version)
+		}
+	}
+	a.noteNewConfig(project.Manifest, false)
+	changes, err := a.addReference(ctx, pending, project, name, version, kind)
+	return ecosystem.Update{Changes: changes}, err
+}
+
+// addReference is AddDependency for a PackageReference.
+func (a *Adapter) addReference(ctx context.Context, pending []edit.Change, project ecosystem.Project, name, version, kind string) ([]edit.Change, error) {
 	disk, parsed, err := readOn(pending, project)
 	if err != nil {
 		return nil, err
-	}
-	if parsed.UsesPackagesConfig() {
-		return nil, errors.New(PackagesConfigReason)
 	}
 	reference, referenced := findReference(parsed, name)
 	if _, ok := findReference(disk, name); ok && referenced {
@@ -616,9 +643,25 @@ func asPending(pending []edit.Change, path string) (edit.Change, error) {
 // It refuses a GlobalPackageReference or a reference inherited from an
 // imported file, which other projects share, and a PackageDownload.
 func (a *Adapter) RemoveDependency(ctx context.Context, pending []edit.Change, project ecosystem.Project, dep int) ([]edit.Change, error) {
+	update, err := a.RemoveWarned(ctx, pending, project, dep)
+	return update.Changes, err
+}
+
+// RemoveWarned is RemoveDependency, with the warnings of a removal from a
+// packages.config.
+func (a *Adapter) RemoveWarned(ctx context.Context, pending []edit.Change, project ecosystem.Project, dep int) (ecosystem.Update, error) {
 	if dep < 0 || dep >= len(project.Dependencies) {
-		return nil, fmt.Errorf("no dependency %d in %s", dep, project.Manifest)
+		return ecosystem.Update{}, fmt.Errorf("no dependency %d in %s", dep, project.Manifest)
 	}
+	if d := project.Dependencies[dep]; InPackagesConfig(d) {
+		return a.removeConfig(ctx, pending, project, d)
+	}
+	changes, err := a.removeReference(ctx, pending, project, dep)
+	return ecosystem.Update{Changes: changes}, err
+}
+
+// removeReference is RemoveDependency for a PackageReference.
+func (a *Adapter) removeReference(ctx context.Context, pending []edit.Change, project ecosystem.Project, dep int) ([]edit.Change, error) {
 	d := project.Dependencies[dep]
 	if reason := a.RemoveRefusal(project, dep); reason != "" {
 		return nil, errors.New(reason)
@@ -666,7 +709,7 @@ func (a *Adapter) RemoveDependency(ctx context.Context, pending []edit.Change, p
 }
 
 // RemoveRefusal is why RemoveDependency refuses the declaration before
-// reading any file: a PackageDownload, a packages.config entry, a project's GlobalPackageReference,
+// reading any file: a PackageDownload, a packages.config entry another one needs, a project's GlobalPackageReference,
 // which is removed from the file that declares it, or a row of an imported
 // file (such as Directory.Packages.props) that only sets the package's
 // version for projects that reference it themselves.
@@ -679,7 +722,14 @@ func (a *Adapter) RemoveRefusal(project ecosystem.Project, dep int) string {
 		return fmt.Sprintf("%s is a PackageDownload in %s; guget does not edit it", d.Name, filepath.Base(d.VersionOwner))
 	}
 	if InPackagesConfig(d) {
-		return PackagesConfigReason
+		if !d.Edit.Supported {
+			return d.Edit.Reason
+		}
+		if s := a.configState(project); s != nil {
+			by, _ := s.neededBy(d.Name)
+			return by
+		}
+		return ""
 	}
 	if !project.Imported && d.Kind == globalKind && d.ReferenceOwner != "" {
 		return fmt.Sprintf("%s is a GlobalPackageReference in %s; remove it from all projects", d.Name, filepath.Base(d.ReferenceOwner))

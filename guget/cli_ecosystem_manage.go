@@ -12,6 +12,7 @@ import (
 
 	"github.com/nulifyer/guget/internal/ecosystem"
 	"github.com/nulifyer/guget/internal/ecosystem/fetch"
+	"github.com/nulifyer/guget/internal/ecosystem/nuget"
 	"github.com/nulifyer/guget/internal/edit"
 	"github.com/nulifyer/guget/internal/logging"
 	"github.com/nulifyer/guget/internal/model"
@@ -136,9 +137,9 @@ func (r *cliRuntime) planEcoAddCommand(ctx context.Context, inv *cliInvocation, 
 		case metadataTimedOut(ctx, metaCtx):
 			return mutationPlan{}, metadataTimeout(inv, metaCtx)
 		case version == "" && reason != "":
-			return mutationPlan{}, inv.fail(ExitRefused, "edit refused: no version of %s fits; %s: %s; --version %s adds it anyway", name, passed, reason, passed)
+			return mutationPlan{}, inv.fail(ExitRefused, "edit refused: no version of %s fits; %s: %s%s", name, passed, reason, addsAnyway(passed, req.kinds))
 		case version == "":
-			return mutationPlan{}, inv.fail(ExitRefused, "edit refused: %s", noAddVersion(name, policy, targets, infos, offer))
+			return mutationPlan{}, inv.fail(ExitRefused, "edit refused: %s", noAddVersion(name, policy, targets, req.kinds, infos, offer))
 		case reason != "":
 			warnings = append(warnings, fmt.Sprintf("%s stops at %s, not %s: %s", name, version, passed, reason))
 		}
@@ -439,10 +440,19 @@ func addConflict(projects []*ecoProject, p *ecoProject, blocker ecosystem.Blocke
 	return fmt.Sprintf("it needs %s %s, declared as %s%s", b.Name, b.Minimum, b.Requested, where)
 }
 
+// addsAnyway says that add --version writes a version guget does not choose,
+// which it does not in a packages.config.
+func addsAnyway(version string, kinds []string) string {
+	if slices.Contains(kinds, nuget.PackagesConfigKind) {
+		return ""
+	}
+	return "; --version " + version + " adds it anyway"
+}
+
 // noAddVersion says why policy picked no version of name to add to targets,
 // with the limit that stops it and what gets past it. infos is what each
 // target's registries list, judged for it.
-func noAddVersion(name string, policy updates.Policy, targets []*ecoProject, infos []ecosystem.PackageInfo, offer updates.Offer) string {
+func noAddVersion(name string, policy updates.Policy, targets []*ecoProject, kinds []string, infos []ecosystem.PackageInfo, offer updates.Offer) string {
 	if offer.NoCommonVersion && len(targets) > 1 {
 		return fmt.Sprintf("the targets' registries share no version of %s; add it to one --file at a time", name)
 	}
@@ -476,7 +486,7 @@ func noAddVersion(name string, policy updates.Policy, targets []*ecoProject, inf
 	if len(limits) > 0 {
 		what += " (" + strings.Join(limits, "; ") + ")"
 	}
-	return fmt.Sprintf("found no version of %s that %s can use; --version %s adds it anyway", name, what, offer.Latest)
+	return fmt.Sprintf("found no version of %s that %s can use%s", name, what, addsAnyway(offer.Latest, kinds))
 }
 
 // adoptable is the dependency of p named name that its adapter can adopt
@@ -582,6 +592,7 @@ func refusedTargets(inv *cliInvocation, doc *planDocument, plan ecoChangePlan, l
 func (r *cliRuntime) finishEcoEdit(inv *cliInvocation, doc *planDocument, change ecoChangePlan, projects []*ecoProject, warnings []string, pending pendingChanges) mutationPlan {
 	r.emitNotes(doc, change.stayNotes())
 	r.emitRebuilt(doc, change.rebuilt)
+	warnings = append(warnings, change.warnings...)
 	warnings = append(warnings, lockNotesAt(doc.Workspace, change.lockLeft, change.lockLeftFiles)...)
 	plan, notes := r.ecoMutationPlan(doc, inv.args, change.changes(), nil, change.touched, projects, change.locked, pending, false)
 	warnings = append(warnings, notes...)

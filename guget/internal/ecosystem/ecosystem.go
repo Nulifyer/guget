@@ -1996,6 +1996,14 @@ type PackageManager interface {
 	RemoveDependency(ctx context.Context, pending []edit.Change, project Project, dep int) ([]edit.Change, error)
 }
 
+// A WarningManager is a PackageManager whose adds and removals can leave
+// something to do by hand, which it says in Update.Warnings as an update does.
+type WarningManager interface {
+	PackageManager
+	AddWarned(ctx context.Context, pending []edit.Change, project Project, name, version, kind string) (Update, error)
+	RemoveWarned(ctx context.Context, pending []edit.Change, project Project, dep int) (Update, error)
+}
+
 // A NewestLockMover is a PackageManager whose LockMove takes no version
 // for some projects: the tool moves the package to the newest version every
 // package requiring it allows (npm update, yarn up -R, poetry update). A

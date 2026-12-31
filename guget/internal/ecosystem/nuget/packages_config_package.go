@@ -28,6 +28,9 @@ type configAssets struct {
 	development bool
 	// references are its assemblies under lib/ that a project references.
 	references []projectedit.AssemblyReference
+	// frameworkReferences are the assemblies of .NET Framework it names, which
+	// only Visual Studio adds.
+	frameworkReferences []string
 	// content are its files under content/, and contentAny whether they are
 	// those for any framework.
 	content    []contentFile
@@ -46,7 +49,11 @@ type configNuspec struct {
 		ID          string `xml:"id"`
 		Version     string `xml:"version"`
 		Development string `xml:"developmentDependency"`
-		References  *struct {
+		Framework   []struct {
+			Name    string `xml:"assemblyName,attr"`
+			Targets string `xml:"targetFramework,attr"`
+		} `xml:"frameworkAssemblies>frameworkAssembly"`
+		References *struct {
 			Plain  []configNuspecReference `xml:"reference"`
 			Groups []struct {
 				TargetFramework string                  `xml:"targetFramework,attr"`
@@ -128,6 +135,9 @@ func readConfigAssets(data []byte, target framework.TargetFramework) (configAsse
 	if err := out.readFiles(names, files, target); err != nil {
 		return configAssets{}, err
 	}
+	if out.frameworkReferences, err = frameworkReferences(&nuspec, target); err != nil {
+		return configAssets{}, err
+	}
 	assemblies, err := libAssemblies(names, &nuspec, target)
 	if err != nil {
 		return configAssets{}, err
@@ -150,6 +160,34 @@ func readConfigAssets(data []byte, target framework.TargetFramework) (configAsse
 		out.references = append(out.references, reference)
 	}
 	return out, nil
+}
+
+// frameworkReferences are the assemblies nuspec names for the framework
+// nearest to target (GetFrameworkItems).
+func frameworkReferences(nuspec *configNuspec, target framework.TargetFramework) ([]string, error) {
+	var groups []fileGroup
+	add := func(f framework.TargetFramework, name string) {
+		at := slices.IndexFunc(groups, func(g fileGroup) bool { return framework.SameFramework(g.framework, f) })
+		if at < 0 {
+			at = len(groups)
+			groups = append(groups, fileGroup{framework: f})
+		}
+		groups[at].files = append(groups[at].files, name)
+	}
+	for _, entry := range nuspec.Metadata.Framework {
+		name, _, _ := strings.Cut(entry.Name, ",")
+		if name = strings.TrimSpace(name); !folderName.MatchString(name) {
+			return nil, fmt.Errorf("its .nuspec has the framework assembly %q", entry.Name)
+		}
+		for _, target := range strings.Split(entry.Targets, ",") {
+			add(framework.ParsePackageFramework(strings.TrimSpace(target)), name)
+		}
+	}
+	nearest, err := nearestGroup(groups, target)
+	if err != nil || nearest == nil {
+		return nil, err
+	}
+	return nearest.files, nil
 }
 
 // folderVersion is the text of version in the name of a package's folder: as

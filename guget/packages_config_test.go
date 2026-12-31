@@ -163,14 +163,10 @@ func TestWhyAndGraphReadPackagesConfig(t *testing.T) {
 	}
 }
 
-func TestPackagesConfigAddRemoveAndRestoreAreRefused(t *testing.T) {
+func TestPackagesConfigRestoreIsRefused(t *testing.T) {
 	root, _ := packagesConfigWorkspace(t)
 	unchanged := nothingWritten(t, root)
 	for _, args := range [][]string{
-		{"add", "Old.Lib"},
-		{"add", "New.Lib", "--version", "1.0.0", "--file", "Web/Web.csproj"},
-		{"remove", "Core.Lib"},
-		{"remove", "Core.Lib", "--all"},
 		{"restore"},
 		{"restore", "--file", "Web/Web.csproj"},
 	} {
@@ -211,8 +207,7 @@ func TestPackagesConfigBesidePackageReferences(t *testing.T) {
 	if !strings.Contains(stdout, "Web.csproj") || strings.Contains(stdout, "Mixed.csproj") {
 		t.Errorf("why: code %d\n%s%s", code, stdout, stderr)
 	}
-	// Without --file, add goes to the project that can take the package.
-	code, _, stderr = runHermetic(t, "add", "Dev.Tool", "--project", root)
+	code, _, stderr = runHermetic(t, "add", "Dev.Tool", "--file", "Mixed/Mixed.csproj", "--project", root)
 	if text := readText(t, mixed); code != ExitSuccess || !strings.Contains(text, `Include="Dev.Tool" Version="4.1.0"`) {
 		t.Fatalf("add: code %d %s\n%s", code, stderr, text)
 	}
@@ -299,7 +294,7 @@ func TestPackagesConfigKeys(t *testing.T) {
 	g.selectProject("Web.csproj")
 	g.selectPackage("Core.Lib")
 	for _, step := range []struct{ key, want string }{
-		{"d", "Not removed: guget only updates packages in packages.config"},
+		{"d", "Not removed: Held.Lib 1.0.5 needs Core.Lib >=1.0.0"},
 		{"r", "Not restored: Web.csproj: dotnet restore does not restore packages.config"},
 		{"R", "Not restored"},
 		{"u", "restore with nuget.exe or Visual Studio"},
@@ -316,18 +311,6 @@ func TestPackagesConfigKeys(t *testing.T) {
 	if text := readText(t, config); !strings.Contains(text, `"Dev.Tool" version="4.1.0"`) || !strings.Contains(text, `"Held.Lib" version="1.1.0"`) || !strings.Contains(g.m.ctx.StatusLine, "restore with nuget.exe or Visual Studio") {
 		t.Errorf("ctrl+u: status %q\n%s", g.m.ctx.StatusLine, text)
 	}
-	// A package it does not have yet cannot be added, from either view.
-	mustWriteFile(t, filepath.Join(root, "Web", "packages.config"), `<packages><package id="Dev.Tool" version="4.0.0" /></packages>`)
-	unchanged := nothingWritten(t, root)
-	g.press("ctrl+r")
-	for _, view := range []string{"Web.csproj", "All Projects"} {
-		g.selectProject(view)
-		g.press("/", "text:Core", "enter")
-		if status := g.m.ctx.StatusLine; g.m.activeOverlay() != nil || !strings.Contains(status, "Not added: guget only updates packages in packages.config") {
-			t.Errorf("/ in %s: status %q", view, status)
-		}
-	}
-	unchanged()
 }
 
 // --include-pinned is named only for a hold it moves.

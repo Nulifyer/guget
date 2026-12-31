@@ -141,7 +141,7 @@ var verbEcosystemHelp = map[string][]ecosystemHelpRow{
 		{"Maven/Gradle", "Maven Central search, or group:artifact looked up in the build's repositories."},
 	},
 	"add": {
-		{"NuGet", "a PackageReference in the project; under central package management, a PackageVersion in Directory.Packages.props too. Like dotnet package add."},
+		{"NuGet", "a PackageReference in the project; under central package management, a PackageVersion in Directory.Packages.props too. Like dotnet package add. In a packages.config project, what update writes there, like Install-Package in Visual Studio."},
 		{"npm", "a package.json entry with npm's ^ save prefix, and the lockfile where guget can write it. Like npm install PACKAGE, without installing it."},
 		{"LibMan", "a libman.json library. Like libman install."},
 		{"Go", "a go.mod require line, and go.sum where guget can write it; for a module no code imports yet, only --restore does. Like go get MODULE@VERSION."},
@@ -159,7 +159,7 @@ var verbEcosystemHelp = map[string][]ecosystemHelpRow{
 		{"Maven/Gradle", "the version in pom.xml or the property it uses, build.gradle, or the version catalog, and gradle.lockfile where guget can write it."},
 	},
 	"remove": {
-		{"NuGet", "the PackageReference; a central PackageVersion other projects still use stays. Like dotnet package remove."},
+		{"NuGet", "the PackageReference; a central PackageVersion other projects still use stays. Like dotnet package remove. In a packages.config project, what add and update wrote there, like Uninstall-Package in Visual Studio."},
 		{"npm", "the package.json entry, and the lockfile where guget can write it. Like npm uninstall, without touching node_modules."},
 		{"LibMan", "the libman.json library. Like libman uninstall."},
 		{"Go", "the go.mod require line, and go.sum where guget can write it. Like go get MODULE@none."},

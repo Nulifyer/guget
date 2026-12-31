@@ -3,6 +3,7 @@ package main
 import (
 	"archive/zip"
 	"bytes"
+	"cmp"
 	"encoding/hex"
 	"encoding/json"
 	"encoding/xml"
@@ -37,6 +38,8 @@ type configPackage struct {
 		Framework string   `json:"framework"`
 		Files     []string `json:"files"`
 	} `json:"references"`
+	// Framework are the framework's assemblies it names.
+	Framework  []string         `json:"framework"`
 	Assemblies []configAssembly `json:"assemblies"`
 	Files      []string         `json:"files"`
 	// Texts are files with their text, where Files are all alike.
@@ -97,7 +100,11 @@ func (ps configPackages) nupkg(p configPackage) ([]byte, error) {
 		}
 		spec.WriteString("</references>")
 	}
-	spec.WriteString("<dependencies>")
+	spec.WriteString("<frameworkAssemblies>")
+	for _, name := range p.Framework {
+		fmt.Fprintf(&spec, `<frameworkAssembly assemblyName="%s" targetFramework=".NETFramework4.5"/>`, name)
+	}
+	spec.WriteString("</frameworkAssemblies><dependencies>")
 	for _, g := range p.Groups {
 		if g.Framework != "" {
 			fmt.Fprintf(&spec, `<group targetFramework="%s">`, g.Framework)
@@ -161,7 +168,17 @@ func watchedConfigFeed(t *testing.T, packages configPackages, asked func(path st
 	srv := serveHTTP(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		asked(r.URL.Path)
 		if r.URL.Path == "/v3/index.json" {
-			fmt.Fprintf(w, `{"version":"3.0.0","resources":[{"@id":"%[1]s/registration/","@type":"RegistrationsBaseUrl/3.6.0"},{"@id":"%[1]s/flat/","@type":"PackageBaseAddress/3.0.0"}]}`, url)
+			fmt.Fprintf(w, `{"version":"3.0.0","resources":[{"@id":"%[1]s/registration/","@type":"RegistrationsBaseUrl/3.6.0"},{"@id":"%[1]s/flat/","@type":"PackageBaseAddress/3.0.0"},{"@id":"%[1]s/query","@type":"SearchQueryService"}]}`, url)
+			return
+		}
+		if r.URL.Path == "/query" {
+			var found []any
+			for _, id := range slices.Sorted(maps.Keys(byID)) {
+				if newest := byID[id][len(byID[id])-1]; strings.Contains(id, strings.ToLower(r.URL.Query().Get("q"))) {
+					found = append(found, map[string]any{"id": newest.ID, "version": newest.Version})
+				}
+			}
+			_ = json.NewEncoder(w).Encode(map[string]any{"totalHits": len(found), "data": found})
 			return
 		}
 		parts := strings.Split(strings.Trim(r.URL.Path, "/"), "/")
@@ -226,6 +243,10 @@ type packagesConfigCase struct {
 	name  string
 	guget []string // after update
 	nuget []string // after nuget.exe update S.sln
+	// verb is guget's command, update when empty, and steps what edit.exe
+	// (testdata/packages-config/edit.cs) does in place of nuget.exe update.
+	verb  string
+	steps []string
 	// dir is the project's folder, file its packages.config and repository
 	// the packages folder a nuget.config names; App, packages.config and
 	// none when empty.
@@ -270,12 +291,36 @@ var packagesConfigUpdates = []packagesConfigCase{
 	{name: "scripts", guget: []string{"Scr.Lib"}, nuget: []string{"-Id", "Scr.Lib"}, whole: true, says: "Scr.Lib 2.0.0: install.ps1 and 1.0.0 uninstall.ps1 not run, analyzers not added"},
 	{name: "lib-subfolder", guget: []string{"Sub.Lib"}, nuget: []string{"-Id", "Sub.Lib"}, whole: true},
 	{name: "content", guget: []string{"Con.Lib"}, nuget: []string{"-Id", "Con.Lib", "-FileConflictAction", "Overwrite"}, whole: true},
+	{name: "add-first", verb: "add", guget: []string{"Newtonsoft.Json", "--version", "12.0.3"}, steps: []string{"install Newtonsoft.Json 12.0.3"}, whole: true},
+	{name: "add-needs", verb: "add", guget: []string{"Microsoft.Extensions.Primitives", "--version", "2.1.1"}, steps: []string{"install System.Runtime.CompilerServices.Unsafe 6.1.2", "install System.Buffers 4.6.1", "install System.Numerics.Vectors 4.6.1", "install System.Memory 4.6.3", "install Microsoft.Extensions.Primitives 2.1.1"}},
+	{name: "add-imports", verb: "add", guget: []string{"Kind.Build"}, steps: []string{"install Kind.Build 2.0.0"}, whole: true},
+	{name: "add-content", verb: "add", guget: []string{"Con.Lib"}, steps: []string{"install Con.Lib 2.0.0"}, whole: true},
+	{name: "add-scripts", verb: "add", guget: []string{"Kind.Script"}, steps: []string{"install Kind.Script 2.0.0"}, whole: true, says: "Kind.Script 2.0.0: install.ps1 not run"},
+	{name: "remove", verb: "remove", guget: []string{"Serilog.Sinks.Console"}, steps: []string{"uninstall Serilog.Sinks.Console 3.1.1"}, whole: true},
+	{name: "remove-content", verb: "remove", guget: []string{"Con.Lib"}, steps: []string{"uninstall Con.Lib 1.0.0"}, whole: true},
+	{name: "remove-imports", verb: "remove", guget: []string{"Imp.Lib"}, steps: []string{"uninstall Imp.Lib 2.0.0"}, whole: true},
 	{name: "content-framework", guget: []string{"Con.Net"}, nuget: []string{"-Id", "Con.Net", "-FileConflictAction", "Overwrite"}, whole: true},
 }
 
 func (c packagesConfigCase) fixture(side, file string) string {
 	return filepath.Join("testdata", "packages-config", c.name, side, file)
 }
+
+const packagesConfigSolution = `
+Microsoft Visual Studio Solution File, Format Version 12.00
+# Visual Studio 15
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "App", "DIR\App.csproj", "{3D9F5F0B-0B6A-4B4C-9C43-0B3C8A6D1C11}"
+EndProject
+Global
+	GlobalSection(SolutionConfigurationPlatforms) = preSolution
+		Debug|Any CPU = Debug|Any CPU
+	EndGlobalSection
+	GlobalSection(ProjectConfigurationPlatforms) = postSolution
+		{3D9F5F0B-0B6A-4B4C-9C43-0B3C8A6D1C11}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{3D9F5F0B-0B6A-4B4C-9C43-0B3C8A6D1C11}.Debug|Any CPU.Build.0 = Debug|Any CPU
+	EndGlobalSection
+EndGlobal
+`
 
 // write puts the case's project in root and returns its two files.
 func (c packagesConfigCase) write(t *testing.T, root, source string) (project, config string) {
@@ -294,6 +339,7 @@ func (c packagesConfigCase) write(t *testing.T, root, source string) (project, c
 		}
 		mustWriteFile(t, filepath.Join(dir, filepath.FromSlash(name)), text)
 	}
+	mustWriteFile(t, filepath.Join(root, "S.sln"), strings.Replace(packagesConfigSolution, "DIR", strings.ReplaceAll(cmp.Or(c.dir, "App"), "/", `\`), 1))
 	settings := ""
 	if c.repository != "" {
 		settings = `<config><add key="repositoryPath" value="` + c.repository + `" /></config>`
@@ -388,7 +434,7 @@ func TestPackagesConfigUpdates(t *testing.T) {
 			project, config := c.write(t, root, feed)
 			before := projectReferences(t, readText(t, project))
 			unchanged := nothingWritten(t, root)
-			code, stdout, stderr := runHermetic(t, append(append([]string{"update"}, c.guget...), "--project", root)...)
+			code, stdout, stderr := runHermetic(t, append(append([]string{cmp.Or(c.verb, "update")}, c.guget...), "--project", root)...)
 			if code != ExitSuccess {
 				t.Fatalf("code %d\n%s%s", code, stdout, stderr)
 			}
@@ -400,7 +446,11 @@ func TestPackagesConfigUpdates(t *testing.T) {
 			if strings.Contains(stderr, " not run") && c.says == "" || !strings.Contains(stderr, c.says) {
 				t.Errorf("warnings, want %q:\n%s", c.says, stderr)
 			}
-			if got, want := configEntries(t, readText(t, config)), configEntries(t, readText(t, c.fixture("nuget", "packages.config"))); !maps.Equal(got, want) {
+			if _, err := os.Stat(c.fixture("nuget", "packages.config")); err != nil {
+				if _, err := os.Stat(config); err == nil {
+					t.Errorf("nuget.exe deletes packages.config")
+				}
+			} else if got, want := configEntries(t, readText(t, config)), configEntries(t, readText(t, c.fixture("nuget", "packages.config"))); !maps.Equal(got, want) {
 				t.Errorf("packages.config\n%v\nnuget.exe\n%v", got, want)
 			}
 			if c.whole {
@@ -441,12 +491,13 @@ func TestPackagesConfigUpdates(t *testing.T) {
 	}
 }
 
-var contentItem = regexp.MustCompile(`(?m)^ *<(Content|Compile) Include=.*\n`)
+var contentItem = regexp.MustCompile(`(?m)^ *<(Content|Compile|None) Include=.*\n`)
+var emptyGroup = regexp.MustCompile(`(?m)^ *<ItemGroup>\n *</ItemGroup>\n|^ *<ItemGroup />\n`)
 
-// comparedProject is a project file without the items of its content files, and without the
-// line break nuget.exe drops at its end.
+// comparedProject is a project file without the items of its content files and
+// packages.config, which nuget.exe does not write, and without the line break nuget.exe drops at its end.
 func comparedProject(text string) string {
-	return strings.TrimRight(contentItem.ReplaceAllString(strings.TrimPrefix(text, "\ufeff"), ""), "\n")
+	return strings.TrimRight(emptyGroup.ReplaceAllString(contentItem.ReplaceAllString(strings.TrimPrefix(text, "\ufeff"), ""), ""), "\n")
 }
 
 func folderFiles(t *testing.T, dir string) map[string]string {

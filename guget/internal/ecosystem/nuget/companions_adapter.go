@@ -1,6 +1,7 @@
 package nuget
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"maps"
@@ -459,6 +460,9 @@ func (a *Adapter) AddLimits(ctx context.Context, project ecosystem.Project, name
 	if p == nil || err != nil {
 		return nil, nil
 	}
+	if addsToConfig(p, kind) {
+		return a.configAddLimits(ctx, project, p, name, to)
+	}
 	self := []*msbuild.ParsedProject{p}
 	limits := slices.DeleteFunc(a.limitBlockers(project, name, to, self, graph, gen, sources), func(b ecosystem.Blocker) bool { return b.Limit == "" || b.Minimum != "" })
 	if len(limits) > 0 {
@@ -472,6 +476,30 @@ func (a *Adapter) AddLimits(ctx context.Context, project ecosystem.Project, name
 	return referenceBlockers(project, self, func(*msbuild.ParsedProject) []Need { return needs }), append(failures, unread...)
 }
 
+// configAddLimits are the packages of the packages.config of project, read as
+// p, that would have to move for name at to, or that allow only an older one.
+func (a *Adapter) configAddLimits(ctx context.Context, project ecosystem.Project, p *msbuild.ParsedProject, name string, to nugetversion.SemVer) ([]ecosystem.Blocker, []ecosystem.ReadFailure) {
+	d := ecosystem.Dependency{Name: name}
+	a.mu.Lock()
+	sources := a.sources
+	a.mu.Unlock()
+	failures := a.readDependencies(ctx, func() []dependencyRequest {
+		var out []dependencyRequest
+		if s := a.configState(project); s != nil {
+			unread := s.unread(d, to)
+			for _, id := range slices.Sorted(maps.Keys(unread)) {
+				out = a.addRequest(out, sources, id, cmp.Or(unread[id], id), p)
+			}
+		}
+		return out
+	})
+	s := a.configState(project)
+	if s == nil {
+		return nil, failures
+	}
+	return s.blockers(project, d, to), failures
+}
+
 // AddUnmet is addNeeds for the version restore takes for spec, with what else
 // in each project that gets it asks for a newer one (floors) or, where restore
 // refuses that, allows only older ones (caps).
@@ -479,7 +507,7 @@ func (a *Adapter) AddUnmet(ctx context.Context, project ecosystem.Project, name,
 	a.mu.Lock()
 	p, sources, err := a.parsed[project.Manifest], a.sources, a.sourcesErr
 	a.mu.Unlock()
-	if p == nil || err != nil {
+	if p == nil || err != nil || addsToConfig(p, kind) { // AddDependency refuses it
 		return nil, nil
 	}
 	info := a.cachedInfo(sources)(p, name)
