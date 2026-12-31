@@ -420,7 +420,8 @@ there.
   condition, is there twice, or has no `HintPath` into the packages folder.
 - `add` and `/` write the same for a new package, with the packages it needs.
   They move no package the file lists: `add` stops at the newest version that
-  works with those, and refuses a `--version` that does not.
+  works with those, and refuses a `--version` that does not. Each package it
+  needs goes to the newest version that fits all the others.
 - `add` and `update` also add a `Reference` for each .NET Framework assembly the
   package names, if the project has none. They refuse a package that has nothing
   for the project's framework, as NuGet does (`A 2.0.0: the package has nothing

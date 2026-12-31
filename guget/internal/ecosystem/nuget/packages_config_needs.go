@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"errors"
 	"fmt"
+	"iter"
 	"maps"
 	"slices"
 	"strings"
@@ -57,11 +58,18 @@ type configNeed struct {
 type configFollowed struct {
 	adds  []*configVersion
 	needs []configNeed // of listed packages
-	lacks []configNeed // that no version of an unlisted package meets
+	lacks []configLack
 	// unread are the packages, by lower-cased ID, whose metadata it takes to
 	// know the rest.
 	unread map[string]string
 	err    error
+}
+
+// configLack is a need of by, a package an update brings or the updated one,
+// that no version of an unlisted package meets.
+type configLack struct {
+	by   *configVersion
+	need configNeed
 }
 
 // configTargetOf is the framework of a packages.config guget edits: the .NET
@@ -217,118 +225,206 @@ func (n configNeed) below(v nugetversion.SemVer) bool {
 	return n.version.HasMin && (n.version.Min.IsNewerThan(v) || !n.version.IncludeMin && n.version.Min.Equal(v))
 }
 
+// maxConfigTries bounds the versions follow tries in one search. A package
+// that brings a hundred others takes a hundred when the newest of each fits.
+const maxConfigTries = 2000
+
+var errConfigTries = errors.New("guget cannot tell which versions of its dependencies fit together")
+
 // follow is what the package id, at version to, brings to the file: the
 // packages to add, each at the newest version that fits, and what they and it
 // need of the listed ones. With settled, moved is all that moves, so an added
 // package has to fit the listed ones as they end. Without, one may need a
-// listed package to move, when a version of that fits. The caller holds mu.
+// listed package to move, when a version of that fits. An add moves none, so
+// for a package the file does not list, that is only when nothing else fits.
+// The caller holds mu.
 func (s *configState) follow(id string, to nugetversion.SemVer, moved *ecosystem.Moves, settled bool) configFollowed {
-	chosen := map[string]*configVersion{}
-	for range 100 {
-		next, out := s.followOnce(id, to, moved, settled, chosen)
-		if maps.Equal(chosen, next) {
-			for _, key := range slices.Sorted(maps.Keys(chosen)) {
-				out.adds = append(out.adds, chosen[key])
-			}
-			return out
-		}
-		chosen = next
-	}
-	return configFollowed{err: errors.New("guget cannot tell which versions of its dependencies fit together")}
-}
-
-// followOnce chooses the packages to add again, each for what those of chosen
-// need too.
-func (s *configState) followOnce(id string, to nugetversion.SemVer, moved *ecosystem.Moves, settled bool, chosen map[string]*configVersion) (map[string]*configVersion, configFollowed) {
-	next, out := map[string]*configVersion{}, configFollowed{unread: map[string]string{}}
 	root := s.version(id, to)
 	if root == nil {
-		out.unread[id] = s.listed[id].ID
-		return next, out
+		return configFollowed{unread: map[string]string{id: s.listed[id].ID}}
 	}
-	needed := map[string][]configNeed{}
-	collect := func(v *configVersion) {
-		if v != nil {
+	if root.err != nil {
+		return configFollowed{err: fmt.Errorf("%s %s: %w", root.id, root.info.SemVer, root.err)}
+	}
+	_, listed := s.listed[id]
+	search := &configSearch{s: s, id: id, root: root, moved: moved, settled: settled || !listed, base: map[string][]configNeed{}}
+	for _, other := range s.order {
+		if v, _ := s.at(other, moved); other != id {
+			search.collect(s.version(other, v))
+		}
+	}
+	search.collect(root)
+	fits, err := search.run()
+	if !fits && !settled && !listed {
+		search.settled = false
+		fits, err = search.run()
+	}
+	if !fits {
+		search.lenient = true
+		_, _ = search.run() // it tries one version of each
+	}
+	out := search.brings()
+	out.err = err
+	return out
+}
+
+// configSearch looks for versions of the packages root brings that fit
+// together and with the listed ones: depth first, the newest version first. A
+// failure goes back to the last package that has a part in it.
+type configSearch struct {
+	s       *configState
+	id      string // of root
+	root    *configVersion
+	moved   *ecosystem.Moves
+	settled bool
+	// lenient leaves out a package that no version fits, instead of going
+	// back.
+	lenient bool
+	base    map[string][]configNeed // of root and the listed packages
+	chosen  map[string]*configVersion
+	left    map[string]bool // by lenient
+	tries   int
+}
+
+func (c *configSearch) collect(v *configVersion) {
+	if v != nil {
+		for _, need := range v.needs {
+			c.base[need.id] = append(c.base[need.id], need)
+		}
+	}
+}
+
+func (c *configSearch) run() (bool, error) {
+	c.chosen, c.left, c.tries = map[string]*configVersion{}, map[string]bool{}, 0
+	_, fits := c.solve(c.root.needs)
+	if !fits && c.tries > maxConfigTries {
+		return false, errConfigTries
+	}
+	return fits, nil
+}
+
+// at is the version of root or a listed package.
+func (c *configSearch) at(id string) (nugetversion.SemVer, bool) {
+	if id == c.id {
+		return c.root.info.SemVer, true
+	}
+	return c.s.at(id, c.moved)
+}
+
+// solve chooses the packages of queue and what they bring. When it cannot,
+// blame are the chosen packages, by ID, without which it might.
+func (c *configSearch) solve(queue []configNeed) (blame set.Set[string], fits bool) {
+	for ; len(queue) > 0; queue = queue[1:] {
+		id := queue[0].id
+		if _, listed := c.at(id); listed || c.chosen[id] != nil || c.left[id] {
+			continue
+		}
+		info := c.s.info(id)
+		if info == nil {
+			continue // brings has it as unread
+		}
+		blame = set.New[string]()
+		needs := slices.Clone(c.base[id])
+		for by, v := range c.chosen {
 			for _, need := range v.needs {
-				needed[need.id] = append(needed[need.id], need)
+				if need.id == id {
+					needs = append(needs, need)
+					blame.Add(by)
+				}
+			}
+		}
+		for candidate := range c.candidates(id, info, needs, blame) {
+			if c.tries++; c.tries > maxConfigTries {
+				return blame, false
+			}
+			c.chosen[id] = candidate
+			under, fits := c.solve(slices.Concat(queue[1:], candidate.needs))
+			if fits {
+				return nil, true
+			}
+			delete(c.chosen, id)
+			if c.tries > maxConfigTries || !under.Contains(id) {
+				return under, false // another version of id changes nothing
+			}
+			for by := range under {
+				if by != id {
+					blame.Add(by)
+				}
+			}
+		}
+		if !c.lenient {
+			return blame, false
+		}
+		c.left[id] = true
+	}
+	return nil, true
+}
+
+// candidates are the versions of the unlisted package id, newest first, that
+// meet needs and work with the target framework, the listed packages and the
+// chosen ones: the stable ones, then the prereleases. It adds to blame the
+// chosen packages that rule one out.
+func (c *configSearch) candidates(id string, info *feed.PackageInfo, needs []configNeed, blame set.Set[string]) iter.Seq[*configVersion] {
+	targets := set.New[framework.TargetFramework]()
+	targets.Add(c.s.target)
+	return func(yield func(*configVersion) bool) {
+		for _, prerelease := range []bool{false, true} {
+			for i, v := range info.Versions { // newest first
+				if v.Unlisted || v.SemVer.IsPreRelease() != prerelease || slices.ContainsFunc(needs, func(n configNeed) bool { return !n.meets(v.SemVer) }) {
+					continue
+				}
+				if level := info.CompatibilityAt(i, targets); level != framework.FrameworkCompatible && level != framework.FrameworkUnknown {
+					continue
+				}
+				candidate := c.s.version(id, v.SemVer)
+				if candidate == nil || candidate.err != nil || slices.ContainsFunc(candidate.needs, func(n configNeed) bool {
+					has, listed := c.at(n.id)
+					return listed && !n.meets(has) && (c.settled || n.id == c.id || !c.s.canReach(n, has))
+				}) {
+					continue
+				}
+				fits := true
+				for _, n := range candidate.needs {
+					if other := c.chosen[n.id]; other != nil && !n.meets(other.info.SemVer) {
+						fits = false
+						blame.Add(n.id)
+					}
+				}
+				if fits && !yield(candidate) {
+					return
+				}
 			}
 		}
 	}
-	at := func(other string) (nugetversion.SemVer, bool) {
-		if other == id {
-			return to, true
-		}
-		return s.at(other, moved)
-	}
-	for _, other := range s.order {
-		v, _ := at(other)
-		collect(s.version(other, v))
-	}
-	for _, key := range slices.Sorted(maps.Keys(chosen)) {
-		collect(chosen[key])
-	}
-	queue := []*configVersion{root}
-	for len(queue) > 0 {
+}
+
+// brings is what the chosen packages come to, from root on.
+func (c *configSearch) brings() configFollowed {
+	out := configFollowed{unread: map[string]string{}}
+	seen := map[string]bool{}
+	for queue := []*configVersion{c.root}; len(queue) > 0; queue = queue[1:] {
 		v := queue[0]
-		queue = queue[1:]
-		if v.err != nil {
-			out.err = fmt.Errorf("%s %s: %w", v.id, v.info.SemVer, v.err)
-			return next, out
-		}
 		for _, need := range v.needs {
-			if _, listed := at(need.id); listed {
+			if _, listed := c.at(need.id); listed {
 				out.needs = append(out.needs, need)
 				continue
 			}
-			if next[need.id] != nil || out.unread[need.id] != "" {
+			if seen[need.id] {
 				continue
 			}
-			info := s.info(need.id)
-			if info == nil {
+			seen[need.id] = true
+			switch pick := c.chosen[need.id]; {
+			case pick != nil:
+				out.adds, queue = append(out.adds, pick), append(queue, pick)
+			case c.s.info(need.id) == nil:
 				out.unread[need.id] = need.name
-				continue
-			}
-			pick := s.pick(need.id, info, needed[need.id], at, settled)
-			if pick == nil {
-				if !slices.ContainsFunc(out.lacks, func(n configNeed) bool { return n.id == need.id }) {
-					out.lacks = append(out.lacks, need)
-				}
-				continue
-			}
-			next[need.id] = pick
-			queue = append(queue, pick)
-		}
-	}
-	return next, out
-}
-
-// pick is the newest version of the unlisted package id that meets needs and
-// works with the target framework and with the listed packages: a stable one,
-// or a prerelease when no stable one fits. It is nil when none does.
-func (s *configState) pick(id string, info *feed.PackageInfo, needs []configNeed, at func(string) (nugetversion.SemVer, bool), settled bool) *configVersion {
-	targets := set.New[framework.TargetFramework]()
-	targets.Add(s.target)
-	for _, prerelease := range []bool{false, true} {
-		for i, v := range info.Versions { // newest first
-			if v.Unlisted || v.SemVer.IsPreRelease() != prerelease || slices.ContainsFunc(needs, func(n configNeed) bool { return !n.meets(v.SemVer) }) {
-				continue
-			}
-			if level := info.CompatibilityAt(i, targets); level != framework.FrameworkCompatible && level != framework.FrameworkUnknown {
-				continue
-			}
-			candidate := s.version(id, v.SemVer)
-			if candidate == nil || candidate.err != nil {
-				continue
-			}
-			if !slices.ContainsFunc(candidate.needs, func(n configNeed) bool {
-				has, listed := at(n.id)
-				return listed && !n.meets(has) && (settled || !s.canReach(n, has))
-			}) {
-				return candidate
+			default:
+				out.lacks = append(out.lacks, configLack{v, need})
 			}
 		}
 	}
-	return nil
+	slices.SortFunc(out.adds, func(a, b *configVersion) int { return cmp.Compare(strings.ToLower(a.id), strings.ToLower(b.id)) })
+	return out
 }
 
 // canReach reports whether a version of the listed package n needs, newer than
@@ -381,7 +477,7 @@ func (s *configState) blockers(project ecosystem.Project, d ecosystem.Dependency
 		least[dep], out[at].Minimum = need.version.Min, need.minimum()
 	}
 	for _, lack := range followed.lacks {
-		out = append(out, ecosystem.Blocker{Dep: -1, Project: project.Manifest, Name: lack.name, Minimum: strings.TrimPrefix(lack.String(), lack.name+" "), Lack: "which no source has"})
+		out = append(out, ecosystem.Blocker{Dep: -1, Project: project.Manifest, Name: lack.need.name, Minimum: strings.TrimPrefix(lack.need.String(), lack.need.name+" "), Lack: "which no source has"})
 	}
 	return append(out, s.limits(project, d, to)...)
 }

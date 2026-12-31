@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -141,6 +142,90 @@ func TestPackagesConfigAddAndRemove(t *testing.T) {
 			}
 			if len(entries) != len(c.lists) || len(references) != len(c.lists) {
 				t.Errorf("entries %v\nReferences %v", entries, references)
+			}
+		})
+	}
+}
+
+// A package an edit adds goes to the newest version that fits, together with
+// what brought it, what it brings, and the listed packages.
+func TestPackagesConfigNewDependencies(t *testing.T) {
+	// The shape of Microsoft.AspNet.WebApi, WebHost, Core and Client.
+	chain := []configPackage{
+		madeUp("Json", "12.0.0", nil), madeUp("Json", "13.0.0", nil),
+		madeUp("Client", "5.0.0", []string{"Json 6.0.0"}), madeUp("Client", "6.0.0", []string{"Json 13.0.0"}),
+		madeUp("Core", "5.2.0", []string{"Client 5.0.0"}), madeUp("Core", "5.3.0", []string{"Client 6.0.0"}),
+		madeUp("Host", "5.2.0", []string{"Core [5.2.0,5.3.0)"}), madeUp("Host", "5.3.0", []string{"Core 5.3.0"}),
+		madeUp("Api", "5.2.0", []string{"Host [5.2.0,5.3.0)"}), madeUp("Api", "5.3.0", []string{"Host 5.3.0"}),
+	}
+	// The newest Mid fits only with the newest Client.
+	back := append(slices.Clone(chain[:4]),
+		madeUp("Mid", "1.0.0", []string{"Client 5.0.0"}), madeUp("Mid", "2.0.0", []string{"Client 6.0.0"}),
+		madeUp("Top", "1.0.0", nil), madeUp("Top", "2.0.0", []string{"Mid 1.0.0"}),
+	)
+	// The newest Mid rules out the only Low, which Top needs too.
+	apart := []configPackage{
+		madeUp("Json", "12.0.0", nil), madeUp("Low", "1.0.0", nil), madeUp("Low", "2.0.0", nil), madeUp("Other", "1.0.0", nil),
+		madeUp("Mid", "1.0.0", nil), madeUp("Mid", "2.0.0", []string{"Low 2.0.0"}),
+		madeUp("Top", "1.0.0", nil), madeUp("Top", "2.0.0", []string{"Mid 1.0.0", "Other 1.0.0", "Low [1.0.0]"}),
+	}
+	// Json cannot get to what the newest Mid asks for.
+	held := []configPackage{
+		madeUp("Json", "12.0.0", nil), madeUp("Mid", "1.0.0", []string{"Json 12.0.0"}), madeUp("Mid", "2.0.0", []string{"Json 14.0.0"}),
+		madeUp("Over", "1.0.0", []string{"Mid 1.0.0"}), madeUp("Over", "2.0.0", []string{"Mid 2.0.0"}),
+		madeUp("Top", "1.0.0", nil), madeUp("Top", "2.0.0", []string{"Over 1.0.0"}),
+	}
+	none := append(slices.Clone(held[:3]), madeUp("Top", "1.0.0", nil), madeUp("Top", "2.0.0", []string{"Over 2.0.0"}), held[4])
+	const stops = "Api stops at 5.2.0, not 5.3.0: it needs Json >=13.0.0, declared as 12.0.0"
+	for _, c := range []struct {
+		name     string
+		packages []configPackage
+		listed   string // what the file has at start
+		args     []string
+		want     string // or the refusal, when the first is ""
+		says     string
+	}{
+		{"add", chain, "Json 12.0.0", []string{"add", "Api"}, "Api 5.2.0, Client 5.0.0, Core 5.2.0, Host 5.2.0, Json 12.0.0", stops},
+		{"add a version", chain, "Json 12.0.0", []string{"add", "Api", "--version", "5.2.0"}, "Api 5.2.0, Client 5.0.0, Core 5.2.0, Host 5.2.0, Json 12.0.0", ""},
+		{"add a version that does not fit", chain, "Json 12.0.0", []string{"add", "Api", "--version", "5.3.0"}, "", "Api 5.3.0: Core 5.3.0 needs Client >=6.0.0, and no version of it fits"},
+		{"add with a newer listed one", chain, "Json 13.0.0", []string{"add", "Api"}, "Api 5.3.0, Client 6.0.0, Core 5.3.0, Host 5.3.0, Json 13.0.0", ""},
+		{"add, a dependency goes back", back, "Json 12.0.0", []string{"add", "Top"}, "Client 5.0.0, Json 12.0.0, Mid 1.0.0, Top 2.0.0", ""},
+		{"add, dependencies rule each other out", apart, "Json 12.0.0", []string{"add", "Top"}, "Json 12.0.0, Low 1.0.0, Mid 1.0.0, Other 1.0.0, Top 2.0.0", ""},
+		{"update, a dependency goes back", held, "Json 12.0.0, Top 1.0.0", []string{"update", "Top"}, "Json 12.0.0, Mid 1.0.0, Over 1.0.0, Top 2.0.0", ""},
+		{"update, dependencies rule each other out", apart, "Json 12.0.0, Top 1.0.0", []string{"update", "Top"}, "Json 12.0.0, Low 1.0.0, Mid 1.0.0, Other 1.0.0, Top 2.0.0", ""},
+		{"update, none fits", none, "Json 12.0.0, Top 1.0.0", []string{"update", "Top", "--version", "2.0.0"}, "", "Mid >=2.0.0"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			root := nugetWorkspace(t, configFeed(t, configPackages{Packages: c.packages}))
+			var ids []string
+			for _, entry := range strings.Split(c.listed, ", ") {
+				id, _, _ := strings.Cut(entry, " ")
+				ids = append(ids, id)
+			}
+			project, config := madeUpProject(t, root, ids...)
+			for _, entry := range strings.Split(c.listed, ", ") {
+				id, version, _ := strings.Cut(entry, " ")
+				editText(t, config, `"`+id+`" version="1.0.0"`, `"`+id+`" version="`+version+`"`)
+				editText(t, project, id+", Version=1.0.0.0", id+", Version="+version+".0")
+				editText(t, project, id+".1.0.0", id+"."+version)
+			}
+			unchanged := nothingWritten(t, root)
+			code, stdout, stderr := runHermetic(t, append(c.args, "--project", root)...)
+			if c.want == "" {
+				if code != ExitRefused || !strings.Contains(stderr, c.says) {
+					t.Errorf("code %d\n%s%s", code, stdout, stderr)
+				}
+				unchanged()
+				return
+			}
+			var got []string
+			for id, entry := range configEntries(t, readText(t, config)) {
+				_, version, _ := strings.Cut(entry, "version:")
+				got = append(got, id+" "+strings.TrimSuffix(version, "]"))
+			}
+			slices.Sort(got)
+			if code != ExitSuccess || strings.Join(got, ", ") != c.want || strings.Count(stderr, "stops at") != strings.Count(c.says, "stops at") || !strings.Contains(stderr, c.says) {
+				t.Errorf("code %d: %s\n%s%s", code, strings.Join(got, ", "), stdout, stderr)
 			}
 		})
 	}

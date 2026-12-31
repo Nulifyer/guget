@@ -221,7 +221,11 @@ func (e *configEdit) brings(name string, to nugetversion.SemVer, moved *ecosyste
 		return nil, followed.err
 	}
 	for _, lack := range followed.lacks {
-		return nil, fmt.Errorf("%s %s needs %s, and no version of it fits", name, to, lack)
+		what := ""
+		if !strings.EqualFold(lack.by.id, name) {
+			what = fmt.Sprintf("%s %s: ", name, to)
+		}
+		return nil, fmt.Errorf("%s%s %s needs %s, and no version of it fits", what, lack.by.id, lack.by.info.SemVer, lack.need)
 	}
 	return followed.adds, nil
 }
