@@ -4,6 +4,7 @@ package bunlock
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"maps"
@@ -255,10 +256,55 @@ func randomPrerelease(seed int64) scenario {
 
 // randomCase is the project of a seed, by GUGET_ORACLE_RANDOM_KIND.
 func randomCase(seed int64) scenario {
-	if os.Getenv("GUGET_ORACLE_RANDOM_KIND") == "pre" {
+	switch os.Getenv("GUGET_ORACLE_RANDOM_KIND") {
+	case "pre":
 		return randomPrerelease(seed)
+	case "over":
+		return randomOverride(seed)
 	}
 	return randomScenario(seed)
+}
+
+// randomOverride is randomScenario with overrides, which the edit adds,
+// changes, removes or keeps.
+func randomOverride(seed int64) scenario {
+	sc := randomScenario(seed)
+	r := rand.New(rand.NewSource(-1 - seed))
+	pick := func() (string, string) {
+		p := sc.registry[r.Intn(len(sc.registry))]
+		var at []string
+		for _, f := range p.versions {
+			if f.stage == 0 {
+				at = append(at, f.v)
+			}
+		}
+		v := at[r.Intn(len(at))]
+		if r.Float64() < 0.15 {
+			v = "^" + v
+		}
+		return p.name, v
+	}
+	was, now := map[string]string{}, map[string]string{}
+	for range r.Intn(3) {
+		k, v := pick()
+		was[k] = v
+		if r.Float64() < 0.7 {
+			now[k] = v
+		}
+	}
+	if len(was) == 0 || r.Float64() < 0.5 {
+		k, v := pick()
+		now[k] = v
+	}
+	with := func(pkg string, over map[string]string) string {
+		if len(over) == 0 {
+			return pkg
+		}
+		b, _ := json.Marshal(over)
+		return strings.TrimSuffix(pkg, "}") + `,"overrides":` + string(b) + "}"
+	}
+	sc.name, sc.pkg, sc.after = "over-"+sc.name, with(sc.pkg, was), with(sc.after, now)
+	return sc
 }
 
 // randomScript installs each case in a container: stage 0, then stage 1

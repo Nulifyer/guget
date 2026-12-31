@@ -1252,12 +1252,13 @@ func build(ctx context.Context, reg Registry, in Input, held heldFunc, rel relea
 	}
 	// bun.lock lists them sorted by name.
 	slices.SortFunc(over, func(a, b Dep) int { return strings.Compare(a.Name, b.Name) })
-	if !slices.Equal(over, l.Overrides) {
-		return nil, unsupported("package.json's overrides differ from bun.lock's")
-	}
 	g.overrides = map[string]string{}
 	for _, d := range over {
 		g.overrides[d.Name] = d.Range
+	}
+	overChanged, err := g.changedOverrides(l.Overrides)
+	if err != nil {
+		return nil, err
 	}
 	trust := &trusted{}
 	if err := trust.add(rootPkg, "package.json"); err != nil {
@@ -1325,11 +1326,21 @@ func build(ctx context.Context, reg Registry, in Input, held heldFunc, rel relea
 		}
 	}
 	if rel == bun13 {
+		asked := make([][]Dep, len(projects))
+		for i, p := range projects {
+			asked[i] = slices.Clone(p.deps)
+		}
 		settle13(projects, joined)
+		for i, p := range projects {
+			// Seen to write the new text when an override changes too.
+			if len(overChanged) > 0 && !slices.Equal(asked[i], p.deps) {
+				return nil, unsupported("overrides change, and bun 1.3 may keep the ranges of %s", p.n.label())
+			}
+		}
 	}
 	var pairs []moved
 	var queue []*node
-	changed := joined
+	changed := joined || len(overChanged) > 0
 	var direct []Dep
 	for _, p := range projects {
 		old := map[string]Dep{}
@@ -1445,7 +1456,11 @@ func build(ctx context.Context, reg Registry, in Input, held heldFunc, rel relea
 		return &Result{Lockfile: in.Lock, Held: held.notes(g, was)}, nil
 	}
 
-	if err := g.resolveNew(ctx, queue); err != nil {
+	overridden, err := g.applyOverrides(ctx, overChanged)
+	if err != nil {
+		return nil, err
+	}
+	if err := g.resolveNew(ctx, append(queue, overridden...)); err != nil {
 		return nil, err
 	}
 	clear(g.late)
@@ -1538,7 +1553,7 @@ func build(ctx context.Context, reg Registry, in Input, held heldFunc, rel relea
 		return nil, err
 	}
 
-	out := &Lockfile{Version: l.Version, ConfigVersion: l.ConfigVersion, Workspaces: l.Workspaces, Packages: map[string]*Package{}, Bundled: map[string]bool{}, Overrides: l.Overrides, Catalogs: cats}
+	out := &Lockfile{Version: l.Version, ConfigVersion: l.ConfigVersion, Workspaces: l.Workspaces, Packages: map[string]*Package{}, Bundled: map[string]bool{}, Overrides: over, Catalogs: cats}
 	h, err := g.hoist(out)
 	if err != nil {
 		return nil, err
@@ -1756,8 +1771,8 @@ func (g *graph) bindPeers() error {
 				g.before[row{n, i}] = n.res[i]
 			}
 			if _, ok := g.overrides[d.Name]; ok {
-				// bun binds an overridden peer by the override, apart
-				// from the copies already installed.
+				// Which copies such a peer keeps, and where, is not
+				// known for every tree.
 				return unsupported("%s's peer %s is overridden", n.label(), d.Name)
 			}
 			if d.Behavior.isOptionalPeer() {

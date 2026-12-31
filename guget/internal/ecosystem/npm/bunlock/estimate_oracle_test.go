@@ -29,6 +29,7 @@ func TestEstimateMatchesBun(t *testing.T) {
 		"stale-workspace-keeps-the-range*/*/outdated":   "bun moves what depends on a package a project moved; the lockfile guget writes has it",
 		"bundle-peer-on-a-prerelease/*/*":               copies,
 		"peer-copies-upper-range-both-sides/*/*":        copies,
+		"override-removed*/*/outdated":                  "a package keeps the version a removed override gave it until the lockfile is written",
 		"peers-*/1.3*/outdated":                         older,
 		"peers-workspace-gains-a-package/1.3*/*":        older,
 		"peers-workspace-dependency-and-peer/1.3*/*":    older,

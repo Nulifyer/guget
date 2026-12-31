@@ -666,7 +666,6 @@ var scenarios = []scenario{
 		pkg:      `{"name":"app","dependencies":{"a":"^1.0.0","b":"^1.0.0"},"overrides":{"c":"1.0.0"}}`,
 		after:    `{"name":"app","dependencies":{"a":"^1.0.0","b":"^1.1.0"},"overrides":{"c":"1.1.0"}}`,
 		moves:    [][2]string{{"b", "1.1.0"}},
-		refused:  "overrides differ",
 	},
 	{
 		name:     "override-a-peer",
@@ -674,6 +673,65 @@ var scenarios = []scenario{
 		pkg:      `{"name":"app","dependencies":{"plugin":"^1.0.0","c":"^1.0.0","b":"^1.0.0"},"overrides":{"c":"1.0.0"}}`,
 		after:    `{"name":"app","dependencies":{"plugin":"^1.0.0","c":"^1.0.0","b":"^1.1.0"},"overrides":{"c":"1.0.0"}}`,
 		moves:    [][2]string{{"b", "1.1.0"}},
+		refused:  "peer c is overridden",
+	},
+	{
+		name:     "override-added",
+		registry: overrideRegistry(),
+		pkg:      `{"name":"app","dependencies":{"a":"^1.0.0","c":"^1.0.0"}}`,
+		after:    `{"name":"app","dependencies":{"a":"^1.0.0","c":"^1.0.0"},"overrides":{"c":"2.0.0"}}`,
+	},
+	{
+		name:     "override-removed",
+		registry: overrideRegistry(),
+		pkg:      `{"name":"app","dependencies":{"a":"^1.0.0"},"overrides":{"c":"2.0.0"}}`,
+		after:    `{"name":"app","dependencies":{"a":"^1.0.0"}}`,
+		refused:  "no longer overrides c",
+	},
+	{
+		name:     "override-added-to-a-range",
+		registry: overrideRegistry(),
+		pkg:      `{"name":"app","dependencies":{"a":"^1.0.0"}}`,
+		after:    `{"name":"app","dependencies":{"a":"^1.0.0"},"overrides":{"c":"~1.0.0"}}`,
+	},
+	{
+		name:     "override-added-over-a-peer",
+		registry: overrideRegistry(),
+		pkg:      `{"name":"app","dependencies":{"plugin":"^1.0.0","c":"^1.0.0"}}`,
+		after:    `{"name":"app","dependencies":{"plugin":"^1.0.0","c":"^1.0.0"},"overrides":{"c":"2.0.0"}}`,
+		refused:  "peer c is overridden",
+	},
+	{
+		// a's range needs a new c, and w's, which the old one fits, moves too.
+		name:     "override-removed-with-a-range-the-copy-fits",
+		registry: append(overrideRegistry(), pkg("w", v("1.0.0", 0).with("c", ">=1.0.0"))),
+		pkg:      `{"name":"app","dependencies":{"a":"^1.0.0","w":"^1.0.0"},"overrides":{"c":"2.0.0"}}`,
+		after:    `{"name":"app","dependencies":{"a":"^1.0.0","w":"^1.0.0"}}`,
+		refused:  "no longer overrides c",
+	},
+	{
+		name:     "override-removed-over-a-peer",
+		registry: overrideRegistry(),
+		pkg:      `{"name":"app","dependencies":{"plugin":"^1.0.0"},"overrides":{"c":"2.0.0"}}`,
+		after:    `{"name":"app","dependencies":{"plugin":"^1.0.0"}}`,
+		refused:  "no longer overrides c",
+	},
+	{
+		// bun 1.3 writes the new range here, and keeps the old one of a
+		// workspace when only the text of a range changes.
+		name:           "override-added-beside-a-range-that-means-the-same",
+		registry:       []fakePackage{pkg("a", v("0.9.0", 0)), pkg("b", v("1.0.0", 0))},
+		pkg:            `{"name":"root","workspaces":["packages/*"],"dependencies":{"b":"^1.0.0"}}`,
+		after:          `{"name":"root","workspaces":["packages/*"],"dependencies":{"b":"^1.0.0"},"overrides":{"a":"0.9.0"}}`,
+		workspaces:     map[string]string{"packages/one": `{"name":"one","version":"1.0.0","dependencies":{"a":"^0.9.0"}}`},
+		afterWorkspace: map[string]string{"packages/one": `{"name":"one","version":"1.0.0","dependencies":{"a":"~0.9.0"}}`},
+		refusedFor:     map[string]string{"1.3": "overrides change, and bun 1.3 may keep the ranges of one"},
+	},
+	{
+		name:     "override-for-a-new-peer",
+		registry: overrideRegistry(),
+		pkg:      `{"name":"app","dependencies":{"a":"^1.0.0"},"overrides":{"c":"2.0.0"}}`,
+		after:    `{"name":"app","dependencies":{"a":"^1.0.0","plugin":"^1.0.0"},"overrides":{"c":"2.0.0"}}`,
 		refused:  "peer c is overridden",
 	},
 	{
