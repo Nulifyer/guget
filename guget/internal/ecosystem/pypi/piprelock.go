@@ -197,15 +197,16 @@ func (w *pipWriter) resolve(in *pipInput, old []*pipEntry, picks map[string]stri
 		pinned[e.name] = lockDep{name: e.name, spec: "==" + e.version, c: c}
 		drop[e.name] = picks[e.name] != "" || !poetryAllows(nonEmpty(in.reqs[e.name]), v)
 	}
-	s := &libSolver{candidates: func(id string, deps []lockDep, bad map[string]bool) ([]Version, string, error) {
+	s := &libSolver{candidates: func(id string, deps []lockDep, bad map[string]bool) ([]libCand, string, error) {
 		name, _ := splitExtraName(id)
 		if pin, ok := pinned[name]; ok && !drop[name] {
 			deps = append(slices.Clip(deps), pin)
 		}
 		out, why, err := w.applicable(name, deps, pinned[name].spec)
-		return slices.DeleteFunc(out, func(v Version) bool { return bad[v.String()] }), why, err
+		return libCands(slices.DeleteFunc(out, func(v Version) bool { return bad[v.String()] })), why, err
 	}}
-	s.requires = func(id string, v Version) ([]lockDep, string, error) {
+	s.requires = func(id string, at libCand) ([]lockDep, string, error) {
+		v := at.Version
 		name, extras := splitExtraName(id)
 		list, why, err := w.reader.requires(name, v)
 		if err != nil || why != "" {

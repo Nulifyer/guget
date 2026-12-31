@@ -134,15 +134,11 @@ func staleScenarios(tool string, deps func(deps ...string) string) []lockScenari
 		}
 		switch out[i].name {
 		case "stale entry of a package that asks for a pre-release":
-			if tool == "pdm" || tool == "poetry" {
+			if tool == "poetry" {
 				out[i].refuse = "asks 2.0 requires other packages than 1.0: lib >=2.0a1 asks for a pre-release"
 			}
-		case "stale entry with a newer pre-release":
-			if tool == "pdm" {
-				out[i].refuse = "early 2.0 requires other packages than 1.0: beta has a pre-release its range allows"
-			}
 		case "stale entry beside a locked pre-release":
-			if tool != "pip-tools" {
+			if tool != "pip-tools" && tool != "pdm" {
 				out[i].refuse = "app 2.0 requires other packages than 1.0: alpha ==1.0a1 asks for a pre-release"
 			}
 			if tool == "uv" {

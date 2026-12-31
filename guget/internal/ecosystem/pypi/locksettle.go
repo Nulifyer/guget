@@ -34,6 +34,10 @@ type lockDep struct {
 	// split names, in place of from, who asks when pip split the
 	// requirement from one with extras: askedByItself, or askedByNone.
 	split string
+	// pdm is the requirement as PDM weighs it, for pdm.lock.
+	pdm *pdmReq
+	// id tells one requirement of a search from another like it.
+	id int
 }
 
 const (
@@ -312,8 +316,17 @@ type libSolver struct {
 	root []lockDep
 	// candidates are name's versions that deps allow, the preferred first,
 	// none of bad. The reason is why guget cannot weigh what follows them.
-	candidates func(name string, deps []lockDep, bad map[string]bool) ([]Version, string, error)
-	requires   func(name string, v Version) ([]lockDep, string, error)
+	candidates func(name string, deps []lockDep, bad map[string]bool) ([]libCand, string, error)
+	requires   func(name string, c libCand) ([]lockDep, string, error)
+	// more are the versions to try after candidates gave an old lockfile's
+	// own alone. It saves reading an index for what stays.
+	more func(name string, deps []lockDep, bad map[string]bool) ([]libCand, string, error)
+	// python reports whether the Python requirements fit together. Nil is
+	// yes.
+	python func(deps []lockDep) bool
+	// late is set for PDM, which reads what is required of a package when
+	// it tries its versions, not when a requirement on it is added.
+	late bool
 	// less orders the packages to pin next; causes are the packages of
 	// the last conflict.
 	less func(a, b libOpen) bool
@@ -329,6 +342,39 @@ type libSolver struct {
 	// parents are what requires each package of the solution, "" for the
 	// project, in the order they came to.
 	parents map[string][]lockDep
+	// order are the packages of the solution as they were pinned.
+	order []string
+	// chosen are the candidates of the solution.
+	chosen map[string]libCand
+	ids    int
+}
+
+// libCand is a version to try, and for PDM the requirement it was found for.
+type libCand struct {
+	Version
+	req    *pdmReq
+	locked bool // the old lockfile's own entry
+}
+
+func libCands(list []Version) []libCand {
+	out := make([]libCand, len(list))
+	for i, v := range list {
+		out[i].Version = v
+	}
+	return out
+}
+
+// libReqs is what is required of each package. A search holds on to one after
+// it has moved past it.
+type libReqs struct{ deps map[string][]lockDep }
+
+// libLook is the last look for versions of a package. The tools try what it
+// found until they look again, even when a requirement in it is gone.
+type libLook struct {
+	at    *libReqs // for PDM
+	extra []lockDep
+	deps  []lockDep // for pip
+	bad   map[string]bool
 }
 
 // ask records who asks for name at v when nobody did before.
@@ -347,11 +393,48 @@ var needPython, _ = newLockDep("<Python>", "")
 var anyPython = Version{release: []int{1}}
 
 // needs are the requirements of name at v.
-func (s *libSolver) needs(name string, v Version) ([]lockDep, string, error) {
+func (s *libSolver) needs(name string, c libCand) ([]lockDep, string, error) {
 	if name == needPython.name {
 		return nil, "", nil
 	}
-	return s.requires(name, v)
+	return s.requires(name, c)
+}
+
+// look is a look for versions of name under reqs and extra.
+func (s *libSolver) look(name string, reqs *libReqs, extra []lockDep, bad map[string]bool) libLook {
+	if s.late {
+		return libLook{at: reqs, extra: extra, bad: bad}
+	}
+	return libLook{deps: requiredOf(name, reqs, extra), bad: bad}
+}
+
+// requiredOf is what counts for the versions of name: what is required of it
+// and, for one with extras, of the plain package.
+func requiredOf(name string, reqs *libReqs, extra []lockDep) []lockDep {
+	deps := append(slices.Clip(reqs.deps[name]), extra...)
+	if base, extras := splitExtraName(name); extras != nil {
+		deps = append(deps, reqs.deps[base]...)
+	}
+	return deps
+}
+
+func (s *libSolver) deps(name string, l libLook) []lockDep {
+	if s.late {
+		return requiredOf(name, l.at, l.extra)
+	}
+	return l.deps
+}
+
+// found are the versions l gives for name.
+func (s *libSolver) found(name string, l libLook) ([]libCand, string, error) {
+	deps := s.deps(name, l)
+	if name == needPython.name {
+		if l.bad[anyPython.String()] || s.python != nil && !s.python(deps) {
+			return nil, "", nil
+		}
+		return []libCand{{Version: anyPython}}, "", nil
+	}
+	return s.candidates(name, deps, l.bad)
 }
 
 // libOpen is a package to pin, with what requires it.
@@ -367,11 +450,14 @@ type libOpen struct {
 
 type libState struct {
 	pinned []string // in the order pinned
-	at     map[string]Version
-	deps   map[string][]lockDep
+	at     map[string]libCand
+	reqs   *libReqs
+	looks  map[string]libLook
 	// bad are the versions a conflict ruled out.
-	bad    map[string]map[string]bool
-	causes map[string]bool
+	bad map[string]map[string]bool
+	// causes are the packages of the last conflict, and how often each is
+	// named in it.
+	causes map[string]int
 	// first is the package whose requirement led the last look for
 	// versions of a name.
 	first map[string]string
@@ -379,7 +465,8 @@ type libState struct {
 
 func (s libState) clone() libState {
 	s.pinned = slices.Clone(s.pinned)
-	s.at, s.deps, s.bad, s.causes = maps.Clone(s.at), maps.Clone(s.deps), maps.Clone(s.bad), maps.Clone(s.causes)
+	s.reqs = &libReqs{maps.Clone(s.reqs.deps)}
+	s.at, s.looks, s.bad, s.causes = maps.Clone(s.at), maps.Clone(s.looks), maps.Clone(s.bad), maps.Clone(s.causes)
 	s.first = maps.Clone(s.first)
 	return s
 }
@@ -388,69 +475,54 @@ func (s libState) clone() libState {
 // fits, it is nil and conflict names the packages whose requirements
 // conflicted last.
 func (s *libSolver) solve() (out map[string]Version, conflict []string, why string, err error) {
-	rest := ""
-	// matches weighs what is required of name, and for one with extras of
-	// the plain package too.
-	matches := func(name string, all map[string][]lockDep, bad map[string]bool) ([]Version, error) {
-		deps := all[name]
-		if base, extras := splitExtraName(name); extras != nil {
-			deps = append(slices.Clip(deps), all[base]...)
-		}
-		if name == needPython.name {
-			if bad[anyPython.String()] {
-				return nil, nil
-			}
-			return []Version{anyPython}, nil
-		}
-		fit, w, err := s.candidates(name, deps, bad)
-		if len(fit) == 0 {
-			why = w
-		}
-		rest = w
-		return fit, err
-	}
-	// extend adds list to deps, or returns the requirements of a package it
-	// leaves without a version.
-	extend := func(st libState, from string, list []lockDep) (map[string][]lockDep, []lockDep, error) {
-		deps := maps.Clone(st.deps)
+	// extend adds list to what st requires, or returns the requirements of a
+	// package it leaves without a version.
+	extend := func(st *libState, from string, list []lockDep) ([]lockDep, error) {
+		reqs := &libReqs{maps.Clone(st.reqs.deps)}
+		looks := map[string]libLook{}
 		for _, d := range list {
-			d.from = from
-			deps[d.name] = append(slices.Clip(deps[d.name]), d)
-			fit, err := matches(d.name, deps, st.bad[d.name])
-			if err != nil || why != "" {
-				return nil, nil, err
+			s.ids++
+			d.from, d.id = from, s.ids
+			l := s.look(d.name, reqs, []lockDep{d}, st.bad[d.name])
+			fit, w, err := s.found(d.name, l)
+			if err != nil || len(fit) == 0 && w != "" {
+				why = w
+				return nil, err
 			}
+			looks[d.name] = l
+			reqs.deps[d.name] = append(slices.Clip(reqs.deps[d.name]), d)
 			if len(fit) == 0 {
-				return nil, deps[d.name], nil
+				return reqs.deps[d.name], nil
 			}
-			s.ask(d.name, fit[0], deps[d.name][0].asker())
+			s.ask(d.name, fit[0].Version, reqs.deps[d.name][0].asker())
 		}
 		for _, d := range list {
-			st.first[d.name] = deps[d.name][0].asker()
+			st.first[d.name] = reqs.deps[d.name][0].asker()
 		}
-		return deps, nil, nil
+		maps.Copy(st.reqs.deps, reqs.deps)
+		maps.Copy(st.looks, looks)
+		return nil, nil
 	}
-	first := libState{at: map[string]Version{}, deps: map[string][]lockDep{}, bad: map[string]map[string]bool{}, causes: map[string]bool{}, first: map[string]string{}}
-	deps, clash, err := extend(first, "", s.root)
+	first := libState{at: map[string]libCand{}, reqs: &libReqs{map[string][]lockDep{}}, looks: map[string]libLook{}, bad: map[string]map[string]bool{}, causes: map[string]int{}, first: map[string]string{}}
+	clash, err := extend(&first, "", s.root)
 	if err != nil || why != "" {
 		return nil, nil, why, err
 	}
 	if clash != nil {
 		return nil, []string{clash[0].name}, "", nil
 	}
-	first.deps = deps
 	states := []libState{first, first.clone()}
 	counts := map[string]int{}
 	promoted := map[string]bool{}
 	for range settleLimit / 2 { // the tools jump back that way for 1000 rounds or more
 		st := &states[len(states)-1]
 		held := func(name string) bool {
-			v, ok := st.at[name]
-			return ok && allowedBy(st.deps[name], v)
+			c, ok := st.at[name]
+			return ok && allowedBy(st.reqs.deps[name], c.Version)
 		}
 		var open []string
 		satisfied := map[string]bool{}
-		for _, name := range sortedKeys(st.deps) {
+		for _, name := range sortedKeys(st.reqs.deps) {
 			if satisfied[name] = held(name); !satisfied[name] {
 				open = append(open, name)
 			}
@@ -460,16 +532,16 @@ func (s *libSolver) solve() (out map[string]Version, conflict []string, why stri
 		}
 		if len(open) > 1 {
 			var caused, often []string
-			for name := range st.causes {
+			for name, n := range st.causes {
 				if _, ok := st.at[name]; !ok {
 					// The tools order packages of repeated conflicts first.
-					if counts[name]++; counts[name] >= 5 {
+					if counts[name] += n; counts[name] >= 5 {
 						promoted[name] = true
 					}
 				}
 			}
 			for _, name := range open {
-				if st.causes[name] {
+				if st.causes[name] > 0 {
 					caused = append(caused, name)
 				} else if promoted[name] {
 					often = append(often, name)
@@ -485,18 +557,18 @@ func (s *libSolver) solve() (out map[string]Version, conflict []string, why stri
 		}
 		var next []libOpen
 		for _, name := range open {
-			o := libOpen{name: name, deps: st.deps[name], promoted: promoted[name]}
+			o := libOpen{name: name, deps: st.reqs.deps[name], promoted: promoted[name]}
 			if len(st.causes) > 0 && len(open) > 1 {
-				fit, err := matches(name, st.deps, st.bad[name])
-				if err != nil || why != "" {
-					return nil, nil, why, err
+				fit, w, err := s.found(name, st.looks[name])
+				if err != nil || len(fit) == 0 && w != "" {
+					return nil, nil, w, err
 				}
 				if len(fit) > 0 {
 					list, w, err := s.needs(name, fit[0])
 					if err != nil || w != "" {
 						return nil, nil, w, err
 					}
-					o.cause = slices.ContainsFunc(list, func(d lockDep) bool { return st.causes[d.name] })
+					o.cause = slices.ContainsFunc(list, func(d lockDep) bool { return st.causes[d.name] > 0 })
 				}
 			}
 			next = append(next, o)
@@ -511,19 +583,30 @@ func (s *libSolver) solve() (out map[string]Version, conflict []string, why stri
 			return 0
 		})
 		name := next[0].name
-		fit, err := matches(name, st.deps, st.bad[name])
-		if err != nil || why != "" {
-			return nil, nil, why, err
+		fit, after, err := s.found(name, st.looks[name])
+		if err != nil || len(fit) == 0 && after != "" {
+			return nil, nil, after, err
 		}
 		var causes []lockDep
-		done, after := false, rest
-		for _, v := range fit {
-			s.ask(name, v, st.first[name])
-			list, w, err := s.needs(name, v)
+		done := false
+		for i := 0; ; i++ {
+			if i == len(fit) && i == 1 && fit[0].locked && s.more != nil {
+				var more []libCand
+				if more, after, err = s.more(name, s.deps(name, st.looks[name]), st.looks[name].bad); err != nil {
+					return nil, nil, "", err
+				}
+				fit = append(slices.Clip(fit), more...)
+			}
+			if i == len(fit) {
+				break
+			}
+			c := fit[i]
+			s.ask(name, c.Version, st.first[name])
+			list, w, err := s.needs(name, c)
 			if err != nil || w != "" {
 				return nil, nil, w, err
 			}
-			deps, clash, err := extend(*st, name, list)
+			clash, err := extend(st, name, list)
 			if err != nil || why != "" {
 				return nil, nil, why, err
 			}
@@ -531,18 +614,18 @@ func (s *libSolver) solve() (out map[string]Version, conflict []string, why stri
 				causes = append(causes, clash...)
 				continue
 			}
-			st.deps, st.at[name], done = deps, v, true
+			st.at[name], done = c, true
 			st.pinned = append(slices.DeleteFunc(st.pinned, func(n string) bool { return n == name }), name)
 			break
 		}
 		if done {
 			// What a package now without its pin required no longer counts.
 			gone := map[string]bool{}
-			for n := range st.deps {
+			for n := range st.reqs.deps {
 				gone[n] = satisfied[n] && !held(n)
 			}
-			for n, list := range st.deps {
-				st.deps[n] = slices.DeleteFunc(slices.Clone(list), func(d lockDep) bool { return gone[d.from] })
+			for n, list := range st.reqs.deps {
+				st.reqs.deps[n] = slices.DeleteFunc(slices.Clone(list), func(d lockDep) bool { return gone[d.from] })
 			}
 			states = append(states, st.clone())
 			continue
@@ -551,9 +634,9 @@ func (s *libSolver) solve() (out map[string]Version, conflict []string, why stri
 			return nil, nil, after, nil
 		}
 		if len(causes) == 0 {
-			causes = st.deps[name]
+			causes = st.reqs.deps[name]
 		}
-		if states, err = s.back(states, causes, matches); err != nil || why != "" {
+		if states, why, err = s.back(states, causes); err != nil || why != "" {
 			return nil, nil, why, err
 		}
 		if states == nil && s.saved != nil {
@@ -573,32 +656,37 @@ func (s *libSolver) solve() (out map[string]Version, conflict []string, why stri
 
 // back goes back to the latest pin that has to do with causes and rules its
 // version out, or returns nil when there is none.
-func (s *libSolver) back(states []libState, causes []lockDep, matches func(string, map[string][]lockDep, map[string]bool) ([]Version, error)) ([]libState, error) {
-	names := map[string]bool{}
+func (s *libSolver) back(states []libState, causes []lockDep) (left []libState, why string, err error) {
+	names := map[string]int{}
+	counted := map[int]bool{}
 	for _, d := range causes {
-		names[d.name] = true
+		if counted[d.id] {
+			continue
+		}
+		counted[d.id] = true
+		names[d.name]++
 		if d.from != "" {
-			names[d.from] = true
+			names[d.from]++
 		}
 	}
 	for len(states) >= 3 {
 		states = states[:len(states)-1]
 		var broken libState
 		var name string
-		var v Version
+		var c libCand
 		for {
 			if len(states) == 0 {
-				return nil, nil
+				return nil, "", nil
 			}
 			broken = states[len(states)-1]
 			states = states[:len(states)-1]
 			if len(broken.pinned) == 0 {
-				return nil, nil
+				return nil, "", nil
 			}
 			name = broken.pinned[len(broken.pinned)-1]
-			v = broken.at[name]
+			c = broken.at[name]
 			broken.pinned = broken.pinned[:len(broken.pinned)-1]
-			if !names[name] {
+			if names[name] == 0 {
 				if s.safe {
 					break
 				}
@@ -608,53 +696,54 @@ func (s *libSolver) back(states []libState, causes []lockDep, matches func(strin
 					}
 				}
 			}
-			list, _, err := s.needs(name, v)
-			if err != nil {
-				return nil, err
+			list, w, err := s.needs(name, c)
+			if err != nil || w != "" {
+				return nil, w, err
 			}
-			if slices.ContainsFunc(list, func(d lockDep) bool { return names[d.name] }) || len(broken.pinned) == 0 {
+			if slices.ContainsFunc(list, func(d lockDep) bool { return names[d.name] > 0 }) || len(broken.pinned) == 0 {
 				break
 			}
 			if len(states) <= 1 {
-				return nil, nil
+				return nil, "", nil
 			}
 		}
 		if len(states) == 0 {
-			return nil, nil
+			return nil, "", nil
 		}
 		st := states[len(states)-1].clone()
 		works := true
-		for n := range st.deps {
+		for n := range st.reqs.deps {
 			bad := maps.Clone(st.bad[n])
 			if bad == nil {
 				bad = map[string]bool{}
 			}
 			maps.Copy(bad, broken.bad[n])
 			if n == name {
-				bad[v.String()] = true
+				bad[c.String()] = true
 			}
 			if len(bad) == 0 {
 				continue
 			}
 			st.bad[n] = bad
-			fit, err := matches(n, st.deps, bad)
-			if err != nil {
-				return nil, err
+			st.looks[n] = s.look(n, st.reqs, nil, bad)
+			fit, w, err := s.found(n, st.looks[n])
+			if err != nil || len(fit) == 0 && w != "" {
+				return nil, w, err
 			}
 			works = works && len(fit) > 0
-			if works && len(st.deps[n]) > 0 {
-				st.first[n] = st.deps[n][0].asker()
-				s.ask(n, fit[0], st.first[n])
+			if works && len(st.reqs.deps[n]) > 0 {
+				st.first[n] = st.reqs.deps[n][0].asker()
+				s.ask(n, fit[0].Version, st.first[n])
 			}
 		}
 		states = append(states, st)
 		if works {
 			st.causes = names
 			states[len(states)-1] = st
-			return states, nil
+			return states, "", nil
 		}
 	}
-	return nil, nil
+	return nil, "", nil
 }
 
 // reached are the versions of the packages the project reaches in st.
@@ -662,22 +751,26 @@ func (s *libSolver) reached(st *libState) map[string]Version {
 	out := map[string]Version{}
 	for grew := true; grew; {
 		grew = false
-		for name, deps := range st.deps {
+		for name, deps := range st.reqs.deps {
 			if _, in := out[name]; in {
 				continue
 			}
 			for _, d := range deps {
 				if _, in := out[d.from]; in || d.from == "" {
-					out[name], grew = st.at[name], true
+					out[name], grew = st.at[name].Version, true
 					break
 				}
 			}
 		}
 	}
 	delete(out, needPython.name)
-	s.parents = map[string][]lockDep{}
-	for name := range out {
-		for _, d := range st.deps[name] {
+	s.parents, s.chosen, s.order = map[string][]lockDep{}, st.at, nil
+	for _, name := range st.pinned {
+		if _, in := out[name]; !in {
+			continue
+		}
+		s.order = append(s.order, name)
+		for _, d := range st.reqs.deps[name] {
 			if _, in := out[d.from]; in || d.from == "" {
 				s.parents[name] = append(s.parents[name], d)
 			}

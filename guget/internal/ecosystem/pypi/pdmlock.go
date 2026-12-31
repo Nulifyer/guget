@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"path/filepath"
 	"slices"
@@ -23,6 +24,11 @@ type pdmBlock struct {
 	text          string
 	name, version string
 	extras        bool
+	// withExtras, python, summary, and lines are the block's extras,
+	// requires_python, summary, and dependencies as written.
+	withExtras      []string
+	python, summary string
+	lines           []string
 	// key is what PDM sorts blocks by: the name, then any extras in
 	// brackets.
 	key    string
@@ -65,6 +71,8 @@ func parsePDMLock(data []byte) (*pdmLockFile, string, error) {
 			Extras       []string `toml:"extras"`
 			Groups       []string `toml:"groups"`
 			Dependencies []string `toml:"dependencies"`
+			Python       string   `toml:"requires_python"`
+			Summary      string   `toml:"summary"`
 		} `toml:"package"`
 	}
 	if err := toml.Decode(data, &doc); err != nil {
@@ -105,9 +113,10 @@ func parsePDMLock(data []byte) (*pdmLockFile, string, error) {
 		if !strings.HasPrefix(text, "[[package]]\nname = "+tomlString(p.Name)+"\nversion = "+tomlString(p.Version)+"\n") {
 			return nil, "pdm.lock has tables guget does not write", nil
 		}
-		b := &pdmBlock{text: text, name: normalize(p.Name), version: p.Version, extras: len(p.Extras) > 0, groups: p.Groups, key: normalize(p.Name)}
+		b := &pdmBlock{text: text, name: normalize(p.Name), version: p.Version, extras: len(p.Extras) > 0, groups: p.Groups, key: normalize(p.Name),
+			withExtras: p.Extras, python: p.Python, summary: p.Summary, lines: p.Dependencies}
 		if b.extras {
-			b.key += "[" + strings.Join(p.Extras, ",") + "]"
+			b.key = withExtras(b.key, p.Extras)
 		}
 		for _, d := range p.Dependencies {
 			r, err := parseRequirement(d)
@@ -132,13 +141,18 @@ func (l *pdmLockFile) render() string {
 
 // pdmProject is what pdm lock reads from pyproject.toml.
 type pdmProject struct {
+	name string
 	reqs []poetryReq
+	// deps are the requirements as written, in the order PDM reads them.
+	deps []pdmDep
 	// groups are the project's groups, normalized: default, its extras,
 	// and its dependency groups.
 	groups map[string]bool
 	python string
 	hash   string
 }
+
+type pdmDep struct{ line, group string }
 
 // only keeps the requirements of groups, which pdm lock locks when the
 // lockfile records them.
@@ -154,6 +168,7 @@ func (p *pdmProject) only(groups []string) {
 		}
 	}
 	p.reqs = reqs
+	p.deps = slices.DeleteFunc(p.deps, func(d pdmDep) bool { return !keep[d.group] })
 }
 
 func readPDMProject(data []byte) (*pdmProject, string, error) {
@@ -179,6 +194,8 @@ func readPDMProject(data []byte) (*pdmProject, string, error) {
 	}
 	p := &pdmProject{groups: map[string]bool{"default": true}}
 	p.python, _ = project["requires-python"].(string)
+	name, _ := project["name"].(string)
+	p.name = normalize(name)
 	groups := map[string]any{}
 	if dg, ok := doc["dependency-groups"].(map[string]any); ok {
 		for g, v := range dg {
@@ -234,6 +251,7 @@ func readPDMProject(data []byte) (*pdmProject, string, error) {
 			}
 			q.other += other
 			p.reqs = append(p.reqs, q)
+			p.deps = append(p.deps, pdmDep{s, group})
 		}
 		return ""
 	}
@@ -261,6 +279,12 @@ func readPDMProject(data []byte) (*pdmProject, string, error) {
 			return nil, why, nil
 		}
 	}
+	slices.SortStableFunc(p.deps, func(a, b pdmDep) int {
+		if a.group == "default" || b.group == "default" {
+			return notInt(a.group == "default") - notInt(b.group == "default")
+		}
+		return strings.Compare(a.group, b.group)
+	})
 	return p, "", nil
 }
 
@@ -280,10 +304,9 @@ func anyStrings(list []string) []any {
 // NAME --no-sync for a Refresh move, which takes the newest version every
 // requirement allows. Packages that keep their version keep their entries.
 //
-// As for poetry.lock, guget writes only what keeps the shape of the
-// graph: a version that requires the same packages as the old one, a new
-// package that requires only locked ones, a removal whose dependencies
-// nothing else needs. settle moves the old entries that do not fit the edit.
+// guget resolves the graph again with the locked versions preferred, as PDM
+// does, and writes the file from the result. The same resolution of the
+// manifest before the edit must give the old file.
 func writePDMLock(ctx context.Context, a *Adapter, lockfile string, read, readOld func(string) ([]byte, error), moves []ecosystem.LockMove) ([]byte, []string, bool, string, error) {
 	data, err := read(lockfile)
 	if err != nil {
@@ -316,9 +339,12 @@ func writePDMLock(ctx context.Context, a *Adapter, lockfile string, read, readOl
 	if err != nil || why != "" {
 		return nil, nil, false, why, err
 	}
-	// PDM writes the target without spaces: ">=3.10, <3.14" is
-	// ">=3.10,<3.14".
-	if after.python != before.python || l.python != strings.Join(strings.Fields(before.python), "") {
+	// PDM writes the target in its own form: ">=3.10, <4" is "~=3.10".
+	target := ""
+	if why := readLock(func() { target = parsePDMSpec(before.python).String() }); why != "" {
+		return nil, nil, false, why, nil
+	}
+	if after.python != before.python || l.python != target {
 		return nil, nil, false, "the project's requires-python changed", nil
 	}
 	// pdm lock, and pdm install, lock the groups the lockfile records,
@@ -352,18 +378,9 @@ func writePDMLock(ctx context.Context, a *Adapter, lockfile string, read, readOl
 		}
 		w.byName[b.name] = b
 	}
-	why, err = w.plan(before, moves)
-	if err == nil && why == "" {
-		why, err = w.write()
-	}
-	if err == nil && why != "" && w.shaped {
-		// The old entries stand in the way: PDM's search may go past them.
-		var stopped string
-		if stopped, err = w.settle(moves); stopped == "" && err == nil {
-			why, err = w.write()
-		} else {
-			why = because(why, stopped)
-		}
+	why = readLock(func() { w.python = parsePDMSpec(l.python) })
+	if why == "" {
+		why, err = w.lockAgain(before, moves)
 	}
 	if err != nil || why != "" {
 		return nil, nil, false, why, err
@@ -371,10 +388,36 @@ func writePDMLock(ctx context.Context, a *Adapter, lockfile string, read, readOl
 	l.header = strings.Replace(l.header, "content_hash = \"sha256:"+l.hash+"\"", "content_hash = \"sha256:"+after.hash+"\"", 1)
 	l.header = strings.Replace(l.header, "\nlock_version = "+tomlString(l.lockVersion)+"\n", "\nlock_version = \"4.6.0\"\n", 1)
 	out := []byte(l.render())
-	if w.settled {
+	if w.relocked {
 		noteRebuilt(ctx, lockfile, data, out, moves)
 	}
 	return out, nil, true, "", nil
+}
+
+// lockAgain resolves the project again as PDM does. When guget cannot follow
+// that, it writes an edit that leaves the other packages as they are.
+func (w *pdmWriter) lockAgain(before *pdmProject, moves []ecosystem.LockMove) (string, error) {
+	stopped, fails, relockErr := w.relock(before, moves)
+	if w.ctx.Err() != nil || relockErr == nil && stopped == "" {
+		return "", relockErr
+	}
+	why, err := w.plan(before, moves)
+	if err == nil && why == "" {
+		why, err = w.write()
+	}
+	switch {
+	case errors.As(err, new(unpublishedMetadata)) && stopped != "":
+		return stopped, nil
+	case err != nil:
+		return "", err
+	case why == "" && fails:
+		return stopped, nil
+	case why == "":
+		return "", nil
+	case relockErr != nil:
+		return "", relockErr
+	}
+	return relockWhy(why, stopped), nil
 }
 
 // pdmLockIndex is the one index the project takes packages from.
@@ -402,10 +445,11 @@ type pdmWriter struct {
 	added   []poetryReq
 	removed map[string]bool
 	pages   map[string]*projectPage
-	// shaped is set once the edit is known to keep the graph's shape, and
-	// settled once to holds what settle found.
-	shaped, settled bool
-	scope           *lockScope
+	// python is the project's Pythons.
+	python *pdmSpec
+	// relocked is set when relock moved a package the edit does not name.
+	relocked bool
+	scope    *lockScope
 }
 
 // constraints are the specifiers on name: the project's and every locked
@@ -541,7 +585,6 @@ func (w *pdmWriter) plan(before *pdmProject, moves []ecosystem.LockMove) (string
 	if err := w.fetchPages(names); err != nil {
 		return "", err
 	}
-	w.shaped = true
 	for _, b := range w.lock.blocks {
 		if b.extras || w.removed[b.name] {
 			continue
@@ -701,10 +744,10 @@ func (w *pdmWriter) fetchPages(names map[string]bool) error {
 	return firstErr
 }
 
-// pdmFiles is a version's files = [...] as PDM writes it: the files whose
-// Python the project's lowest one can use, by name.
+// pdmFiles is a version's files = [...] as PDM writes it: the files one of
+// the project's Pythons can use, by name.
 // With all, every wheel is listed, as older PDM versions locked them.
-func pdmFiles(name string, page *projectPage, v Version, python Version, all bool) (string, string) {
+func pdmFiles(name string, page *projectPage, v Version, python *pdmSpec, all bool) (string, string) {
 	type file struct{ name, hash string }
 	var files []file
 	for _, f := range page.files {
@@ -716,16 +759,12 @@ func pdmFiles(name string, page *projectPage, v Version, python Version, all boo
 		}
 		switch {
 		case strings.HasSuffix(f.filename, ".whl") && !all:
-			keep, ok := uvKeepsWheel(f.filename, python)
-			if !ok {
-				return "", name + " has a wheel tag guget does not know: " + f.filename
-			}
-			if !keep {
+			if !pdmTakesFile(f.filename, python) {
 				continue
 			}
-		case strings.HasSuffix(f.filename, ".whl"), strings.HasSuffix(f.filename, ".tar.gz"), strings.HasSuffix(f.filename, ".zip"):
-		default:
-			return "", name + " " + v.String() + " has a file guget does not lock: " + f.filename
+		case strings.HasSuffix(f.filename, ".whl"):
+		case !pdmTakesFile(f.filename, python):
+			continue
 		}
 		h := strings.ToLower(f.hashes["sha256"])
 		if h == "" || !plainTOML(f.filename) {
@@ -826,12 +865,9 @@ func (w *pdmWriter) write() (string, error) {
 		get(name, old, &pair[1])
 	}
 	for _, q := range w.added {
-		v, chosen := w.to[q.name]
-		if !w.settled || !chosen {
-			var why string
-			if v, why = newestAllowed(q.name, w.pages[q.name], []string{q.spec}); why != "" {
-				return "pdm.lock needs a full resolution: " + why, nil
-			}
+		v, why := newestAllowed(q.name, w.pages[q.name], []string{q.spec})
+		if why != "" {
+			return "pdm.lock needs a full resolution: " + why, nil
 		}
 		w.to[q.name] = v
 		pair := &[2]meta{}
@@ -846,25 +882,10 @@ func (w *pdmWriter) write() (string, error) {
 			}
 		}
 	}
-	var marks map[string]string
-	if w.settled {
-		now := map[string][]string{}
-		for name := range w.to {
-			now[name] = metas[name][0].requires
-		}
-		if marks, ok = w.marks(now); !ok {
-			return "pdm.lock needs a full resolution: a package is required in other places than before", nil
-		}
-	}
 	var out []*pdmBlock
 	for _, b := range w.lock.blocks {
 		if w.removed[b.name] {
 			continue
-		}
-		if w.settled && !b.extras {
-			if b.text, ok = setMark(b.text, "marker", blockMark(b.text, "marker"), marks[b.name]); !ok {
-				return b.name + " has an entry guget does not write as PDM does", nil
-			}
 		}
 		nv, moved := w.to[b.name]
 		if !moved || b.extras {
@@ -874,17 +895,7 @@ func (w *pdmWriter) write() (string, error) {
 		m, old := metas[b.name][0], metas[b.name][1]
 		text := b.text
 		if !sameStrings(pdmPlainRequires(m.requires), pdmPlainRequires(old.requires)) {
-			ok := false
-			if w.settled {
-				text, ok = pdmDependencies(text, old.requires, m.requires)
-			}
-			if !ok {
-				why := fmt.Sprintf("%s %s requires other packages than %s", b.name, nv.String(), b.version)
-				if w.settled {
-					why += ": guget does not write the new requirements as PDM does"
-				}
-				return why, nil
-			}
+			return fmt.Sprintf("%s %s requires other packages than %s", b.name, nv.String(), b.version), nil
 		}
 		ov, _ := ParseVersion(b.version)
 		oldPy, newPy := w.requiresPython(b.name, ov), w.requiresPython(b.name, nv)
@@ -918,17 +929,17 @@ func (w *pdmWriter) write() (string, error) {
 		}
 		// The old version's files, listed as guget lists them or as an
 		// older PDM listed them, must be what the lockfile has.
-		listed, why := pdmFiles(b.name, w.pages[b.name], ov, python, false)
+		listed, why := pdmFiles(b.name, w.pages[b.name], ov, w.python, false)
 		if why != "" {
 			return why, nil
 		}
 		oldStart, oldEnd, _ := filesSection(b.text)
 		if had := b.text[oldStart:oldEnd]; had != listed {
-			if every, _ := pdmFiles(b.name, w.pages[b.name], ov, python, true); had != every {
+			if every, _ := pdmFiles(b.name, w.pages[b.name], ov, w.python, true); had != every {
 				return b.name + " has files guget does not list as PDM does", nil
 			}
 		}
-		files, why := pdmFiles(b.name, w.pages[b.name], nv, python, false)
+		files, why := pdmFiles(b.name, w.pages[b.name], nv, w.python, false)
 		if why != "" {
 			return why, nil
 		}
@@ -937,7 +948,7 @@ func (w *pdmWriter) write() (string, error) {
 	for _, q := range w.added {
 		m := metas[q.name][0]
 		v := w.to[q.name]
-		if len(pdmPlainRequires(m.requires)) > 0 && !w.settled {
+		if len(pdmPlainRequires(m.requires)) > 0 {
 			return "pdm.lock needs a full resolution: " + q.name + " requires other packages", nil
 		}
 		py := w.requiresPython(q.name, v)
@@ -951,7 +962,7 @@ func (w *pdmWriter) write() (string, error) {
 		if !plainTOML(py) {
 			return q.name + " has a requires_python with a quote or a control character", nil
 		}
-		files, why := pdmFiles(q.name, w.pages[q.name], v, python, false)
+		files, why := pdmFiles(q.name, w.pages[q.name], v, w.python, false)
 		if why != "" {
 			return why, nil
 		}
@@ -962,11 +973,7 @@ func (w *pdmWriter) write() (string, error) {
 		}
 		fmt.Fprintf(&b, "summary = %s\ngroups = [%s]\n", summary, tomlString(q.group))
 		b.WriteString(files)
-		text, ok := pdmDependencies(b.String(), nil, m.requires)
-		if !ok {
-			return "pdm.lock needs a full resolution: " + q.name + " requires other packages", nil
-		}
-		out = append(out, &pdmBlock{text: text, name: q.name, key: q.name})
+		out = append(out, &pdmBlock{text: b.String(), name: q.name, key: q.name})
 	}
 	sort.SliceStable(out, func(i, j int) bool { return out[i].key < out[j].key })
 	// Blocks end in a blank line, but the last.
