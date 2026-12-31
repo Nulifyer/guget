@@ -32,9 +32,14 @@ func (m *App) footerKeys() []kv {
 
 // panelFooterKeys are the keys of the focused panel. r/R restores NuGet
 // and LibMan projects and updates the other ecosystems' lockfiles
-// (ecoRefreshKeys).
+// (ecoRefreshKeys), and is left out where guget restores no project.
 func (m *App) panelFooterKeys(focus focusPanel) []kv {
-	return append(m.panelKeys(focus), m.quitKeys()...)
+	keys := m.panelKeys(focus)
+	if !leavesRestore(m.eco.projects) {
+		// Every project uses packages.config, which guget does not restore.
+		keys = slices.DeleteFunc(keys, func(pair kv) bool { return pair.k == "r/R" })
+	}
+	return append(keys, m.quitKeys()...)
 }
 
 // quitKeys end the key row: "q quit", and while commands run "esc stop"

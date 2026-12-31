@@ -303,6 +303,22 @@ func TestPackagesConfigKeys(t *testing.T) {
 	}
 }
 
+// The footer offers r/R only where guget restores a project: not in a
+// workspace of packages.config projects alone.
+func TestPackagesConfigFooterLeavesRestoreOut(t *testing.T) {
+	offers := func(m *App) bool {
+		return slices.ContainsFunc(m.panelFooterKeys(focusPackages), func(pair kv) bool { return pair.k == "r/R" })
+	}
+	root, _ := packagesConfigWorkspace(t)
+	if g := newGoldenApp(t, root, 140, 40); offers(g.m) {
+		t.Error("the footer offers r/R where every project uses packages.config")
+	}
+	writeCLIProject(t, root, "Sdk", `<Project Sdk="Microsoft.NET.Sdk"><PropertyGroup><TargetFramework>net8.0</TargetFramework></PropertyGroup></Project>`)
+	if g := newGoldenApp(t, root, 140, 40); !offers(g.m) {
+		t.Error("the footer lacks r/R beside a project guget restores")
+	}
+}
+
 // A packages.config project whose packages folder lacks a listed package is
 // named on the status row without a key, and in the CLI's warning, until a load
 // finds the folder. Its files, its content files too, are not what r restores.
