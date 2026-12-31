@@ -4,6 +4,7 @@ import (
 	"crypto/sha256"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -102,6 +103,13 @@ func (w *workspaceWatchInputs) changes(prev, next map[string]watchedFileState) [
 		// already displayed revisions are not edits; later revisions still are.
 		if !watched && exists && loaded && state == baseline {
 			continue
+		}
+		// A file that is still on disk left the list of inputs: a project
+		// stopped importing it, and nobody edited it.
+		if watched && !exists && !slices.Contains(w.paths, path) {
+			if info, err := os.Stat(path); err == nil && info.Mode().IsRegular() {
+				continue
+			}
 		}
 		paths = append(paths, path)
 	}

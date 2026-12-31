@@ -187,6 +187,34 @@ func TestWorkspaceWatchNewInputsUseLoadedRevision(t *testing.T) {
 	}
 }
 
+// A project that stops importing a file takes it off the list of inputs.
+// The file is as it was, so that is no change on disk.
+func TestWorkspaceWatchIgnoresAnInputNoLongerListed(t *testing.T) {
+	dir := t.TempDir()
+	old, kept := filepath.Join(dir, "old.props"), filepath.Join(dir, "kept.props")
+	states := map[string]watchedFileState{}
+	for _, path := range []string{old, kept} {
+		mustWriteFile(t, path, `<Project/>`)
+		state, exists, err := readWatchedFileState(path)
+		if err != nil || !exists {
+			t.Fatalf("read %s: exists=%v err=%v", path, exists, err)
+		}
+		states[path] = state
+	}
+	registry := &workspaceWatchInputs{}
+	registry.setPaths([]string{old, kept}, states)
+	registry.setPaths([]string{kept}, map[string]watchedFileState{kept: states[kept]})
+	if got := registry.changes(states, map[string]watchedFileState{kept: states[kept]}); len(got) != 0 {
+		t.Fatalf("an input no longer listed triggered a reload: %v", got)
+	}
+	if err := os.Remove(kept); err != nil {
+		t.Fatal(err)
+	}
+	if got := registry.changes(map[string]watchedFileState{kept: states[kept]}, nil); !slices.Equal(got, []string{kept}) {
+		t.Fatalf("a deleted input was hidden: %v", got)
+	}
+}
+
 func TestReloadQueueMergesPathsRefreshAndDiagnostics(t *testing.T) {
 	failure := errors.New("save needs inspection")
 	previous := reloadRequestedMsg{reason: "manual reload", paths: []string{"NuGet.Config"}, saveError: failure}
