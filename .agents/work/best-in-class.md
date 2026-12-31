@@ -53,7 +53,7 @@ Next action: ask the owner whether the newest rc can become stable.
 | `list --outdated` peaks at twice v1.12.0's memory; idle CPU rose since rc.14 | N10, R4 (stable-2.0-rc21) | later |
 | Ctrl+U leaves one Go module for a second press; self-update leaves guget.exe.old on Windows | R5, R8 (stable-2.0-rc21/REPORT-tui.md) | later |
 | Small wordings and stray warnings; shell completion offers no project names | N9 (REPORT-final.md), R9 (REPORT-tui.md) | later |
-| Cargo: a failed `--restore` reports `unchanged` beside exit 6; one lockfile warning prints once per Cargo.toml | ripgrep runs, 2026-12-17 | open, not verified since |
+| Cargo: a failed `--restore` reported `unchanged` beside exit 6 | ripgrep runs, 2026-12-17; at 7ba5b348 `update --restore` on a project whose `cargo fetch` fails prints `changed`, the tool's error and exits 6, and the lockfile warning prints once (rust 1.99.1 container) | not reproduced, closed |
 | One project's `u` may pass a sibling's `engines.node` on a shared catalog entry | suspicion, untested | open |
 | `update --all` is slow on big repositories (sqlmodel 22 s to dialogporten 396 s) before the shared lockfile work of 2026-12-21 | real-repository runs, 2026-12-20 | measure again |
 
@@ -68,8 +68,8 @@ The reports are on the owner's machine only, in ~/.cache/claude-guget-briefs und
 | guget/internal/ecosystem/npm/arbor | Compared with npm 12.2.3 | the 63 recorded scenarios, and `npm update` on vscode-guget from v1.12.0, write the same lockfile |
 
 ## Risks and unknowns
-- Nobody else has read 52bfa43e, f2f42b10, 42ee4cc5 or 53b9a339; a review before stable would settle it.
+- A second reader reviewed 52bfa43e, f2f42b10, 42ee4cc5 and 53b9a339 as they are on main on 2026-12-31. Fixed from it: a Maven query with a colon that was not exactly `group:artifact` went to Maven Central's search, as did free text in a project that mirrors Central privately and declares another public repository (68e90947); a project named as its folder took the folder's session, and an unsaved shared file above the folder was not offered for saving (359eb0ad). Left as documented, for the owner: the `which project` and `which ecosystem` questions of `add` and `search` exit 1, not 4, and `add` lists at most 10 paths; in a workspace of .NET projects alone `search com.corp:lib` asks the NuGet sources, where `add` refuses the name.
+- `/` in the TUI searches while the user types, so the start of a private name can reach the search service of a registry the project uses (docs/tui.md says so).
 - The next stable release is the first to publish the 2.0 extension. The Marketplace token's state is in [UPKEEP.md](../UPKEEP.md).
 - Shift+R hang on a dotnet and npm repository was reported once and never reproduced.
 - Not built: loading the readable projects when one NuGet import is missing; retrying the extension's automatic update after an offline failure; the unlisted-version warning outside NuGet.
-- `remove` needs a second run for a package on two lines of one file (warned and documented).
