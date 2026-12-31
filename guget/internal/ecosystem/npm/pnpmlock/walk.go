@@ -34,8 +34,20 @@ type walkState struct {
 	picked   map[string]bool // names this round picked a version for
 	keyNames []string        // last round's picked names, which tell scopes apart
 	seen     map[string]bool
-	ahead    map[string]bool // kept packages lookahead has been through
-	hoisting bool            // in the missing peers, which pnpm meets last
+	path     map[pathKey]bool // the packages above, on the way from the project
+	ahead    map[string]bool  // kept packages lookahead has been through
+	hoisting bool             // in the missing peers, which pnpm meets last
+}
+
+// maxVisits ends a walk through dependencies that lead to each other on so
+// many paths, each with versions of its own, that it would take minutes.
+const maxVisits = 200_000
+
+// pathKey is a package on the walk's path, as visit reached it.
+type pathKey struct {
+	depPath string
+	how     reach
+	prev    string
 }
 
 // round walks every project's tree once. updated are the names pnpm
@@ -43,7 +55,7 @@ type walkState struct {
 // keyNames the names whose preferred versions tell scopes apart.
 func (b *builder) round(projects []*project, updated map[string]bool, keyNames []string) ([][]directDep, map[string]bool, map[string]bool, error) {
 	ws := &walkState{projects: projects, updated: updated, next: map[string]bool{}, picked: map[string]bool{},
-		keyNames: keyNames, seen: map[string]bool{}, ahead: map[string]bool{}}
+		keyNames: keyNames, seen: map[string]bool{}, path: map[pathKey]bool{}, ahead: map[string]bool{}}
 	b.direct, b.moved = make([]map[string]bool, len(projects)), map[string]bool{}
 	all := make([][]directDep, len(projects))
 	// Every project's own dependencies first, as pnpm resolves them all
@@ -316,6 +328,17 @@ func (b *builder) visit(ws *walkState, depPath string, how reach, prev string, s
 		return nil
 	}
 	ws.seen[key] = true
+	if len(ws.seen) > maxVisits {
+		return unsupported("too many paths lead to %s", depPath)
+	}
+	// Below itself pnpm has resolved it already. A version weighs more with
+	// each round there (prefer), so its key would never be the same.
+	on := pathKey{depPath, how, prev}
+	if ws.path[on] {
+		return nil
+	}
+	ws.path[on] = true
+	defer delete(ws.path, on)
 	n := b.nodes[depPath]
 	if n == nil {
 		name, version, _ := splitDepPath(depPath)

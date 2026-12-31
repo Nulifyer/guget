@@ -278,6 +278,9 @@ type builder struct {
 	// lockfile records; changedOverrides the names whose override differs.
 	overrides, oldOverrides map[string]string
 	changedOverrides        map[string]bool
+	// exact, several and often are for prefsKey: the names it counts for,
+	// those with several versions on a path, and with one often.
+	exact, several, often map[string]bool
 
 	mu         sync.Mutex
 	ahead      sync.WaitGroup // lookahead fetches still running
@@ -605,6 +608,7 @@ func (b *builder) build(projects []*project) (*Node, error) {
 	// resolves.
 	var updated map[string]bool
 	var keyNames []string
+	b.exact, b.several, b.often = map[string]bool{}, map[string]bool{}, map[string]bool{}
 	for round := 0; ; round++ {
 		if round > 8 {
 			return nil, unsupported("its resolution does not settle")
@@ -615,7 +619,13 @@ func (b *builder) build(projects []*project) (*Node, error) {
 			return nil, err
 		}
 		names := slices.Sorted(maps.Keys(picked))
-		if updated != nil && !b.scopedMore && maps.Equal(next, updated) && slices.Equal(names, keyNames) {
+		more := false
+		for n := range b.often {
+			if b.several[n] && !b.exact[n] {
+				b.exact[n], more = true, true
+			}
+		}
+		if updated != nil && !more && !b.scopedMore && maps.Equal(next, updated) && slices.Equal(names, keyNames) {
 			for _, dp := range slices.Sorted(maps.Keys(b.nodes)) {
 				if n := b.nodes[dp]; n.unsure != "" && !b.keptFirst(dp) {
 					return nil, unsupported("pnpm 12 may resolve %s's %s again", dp, n.unsure)
@@ -728,17 +738,47 @@ func (b *builder) preferResolved(p *prefs, name string, sc *scope) {
 }
 
 // prefsKey is a text form of the preferred versions of names in sc, to
-// tell apart scopes that pick differently.
+// tell apart scopes that pick differently. Where a version adds up what it
+// weighs (prefer), how often it did only counts against another one that
+// does: until a name has two of those on one path (b.exact), once is as
+// good as often.
 func (b *builder) prefsKey(names []string, sc *scope, imp int) string {
 	var sb strings.Builder
+	adds := b.in.since(11, "11.28.0")
 	for _, n := range names {
 		p := b.prefsFor(n, sc, imp)
 		if b.in.Major >= 12 {
 			b.preferResolved(p, n, sc)
 		}
+		once := ""
+		if adds && !b.exact[n] {
+			var versions []string
+			times := 0
+			for s := sc; s != nil; s = s.parent {
+				for _, v := range s.order[n] {
+					times++
+					if !slices.Contains(versions, v) {
+						versions = append(versions, v)
+					}
+				}
+			}
+			switch {
+			case len(versions) > 1:
+				b.several[n] = true
+			case times > 1:
+				b.often[n] = true
+				once = versions[0]
+			case times == 1:
+				once = versions[0]
+			}
+		}
 		sb.WriteString(n)
 		sb.WriteByte('{')
 		for _, k := range p.keys {
+			if k == once {
+				fmt.Fprintf(&sb, "%s=%s/+,", k, p.sel[k].kind)
+				continue
+			}
 			fmt.Fprintf(&sb, "%s=%s/%d,", k, p.sel[k].kind, p.sel[k].weight)
 		}
 		sb.WriteByte('}')
