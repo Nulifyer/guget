@@ -14,7 +14,8 @@ Guget manages the NuGet packages of projects that list them in `packages.config`
 - [x] `list`, the TUI, `show`, `why` and `graph` show the packages of a `packages.config` project with current and newest version, vulnerabilities and deprecation, from the project's own sources
 - [x] Until editing is built, `update`, `add` and `remove` refuse such a project with exit 4 and a reason, and the TUI marks its rows read-only
 - [x] `update` moves library-only packages and leaves `packages.config` and the project file's `Reference` items as `nuget.exe update` does
-- [ ] `update` moves the package kinds the owner's projects have: content files (11 packages in the owner's project), install scripts (4), build imports (1)
+- [x] `update` moves the package kinds the owner's projects have: content files (11 packages in the owner's project), install scripts (4), build imports (1)
+- [ ] Content items, config transforms and kept files are compared with Visual Studio samples
 - [ ] Binding redirects of moved assemblies end as Visual Studio leaves them
 - [ ] `add` and `remove` work for these projects
 
@@ -23,11 +24,11 @@ In: reading `packages.config` and `packages.<ProjectName>.config` beside a proje
 Out: converting a project to `PackageReference`; running install scripts; building old-style projects.
 
 ## Current state
-Phase: edits, stage 2
-Plan: 1. read-only listing (done); 2. update of library-only packages (done, 3d567432..792efcb0); 3. content files, install scripts and analyzers (edited as `nuget.exe update` leaves them, with a warning for what it does not run or add), build imports; 4. binding redirects of moved assemblies; 5. add and remove; 6. a `packages.config` project held to the SDK-style project it references
+Phase: edits, stage 3
+Plan: 1. read-only listing (done); 2. update of library-only packages (done, 3d567432..792efcb0); 3. content files, install scripts, analyzers and build imports (done, 67281476..f0498e61); 4. binding redirects of moved assemblies; 5. add and remove; 6. a `packages.config` project held to the SDK-style project it references
 Dependencies: none
 Integration: workers build in worktrees; the supervisor reviews, runs the full checks of TESTING.md and a run against `nuget.exe` under Mono, and fast-forwards local main
-Next action: brief the worker on stage 2 (plan steps 3 to 6)
+Next action: the worker builds plan steps 4 to 6 and makes the output for content files terse; the supervisor installs Visual Studio on the Windows VM and records samples for content items, config transforms and binding redirects
 
 ## Decisions
 | Decision | Reason | Evidence |
@@ -35,6 +36,7 @@ Next action: brief the worker on stage 2 (plan steps 3 to 6)
 | Read-only listing first, editing after a design the owner agrees to | The listing is needed either way and closes the gap the owner hit; an edit touches several files per package | the owner's request; the supervisor's reply of 2026-12-30 |
 | A `packages.config` that NuGet ignores is not read, and one warning names it | NuGet ignores the file when the project has a `PackageReference` item, is SDK style, or sets `RestoreProjectStyle=PackageReference`; listing it made its old versions hold back linked projects | `BuildTasksUtility.GetProjectRestoreStyle` in NuGet.Client; a577aab5 |
 | An edit ends as `nuget.exe update` leaves the files; what only Visual Studio does (install scripts, analyzers) is not done and one warning says so; binding redirects follow Visual Studio | The owner's rule to follow the tools; the supervisor's reading for the two tools that differ | DECISIONS.md 2026-12-30-follow-the-tools |
+| Content files and their items follow Visual Studio, not `nuget.exe`: an old file is deleted only when unchanged, a changed file stays with a warning, new files are written, and the project file's items follow; in a web project the config transforms go to `Web.config` | `nuget.exe update` loses files both versions have, edits no items, and under Mono writes `App.config` in a web project | the worker's observations and the supervisor's run, f0498e61 |
 | guget keeps what NuGet's writers drop: a `Reference`'s `Aliases`, `Private` and `SpecificVersion`, the order of `packages.config` entries, comments, encoding | They are the user's own settings and do not change what builds; the supervisor's call, for the owner to overrule | the worker's report on 792efcb0 |
 | A project whose adapter cannot write a package is left out with a warning, and the package moves in the other projects | A refusal in a `packages.config` project must not block an SDK-style project | 24ba41af |
 | `guget restore` refuses a project that only has `packages.config`, and names `nuget.exe restore` and Visual Studio | `dotnet restore` does not restore these projects | dd1d57e6 |
@@ -46,6 +48,9 @@ Next action: brief the worker on stage 2 (plan steps 3 to 6)
 | A project with `packages.config` that references an SDK-style project is not held to it: a bulk update moved the library's Newtonsoft.Json to 13.0.4 while the web project stays on 12.0.3. Restore does not refuse this for `packages.config`, but the app can fail at run time | the same run | open; a question for the edit design |
 | The owner's project has 11 packages with a `content` folder, 4 with `tools` and 1 with `build` | the owner's counts, 2026-12-30 | sets the order of stage 2 |
 | Against nuget.exe 8.0.1 under Mono on a real net48 project with 15 packages from nuget.org: 8 of 11 single updates leave the same `Reference` items and entries; Polly and FluentValidation differ only in where added `Reference` items are placed; log4net (listed without a `Reference`) and StackExchange.Redis (a new dependency has analyzers) are refused. A bulk `nuget.exe update` changed nothing, because the newest AutoMapper does not support net48; guget moved six packages to versions that do and exited 7 with five refusals that do not name the package that stays | the supervisor's run of the built binary at 792efcb0, files in the session scratch folder | open: placement, the refusal lines, the listed package without a `Reference` |
+| On a real MVC web project (12 packages from nuget.org with content, scripts, build imports and config transforms) a bulk `guget update` moved all 12 and exited 0: old content files deleted, new ones written, `Content` items renamed in place, `Import` and `Error` lines moved, `Web.config` given the packages' sections and redirects. `nuget.exe` under Mono cannot serve as the oracle for much of it: it fails on jQuery 3.7.1, writes `App.config` in a web project, and leaves files it should delete | the supervisor's run of the built binary at f0498e61 | needs Visual Studio samples |
+| A bulk update prints one `update: changed` line per content file (more than 70 here) and says `changed` for files it created or deleted | the same run | open, sent to the worker |
+| EntityFramework 6.5.1's `install.ps1` does not run on net45 and later, so guget warns of no script there | the worker's reading of `MSBuildNuGetProject.cs` and the package's files; not rerun | recorded |
 | Serilog 4.4.2 ships `build/Serilog.targets`, and nuget.exe imports `build/netstandard2.0/*.targets` into a net48 project | the worker's report; not rerun | input to build imports |
 | What `nuget.exe update` and Visual Studio write, what MSBuild needs of a `Reference`, and what an oracle can prove | [research.md](packages-config/research.md), a worker's reading of NuGet.Client and runs under Mono; not rerun | input to the design |
 | The design rules hold for edits: guget can fetch a `.nupkg` and read it in memory. They cannot cover install scripts (arbitrary PowerShell against Visual Studio), and restore needs `msbuild` or `nuget.exe`, which is the user-started restore | research.md | told to the owner |
@@ -54,6 +59,7 @@ Next action: brief the worker on stage 2 (plan steps 3 to 6)
 | Path or artifact | Change | Verification |
 | --- | --- | --- |
 | `guget/internal/ecosystem/nuget` (`clrname` reads assembly identities, `packages_config_*.go`, `projectedit/packages_config.go`), `guget/file_plan.go`, `guget/ecosystem_update.go`, `guget/update_batch.go`, `guget/testdata/packages-config` (22 recorded cases), `docs/project-support.md` | `update` moves library-only packages; other kinds are refused with a reason | gofmt, every vet and the race suite at 792efcb0 (47 packages ok); the supervisor's run above. Not run on Windows; not compared with Windows `nuget.exe` or Visual Studio |
+| `guget/internal/ecosystem/nuget` (content files, build imports, config transforms and the XDT subset), `guget/internal/edit` (files in new folders), `Dependency.HoldByHand`, `docs/project-support.md`, `docs/cli.md` (67281476..f0498e61) | `update` writes content files, build imports and config transforms; install scripts and analyzers get a warning; added `Reference` items are placed as nuget.exe places them; a bulk refusal names the package that stays; the `--include-pinned` hint shows only for holds it moves | gofmt, every vet and the race suite on the rebased branch (48 packages ok); the supervisor's run above; the worker's 13 real-package cases and about 7,000 random config merges against NuGet's own code, not rerun. Not run on Windows; not compared with Visual Studio |
 | `guget/internal/ecosystem/nuget` (`msbuild` reads the file, `ConfigDependencies` lists it read-only), `guget/workspace_walk.go`, `docs/ecosystems/nuget.md`, the guget skill | The packages of `packages.config` projects are listed read-only; edits and restore are refused with a reason | gofmt, every vet and the race suite at 5d871ec2 (46 packages ok); the real-project run above. Not run on Windows, and not compared with `nuget.exe` or Visual Studio |
 
 ## Risks and unknowns
@@ -61,4 +67,4 @@ Next action: brief the worker on stage 2 (plan steps 3 to 6)
 - Answered on 2026-12-30 by the rule to follow the tools (DECISIONS.md 2026-12-30-follow-the-tools): a package with `install.ps1` is edited and a warning says the script did not run, as `nuget.exe update` leaves it; binding redirects end as Visual Studio leaves them; the supervisor may install Visual Studio on the VM to get samples.
 - The supervisor's calls, for the owner to overrule: a dependency that must move goes to its own update target and is asked about once, as in every ecosystem (NuGet's own defaults differ by command); `packages.config` keeps its comments, order and encoding, unlike NuGet's writer; restore for these projects runs `msbuild -t:restore -p:RestorePackagesConfig=true` or `nuget restore`.
 - Limits between listed packages hold updates since stage 1; `list` still does not flag a need that is already unmet; a project that sets `RestoreProjectStyle=PackagesConfig` and has `PackageReference` items still lists those items as editable.
-- Proof for removal, redirects, content items and analyzers needs Visual Studio samples: no command-line tool writes them. Visual Studio is not installed on the VM yet.
+- Item types and places, kept files, `Web.config` transforms and redirects are not compared with Visual Studio: no command-line tool writes them. Visual Studio is not installed on the VM yet. A library project with a new content file of unknown type is refused until then.
