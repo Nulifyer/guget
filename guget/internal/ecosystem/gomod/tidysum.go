@@ -570,14 +570,17 @@ func (r *tidyRun) loadAll(parent context.Context, paths []string, mainTests bool
 			if err == nil {
 				err = r.loadPkg(ctx, p)
 			}
-			<-sem
 			if err != nil {
+				// Before the slot is free, or a load waiting for it starts.
 				hardMu.Lock()
 				if hard == nil {
 					hard = err
 					cancel()
 				}
 				hardMu.Unlock()
+			}
+			<-sem
+			if err != nil {
 				return
 			}
 			for _, imp := range p.imports {
