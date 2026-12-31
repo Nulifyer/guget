@@ -1,7 +1,9 @@
 package main
 
 import (
+	"fmt"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -154,5 +156,160 @@ func TestAnUpdateSaysWhatHoldsItOnceAnotherPackageMoved(t *testing.T) {
 	}
 	if want := "react (npm) stops at 18.0.0 in web, not 19.0.0: newer 1.0.0 allows react ^17.0.0 || ^18.0.0 only"; !strings.Contains(stderr, want) {
 		t.Errorf("stderr lacks %q:\n%s", want, stderr)
+	}
+}
+
+// limitedReact is a project whose swagger-ui-react brings in
+// react-debounce-input, which allows react up to 18. The registry has as many
+// versions of the others as the real one: more sets of them than an update
+// weighs.
+func limitedReact() (manifest string, more map[string]string, docs peerDocs) {
+	const deps = `"dependencies":{"react":"18.2.0","react-dom":"18.2.0","swagger-ui-react":"5.17.14"}`
+	const debounce = `},"dependencies":{"react-debounce-input":"3.3.0"`
+	docs = peerDocs{
+		"react":                {{"18.2.0", ""}, {"18.3.1", ""}},
+		"react-dom":            {{"18.2.0", `"react":"^18.2.0"`}, {"18.3.1", `"react":"^18.3.1"`}},
+		"swagger-ui-react":     {{"5.17.14", `"react":">=16.8.0 <19","react-dom":">=16.8.0 <19"` + debounce}},
+		"react-debounce-input": {{"3.3.0", `"react":"^15.3.0 || 16 || 17 || 18"`}},
+	}
+	for minor := range 4 {
+		for patch := range 5 {
+			v := fmt.Sprintf("19.%d.%d", minor, patch)
+			docs["react"] = append(docs["react"], [2]string{v, ""})
+			docs["react-dom"] = append(docs["react-dom"], [2]string{v, `"react":"^` + v + `"`})
+		}
+	}
+	for minor := 18; minor < 48; minor++ {
+		docs["swagger-ui-react"] = append(docs["swagger-ui-react"], [2]string{fmt.Sprintf("5.%d.0", minor), `"react":">=16.8.0 <20","react-dom":">=16.8.0 <20"` + debounce})
+	}
+	return `{"name":"web",` + deps + `}`, map[string]string{
+		".npmrc": strictPeerDeps,
+		"package-lock.json": `{"name":"web","lockfileVersion":3,"requires":true,"packages":{"":{"name":"web",` + deps + `},` +
+			`"node_modules/react":{"version":"18.2.0"},` +
+			`"node_modules/react-dom":{"version":"18.2.0","peerDependencies":{"react":"^18.2.0"}},` +
+			`"node_modules/react-debounce-input":{"version":"3.3.0","peerDependencies":{"react":"^15.3.0 || 16 || 17 || 18"}},` +
+			`"node_modules/swagger-ui-react":{"version":"5.17.14","dependencies":{"react-debounce-input":"3.3.0"},"peerDependencies":{"react":">=16.8.0 <19","react-dom":">=16.8.0 <19"}}}}`,
+	}, docs
+}
+
+const reactLimit = "stops at 18.3.1 in web, not 19.3.4: react-debounce-input 3.3.0 allows react ^15.3.0 || 16 || 17 || 18 only"
+
+// Every command names the locked package's range for react, and for react-dom,
+// which waits for a react that cannot come.
+func TestEveryCommandNamesTheLimitOfALockedPackage(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		args []string
+		says []string
+	}{
+		{"bulk", []string{"update"}, []string{"react (npm) " + reactLimit, "react-dom (npm) " + reactLimit}},
+		{"react", []string{"update", "react", "--include-needed"}, []string{"react " + reactLimit}},
+		{"react-dom", []string{"update", "react-dom", "--include-needed"}, []string{"react-dom " + reactLimit}},
+	} {
+		for _, more := range [][]string{nil, {"--dry-run"}, {"--format", "json"}} {
+			t.Run(tc.name+" "+strings.Join(more, " "), func(t *testing.T) {
+				manifest, files, docs := limitedReact()
+				npmRegistryWith(t, docs)
+				root := filepath.Join(t.TempDir(), "web")
+				mustWriteFile(t, filepath.Join(root, "package.json"), manifest)
+				for name, content := range files {
+					mustWriteFile(t, filepath.Join(root, name), content)
+				}
+				code, stdout, stderr := runHermetic(t, slices.Concat(tc.args, more, []string{"--project", root})...)
+				out := stdout + stderr
+				for _, want := range tc.says {
+					if !strings.Contains(out, want) {
+						t.Errorf("lacks %q", want)
+					}
+				}
+				if code != ExitSuccess || strings.Contains(out, " first: ") {
+					t.Errorf("code %d", code)
+				}
+				if t.Failed() {
+					t.Logf("%s\n%s", stdout, stderr)
+				}
+				if got := readFile(t, filepath.Join(root, "package.json")); more == nil && !strings.Contains(got, `"`+tc.name+`":"18.3.1"`) && tc.name != "bulk" {
+					t.Errorf("package.json %s", got)
+				}
+			})
+		}
+	}
+}
+
+// The detail names it before any edit.
+func TestTheDetailNamesTheLimitOfALockedPackage(t *testing.T) {
+	bubble(func(t *testing.T) {
+		manifest, files, docs := limitedReact()
+		m, _ := newPeerAppWith(t, manifest, docs, files)
+		for _, name := range []string{"react", "react-dom"} {
+			detail := strings.Join(strings.Fields(text.Strip(m.renderEcoDetail(m.packages.rows[rowNamed(t, m, name)]))), " ")
+			if !strings.Contains(detail, reactLimit) || strings.Contains(detail, " first: ") {
+				t.Errorf("%s: detail lacks %q:\n%s", name, reactLimit, detail)
+			}
+		}
+	})(t)
+}
+
+// Nor does either wait for the other once both are where they stop.
+func TestTheLimitOfALockedPackageStandsOnceOthersMoved(t *testing.T) {
+	const limit = "react-debounce-input 3.3.0 allows react ^15.3.0 || 16 || 17 || 18 only"
+	moved := func() (string, map[string]string, peerDocs) {
+		manifest, files, docs := limitedReact()
+		update := strings.NewReplacer("18.2.0", "18.3.1", "5.17.14", "5.47.0", "<19", "<20").Replace
+		files["package-lock.json"] = update(files["package-lock.json"])
+		return update(manifest), files, docs
+	}
+	for _, args := range [][]string{{"update"}, {"update", "react"}, {"update", "react-dom"}} {
+		t.Run(strings.Join(args, " "), func(t *testing.T) {
+			manifest, files, docs := moved()
+			npmRegistryWith(t, docs)
+			root := filepath.Join(t.TempDir(), "web")
+			mustWriteFile(t, filepath.Join(root, "package.json"), manifest)
+			for name, content := range files {
+				mustWriteFile(t, filepath.Join(root, name), content)
+			}
+			_, stdout, stderr := runHermetic(t, append(args, "--project", root)...)
+			want := 1
+			if len(args) == 1 {
+				want = 2 // react and react-dom
+			}
+			if out := stdout + stderr; strings.Count(out, limit) != want || strings.Contains(out, " first: ") {
+				t.Errorf("want %d times %q:\n%s", want, limit, out)
+			}
+			if got := readFile(t, filepath.Join(root, "package.json")); got != manifest {
+				t.Errorf("package.json %s", got)
+			}
+		})
+	}
+	t.Run("detail", bubble(func(t *testing.T) {
+		manifest, files, docs := moved()
+		m, _ := newPeerAppWith(t, manifest, docs, files)
+		for _, name := range []string{"react", "react-dom"} {
+			detail := strings.Join(strings.Fields(text.Strip(m.renderEcoDetail(m.packages.rows[rowNamed(t, m, name)]))), " ")
+			if !strings.Contains(detail, limit) || strings.Contains(detail, " first: ") {
+				t.Errorf("%s: detail lacks %q:\n%s", name, limit, detail)
+			}
+		}
+	}))
+}
+
+// A react-dom that is held and stays is no reason to give for react either.
+func TestTheLimitOfALockedPackageComesBeforeAHeldOne(t *testing.T) {
+	for _, args := range [][]string{{"update"}, {"update", "react"}} {
+		t.Run(strings.Join(args, " "), func(t *testing.T) {
+			manifest, files, docs := limitedReact()
+			held := strings.NewReplacer(`"react-dom":"18.2.0"`, `"react-dom":"~18.3.1"`, `react-dom":{"version":"18.2.0","peerDependencies":{"react":"^18.2.0"}`, `react-dom":{"version":"18.3.1","peerDependencies":{"react":"^18.2.0"}`).Replace
+			files["package-lock.json"] = held(files["package-lock.json"])
+			npmRegistryWith(t, docs)
+			root := filepath.Join(t.TempDir(), "web")
+			mustWriteFile(t, filepath.Join(root, "package.json"), held(manifest))
+			for name, content := range files {
+				mustWriteFile(t, filepath.Join(root, name), content)
+			}
+			_, stdout, stderr := runHermetic(t, append(args, "--project", root)...)
+			if out := stdout + stderr; !strings.Contains(out, reactLimit) || strings.Contains(out, " first: ") {
+				t.Errorf("lacks %q:\n%s", reactLimit, out)
+			}
+		})
 	}
 }

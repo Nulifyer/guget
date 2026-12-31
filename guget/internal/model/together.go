@@ -1,6 +1,7 @@
 package model
 
 import (
+	"cmp"
 	"maps"
 	"slices"
 
@@ -184,7 +185,7 @@ func (t *coupling) solve(moves []Move, set moveSet) ([]Move, *Blocker, bool) {
 	for _, ref := range t.declarations(moves[0].Ref.Project.Ecosystem, need, dep) {
 		for _, version := range t.candidates(ref, need, moves) {
 			if t.tries >= togetherTries {
-				return nil, &need, false
+				return nil, cmp.Or(stop, &need), false
 			}
 			next := maps.Clone(set)
 			added := append(slices.Clone(moves), Move{ref, version})

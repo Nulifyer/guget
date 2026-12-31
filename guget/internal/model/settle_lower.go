@@ -474,10 +474,6 @@ func triesOf(ws *Workspace, req SettleRequest, s Settlement, past []tooNew, trie
 	}
 	// What meets a need is worked out once for each: thousands of versions
 	// can ask for the same.
-	type ask struct {
-		at      place
-		minimum string
-	}
 	var meeting map[ask][]raised
 	gives := map[place][]Ref{} // the declarations of left that set a version there
 	for i, r := range left {

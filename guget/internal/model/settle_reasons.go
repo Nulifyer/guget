@@ -18,6 +18,29 @@ type reasons struct {
 	// them, and keeps what keeps the first of a group below a version.
 	groups map[Ref][]Ref
 	keeps  map[raised]*Blocker
+	// unmet is what unmetBy found.
+	unmet map[raised][]Blocker
+	// waiting are what root worked out, once for all who share an entry.
+	waiting map[entryAt]*waiting
+}
+
+// entryAt is where declarations take one version from, and a version they do
+// not reach.
+type entryAt struct {
+	entry, definition, spec, condition, version string
+}
+
+// waiting is what keeps the declarations of an entryAt away.
+type waiting struct {
+	limit *Blocker         // on one of them itself
+	names map[string]bool  // the packages that move with them (PackageKey)
+	needs map[ask]*Blocker // and the limit behind each (rootsOf)
+}
+
+// ask is a requirement on the package of a place.
+type ask struct {
+	at      place
+	minimum string
 }
 
 // reasonsAfter makes each reason say what keeps the declaration below its own
@@ -26,7 +49,7 @@ type reasons struct {
 // stops with others for a reason of theirs has that one.
 func (s *Settlement) reasonsAfter(ws *Workspace, req SettleRequest) {
 	r := &reasons{coupling: &coupling{ws: ws, sharers: newSharers(ws), definitions: true, everyProject: req.EveryProject}, s: s,
-		moved: s.movedProjects(ws), after: map[*Project]ecosystem.Project{}, groups: map[Ref][]Ref{}, keeps: map[raised]*Blocker{}}
+		moved: s.movedProjects(ws), after: map[*Project]ecosystem.Project{}, groups: map[Ref][]Ref{}, keeps: map[raised]*Blocker{}, unmet: map[raised][]Blocker{}, waiting: map[entryAt]*waiting{}}
 	for i := range s.Moves {
 		m := &s.Moves[i]
 		if m.Why != WhyNeeds && m.Why != WhyNothing {
@@ -75,6 +98,115 @@ func (s *Settlement) reasonsAfter(ws *Workspace, req SettleRequest) {
 			r.referencedUser(m)
 		}
 	}
+	for i := range s.Moves {
+		if m := &s.Moves[i]; m.Why == WhyNeeds {
+			m.By = cmp.Or(r.root(*m), m.By)
+		}
+	}
+}
+
+// root is the limit that stands behind the need m waits for, or nil: one on m
+// itself, which meeting the need would leave, or what keeps every version away
+// that meets the need (rootsOf).
+func (r *reasons) root(m SettledMove) *Blocker {
+	id, need := m.Ref.Project.Ecosystem, *m.By
+	if m.Own == "" || need.Minimum == "" || need.Ceiling != "" || need.Lack != "" {
+		return nil
+	}
+	w := r.waitingFor(m.Ref, m.Own)
+	if w.limit != nil {
+		return w.limit
+	}
+	// One not there is of another version than the one m does not reach.
+	return w.needs[ask{place{id, need.Project, nameKey(id, need.Name)}, need.Minimum}]
+}
+
+func (r *reasons) waitingFor(ref Ref, version string) *waiting {
+	id, d := ref.Project.Ecosystem, ref.Dependency()
+	key := entryAt{entryKey(id, d), VersionDefinition(id, d), d.EffectiveSpec, d.Condition, version}
+	if d.VersionOwner == "" {
+		key.entry += ref.Project.Manifest
+	}
+	if w := r.waiting[key]; w != nil {
+		return w
+	}
+	w := &waiting{names: map[string]bool{}, needs: map[ask]*Blocker{}}
+	r.waiting[key] = w
+	users := r.consumers(ref)
+	for _, user := range users {
+		w.names[PackageKey(id, user.Dependency().Name)] = true
+	}
+	for _, user := range users {
+		for _, b := range r.unmetAt(user, version) {
+			if b.Limit != "" {
+				w.limit = &b
+				return w
+			}
+			at := ask{place{id, b.Project, nameKey(id, b.Name)}, b.Minimum}
+			if _, known := w.needs[at]; known {
+				continue
+			}
+			w.needs[at], r.tries = nil, 0
+			if roots := r.rootsOf(id, b, w.names); len(roots) > 0 {
+				w.needs[at] = &roots[0]
+			}
+		}
+	}
+	return w
+}
+
+// rootsOf are the limits that each keep the package need names from every
+// version that would meet need, itself or through what that version needs:
+// updating that package first cannot help. waits are the packages that wait for
+// it; a limit one of those sets is none, as moving that one can lift it.
+func (r *reasons) rootsOf(id ecosystem.ID, need Blocker, waits map[string]bool) []Blocker {
+	key := PackageKey(id, need.Name)
+	if r.tries++; r.tries > togetherTries || need.Minimum == "" || need.Ceiling != "" || need.Lack != "" || waits[key] {
+		return nil
+	}
+	refs := r.declarations(id, need, -1)
+	if len(refs) == 0 || refs[0].Assessment() == nil {
+		return nil
+	}
+	waits[key] = true
+	defer delete(waits, key)
+	ref := refs[0]
+	v, ends := ref.Project.Adapter.Versioning(), r.ends(ref)
+	var roots []Blocker
+	first := true
+	for _, pv := range ref.Assessment().Versions {
+		if pv.Unlisted || pv.Prerelease && !v.Prerelease(ends) || pv.Compat.Disqualifies() ||
+			!MeetsMinimum(v, pv.Version, need.Minimum) || ends != "" && !ecosystem.Newer(v, pv.Version, ends) {
+			continue
+		}
+		limits := r.limitsAt(ref, pv.Version, waits)
+		if first {
+			roots, first = limits, false
+		} else {
+			roots = slices.DeleteFunc(roots, func(b Blocker) bool { return !slices.Contains(limits, b) })
+		}
+		if len(roots) == 0 {
+			return nil
+		}
+	}
+	return roots
+}
+
+// limitsAt are the limits of other packages that keep ref below version, then
+// those of the packages it needs there (rootsOf).
+func (r *reasons) limitsAt(ref Ref, version string, waits map[string]bool) []Blocker {
+	id := ref.Project.Ecosystem
+	unmet := r.unmetAt(ref, version)
+	var out []Blocker
+	for _, b := range unmet {
+		if b.Limit != "" && b.Asks == "" && !b.OwnPin() && !waits[PackageKey(id, b.Name)] {
+			out = append(out, b)
+		}
+	}
+	for _, b := range unmet {
+		out = append(out, r.rootsOf(id, b, waits)...)
+	}
+	return out
 }
 
 // referencedUser names, for m that a project referencing another user of its
@@ -146,18 +278,23 @@ func (r *reasons) stopsWith(m *SettledMove, own string) {
 	}
 }
 
-// keeping is what keeps users below version, about the package of before when
-// that still does, else one that no version lifts, or nil.
+// keeping is what keeps users below version, or nil: a limit no version lifts
+// before a need, and of either the one about the package of before.
 func (r *reasons) keeping(users []Ref, version string, before *Blocker) *Blocker {
 	var now *Blocker
+	best := -1
 	for _, user := range users {
 		id := user.Project.Ecosystem
-		for _, need := range r.unmetBy(user, version) {
-			if before != nil && SamePackage(id, need.Name, before.Name) {
-				return &need
+		for _, need := range r.unmetAt(user, version) {
+			rank := 0
+			if need.Limit != "" {
+				rank = 2
 			}
-			if now == nil || now.Limit == "" && need.Limit != "" {
-				now = &need
+			if before != nil && SamePackage(id, need.Name, before.Name) {
+				rank++
+			}
+			if rank > best {
+				now, best = &need, rank
 			}
 		}
 	}
@@ -202,6 +339,16 @@ func (r *reasons) linked(m SettledMove) []Ref {
 // ends is the version ref is at once the update is made.
 func (r *reasons) ends(ref Ref) string {
 	return cmp.Or(r.moved.set[placeOf(ref.Project, ref.Dependency().Name)], CurrentVersion(ref))
+}
+
+// unmetAt is unmetBy, worked out once.
+func (r *reasons) unmetAt(ref Ref, version string) []Blocker {
+	unmet, known := r.unmet[raised{ref, version}]
+	if !known {
+		unmet = r.unmetBy(ref, version)
+		r.unmet[raised{ref, version}] = unmet
+	}
+	return unmet
 }
 
 // unmetBy are the needs and limits of ref at version that the update leaves.

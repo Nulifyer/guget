@@ -351,6 +351,35 @@ func settleTwice(t *testing.T, shape peerShape, seed uint64) {
 			want := a.peers[name+" "+version][other]
 			return want != "" && !model.MeetsMinimum(a.v, at, want)
 		}
+		// keeps reports whether by keeps name from version, or every version
+		// of a package that must move for it, in turn, as one it needs or as
+		// one that does not allow it: waiting are the packages on the way
+		// there, none of which by is.
+		var keeps func(own peerProject, by model.Blocker, name, version string, waiting ...string) bool
+		keeps = func(own peerProject, by model.Blocker, name, version string, waiting ...string) bool {
+			if excludes(by.Name, by.Requested, name, version) {
+				return !slices.Contains(waiting, by.Name)
+			}
+			waiting = append(slices.Clip(waiting), name)
+			return slices.ContainsFunc(names, func(o string) bool {
+				at := after[own.entry(o)]
+				if !slices.Contains(own.names, o) || slices.Contains(waiting, o) {
+					return false
+				}
+				return slices.ContainsFunc([]func(string) bool{
+					func(v string) bool { return excludes(name, version, o, v) },
+					func(v string) bool { return excludes(o, v, name, version) },
+				}, func(apart func(string) bool) bool {
+					meet := slices.DeleteFunc(slices.Clone(a.listed[o]), func(v string) bool {
+						return apart(v) || !ecosystem.Newer(a.v, v, at) || a.v.Prerelease(v) && !a.v.Prerelease(at)
+					})
+					return apart(at) && len(meet) > 0 && !slices.ContainsFunc(meet, func(v string) bool { return !keeps(own, by, o, v, waiting...) })
+				})
+			})
+		}
+		projectAt := func(manifest string) peerProject {
+			return drawn[slices.IndexFunc(drawn, func(p peerProject) bool { return manifest == "/w/"+p.name+"/manifest" })]
+		}
 		for _, m := range s.Moves {
 			name, own := m.Ref.Dependency().Name, of[m.Ref.Project]
 			for _, by := range m.Limits {
@@ -359,7 +388,7 @@ func settleTwice(t *testing.T, shape peerShape, seed uint64) {
 				}
 			}
 			if by := m.By; by != nil && by.Limit != "" && !(by.Asks != "" && excludes(name, by.Asks, by.Name, by.Requested) && excludes(name, by.Asks, by.Name, after[entryIn(by.Project, by.Name)]) || by.Asks == "" && slices.ContainsFunc(names, func(o string) bool {
-				return (o == name || own.entry(o) == own.entry(name)) && excludes(by.Name, by.Requested, o, m.Own)
+				return (o == name || own.entry(o) == own.entry(name)) && keeps(projectAt(by.Project), *by, o, m.Own)
 			})) {
 				wrong = append(wrong, fmt.Sprintf("LIMIT %s is kept below %s by %s %s, which allows it: %s", name, m.Own, by.Name, by.Requested, by.Limit))
 			}
