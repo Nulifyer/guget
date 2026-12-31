@@ -173,3 +173,59 @@ func init() {
 		},
 	)
 }
+
+func init() {
+	member := func(deps string) string {
+		return `{"name":"m","version":"1.0.0","dependencies":{` + deps + `}}` + "\n"
+	}
+	scenarios = append(scenarios,
+		scenario{
+			// pnpm picks op's optional peer after it installed rq's peer
+			// host, which brings an ox.
+			name: "peer-optional-from-hoisted",
+			registry: []fakePackage{
+				pkg("host", ver("1.0.0", "ox", "~1.1.0")),
+				pkg("n", ver("1.0.0")),
+				pkg("op", fakeVersion{v: "1.0.0", peer: map[string]string{"ox": "^1.0.0"}, peerOptional: []string{"ox"}}),
+				pkg("ox", ver("1.0.0"), ver("1.1.0"), ver("1.2.0")),
+				pkg("rq", fakeVersion{v: "1.0.0", peer: map[string]string{"host": "^1.0.0"}}),
+			},
+			files:   map[string]string{"package.json": app(`"n":"1.0.0"`)},
+			after:   map[string]string{"package.json": app(`"n":"1.0.0","op":"1.0.0","rq":"1.0.0"`)},
+			refused: []int{9, 10, 11, 12},
+		},
+		scenario{
+			// The project takes the root's z for w's optional peer, or the one
+			// a brings.
+			name: "peer-optional-root-or-below",
+			registry: []fakePackage{
+				pkg("a", ver("1.0.0", "z", "1.0.0")),
+				pkg("w", fakeVersion{v: "1.0.0", peer: map[string]string{"z": "1.0.0"}, peerOptional: []string{"z"}}),
+				pkg("z", ver("1.0.0"), ver("1.1.0")),
+			},
+			files: map[string]string{
+				"package.json":            app(""),
+				"packages/m/package.json": member(""),
+				"pnpm-workspace.yaml":     "packages:\n  - packages/*\n",
+			},
+			after: map[string]string{
+				"package.json":            app(`"z":"~1.1.0"`),
+				"packages/m/package.json": member(`"a":"^1.0.0","w":"^1.0.0"`),
+			},
+			refused: []int{9, 10, 11, 12},
+		},
+		scenario{
+			// i has pnpm install d, before pnpm 12 one that w, which u
+			// brings, allows too. w takes pnpm 12's outside its range.
+			name: "peer-optional-out-of-range",
+			registry: []fakePackage{
+				pkg("d", ver("1.1.0"), ver("2.0.0")),
+				pkg("i", fakeVersion{v: "1.1.0", peer: map[string]string{"d": "*"}}),
+				pkg("u", ver("2.0.0", "w", "^1.0.0")),
+				pkg("w", fakeVersion{v: "1.2.0", peer: map[string]string{"d": "~1.1.0"}, peerOptional: []string{"d"}}),
+			},
+			files: map[string]string{"package.json": app("")},
+			after: map[string]string{"package.json": app(`"i":"~1.1.0","u":"2.0.0"`)},
+		},
+	)
+}

@@ -25,6 +25,8 @@ func TestEstimateMatchesPnpm(t *testing.T) {
 		"respec-*/*/*":                                                "the estimate does not pick again, or keep, what a changed range had",
 		"peer-missing-exact*/*/outdated":                              "the estimate takes the required version, and pnpm before 10.30.2 a higher one",
 		"peer-missing-optional-narrows/*/outdated":                    "the estimate does not narrow a required peer by an optional one",
+		"peer-optional-root-or-below/*/outdated":                      "the estimate takes the workspace root's version for an optional peer",
+		"peer-optional-out-of-range/*/outdated":                       "the estimate does not narrow a required peer by an optional one",
 		"compat-*/*/*":                                                compat,
 	})
 }
