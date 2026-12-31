@@ -100,7 +100,8 @@ The first column quotes the row, so every difference here is one the guide names
 | "pass `--ecosystem nuget`", "`GUGET_ECOSYSTEMS=nuget`" | `update` with each | Cmp.A only | Cmp.A only | ok | yes |
 | Every ecosystem is on | `list` | NuGet rows | also a row for cmp-js | | yes |
 | "searches NuGet as before when only .NET projects are found, or when the workspace directory itself has a .NET project and no other" | `search Serilog`, `search Cmp` | exit 0 | exit 0, same results | | yes, both |
-| "`search` asks, or exits 1 with no terminal" | `search Cmp` | exit 0 | exit 1, exit 0 with `--ecosystem nuget` | | yes |
+| "`search` asks, or exits 4 with no terminal" | `search Cmp` | exit 0 | exit 4, exit 0 with `--ecosystem nuget` | | yes |
+| "is no longer sent to the NuGet sources" | `search org.example:cmp` | exit 0 | exit 4, exit 0 with `--ecosystem nuget` | | yes |
 | "take the flags they took in v1.12.0" | `help` of 9 commands | | only `--latest-stable` is gone, from `add` and `update` | | yes |
 | "It keeps your settings file" | `config show` on a v1.12.0 file | 7 settings | the same 7 values and sources, 2 new settings | | yes |
 | "`update` now exits 1 with `unknown flag --latest-stable`" | `update EF --latest-stable --all`, `net8.0` | EF 11.0.1, restore NU1202 | exit 1, that message | | yes |
@@ -114,7 +115,7 @@ The first column quotes the row, so every difference here is one the guide names
 | --- | --- | --- | --- | --- | --- |
 | "`update PACKAGE` with no version flag" | `update Serilog --all` | exit 1 | 4.4.2 | ok | yes |
 | "`update PACKAGE` and `restore` with no `--file` or `--all`" | `update Serilog --latest`, `restore` | exit 1, exit 1 | both projects, exit 0 | ok | yes |
-| "`add PACKAGE` with no `--file`" | `add Dapper --version 2.1.35` | exit 1 | one project: added. Two: exit 1 and lists them | ok | yes |
+| "`add PACKAGE` with no `--file`" | `add Dapper --version 2.1.35` | exit 1 | one project: added. Two: exit 4 and lists them | ok | yes |
 | "`remove PACKAGE` with no `--file` or `--all`" | `remove Serilog` | exit 1 | one project: removed. Two: exit 4 and lists them | ok | yes |
 | "`update` with no package" | `update` | exit 1 | 4.4.2 | ok | yes |
 | "`add PACKAGE` with no version flag, or with `--latest`" | `add Dapper --file App` with each | exit 1 | 2.1.100 | ok | yes |

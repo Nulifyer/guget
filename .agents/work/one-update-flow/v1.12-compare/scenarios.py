@@ -183,7 +183,9 @@ A("eco-list", "list beside a package.json", "Every ecosystem is on", NPMOFF, "gu
 A("search-net", "search with only .NET projects", "It searches NuGet as before when only .NET projects are found", P1, "guget search Serilog" + J)
 A("search-root", "search with a .NET project in the workspace directory", "or when the workspace directory itself has a .NET project and no other",
   off({"App.csproj": proj("Cmp.A 1.0.0"), "web/package.json": '{"name": "web"}\n'}), "guget search Cmp" + J, net=False)
-A("search-mixed", "search in a mixed repository", "when several ecosystems could be meant, `search` asks, or exits 1 with no terminal", NPMOFF, "guget search Cmp" + J, "guget search Cmp --ecosystem nuget" + J, net=False)
+A("search-mixed", "search in a mixed repository", "when several ecosystems could be meant, `search` asks, or exits 4 with no terminal", NPMOFF, "guget search Cmp" + J, "guget search Cmp --ecosystem nuget" + J, net=False)
+A("search-form", "search for a name of another ecosystem's form", "is no longer sent to the NuGet sources",
+  off({"App.csproj": proj("Cmp.A 1.0.0")}), "guget search org.example:cmp" + J, "guget search org.example:cmp --ecosystem nuget" + J, net=False)
 A("flags", "flags of each command", "`list`, `show`, `search`, `sources`, `remove`, and `restore` take the flags they took in v1.12.0", P1,
   "for c in list show search sources add update remove restore config; do echo \"$c: $(guget help $c | grep -oE '^ +(-[a-z], )?--[a-z-]+' | grep -oE -- '--[a-z-]+' | sort -u | tr '\\n' ' ')\"; done", restore=False)
 A("sources", "sources", "`sources` takes the flags it took", P1, "guget sources" + J)
