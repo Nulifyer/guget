@@ -25,11 +25,11 @@ In: the six items above, one worker each, in `guget/internal/ecosystem/{pypi,npm
 Out: `packages.config` editing ([packages-config.md](packages-config.md)); the older counts in lockfile-refusals.md that the supervisor did not list (NuGet package pruning, bun `trustedDependencies`, yarn `resolutions`, Gradle plugins).
 
 ## Current state
-Phase: workers start
+Phase: five workers run
 Plan: one worker per item in its own worktree; the supervisor reviews each return, reruns real packages against the tool in containers, merges; then the release steps of CONTRIBUTING.md.
 Dependencies: none
 Integration: local main is 54 commits ahead of origin/main; nothing after rc.26 is pushed. The owner's word for rc.27 is given for the moment no question or item is open (DECISIONS.md 2026-12-30-follow-the-tools).
-Next action: brief the six workers
+Next action: review each worker's return (Python, deno, bun, pnpm and Go run since 2026-12-30); then brief the peer-range hold, which waits for the pnpm worker
 
 ## Decisions
 | Decision | Reason | Evidence |
