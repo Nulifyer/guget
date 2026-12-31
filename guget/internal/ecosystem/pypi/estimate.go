@@ -53,8 +53,6 @@ type solver struct {
 	// forks is set for uv, which locks a package at several versions when
 	// newer Pythons can have a newer one.
 	forks bool
-	// own are the specifiers the project's requirements have, by package.
-	own map[string][]string
 	// elsewhere are the packages a declaration takes from git, a path, or
 	// a URL.
 	elsewhere map[string]bool
@@ -156,7 +154,7 @@ type read struct {
 func (a *Adapter) estimateGraph(ctx context.Context, project ecosystem.Project, t *lockTree) (ecosystem.Graph, error) {
 	s := &solver{a: a, ctx: ctx, project: project, rules: a.rulesFor(project), tree: t, self: -1,
 		reader:  newRequirementReader(a),
-		members: map[string]*member{}, own: map[string][]string{}, elsewhere: map[string]bool{}, picks: map[string]*pick{},
+		members: map[string]*member{}, elsewhere: map[string]bool{}, picks: map[string]*pick{},
 		banned: map[string]map[string]bool{}, stuck: map[string]bool{}, firm: map[string]bool{}, pages: map[string]lookupResult{},
 		reads: map[int]read{}, parsed: map[string]constraint{}, where: map[string]places{},
 		installable: map[pageOn]*projectPage{}, floors: map[*projectPage][]pythonFloor{}}
@@ -202,9 +200,6 @@ func (a *Adapter) estimateGraph(ctx context.Context, project ecosystem.Project, 
 		}
 	}
 	for _, d := range all {
-		if d.declared {
-			s.own[normalize(d.name)] = append(s.own[normalize(d.name)], d.spec)
-		}
 		if d.elsewhere != "" {
 			s.elsewhere[normalize(d.name)] = true
 		}
@@ -820,7 +815,7 @@ func (s *solver) newestEach(key string, page *projectPage, asks []ask) (out []pi
 			}
 		}
 	}
-	v, ok := s.newest(key, s.on(page, python), specs, banned)
+	v, ok := s.newest(s.on(page, python), specs, banned)
 	if ok {
 		out = append(out, pickedVersion{version: v})
 	}
@@ -869,7 +864,7 @@ func (s *solver) newestEach(key string, page *projectPage, asks []ask) (out []pi
 		if len(here) == 0 {
 			continue
 		}
-		if v, ok := s.newest(key, at, s.specsOn(key, here), banned); ok {
+		if v, ok := s.newest(at, s.specsOn(key, here), banned); ok {
 			add(v, where)
 			continue
 		}
@@ -878,7 +873,7 @@ func (s *solver) newestEach(key string, page *projectPage, asks []ask) (out []pi
 			if here = applying(e); len(here) == 0 {
 				continue
 			}
-			v, ok := s.newest(key, at, s.specsOn(key, here), banned)
+			v, ok := s.newest(at, s.specsOn(key, here), banned)
 			if !ok {
 				return nil, e
 			}
@@ -1049,24 +1044,22 @@ func (s *solver) runsOn(versions []Version) []Version {
 	return slices.CompactFunc(out, func(a, b Version) bool { return CompareVersions(a, b) == 0 })
 }
 
-// takesPre reports whether key's pre-releases count beside its final releases
-// under specs. Poetry never takes one then, uv when the project itself names
-// one, and pip when any specifier does. PDM does as pip, but only for the
-// specifier it looks under first, which the order it meets them in decides.
-func (s *solver) takesPre(key string, specs []string) bool {
+// takesPre reports whether pre-releases count beside the final releases under
+// specs. uv and Poetry never take one while a final release fits. pip does
+// when any specifier names one. PDM does as pip, but only for the specifier it
+// looks under first, which the order it meets them in decides.
+func (s *solver) takesPre(specs []string) bool {
 	switch toolOf(s.project) {
-	case "poetry":
+	case "poetry", "uv":
 		return false
-	case "uv":
-		specs = slices.Concat(s.limits[key], s.own[key])
 	}
 	return slices.ContainsFunc(specs, func(spec string) bool { return s.constraintOf(spec).explicitPrerelease() })
 }
 
 // newest is the newest version of page that specs allow.
 // Pre-releases count only when takesPre says so or no final release fits.
-func (s *solver) newest(key string, page *projectPage, specs []string, banned map[string]bool) (Version, bool) {
-	pre := s.takesPre(key, specs)
+func (s *solver) newest(page *projectPage, specs []string, banned map[string]bool) (Version, bool) {
+	pre := s.takesPre(specs)
 	var top, topPre Version
 	found, foundPre, passed := false, false, false
 	for _, v := range page.versions {
@@ -1127,7 +1120,7 @@ func (s *solver) learn(w *walk, key string) bool {
 		var keep []ask
 		var last *vertex
 		for _, a := range asks {
-			if _, ok := s.newest(key, page, s.specsOn(key, append(slices.Clone(keep), a)), s.banned[key]); ok {
+			if _, ok := s.newest(page, s.specsOn(key, append(slices.Clone(keep), a)), s.banned[key]); ok {
 				keep = append(keep, a)
 			} else if fixed[a.from] {
 				return false
@@ -1187,7 +1180,7 @@ func (s *solver) pass(w *walk, v *vertex, key string, asks []ask, env environmen
 // candidates are the versions of page that specs allow and that name may
 // still have, newest first.
 func (s *solver) candidates(page *projectPage, name string, specs []string) []Version {
-	pre := s.takesPre(name, specs)
+	pre := s.takesPre(specs)
 	var out []Version
 	for _, v := range page.versions {
 		if !s.allows(specs, v) || v.IsPrerelease() && !pre {
@@ -1253,7 +1246,7 @@ func (s *solver) agreeing(w *walk, v *vertex, key string, versions []Version, as
 		if with = s.applying(env, with); len(with) == 0 {
 			return true // it does not ask for key
 		}
-		_, ok := s.newest(key, on, s.specsOn(key, append(with, asks...)), s.banned[key])
+		_, ok := s.newest(on, s.specsOn(key, append(with, asks...)), s.banned[key])
 		return ok
 	}
 	last, good := -1, -1
