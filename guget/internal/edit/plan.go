@@ -29,6 +29,9 @@ type Change struct {
 	// that does: applying refuses with ErrStale when something has taken
 	// its place, and a rollback deletes it again. NewCreation plans one.
 	Create bool
+	// MakeFolders, for a creation, makes the folders of Path that are
+	// missing, and a rollback removes them. NewCreationWithFolders plans one.
+	MakeFolders bool
 	// PruneUnder, for a deletion, is a folder above Path: the folders the
 	// deletion leaves empty are removed too, up to but not including
 	// PruneUnder. Empty removes no folder.
@@ -93,7 +96,7 @@ func Guard(path string, digest [sha256.Size]byte) Change {
 // same edit of a shared file, such as one central version, need it once.
 func (c Change) Same(o Change) bool {
 	return c.identity() == o.identity() && c.ReadOnly == o.ReadOnly && c.Delete == o.Delete && c.Create == o.Create &&
-		c.Mode == o.Mode && c.PruneUnder == o.PruneUnder && c.hash == o.hash &&
+		c.Mode == o.Mode && c.PruneUnder == o.PruneUnder && c.MakeFolders == o.MakeFolders && c.hash == o.hash &&
 		bytes.Equal(c.Before, o.Before) && bytes.Equal(c.After, o.After)
 }
 
@@ -156,6 +159,42 @@ func NewCreation(path string, after []byte) (Change, error) {
 	return Change{Path: path, After: append([]byte(nil), after...), Mode: 0o644, Create: true}, nil
 }
 
+// NewCreationWithFolders is NewCreation in a folder that may be missing, with
+// folders above it too: applying makes them.
+func NewCreationWithFolders(path string, after []byte) (Change, error) {
+	if _, err := os.Lstat(path); err == nil {
+		return Change{}, fmt.Errorf("%w: %s already exists", ErrStale, path)
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return Change{}, fmt.Errorf("inspect %s: %w", path, err)
+	}
+	if _, err := newFilePath(path); err != nil {
+		return Change{}, err
+	}
+	return Change{Path: path, After: append([]byte(nil), after...), Mode: 0o644, Create: true, MakeFolders: true}, nil
+}
+
+// newFilePath is path, which does not exist, with the symbolic links of the
+// folders that do resolved.
+func newFilePath(path string) (string, error) {
+	rest := filepath.Base(path)
+	for dir := filepath.Dir(path); ; dir = filepath.Dir(dir) {
+		info, err := os.Stat(dir)
+		switch {
+		case err == nil && !info.IsDir():
+			return "", fmt.Errorf("%s is not a folder", dir)
+		case err == nil:
+			resolved, err := canonicalPath(dir)
+			if err != nil {
+				return "", fmt.Errorf("resolve %s: %w", dir, err)
+			}
+			return filepath.Join(resolved, rest), nil
+		case !errors.Is(err, os.ErrNotExist) || filepath.Dir(dir) == dir:
+			return "", fmt.Errorf("stat %s: %w", dir, err)
+		}
+		rest = filepath.Join(filepath.Base(dir), rest)
+	}
+}
+
 // ReadChange plans replacing the file at path with after. It reads the file
 // as atomicfile.ReadFile does, so another save replacing it at that moment
 // does not fail the read.
@@ -191,11 +230,13 @@ func NewPlan(changes ...Change) (Plan, error) {
 		}
 		if change.Create {
 			// The file does not exist yet: its folder is resolved.
-			dir, err := canonicalPath(filepath.Dir(change.Path))
-			if err != nil {
+			if _, err := os.Stat(filepath.Dir(change.Path)); err != nil && !change.MakeFolders {
 				return Plan{}, fmt.Errorf("resolve %s: %w", filepath.Dir(change.Path), err)
 			}
-			path := filepath.Join(dir, filepath.Base(change.Path))
+			path, err := newFilePath(change.Path)
+			if err != nil {
+				return Plan{}, err
+			}
 			if _, ok := seen[path]; ok {
 				return Plan{}, fmt.Errorf("duplicate edit target %s", path)
 			}
@@ -394,6 +435,7 @@ func (p Plan) applyResolved(ctx context.Context, write checkedWriteFunc) (Result
 		}
 	}
 
+	made := map[string][]string{} // the folders made for each file, the innermost first
 	for _, change := range p.changes {
 		check := func() error {
 			if err := ctx.Err(); err != nil {
@@ -405,7 +447,12 @@ func (p Plan) applyResolved(ctx context.Context, write checkedWriteFunc) (Result
 		if change.Delete {
 			err = removeChecked(change, check)
 		} else {
-			err = write(change.Path, change.After, change.Mode, check)
+			if change.MakeFolders {
+				made[change.Path], err = makeFolders(filepath.Dir(change.Path))
+			}
+			if err == nil {
+				err = write(change.Path, change.After, change.Mode, check)
+			}
 		}
 		if err != nil {
 			if errors.Is(err, ErrStale) {
@@ -415,11 +462,30 @@ func (p Plan) applyResolved(ctx context.Context, write checkedWriteFunc) (Result
 				result.Changed = append(result.Changed, change.Path)
 			}
 			rollbackErr := p.rollback(write, result.Changed, &result)
+			// The changes undone leave the folders made for them empty.
+			for i := len(p.changes) - 1; i >= 0; i-- {
+				for _, dir := range made[p.changes[i].Path] {
+					_ = os.Remove(dir) // one with something in it stays
+				}
+			}
 			return result, errors.Join(fmt.Errorf("apply %s: %w", change.Path, err), rollbackErr)
 		}
 		result.Changed = append(result.Changed, change.Path)
 	}
 	return result, nil
+}
+
+// makeFolders makes dir and the folders above it that are missing, and
+// returns those it made, dir first.
+func makeFolders(dir string) ([]string, error) {
+	var missing []string
+	for at := dir; ; at = filepath.Dir(at) {
+		if _, err := os.Lstat(at); !errors.Is(err, os.ErrNotExist) {
+			break
+		}
+		missing = append(missing, at)
+	}
+	return missing, os.MkdirAll(dir, 0o755)
 }
 
 func (p Plan) rollback(write checkedWriteFunc, changed []string, result *Result) error {

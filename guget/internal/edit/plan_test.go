@@ -572,3 +572,66 @@ func TestPlanCreatesAFileAndDeletesItOnRollback(t *testing.T) {
 		t.Fatalf("NewCreation over a file: %v", err)
 	}
 }
+
+// A creation with folders makes the missing ones, also one that a deletion
+// before it leaves empty and removes. A rollback takes them away again.
+func TestPlanCreatesFolders(t *testing.T) {
+	isolateLocks(t)
+	root := resolvedTempDir(t)
+	old, other := filepath.Join(root, "Scripts", "a-1.js"), filepath.Join(root, "App.csproj")
+	mustWrite := func(path, text string) {
+		t.Helper()
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(text), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	mustWrite(old, "1")
+	mustWrite(other, "old")
+	deep := filepath.Join(root, "Scripts", "esm", "x", "b.js")
+	if _, err := NewCreation(deep, nil); err == nil {
+		t.Error("NewCreation in a missing folder")
+	}
+	var changes []Change
+	for _, plan := range []func() (Change, error){
+		func() (Change, error) { return NewDeletion(old, root) },
+		func() (Change, error) { return NewCreationWithFolders(deep, []byte("b")) },
+		func() (Change, error) {
+			return NewCreationWithFolders(filepath.Join(root, "Scripts", "a-2.js"), []byte("2"))
+		},
+		func() (Change, error) { return ReadChange(other, []byte("new")) },
+	} {
+		change, err := plan()
+		if err != nil {
+			t.Fatal(err)
+		}
+		changes = append(changes, change)
+	}
+	plan, err := NewPlan(changes...)
+	if err != nil {
+		t.Fatal(err)
+	}
+	result, err := plan.apply(func(path string, data []byte, mode os.FileMode) error {
+		if string(data) == "new" {
+			return errors.New("injected failure")
+		}
+		return os.WriteFile(path, data, mode)
+	})
+	if err == nil || len(result.RolledBack) != 3 || len(result.Unrecovered) != 0 {
+		t.Fatalf("result = %+v, error = %v", result, err)
+	}
+	if entries, err := os.ReadDir(filepath.Join(root, "Scripts")); err != nil || len(entries) != 1 || entries[0].Name() != "a-1.js" {
+		t.Fatalf("after the rollback: %v, %v", entries, err)
+	}
+	if _, err := plan.ApplyContext(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if data, err := os.ReadFile(deep); err != nil || string(data) != "b" {
+		t.Fatalf("created = %q, %v", data, err)
+	}
+	if _, err := os.Stat(old); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("the deleted file: %v", err)
+	}
+}
