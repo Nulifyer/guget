@@ -54,7 +54,7 @@ func pickScenarios(tool string, deps func(deps ...string) string) []lockScenario
 	}
 	switch tool {
 	case "uv":
-		blocked.refuse = "needs a full resolution: idna 3.6 is ruled out later"
+		blocked.refuse = "needs a full resolution: no version of idna fits"
 	case "pip-tools", "pdm", "poetry":
 	default:
 		if strings.TrimPrefix(tool, "poetry-1.") < "5" {

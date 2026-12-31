@@ -1,0 +1,54 @@
+version = 1
+revision = 5
+requires-python = ">=3.9"
+resolution-markers = [
+    "python_full_version >= '3.13'",
+    "python_full_version < '3.13'",
+]
+
+[[package]]
+name = "cat"
+version = "1.1"
+source = { registry = "http://index.test/simple/" }
+dependencies = [
+    { name = "dog" },
+]
+wheels = [
+    { url = "http://index.test/files/cat-1.1-py3-none-any.whl", hash = "sha256:9de9dee7e5f41a451d023863477e92b045c3d89725e19c65a74799369017c64b", size = 776, upload-time = "2024-01-01T12:00:00Z" },
+]
+
+[[package]]
+name = "demo"
+version = "0.1.0"
+source = { virtual = "." }
+dependencies = [
+    { name = "cat" },
+    { name = "dog" },
+    { name = "elk" },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "cat" },
+    { name = "dog" },
+    { name = "elk", specifier = "<1.2" },
+]
+
+[[package]]
+name = "dog"
+version = "1.2"
+source = { registry = "http://index.test/simple/" }
+dependencies = [
+    { name = "elk", marker = "sys_platform != 'win32'" },
+]
+wheels = [
+    { url = "http://index.test/files/dog-1.2-py3-none-any.whl", hash = "sha256:2e5a4f155aa9795e71f3a0196fe4507aa8a6397f77dbfecb555b9d93ae64d32f", size = 807, upload-time = "2024-01-01T12:00:00Z" },
+]
+
+[[package]]
+name = "elk"
+version = "1.1"
+source = { registry = "http://index.test/simple/" }
+wheels = [
+    { url = "http://index.test/files/elk-1.1-py3-none-any.whl", hash = "sha256:7deb7ea7b70426919c7f79d0ca2ed5be21e220292e14cce8f782012e9bdbb150", size = 753, upload-time = "2024-01-01T12:00:00Z" },
+]

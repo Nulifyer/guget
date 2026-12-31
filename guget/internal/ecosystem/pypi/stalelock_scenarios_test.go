@@ -134,15 +134,8 @@ func staleScenarios(tool string, deps func(deps ...string) string) []lockScenari
 		}
 		switch out[i].name {
 		case "stale entry beside a locked pre-release":
-			if tool == "uv" || strings.HasPrefix(tool, "poetry-") {
+			if strings.HasPrefix(tool, "poetry-") {
 				out[i].refuse = "app 2.0 requires other packages than 1.0: alpha ==1.0a1 asks for a pre-release"
-			}
-			if tool == "uv" {
-				out[i].refuse = "alpha asks for a pre-release"
-			}
-		case "stale entry with a python range":
-			if tool == "uv" {
-				out[i].refuse = "needs a split resolution: old 2.1 needs a newer Python"
 			}
 		}
 	}

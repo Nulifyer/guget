@@ -26,6 +26,9 @@ var estimateDiffers = map[string]string{
 	"p*/add-for-one-platform/outdated":                              "a lockfile is not called outdated for a requirement under a marker",
 	"poetry/add-what-conflicts-on-another-platform/outdated":        "a lockfile is not called outdated for a requirement under a marker",
 	"poetry/move-from-a-package-locked-twice/outdated":              "guget's graph keeps both locked versions, and Poetry settles on one",
+	"uv/add-the-first-package/outdated":                             "a uv.lock that records no requirements is not called outdated",
+	"uv/add-what-splits-more-than-once/outdated":                    "guget's graph also shows what a package takes on newer Pythons",
+	"uv/add-what-only-fits-as-a-pre-release/outdated":               "guget's graph does not go back to a pre-release",
 	"pip-tools/pip-compile-marker-that-stops-to-hold/outdated":      "a compiled file is not called outdated for a requirement under a marker",
 	"pip-tools/pyproject-with-a-marker-in-an-extra/*":               "pip-compile lists an extra's requirement whatever its marker says",
 	"p[di]*/*stale-entry-with-a-newer-pre-release/outdated":         "guget's graph takes a pre-release when any range names one, as in <2.0a0, and PDM and pip-compile only for the range they meet first",
@@ -114,6 +117,7 @@ func compareEstimate(t *testing.T, tool, lockName string, sc lockScenario, stage
 	if tool == "uv" {
 		index = indexPlaceholder + "simple/"
 	}
+	var out []string
 	graph := func(lock []byte, again bool) (ecosystem.Graph, string) {
 		dir := filepath.Join(t.TempDir(), "demo")
 		input := sc.input
@@ -147,11 +151,10 @@ func compareEstimate(t *testing.T, tool, lockName string, sc lockScenario, stage
 			t.Errorf("outdated %q", g.Outdated)
 		}
 		if g.Incomplete != "" && !strings.Contains(g.Incomplete, "does not download whole distributions") {
-			t.Errorf("incomplete %q", g.Incomplete)
+			out = append(out, "incomplete: "+g.Incomplete)
 		}
 		return g, outdated
 	}
-	var out []string
 	expected, outdated := graph(want, false)
 	if outdated != "" {
 		out = append(out, "guget calls the tool's own lockfile outdated: "+outdated)

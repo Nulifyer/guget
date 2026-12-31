@@ -9,12 +9,10 @@ import (
 	"github.com/nulifyer/guget/internal/ecosystem"
 )
 
-// The solvers here find the versions a lockfile ends with when its old
-// entries conflict with an edit: they keep each old version they can, and
-// go back on a choice as the tools do. uv and Poetry search with PubGrub
-// (pubSolver), PDM and pip-compile with resolvelib (libSolver). The writers
-// use them only after their plain pass fails, and refuse what they cannot
-// follow.
+// The solvers here find the versions a lockfile ends with: they keep each old
+// version they can, and go back on a choice as the tools do. PDM and
+// pip-compile search with resolvelib (libSolver), Poetry 1 as pubSolver does.
+// uvSearch and the solver of Poetry 2 have files of their own.
 
 // settleLimit bounds a search: past it the lockfile is left to the tool.
 const settleLimit = 2000
@@ -780,8 +778,8 @@ func (s *libSolver) reached(st *libState) map[string]Version {
 }
 
 // noteRebuilt names the old entries of lockfile that gave way to moves. The
-// writers call it only when a search gave the answer: the plain pass moves
-// packages along with an edit without an old entry in the way.
+// writers call it only when old entries conflict with the edit, since packages
+// also move along with an edit without an old entry in the way.
 func noteRebuilt(ctx context.Context, lockfile string, before, after []byte, moves []ecosystem.LockMove) {
 	ecosystem.NoteRebuilt(ctx, lockfile, rebuiltEntries(string(before), string(after), moves))
 }

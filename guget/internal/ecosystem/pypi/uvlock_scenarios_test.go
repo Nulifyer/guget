@@ -223,8 +223,7 @@ func uvScenarios() []lockScenario {
 			moves:    []ecosystem.LockMove{{Name: "requests", Version: "2.32.0", Refresh: true}}},
 		{name: "newest needs a newer python", stages: []map[string][]lockRelease{b, stage1(b, map[string][]lockRelease{
 			"idna": {{version: "3.8", day: 70}, {version: "3.9", python: ">=3.10", day: 80}},
-		})}, manifest: deps("rich"), after: deps("idna", "rich"), moves: []ecosystem.LockMove{{Name: "idna", Version: "3.8"}},
-			refuse: "needs a split resolution: idna 3.9 needs a newer Python"},
+		})}, manifest: deps("rich"), after: deps("idna", "rich"), moves: []ecosystem.LockMove{{Name: "idna", Version: "3.8"}}},
 		{name: "locked below a release for a newer python", stages: []map[string][]lockRelease{b, stage1(b, map[string][]lockRelease{
 			"idna":    {{version: "3.9", python: ">=3.10", day: 80}},
 			"certifi": {{version: "2024.6.2", day: 72}},
@@ -237,8 +236,7 @@ func uvScenarios() []lockScenario {
 			"idna":    {{version: "3.8", day: 70}},
 			"certifi": {{version: "2024.6.2", day: 72}},
 		})}, manifest: deps("requests"), moves: []ecosystem.LockMove{{Name: "certifi", Version: "2024.6.2", Refresh: true}}},
-		{name: "fork on a python marker", stages: two, manifest: deps("rich"), after: deps("rich", "idna; python_version >= '3.10'"),
-			refuse: "needs a split resolution: idna is required on newer Pythons only"},
+		{name: "fork on a python marker", stages: two, manifest: deps("rich"), after: deps("rich", "idna; python_version >= '3.10'")},
 		{name: "included groups", stages: two,
 			manifest: lockDemo + "dependencies = [\"rich>=13\"]\n\n[dependency-groups]\ndev = [\n    { include-group = \"test\" },\n    \"click\",\n]\ntest = [\"pytest>=8\", \"click\"]\n",
 			moves:    []ecosystem.LockMove{{Name: "packaging", Version: "24.1", Refresh: true}}},
@@ -257,7 +255,72 @@ func uvScenarios() []lockScenario {
 		{name: "move that conflicts", stages: two, manifest: deps("requests>=2", "urllib3<2.2.2"),
 			moves:  []ecosystem.LockMove{{Name: "urllib3", Version: "2.2.2", Refresh: true}},
 			refuse: "needs a full resolution: no version of urllib3 fits"},
-	}, append(pickScenarios("uv", deps), append(stale, forkedStale)...)...)
+	}, append(append(pickScenarios("uv", deps), uvSplitScenarios(deps)...), append(stale, forkedStale)...)...)
+}
+
+// uvSplitScenarios are edits after which uv splits the resolution by Python,
+// or takes uv.lock as up to date.
+func uvSplitScenarios(deps func(deps ...string) string) []lockScenario {
+	r := func(version, python string, requires ...string) lockRelease {
+		return lockRelease{version: version, python: python, requires: requires}
+	}
+	index := map[string][]lockRelease{
+		"base": {r("1.0", "")},
+		"app":  {r("1.0", "", "lib"), r("2.0", ">=3.10", "lib", "tail")},
+		"lib":  {r("1.0", ""), r("2.0", ">=3.12"), r("3.0", ">=3.13")},
+		"tail": {r("1.0", ">=3.10")},
+		"old":  {r("1.0", "", "lib<3"), r("2.0", ">=3.11", "base>=2")},
+		"late": {r("1.0", "", "base", `tail; python_version >= "3.10"`)},
+		"beta": {r("1.0", ""), r("2.0rc1", ""), r("2.0", "", "base>=2")},
+	}
+	two := []map[string][]lockRelease{index, index}
+	// uv decides elk under its marker apart, and meets elk 1.2 on the way.
+	marked := map[string][]lockRelease{
+		"cat": {r("1.1", "", "dog<2.0")},
+		"dog": {r("1.2", "", `elk>=1.0,<2.1; sys_platform != "win32"`)},
+		"elk": {r("1.1", ""), r("1.2", ">=3.13"), r("2.0", "")},
+	}
+	// dog keeps conflicting until uv decides elk before bee.
+	often := map[string][]lockRelease{
+		"ant": {r("1.2", "")},
+		"bee": {r("1.2", ""), r("2.0", "", "dog>=1.0", "fox>=2.1"), r("2.1", "", "dog>=1.0,<2.0", "fox")},
+		"cat": {r("2.1", "", "elk", "ant", `bee; extra == "y"`)},
+		"dog": {r("1.0", "", "fox<1.1"), r("1.1", "", "bee~=1.1"), r("2.0", "", "elk==3.*", "fox<1.1"), r("2.1", "", "elk<1.2"), r("3.0", "", "fox==1.1", "elk>=1.1")},
+		"elk": {r("1.0", ""), r("1.2", "", "dog"), r("2.1", "")},
+		"fox": {r("1.0", ""), r("1.1", ""), r("3.0", "")},
+	}
+	// What bee[y] requires is decided after what bee does.
+	extra := map[string][]lockRelease{
+		"bee": {r("1.2", "", `cat>=2.0; extra == "y"`), r("2.1", "", "dog", `elk<2.1; extra == "y"`)},
+		"cat": {r("1.1", ""), r("3.0", "", "elk")},
+		"dog": {r("1.0", ""), r("2.0", ""), r("3.0", "", "elk>=1.1,<2.0")},
+		"elk": {r("1.0", ""), r("1.1", ""), r("2.0", "")},
+	}
+	// Both extras of one requirement bring in lib.
+	both := map[string][]lockRelease{
+		"app":  {r("1.0", "", `lib<3; extra == "x"`, `base; extra == "y"`), r("2.0", "", `lib<2; extra == "x"`, `lib>=2; extra == "y"`)},
+		"base": {r("1.0", "")},
+		"lib":  {r("1.0", ""), r("2.0", ""), r("3.0", "")},
+	}
+	twice := func(index map[string][]lockRelease) []map[string][]lockRelease {
+		return []map[string][]lockRelease{index, index}
+	}
+	pin := func(name, version string) []ecosystem.LockMove {
+		return []ecosystem.LockMove{{Name: name, Version: version}}
+	}
+	return []lockScenario{
+		{name: "add what splits more than once", stages: two, manifest: deps("base"), after: deps("app", "base"), moves: pin("app", "2.0")},
+		{name: "add what conflicts in one part of a split", stages: two, manifest: deps("base"), after: deps("base", "lib", "old"), moves: pin("old", "1.0")},
+		{name: "add what requires another on newer Pythons", stages: two, manifest: deps("base"), after: deps("base", "late"), moves: pin("late", "1.0")},
+		{name: "add what only fits as a pre-release", stages: two, manifest: deps("base"), after: deps("base", "beta>1"), moves: pin("beta", "2.0rc1")},
+		{name: "move down to where a marker splits", stages: twice(marked), manifest: deps("cat", "dog", "elk==2.0"), after: deps("cat", "dog", "elk<1.2"), moves: pin("elk", "1.1")},
+		{name: "ask for an extra whose packages keep conflicting", stages: twice(often), manifest: deps("cat>=2.0", "fox"), after: deps("cat[y]>=1.0", "fox"), moves: pin("cat", "2.1")},
+		{name: "add what an extra conflicts with", stages: twice(extra), manifest: deps("bee[y]"), after: deps("bee[y]", "cat<3.0"), moves: pin("cat", "1.1")},
+		{name: "add with two extras that conflict", stages: twice(both), manifest: deps("base"), after: deps("app[x,y]", "base"), moves: pin("app", "1.0")},
+		{name: "add the first package", stages: two, manifest: deps(), after: deps("base"), moves: pin("base", "1.0")},
+		{name: "write a range otherwise", stages: two, manifest: deps("base>=1.0,<2.0"), after: deps("base~=1.0"), moves: pin("base", "1.0")},
+		{name: "drop a marker every Python meets", stages: two, manifest: deps("base; python_version >= '3.8'"), after: deps("base"), moves: pin("base", "1.0")},
+	}
 }
 
 // lockGolden is where a scenario's recording lives.
@@ -409,5 +472,23 @@ func putFile(t *testing.T, path, content string) {
 	}
 	if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// TestUVRegistry has what uv 0.14 records in uv.lock for an index.
+func TestUVRegistry(t *testing.T) {
+	for _, c := range []struct {
+		ref  indexRef
+		want string
+	}{
+		{indexRef{url: DefaultIndex}, "https://pypi.org/simple"},
+		{indexRef{url: "http://127.0.0.1/simple", from: "UV_INDEX_URL"}, "http://127.0.0.1/simple"},
+		{indexRef{url: "http://127.0.0.1/simple/", from: "UV_INDEX_URL"}, "http://127.0.0.1/simple/"},
+		{indexRef{url: "http://u:p@127.0.0.1/simple/", from: "pyproject.toml"}, "http://127.0.0.1/simple/"},
+		{indexRef{url: "http://u@127.0.0.1/simple", from: "pyproject.toml"}, "http://127.0.0.1/simple"},
+	} {
+		if got := uvRegistry(c.ref); got != c.want {
+			t.Errorf("%s: %s, want %s", c.ref.url, got, c.want)
+		}
 	}
 }

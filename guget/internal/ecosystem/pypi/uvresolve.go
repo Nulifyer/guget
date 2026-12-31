@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"path"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"sort"
 	"strings"
@@ -15,14 +16,13 @@ import (
 	"github.com/nulifyer/guget/internal/toml"
 )
 
-// writeUVLock writes uv.lock after an edit as uv lock would: every package
-// resolved again from the index in each fork the lock records, the locked
-// versions kept where the requirements still allow them (uv's
-// preferences), a Refresh move and a version the user picked as uv lock
-// --upgrade-package name==version,
-// and the file lists read from the index again. It covers one project (no
-// workspace) whose packages come from one index, and refuses a change
-// that would make uv split the resolution further.
+// writeUVLock writes uv.lock after an edit as uv lock would. Every package is
+// resolved again from the index, in each fork the lock records and in the parts
+// uv splits one into. The locked versions stay where the requirements still
+// allow them (uv's preferences), and a Refresh move or a version the user
+// picked goes in as uv lock --upgrade-package name==version. The file lists are
+// read from the index again. It covers one project (no workspace) whose
+// packages come from one index.
 func writeUVLock(ctx context.Context, a *Adapter, lockfile string, read, _ func(string) ([]byte, error), moves []ecosystem.LockMove) ([]byte, []string, bool, string, error) {
 	before, err := read(lockfile)
 	if err != nil {
@@ -115,7 +115,7 @@ func writeUVLock(ctx context.Context, a *Adapter, lockfile string, read, _ func(
 	if proj.version != "" && root.version != proj.version || proj.version == "" && root.version != "" {
 		return nil, nil, false, "the project's version changed since uv.lock was written", nil
 	}
-	index, limit, why := a.uvLockIndex(manifest, registry)
+	index, registry, limit, why := a.uvLockIndex(manifest, registry)
 	if why != "" {
 		return nil, nil, false, why, nil
 	}
@@ -145,30 +145,20 @@ func writeUVLock(ctx context.Context, a *Adapter, lockfile string, read, _ func(
 			return nil, nil, false, name + " is not in uv.lock", nil
 		}
 	}
-	g := &uvGraph{c: c, forked: len(old.forks) > 0}
-	earlier := map[string][]uvPref{}
-	settled := false
-	for _, f := range orderForks(forks) {
-		r := &uvResolver{a: a, ctx: ctx, index: index, c: c, fork: f, locked: prefs, earlier: earlier,
-			upgrade: upgrade, limit: limit, nodes: map[string]*uvNode{}}
-		why, err := r.resolve(rootReqs)
-		if strings.HasPrefix(why, uvUnresolved) {
-			why, err = r.settle(rootReqs, why)
-			settled = true
-		}
-		if err != nil || why != "" {
-			return nil, nil, false, why, err
-		}
-		for _, name := range sortedKeys(r.nodes) {
-			earlier[name] = append(earlier[name], uvPref{v: r.nodes[name].version, marker: f.m})
-		}
-		if why := g.add(r); why != "" {
-			return nil, nil, false, why, nil
-		}
-	}
 	rootEntry, why := proj.lockEntry(root)
 	if why != "" {
 		return nil, nil, false, why, nil
+	}
+	if len(upgrade) == 0 && c.sameMeta(root.meta, rootEntry.meta) {
+		return before, nil, true, "", nil
+	}
+	resolver := func(f uvForkEnv, earlier map[string][]uvPref) *uvResolver {
+		return &uvResolver{a: a, ctx: ctx, index: index, c: c, fork: f, locked: prefs, earlier: earlier,
+			upgrade: upgrade, limit: limit, nodes: map[string]*uvNode{}}
+	}
+	g, why, err := c.resolveForks(forks, len(old.forks) > 0, rootReqs, resolver)
+	if err != nil || why != "" {
+		return nil, nil, false, why, err
 	}
 	out, why := g.lock(r0(old), rootEntry, proj, registry)
 	if why != "" {
@@ -189,10 +179,103 @@ func writeUVLock(ctx context.Context, a *Adapter, lockfile string, read, _ func(
 	}
 	sort.Strings(held)
 	after := []byte(renderUVLock(out))
-	if settled {
-		noteRebuilt(ctx, lockfile, before, after, moves)
+	if len(rebuiltEntries(string(before), string(after), moves)) > 0 {
+		for _, f := range g.forks {
+			// Old entries were in the way when they conflict once each is
+			// taken as the requirements are met.
+			why, err := resolver(f, nil).resolve(rootReqs)
+			if err != nil {
+				return nil, nil, false, "", err
+			}
+			if strings.HasPrefix(why, uvUnresolved) {
+				noteRebuilt(ctx, lockfile, before, after, moves)
+				break
+			}
+		}
 	}
 	return after, held, true, "", nil
+}
+
+// sameMeta reports whether two [package.metadata] differ, but only in how
+// they write a range or in what requires-python says already. uv then takes
+// uv.lock as up to date.
+func (c *uvCtx) sameMeta(old, now *uvLockMeta) bool {
+	if old == nil || now == nil || reflect.DeepEqual(old, now) || !slices.Equal(old.providesExtra, now.providesExtra) || len(old.requiresDev) != len(now.requiresDev) {
+		return false
+	}
+	same := func(x, y uvLockReq) bool {
+		mx, ok := c.alg.parse(x.marker)
+		my, fine := c.alg.parse(y.marker)
+		return ok && fine && c.simp(mx) == c.simp(my) && x.name == y.name && sameUVRange(x.specifier, y.specifier) && slices.Equal(x.extras, y.extras)
+	}
+	if !slices.EqualFunc(old.requiresDist, now.requiresDist, same) {
+		return false
+	}
+	return slices.EqualFunc(old.requiresDev, now.requiresDev, func(x, y uvLockReqGroup) bool {
+		return x.name == y.name && slices.EqualFunc(x.reqs, y.reqs, same)
+	})
+}
+
+// resolveForks resolves the project in each fork, and in the parts uv splits
+// one into. why is set when it does not fit or guget cannot follow uv.
+func (c *uvCtx) resolveForks(forks []uvForkEnv, forked bool, root []uvReq, resolver func(uvForkEnv, map[string][]uvPref) *uvResolver) (g *uvGraph, why string, err error) {
+	type job struct {
+		fork   uvForkEnv
+		search *uvSearch
+	}
+	g = &uvGraph{c: c, forked: forked}
+	earlier := map[string][]uvPref{}
+	var queue []job
+	for _, f := range orderForks(forks) {
+		queue = append(queue, job{fork: f})
+	}
+	for len(queue) > 0 {
+		at := queue[0]
+		queue = queue[1:]
+		r := resolver(at.fork, earlier)
+		why, err := r.settle(root, &at.search)
+		if err != nil {
+			return nil, "", err
+		}
+		if r.split != mTrue {
+			parts, ok := c.splitFork(at.fork, r.split)
+			if !ok || len(queue) > maxUVForks {
+				return nil, why, nil
+			}
+			var jobs []job
+			for _, p := range parts {
+				jobs = append(jobs, job{p, at.search.clone()})
+			}
+			queue, g.forked = append(jobs, queue...), true
+			continue
+		}
+		if why != "" {
+			return nil, why, nil
+		}
+		// Also those only another part of a split fork needs in the end.
+		for _, name := range sortedKeys(r.only) {
+			earlier[name] = append(earlier[name], uvPref{v: r.only[name], marker: at.fork.m})
+		}
+		if why := g.add(r); why != "" {
+			return nil, why, nil
+		}
+	}
+	return g, "", nil
+}
+
+// maxUVForks is how many forks guget has open at once before it leaves the
+// lockfile.
+const maxUVForks = 32
+
+// splitFork is f split where uv splits it, inside m and outside, in the
+// order uv solves the two.
+func (c *uvCtx) splitFork(f uvForkEnv, m mref) ([]uvForkEnv, bool) {
+	in, ok := c.forkEnv(c.alg.and(f.m, m))
+	out, fine := c.forkEnv(c.alg.and(f.m, c.alg.not(m)))
+	if !ok || !fine || in.m == mFalse || out.m == mFalse {
+		return nil, false
+	}
+	return orderForks([]uvForkEnv{in, out}), true
 }
 
 // r0 is the new lock's header: uv.lock's version, revision 5, and the
@@ -243,34 +326,38 @@ func (c *uvCtx) lockForks(markers []string) ([]uvForkEnv, string) {
 	return out, ""
 }
 
-// uvLockIndex is the index URL guget asks for uv.lock's packages:
-// registry, which must be the one index the project resolves from, and
-// the project's exclude-newer.
-func (a *Adapter) uvLockIndex(manifest, registry string) (string, uploadLimit, string) {
+// uvLockIndex is the index URL guget asks for uv.lock's packages, as recorded
+// in the lock or for one without packages as uv would record it, and the
+// project's exclude-newer. It must be the one index the project resolves from.
+func (a *Adapter) uvLockIndex(manifest, recorded string) (index, registry string, limit uploadLimit, why string) {
 	a.mu.Lock()
 	refs, loaded := a.plans[manifest]
 	rules := a.rules[manifest]
 	a.mu.Unlock()
 	if !loaded {
-		return "", uploadLimit{}, "the project is not loaded"
+		return "", "", limit, "the project is not loaded"
 	}
-	limit := rules.limit
-	var urls []string
-	for _, ref := range refs {
-		if !ref.explicit {
-			urls = append(urls, ref.url)
-		}
+	if len(refs) != 1 || refs[0].explicit {
+		return "", "", rules.limit, "the project resolves from several indexes"
 	}
-	if len(urls) != 1 || len(refs) != 1 {
-		return "", limit, "the project resolves from several indexes"
+	index = cleanIndex(refs[0].url)
+	if recorded == "" {
+		return index, uvRegistry(refs[0]), rules.limit, ""
 	}
-	if registry == "" {
-		return cleanIndex(urls[0]), limit, ""
+	if strings.TrimSuffix(index, "/") != strings.TrimSuffix(cleanIndex(recorded), "/") {
+		return "", "", rules.limit, "uv.lock was resolved from another index"
 	}
-	if strings.TrimSuffix(cleanIndex(urls[0]), "/") != strings.TrimSuffix(cleanIndex(registry), "/") {
-		return "", limit, "uv.lock was resolved from another index"
+	return index, recorded, rules.limit, ""
+}
+
+// uvRegistry is how uv.lock records an index: as configured without
+// credentials, and uv's own default without a slash.
+func uvRegistry(ref indexRef) string {
+	out := cleanIndex(ref.url)
+	if !strings.HasSuffix(ref.url, "/") || ref.from == "" && ref.url == DefaultIndex {
+		out = strings.TrimSuffix(out, "/")
 	}
-	return cleanIndex(urls[0]), limit, ""
+	return out
 }
 
 // uvManifest is what uv reads from pyproject.toml to lock it.
@@ -680,6 +767,8 @@ type uvNode struct {
 	version Version
 	page    *projectPage
 	files   uvFiles
+	// above is set for one that needs a Python above the fork's.
+	above bool
 	// requires are its Requires-Dist, read once chosen.
 	requires []string
 	read     bool
@@ -694,9 +783,8 @@ type uvNode struct {
 func (n *uvNode) key() string { return n.name + "@" + n.version.String() }
 
 // uvResolver resolves one fork as uv lock does with the old lock as
-// preferences, one layer of newly required packages at a time. When a
-// requirement rules out a version already picked, settle searches for the
-// versions uv goes back to.
+// preferences: settle searches for the versions, and resolve reads what they
+// require.
 type uvResolver struct {
 	a     *Adapter
 	ctx   context.Context
@@ -719,112 +807,57 @@ type uvResolver struct {
 	roots []uvReq
 	// only, when set, are the versions settle found.
 	only map[string]Version
-	// tried are versions choose passes over.
-	tried map[string]bool
+	// open, when set, are the versions a search has left.
+	open func(Version) bool
+	// split, when not mTrue, is where uv splits the fork, which ended the
+	// resolution.
+	split mref
 }
 
-// uvUnresolved starts the reasons the plain pass of resolve ends with when
-// versions conflict; uvNoVersion, choose's when no version is left.
+// uvUnresolved starts the reasons for versions that conflict; uvNoVersion,
+// choose's when no version is left.
 const (
 	uvUnresolved = "needs a full resolution: "
 	uvNoVersion  = uvUnresolved + "no version of "
 )
 
-// settle resolves again after resolve ended with why, going back on
-// versions as uv does (pubSolver): it decides a package held to one version
-// first, then the packages in the order they are required, those of one list
-// by name, each at the lock's version while that fits. It returns why when no versions fit.
-func (r *uvResolver) settle(all []uvReq, why string) (string, error) {
-	nodes := map[string]*uvNode{}
-	convert := func(reqs []uvReq) []lockDep {
-		var out []lockDep
-		for _, q := range reqs {
-			out = append(out, lockDep{name: q.name, spec: q.spec, c: q.c, extras: q.extras})
-		}
-		slices.SortStableFunc(out, func(a, b lockDep) int { return strings.Compare(a.name, b.name) })
-		return out
-	}
-	var root []lockDep
-	direct := map[string][]uvReq{}
-	sections := map[string][]uvReq{}
-	var order []string
-	for _, q := range all {
-		if sections[q.section] == nil {
-			order = append(order, q.section)
-		}
-		sections[q.section] = append(sections[q.section], q)
-	}
-	for _, s := range order {
-		reqs, w := r.within(sections[s], "")
-		if w != "" {
-			return w, nil
-		}
-		for _, q := range reqs {
-			direct[q.name] = append(direct[q.name], q)
-		}
-		root = append(root, convert(reqs)...)
-	}
-	s := &pubSolver{root: root}
-	s.pick = func(name string, deps []lockDep, tried map[string]bool) (Version, bool, string, error) {
-		pages, err := r.pages([]string{name})
-		if err != nil {
-			return Version{}, false, "", err
-		}
-		r.specs = map[string][]uvReq{name: slices.Clone(direct[name])}
-		for _, d := range deps {
-			if d.from != "" {
-				r.specs[name] = append(r.specs[name], uvReq{name: name, c: d.c})
+// settle finds the fork's versions with a search, going on from *at when the
+// fork was split from one, and resolves it with those.
+func (r *uvResolver) settle(all []uvReq, at **uvSearch) (string, error) {
+	r.specs = map[string][]uvReq{}
+	if *at == nil {
+		sections := map[string][]uvReq{}
+		var order []string
+		for _, q := range all {
+			if sections[q.section] == nil {
+				order = append(order, q.section)
 			}
+			sections[q.section] = append(sections[q.section], q)
 		}
-		r.tried = tried
-		n, w := r.choose(name, pages[0])
-		r.tried = nil
-		if strings.HasPrefix(w, uvNoVersion) {
-			return Version{}, false, "", nil
-		}
-		if w != "" {
-			return Version{}, false, w, nil
-		}
-		if nodes[n.key()] == nil {
-			nodes[n.key()] = n
-		}
-		return n.version, true, "", nil
-	}
-	s.requires = func(name string, v Version, extras []string) ([]lockDep, string, error) {
-		n := nodes[name+"@"+v.String()]
-		if !n.read {
-			if err := r.readRequires([]*uvNode{n}); err != nil {
-				return nil, "", err
-			}
-		}
-		var out []lockDep
-		for _, extra := range append([]string{""}, extras...) {
-			reqs, w := r.requirementsOf(n, extra)
-			if w == "" {
-				reqs, w = r.within(reqs, n.name)
-			}
+		var root []uvAsk
+		for _, s := range order {
+			reqs, w := r.within(sections[s], "")
 			if w != "" {
-				return nil, w, nil
+				return w, nil
 			}
-			out = append(out, convert(reqs)...)
-		}
-		return out, "", nil
-	}
-	s.next = func(open []string, deps map[string][]lockDep) (string, string, error) {
-		for _, name := range open {
-			_, upgraded := r.upgrade[name]
-			if upgraded || slices.ContainsFunc(deps[name], func(d lockDep) bool { return exactSpec(d.spec) }) {
-				return name, "", nil
+			asks, w := uvAsks(reqs)
+			if w != "" {
+				return w, nil
 			}
+			root = append(root, asks...)
 		}
-		return open[0], "", nil
+		*at = newUVSearch(root)
+		for name := range r.upgrade {
+			(*at).firm[name] = true
+		}
 	}
-	found, refused, err := s.solve()
-	if err != nil || refused != "" {
-		return refused, err
+	(*at).r = r
+	found, ok, w, err := (*at).solve()
+	if err != nil || w != "" {
+		return w, err
 	}
-	if found == nil {
-		return why, nil
+	if !ok {
+		return uvNoVersion + (*at).last + " fits", nil
 	}
 	r.only, r.nodes, r.roots = found, map[string]*uvNode{}, nil
 	return r.resolve(all)
@@ -953,6 +986,7 @@ func (r *uvResolver) within(reqs []uvReq, owner string) ([]uvReq, string) {
 		// fork already lies within it.
 		if lo, _, has := r.c.alg.pythonRange(q.m); has && lowerLess(mvVersion, lo, r.fork.lo) > 0 &&
 			r.c.alg.and(r.fork.m, r.c.alg.not(q.m)) != mFalse {
+			r.split = q.m
 			return nil, "needs a split resolution: " + q.name + " is required on newer Pythons only"
 		}
 		out = append(out, q)
@@ -1062,9 +1096,6 @@ func (r *uvResolver) choose(name string, page *projectPage) (*uvNode, string) {
 	specs := r.specs[name]
 	var cs []constraint
 	for _, q := range specs {
-		if q.direct && q.c.explicitPrerelease() {
-			return nil, name + " asks for a pre-release"
-		}
 		cs = append(cs, q.c)
 	}
 	up, upgraded := r.upgrade[name]
@@ -1076,7 +1107,10 @@ func (r *uvResolver) choose(name string, page *projectPage) (*uvNode, string) {
 		cs = append(cs, c)
 	}
 	allowed := func(v Version) bool {
-		if want, ok := r.only[name]; r.tried[v.String()] || r.only != nil && (!ok || CompareVersions(v, want) != 0) {
+		if r.open != nil && !r.open(v) {
+			return false
+		}
+		if want, ok := r.only[name]; r.only != nil && (!ok || CompareVersions(v, want) != 0) {
 			return false
 		}
 		for _, c := range cs {
@@ -1110,9 +1144,14 @@ func (r *uvResolver) choose(name string, page *projectPage) (*uvNode, string) {
 		case pythonSplits:
 			// uv splits the fork by Python version to take it where it
 			// can.
+			lower, _ := fileLowerBound(files.requiresPython)
+			r.split = r.c.alg.rangeNode(mPython, pyRange(lower, mbound{}))
 			return nil, "needs a split resolution: " + name + " " + v.String() + " needs a newer Python"
 		case pythonAbove:
-			return nil, ""
+			if r.open == nil {
+				return nil, ""
+			}
+			return &uvNode{name: name, version: v, page: page, above: true}, ""
 		}
 		if below, ok := wheelBelow(files, r.fork.hi); !ok || !below {
 			return nil, name + " " + v.String() + " has wheels guget cannot place in the fork"
@@ -1144,10 +1183,7 @@ func (r *uvResolver) choose(name string, page *projectPage) (*uvNode, string) {
 		if !allowed(p.v) {
 			continue
 		}
-		if p.v.IsPrerelease() {
-			if p.lock {
-				return nil, name + " is locked at a pre-release"
-			}
+		if p.v.IsPrerelease() && !p.lock {
 			continue
 		}
 		n, why := try(p.v)
@@ -1158,19 +1194,18 @@ func (r *uvResolver) choose(name string, page *projectPage) (*uvNode, string) {
 			return nil, name + " " + p.v.String() + " is no longer on the index"
 		}
 	}
-	for i := len(page.versions) - 1; i >= 0; i-- {
-		v := page.versions[i]
-		if !allowed(v) {
-			continue
-		}
-		if v.IsPrerelease() {
-			// uv takes a pre-release only when nothing else is allowed or
-			// one is asked for; guget leaves both to uv.
-			continue
-		}
-		n, why := try(v)
-		if why != "" || n != nil {
-			return n, why
+	// uv takes a pre-release only when no final release fits, also when the
+	// project names one.
+	for _, only := range []bool{false, true} {
+		for i := len(page.versions) - 1; i >= 0; i-- {
+			v := page.versions[i]
+			if !allowed(v) || v.IsPrerelease() != only {
+				continue
+			}
+			n, why := try(v)
+			if why != "" || n != nil {
+				return n, why
+			}
 		}
 	}
 	return nil, uvNoVersion + name + " fits"
@@ -1431,7 +1466,7 @@ func (g *uvGraph) lock(out *uvLockFile, rootEntry *uvLockEntry, proj *uvManifest
 	}
 	for name, vs := range g.versions {
 		if len(vs) > 1 && empty[name] != nil {
-			return nil, "needs a split resolution: an empty extra of " + name + ", locked at several versions"
+			return nil, "an extra of " + name + " brings in nothing, and " + name + " is locked at several versions"
 		}
 	}
 	roots := []uvVertex{{"", ""}}
@@ -1452,7 +1487,7 @@ func (g *uvGraph) lock(out *uvLockFile, rootEntry *uvLockEntry, proj *uvManifest
 		if alive(k) {
 			for x := range g.requested[k] {
 				if m, ok := reach[uvVertex{k, "x:" + x}]; !ok || m == mFalse {
-					return nil, "needs a split resolution: " + n.name + "[" + x + "] is reached nowhere"
+					return nil, n.name + "[" + x + "] is reached nowhere"
 				}
 			}
 			continue
