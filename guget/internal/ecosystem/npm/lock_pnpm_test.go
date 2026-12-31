@@ -280,3 +280,27 @@ func TestPnpmIgnoreCompatibilityDb(t *testing.T) {
 		}
 	}
 }
+
+// pnpm reads its settings from pnpm-workspace.yaml since 10.5.0.
+func TestPnpmWorkspaceSettingsByRelease(t *testing.T) {
+	dir := t.TempDir()
+	workspace := "packages:\n  - .\noverrides:\n  a: 1.0.0\n"
+	if err := os.WriteFile(filepath.Join(dir, "pnpm-workspace.yaml"), []byte(workspace), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	for version, want := range map[string]string{
+		"9.15.9": "pnpm 9.15.9 does not read overrides from pnpm-workspace.yaml",
+		"10.4.0": "pnpm 10.4.0 does not read overrides from pnpm-workspace.yaml",
+		"10.5.0": "", "10.34.10": "",
+	} {
+		major := 10
+		if strings.HasPrefix(version, "9.") {
+			major = 9
+		}
+		in := pnpmlock.Input{Major: major, Version: version}
+		why, err := pnpmLockConfig(lockAdapter(t, "http://localhost"), dir, []byte("{}"), flavorPnpm, os.ReadFile, &in)
+		if err != nil || why != want || (want == "") != (len(in.Overrides) == 1) {
+			t.Errorf("pnpm %s: why %q, err %v, overrides %v; want %q", version, why, err, in.Overrides, want)
+		}
+	}
+}

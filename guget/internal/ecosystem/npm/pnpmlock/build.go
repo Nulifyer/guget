@@ -465,6 +465,9 @@ func build(ctx context.Context, reg Registry, in Input) (*Result, error) {
 	if err := b.readOverrides(); err != nil {
 		return nil, err
 	}
+	if err := b.readPeersAgain(); err != nil {
+		return nil, err
+	}
 	defer b.ahead.Wait()
 	b.hoists = peers.hoisted
 	out, err := b.build(projects)
@@ -482,9 +485,6 @@ func build(ctx context.Context, reg Registry, in Input) (*Result, error) {
 		return nil, err
 	}
 	out = final
-	if err := b.checkOverriddenPeers(out); err != nil {
-		return nil, err
-	}
 	b.wholesale = len(b.changedOverrides) > 0 || !equalNodes(lf.Get("catalogs"), out.Get("catalogs"))
 	data, err := Write(out)
 	if err == nil && string(data) != string(in.Lockfile) {
@@ -859,6 +859,9 @@ func (b *builder) manifest(name, version string) (*Manifest, error) {
 	r.once.Do(func() {
 		if r.m, r.err = b.reg.Manifest(b.ctx, name, version); r.err == nil {
 			r.m, r.err = b.in.extend(r.m)
+		}
+		if r.err == nil {
+			r.m, r.err = b.overridePeers(r.m)
 		}
 	})
 	return r.m, r.err

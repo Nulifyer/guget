@@ -699,8 +699,8 @@ restore when:
   and 12 then take a new one and list it in `minimumReleaseAgeExclude`;
 - a release-age gate holds back a tag's version, and which older version pnpm
   takes for it depends on a deprecation that was taken back;
-- under pnpm 9, `pnpm-workspace.yaml` sets `overrides` or
-  `minimumReleaseAge`, which pnpm 9 does not read, or a catalog is used
+- under pnpm 9, or 10 before 10.5.0, `pnpm-workspace.yaml` sets `overrides`
+  or `minimumReleaseAge`, which those do not read, or a catalog is used
   before pnpm 9.5.0;
 - the lockfile read does not come out of Guget's peer resolution as it is,
   or has patched or linked snapshots;
@@ -725,8 +725,13 @@ restore when:
   `v` or `--version` is written under pnpm 9 to 11, because `pnpm add` only
   warns there;
 - pnpm may merge peer variants (`dedupe-peer-dependents`), keep a peer at
-  the version the lockfile had under pnpm 11 and 12, name a new package's peers by the order it
-  resolves a cycle, or resolve peers through an alias;
+  the version the lockfile had under pnpm 11 and 12, or resolve peers through
+  an alias;
+- two projects give a package in a cycle of peers other peers, and the project
+  pins pnpm before 11.28.12 or pnpm 12 before 12.21.0, which write both under
+  one name;
+- packages lead to each other on so many paths that working out their versions
+  would take minutes;
 - a package lists a name as both an optional peer and a dependency, and the
   project pins pnpm 11.28.0 to 11.28.6, or the edit removes what brought the
   peer under a later release;
@@ -736,9 +741,8 @@ restore when:
   it resolves packages;
 - an override names a parent (`a>b`) or a version, changes to a range, or
   is removed;
-- an override names a package's peer and is added, changed, or removed, or the
-  edit brings such a package, because pnpm writes the override into the peer
-  range it records;
+- an override that names a package's peer is added, changed, or removed under
+  pnpm 11 or pnpm 12 before 12.21.0, or is removed under a later pnpm 12;
 - a dependency of a dependency has to move without an override;
 - the project pins pnpm 11.18 to 11.28 or 12.15 to 12.19, which may keep a
   locked version that later releases resolve again;

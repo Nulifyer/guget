@@ -1,6 +1,9 @@
 package pnpmlock
 
-import "strings"
+import (
+	"maps"
+	"strings"
+)
 
 // Overrides: a plain "name": spec entry sets the spec of every dependency
 // on name, a project's own included, and the importer records the spec it
@@ -101,23 +104,64 @@ func (b *builder) overrideMove(alias, spec, version string) (string, error) {
 	return b.pick(alias, after, nil)
 }
 
-// checkOverriddenPeers refuses where pnpm writes an override into the range
-// a package of out asks its peer for, or takes a removed one out of it.
-func (b *builder) checkOverriddenPeers(out *Node) error {
-	pkgs := out.Get("packages")
+// overridePeers is m with each peer that is overridden in the override's
+// range, which pnpm writes in place of the package's own.
+func (b *builder) overridePeers(m *Manifest) (*Manifest, error) {
+	out := m
+	for name := range m.PeerDependencies {
+		spec, ok := b.overrides[name]
+		if !ok {
+			continue
+		}
+		if kind, _ := selectorKind(spec); kind != kindVersion && kind != kindRange {
+			// pnpm makes it a dependency then.
+			return nil, unsupported("the override of %s is not a version, and %s@%s takes it as a peer", name, m.Name, m.Version)
+		}
+		if out == m {
+			c := *m
+			c.PeerDependencies = maps.Clone(m.PeerDependencies)
+			out = &c
+		}
+		out.PeerDependencies[name] = spec
+	}
+	return out, nil
+}
+
+// readPeersAgain gives the lockfile's packages the peer ranges they have
+// under the overrides that changed.
+func (b *builder) readPeersAgain() error {
+	if len(b.changedOverrides) == 0 {
+		return nil
+	}
+	pkgs := b.pkgs.Clone()
 	for i, id := range pkgs.KeyList() {
 		peers := pkgs.Vals[i].Get("peerDependencies")
-		same := Equal(peers, b.pkgs.Get(id).Get("peerDependencies"))
+		changed := false
 		for _, name := range peers.KeyList() {
-			spec, overridden := b.overrides[name]
-			if overridden && peers.Str(name) == spec || same && !b.changedOverrides[name] {
+			if !b.changedOverrides[name] {
 				continue
 			}
-			if overridden || b.changedOverrides[name] {
+			changed = true
+			// pnpm 11, and 12 before 12.21.0, may change the lockfile in
+			// place then, and later 12 picks a peer again whose override
+			// is gone.
+			if _, stays := b.overrides[name]; b.in.Major == 11 || b.in.Major == 12 && (!stays || !b.in.since(12, "12.21.0")) {
 				return unsupported("the override of %s changes the peer range pnpm records for %s", name, id)
 			}
 		}
+		if !changed {
+			continue
+		}
+		name, version, _ := splitDepPath(id)
+		m, err := b.manifest(name, version)
+		if err != nil {
+			return fetchError(name, err)
+		}
+		pkgs.Vals[i].Delete("peerDependencies")
+		pkgs.Vals[i].Delete("peerDependenciesMeta")
+		setPeers(pkgs.Vals[i], name, m)
 	}
+	b.pkgs = pkgs
 	return nil
 }
 

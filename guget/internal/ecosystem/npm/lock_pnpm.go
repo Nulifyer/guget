@@ -1,6 +1,7 @@
 package npm
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -369,16 +370,19 @@ func pnpmLockConfig(a *Adapter, dir string, rootData []byte, flavor string, read
 			return "pnpm-workspace.yaml sets " + key, nil
 		}
 	}
-	if in.Major == 9 {
-		// pnpm 9 reads only packages and catalogs from it; these would
-		// change what guget resolves.
+	// pnpm 9, and 10 before 10.5.0, read only packages and catalogs from it.
+	settings := in.Major > 9
+	if v, err := npmsemver.Parse(in.Version); in.Major == 10 && err == nil {
+		settings = npmsemver.Compare(v, npmsemver.MustParse("10.5.0")) >= 0
+	}
+	if !settings {
 		for _, key := range []string{"overrides", "minimumReleaseAge", "minimumReleaseAgeExclude"} {
 			if doc.get(key) != nil {
-				return "pnpm 9 does not read " + key + " from pnpm-workspace.yaml", nil
+				return "pnpm " + cmp.Or(in.Version, "9") + " does not read " + key + " from pnpm-workspace.yaml", nil
 			}
 		}
 	}
-	if n := doc.get("ignoreCompatibilityDb"); n != nil && in.Major != 9 {
+	if n := doc.get("ignoreCompatibilityDb"); n != nil && settings {
 		in.IgnoreCompat = n.scalar == "true"
 	}
 	if n := doc.get("supportedArchitectures"); n != nil && n.values["libc"] != nil {

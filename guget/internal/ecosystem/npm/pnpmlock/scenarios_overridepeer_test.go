@@ -10,6 +10,13 @@ func init() {
 			}
 			return "packages:\n  - .\noverrides:\n  p: " + spec + "\n"
 		}
+		var refused []int
+		if before != after {
+			refused = []int{11}
+			if after == "" {
+				refused = []int{11, 12}
+			}
+		}
 		return scenario{
 			name: name,
 			registry: []fakePackage{
@@ -20,7 +27,7 @@ func init() {
 			files:   map[string]string{"package.json": app(deps), "pnpm-workspace.yaml": ws(before)},
 			after:   map[string]string{"package.json": app(`"a":"1.0.0"`), "pnpm-workspace.yaml": ws(after)},
 			majors:  []int{10, 11, 12},
-			refused: []int{10, 11, 12},
+			refused: refused,
 		}
 	}
 	scenarios = append(scenarios,
