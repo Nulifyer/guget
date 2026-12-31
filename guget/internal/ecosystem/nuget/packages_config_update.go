@@ -191,10 +191,7 @@ func (a *Adapter) writeConfig(ctx context.Context, pending []edit.Change, projec
 		changes = append(changes, *last)
 	}
 	changes = append(append(changes, files...), a.inputGuards([]*msbuild.ParsedProject{disk})...)
-	for _, warning := range kept {
-		warnings = append(warnings, entry.ID+" "+to.String()+": "+warning)
-	}
-	return ecosystem.Update{Changes: changes, Warnings: warnings}, nil
+	return ecosystem.Update{Changes: changes, Warnings: append(warnings, kept...)}, nil
 }
 
 // configWarnings say what only Visual Studio does for the packages of an

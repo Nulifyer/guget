@@ -394,8 +394,14 @@ there.
   ecosystem.
 - Guget puts nothing in the `packages` folder. The new `HintPath` points to a
   folder that `nuget.exe restore` or Visual Studio fills, and `update` names
-  the projects to restore. Neither Guget nor `nuget.exe update` changes binding
-  redirects in `App.config` or `Web.config`.
+  the projects to restore.
+- A `bindingRedirect` that `Web.config` or `App.config` has for a strong-named
+  assembly follows it to the new version, as in Visual Studio
+  (`oldVersion="0.0.0.0-13.0.0.0" newVersion="13.0.0.0"`). Guget adds none.
+  When an assembly moves that has no redirect, a warning says `binding redirects
+  not checked in App.csproj`: Visual Studio adds one if another assembly needs
+  it. Guget also leaves, with that warning, a redirect that is there twice or
+  names a processor architecture. `nuget.exe update` changes no redirects.
 - `update` refuses a package it cannot write whole, such as one with a content
   file it cannot place. Without `PACKAGE`, it leaves that package with the
   reason (`A.Lib stays at 1.0.0: ...`), moves the others, and exits 7. When

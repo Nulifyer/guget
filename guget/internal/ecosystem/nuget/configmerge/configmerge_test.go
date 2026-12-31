@@ -2,6 +2,7 @@ package configmerge
 
 import (
 	"bytes"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -37,6 +38,15 @@ func TestRecorded(t *testing.T) {
 					others = append(others, other)
 				}
 				got, err = Remove(before, part, others)
+			} else if to, readErr := os.ReadFile(filepath.Join(dir, "redirect.txt")); readErr == nil {
+				var a Assembly
+				if _, err := fmt.Sscan(string(to), &a.Name, &a.Version, &a.Culture, &a.Token); err != nil {
+					t.Fatal(err)
+				}
+				var found bool
+				if got, found, err = Redirect(before, a); !found {
+					t.Error("no redirect found")
+				}
 			} else {
 				got, err = Transform(before, read("xdt"))
 			}
@@ -82,5 +92,35 @@ func TestRefused(t *testing.T) {
 				t.Errorf("%v, want %q\n%s", err, c.want, out)
 			}
 		})
+	}
+}
+
+// Only a redirect of the assembly itself moves. Not compared with Visual
+// Studio.
+func TestRedirectLeaves(t *testing.T) {
+	json := Assembly{Name: "Newtonsoft.Json", Version: "13.0.0.0", Culture: "neutral", Token: "30ad4fe6b2a6aeed"}
+	entry := func(identity, redirect string) string {
+		return `<dependentAssembly><assemblyIdentity ` + identity + ` />` + redirect + `</dependentAssembly>`
+	}
+	const own, old = `name="newtonsoft.json" publicKeyToken="30AD4FE6B2A6AEED"`, `<bindingRedirect oldVersion="0.0.0.0-12.0.0.0" newVersion="12.0.0.0" />`
+	for _, c := range []struct {
+		name, body     string
+		found, changed bool
+	}{
+		{"its own", entry(own, old), true, true},
+		{"at the version", entry(own, `<bindingRedirect oldVersion="1.0.0.0-13.0.0.0" newVersion="13.0.0.0" />`), true, false},
+		{"another name", entry(`name="Other" publicKeyToken="30ad4fe6b2a6aeed"`, old), false, false},
+		{"another key", entry(`name="Newtonsoft.Json" publicKeyToken="b77a5c561934e089"`, old), false, false},
+		{"another culture", entry(own+` culture="de"`, old), false, false},
+		{"one processor", entry(own+` processorArchitecture="x86"`, old), false, false},
+		{"twice", entry(own, old) + entry(own, old), false, false},
+		{"no redirect", entry(own, ""), false, false},
+		{"none", "", false, false},
+	} {
+		before := []byte(`<configuration><runtime><assemblyBinding xmlns="` + bindingSpace + `">` + c.body + `</assemblyBinding></runtime></configuration>`)
+		after, found, err := Redirect(before, json)
+		if err != nil || found != c.found || bytes.Equal(before, after) == c.changed || c.changed && !strings.Contains(string(after), `oldVersion="0.0.0.0-13.0.0.0" newVersion="13.0.0.0"`) {
+			t.Errorf("%s: found %v, %v\n%s", c.name, found, err, after)
+		}
 	}
 }

@@ -32,7 +32,15 @@ class Record {
         doc.Save(result);
       } else {
         var doc = XDocument.Load(target, LoadOptions.PreserveWhitespace);
-        if (File.Exists(dir + "/merge.xml")) {
+        if (File.Exists(dir + "/redirect.txt")) {
+          // What BindingRedirectManager of Visual Studio does, which nuget.exe lacks.
+          var to = File.ReadAllText(dir + "/redirect.txt").Split(' ');
+          XNamespace ns = "urn:schemas-microsoft-com:asm.v1";
+          var redirect = doc.Root.Element("runtime").Elements(ns + "assemblyBinding").Elements(ns + "dependentAssembly")
+            .First(d => (string)d.Element(ns + "assemblyIdentity").Attribute("name") == to[0]).Element(ns + "bindingRedirect");
+          redirect.SetAttributeValue("oldVersion", "0.0.0.0-" + to[1]);
+          redirect.SetAttributeValue("newVersion", to[1]);
+        } else if (File.Exists(dir + "/merge.xml")) {
           merge.Invoke(null, new object[] { doc.Root, Parse(dir + "/merge.xml"), actions });
         } else {
           var fragment = Parse(dir + "/except.xml");

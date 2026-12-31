@@ -96,8 +96,10 @@ type configContent struct {
 	files   map[string]*contentState // by lower-cased path
 	order   []string
 	// old are the paths of the old version's files.
-	old      []string
-	warnings []string
+	old       []string
+	warnings  []string
+	name      string // the project file's
+	redirects string // the warning of redirect, or ""
 }
 
 // configID names a package of one version.
@@ -122,7 +124,7 @@ type contentState struct {
 }
 
 func newConfigContent(pending []edit.Change, manifest string, project []byte) *configContent {
-	c := &configContent{pending: pending, dir: filepath.Dir(manifest), project: project, files: map[string]*contentState{}}
+	c := &configContent{pending: pending, dir: filepath.Dir(manifest), name: filepath.Base(manifest), project: project, files: map[string]*contentState{}}
 	c.source = map[string]string{".csproj": ".cs", ".vbproj": ".vb", ".fsproj": ".fs"}[strings.ToLower(filepath.Ext(manifest))]
 	kinds, _ := projectedit.Property(project, "ProjectTypeGuids")
 	c.web = strings.Contains(strings.ToLower(kinds), webApplication)
@@ -405,6 +407,86 @@ func scanLine(data []byte, atEOF bool) (int, []byte, error) {
 	return at + 1, data[:at], nil
 }
 
+// movedAssembly is a strong-named assembly an update writes, and whether the
+// version before had it at another version.
+type movedAssembly struct {
+	configmerge.Assembly
+	moved bool
+}
+
+// movedAssemblies are the strong-named assemblies of the update of assets[0]
+// to the rest.
+func movedAssemblies(assets []configAssets) []movedAssembly {
+	var out []movedAssembly
+	if len(assets) == 0 {
+		return nil
+	}
+	for _, read := range assets[1:] {
+		for _, r := range read.references {
+			now := assemblyOf(r)
+			if now.Token == "" {
+				continue
+			}
+			was := slices.IndexFunc(assets[0].references, func(o projectedit.AssemblyReference) bool { return strings.EqualFold(o.Assembly, r.Assembly) })
+			out = append(out, movedAssembly{now, was >= 0 && assemblyOf(assets[0].references[was]).Version != now.Version})
+		}
+	}
+	return out
+}
+
+// assemblyOf is the identity in r's Include, without a Token for an assembly
+// that is not strong-named.
+func assemblyOf(r projectedit.AssemblyReference) configmerge.Assembly {
+	parts := strings.Split(r.Include, ", ")
+	out := configmerge.Assembly{Name: parts[0]}
+	for _, part := range parts[1:] {
+		switch key, value, _ := strings.Cut(part, "="); key {
+		case "Version":
+			out.Version = value
+		case "Culture":
+			out.Culture = value
+		case "PublicKeyToken":
+			if value != "null" {
+				out.Token = value
+			}
+		}
+	}
+	return out
+}
+
+// redirect brings the binding redirects the project's config file has for the
+// assemblies to their versions. It adds none, which only Visual Studio can,
+// as it reads what every assembly of the project refers to: a warning says
+// so when an assembly moved and has none.
+func (c *configContent) redirect(assemblies []movedAssembly) error {
+	if len(assemblies) == 0 {
+		return nil
+	}
+	name := "app.config"
+	if c.web {
+		name = "web.config"
+	}
+	state, err := c.file(name)
+	if err != nil {
+		return err
+	}
+	unchecked := false
+	for _, a := range assemblies {
+		found := false
+		if state.now != nil {
+			var after []byte
+			if after, found, err = configmerge.Redirect(state.now, a.Assembly); err == nil && found && !bytes.Equal(after, state.now) {
+				state.now, state.config = after, true
+			}
+		}
+		unchecked = unchecked || a.moved && !found
+	}
+	if unchecked {
+		c.redirects = "binding redirects not checked in " + c.name
+	}
+	return nil
+}
+
 // changes are the edits of the files of an update to moves, and the files
 // whose items go and come.
 func (c *configContent) changes(moves configID) (changes []edit.Change, removed []string, added []projectedit.AddedFile, err error) {
@@ -471,8 +553,9 @@ func (c *configContent) itemType(file string) (string, error) {
 
 // planContent plans what the update of assets[0] to the rest does to the
 // files of a project, and the project file's items for them.
-func (a *Adapter) planContent(ctx context.Context, pending []edit.Change, s scope, state *configState, manifest string, assets []configAssets) ([]edit.Change, []string, error) {
-	if !slices.ContainsFunc(assets, func(read configAssets) bool { return len(read.content) > 0 }) {
+func (a *Adapter) planContent(ctx context.Context, pending []edit.Change, s scope, state *configState, manifest string, assets []configAssets) (_ []edit.Change, warnings []string, err error) {
+	moved := movedAssemblies(assets)
+	if len(moved) == 0 && !slices.ContainsFunc(assets, func(read configAssets) bool { return len(read.content) > 0 }) {
 		return nil, nil, nil
 	}
 	project, err := edit.ReadAfter(pending, manifest)
@@ -511,6 +594,9 @@ func (a *Adapter) planContent(ctx context.Context, pending []edit.Change, s scop
 			return nil, nil, err
 		}
 	}
+	if err := c.redirect(moved); err != nil {
+		return nil, nil, err
+	}
 	changes, removed, added, err := c.changes(assets[min(1, len(assets)-1)].named())
 	if err != nil {
 		return nil, nil, err
@@ -519,5 +605,11 @@ func (a *Adapter) planContent(ctx context.Context, pending []edit.Change, s scop
 	if err != nil {
 		return nil, nil, err
 	}
-	return append([]edit.Change{change}, changes...), c.warnings, nil
+	for _, warning := range c.warnings {
+		warnings = append(warnings, assets[min(1, len(assets)-1)].named().String()+": "+warning)
+	}
+	if c.redirects != "" {
+		warnings = append(warnings, c.redirects)
+	}
+	return append([]edit.Change{change}, changes...), warnings, nil
 }

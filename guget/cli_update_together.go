@@ -105,12 +105,13 @@ func (r *cliRuntime) updateTogether(ctx context.Context, inv *cliInvocation, doc
 				done.edited = append(done.edited, p.ecosystem)
 			}
 		}
+		// Several packages can say the same of one project.
 		for _, warning := range warnings[i] {
 			if !slices.Contains(doc.Warnings, logging.RedactCredentials(warning)) {
 				doc.Warnings = append(doc.Warnings, logging.RedactCredentials(warning))
+				r.emitWarnings([]string{warning})
 			}
 		}
-		r.emitWarnings(warnings[i])
 	}
 	if !dryRun {
 		done.moves = batch.moves

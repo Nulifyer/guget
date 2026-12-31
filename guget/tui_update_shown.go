@@ -559,8 +559,13 @@ func (m *App) handleShownWritten(msg shownWrittenMsg) ui.Effect {
 		for _, left := range msg.kept[i].left {
 			s.heldBack = addProblem(s.heldBack, left.reason, it.name)
 		}
-		s.undone = append(s.undone, msg.kept[i].undone...)
 		for _, note := range msg.kept[i].leftNotes() {
+			if slices.Contains(s.undone, note) {
+				continue // another package said it of the project
+			}
+			if slices.Contains(msg.kept[i].undone, note) {
+				s.undone = append(s.undone, note)
+			}
 			s.action.Note(logging.LevelWarn, note)
 		}
 	}

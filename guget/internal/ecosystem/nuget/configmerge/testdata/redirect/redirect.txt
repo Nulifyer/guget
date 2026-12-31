@@ -1,0 +1,1 @@
+Newtonsoft.Json 13.0.0.0 neutral 30ad4fe6b2a6aeed

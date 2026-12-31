@@ -189,3 +189,85 @@ func TestPackagesConfigFoldsContentFiles(t *testing.T) {
 		t.Errorf("log:\n%s", log)
 	}
 }
+
+// signed is madeUp with a strong name.
+func signed(id, version string) configPackage {
+	p := madeUp(id, version, nil)
+	p.Assemblies[0].Token = "30ad4fe6b2a6aeed"
+	return p
+}
+
+// The binding redirect a config file has for a strong-named assembly follows
+// it. One warning for the project says when an assembly moved without one.
+// Not compared with Visual Studio.
+func TestPackagesConfigBindingRedirects(t *testing.T) {
+	packages := packagesConfigCases(t)
+	packages.Packages = []configPackage{signed("A.Lib", "1.0.0"), signed("A.Lib", "2.0.0"), signed("B.Lib", "1.0.0"), signed("B.Lib", "2.0.0"), madeUp("C.Lib", "1.0.0", nil), madeUp("C.Lib", "2.0.0", nil)}
+	const redirect = `<configuration>
+  <runtime>
+    <assemblyBinding xmlns="urn:schemas-microsoft-com:asm.v1">
+      <dependentAssembly>
+        <assemblyIdentity name="A.Lib" publicKeyToken="30ad4fe6b2a6aeed" culture="neutral" />
+        <bindingRedirect oldVersion="0.0.0.0-1.0.0.0" newVersion="1.0.0.0" />
+      </dependentAssembly>
+    </assemblyBinding>
+  </runtime>
+</configuration>`
+	const warning = "binding redirects not checked in App.csproj"
+	for _, c := range []struct {
+		name, file string
+		web        bool
+		listed     []string
+		moves      bool // the redirect
+		warns      int
+	}{
+		{"web", "Web.config", true, []string{"A.Lib"}, true, 0},
+		{"library", "App.config", false, []string{"A.Lib"}, true, 0},
+		{"the other kind's file", "App.config", true, []string{"A.Lib"}, false, 1},
+		{"one without", "Web.config", true, []string{"A.Lib", "B.Lib"}, true, 1},
+		{"no file", "", false, []string{"A.Lib", "B.Lib"}, false, 1},
+		{"no strong name", "", false, []string{"C.Lib"}, false, 0},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			workspace := func() (root, config string) {
+				root = nugetWorkspace(t, configFeed(t, packages))
+				project, _ := madeUpProject(t, root, c.listed...)
+				if c.web {
+					webProject(t, project, "")
+				}
+				config = filepath.Join(filepath.Dir(project), c.file)
+				if c.file != "" {
+					mustWriteFile(t, config, redirect)
+				}
+				return root, config
+			}
+			check := func(config, said string) {
+				t.Helper()
+				if strings.Count(said, warning) != c.warns {
+					t.Errorf("want %d warnings:\n%s", c.warns, said)
+				}
+				if c.file == "" {
+					return
+				}
+				want := redirect
+				if c.moves {
+					want = strings.Replace(`<?xml version="1.0" encoding="utf-8"?>`+"\n"+redirect, `oldVersion="0.0.0.0-1.0.0.0" newVersion="1.0.0.0"`, `oldVersion="0.0.0.0-2.0.0.0" newVersion="2.0.0.0"`, 1)
+				}
+				if got := strings.TrimPrefix(readText(t, config), "\ufeff"); got != want {
+					t.Errorf("%s\n%s\nwant\n%s", c.file, got, want)
+				}
+			}
+			root, config := workspace()
+			code, stdout, stderr := runHermetic(t, "update", "--project", root)
+			if code != ExitSuccess {
+				t.Fatalf("code %d\n%s%s", code, stdout, stderr)
+			}
+			check(config, stderr)
+			root, config = workspace()
+			g := newGoldenApp(t, root, 200, 40)
+			g.selectProject("All Projects")
+			g.press("ctrl+u", "y")
+			check(config, g.m.ctx.StatusLine)
+		})
+	}
+}
