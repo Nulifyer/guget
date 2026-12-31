@@ -226,6 +226,7 @@ too. They are left out of the version list and are never an update target:
 | pnpm 11 | The same, also from the global `config.yaml` and `PNPM_CONFIG_MINIMUM_RELEASE_AGE`. When none sets it, 1440 minutes (one day), as pnpm 11 defaults. Set `minimumReleaseAge: 0` to turn it off. |
 | yarn 4 | `npmMinimalAgeGate` in `.yarnrc.yml` or `YARN_NPM_MINIMAL_AGE_GATE`, and `npmPreapprovedPackages`. When neither sets it, 1440 minutes (one day) from yarn 4.15.0 on, as yarn defaults, and none before. Set `npmMinimalAgeGate: 0` to turn it off. From yarn 4.17.0 on, also `npmMinimalAgeGate` in an `npmScopes` entry (see below). |
 | bun | `minimumReleaseAge` under `[install]` in `bunfig.toml`, in seconds, and `minimumReleaseAgeExcludes`. |
+| deno | `minimumDependencyAge` in the `deno.json` beside `deno.lock`: minutes, a duration such as `P2D`, or a date, and its `exclude`. Else `min-release-age` in `.npmrc`, in days. When neither sets it, one day, as deno 2.9 defaults. Set `minimumDependencyAge: 0` to turn it off. |
 
 The detail panel says why a newer version is held back: `9.1.2 is less than 1
 day old: yarn 4.15 and later hold new versions back that long by default`.

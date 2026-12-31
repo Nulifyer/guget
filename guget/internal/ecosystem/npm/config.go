@@ -427,7 +427,9 @@ func (c *registryClient) config(dir, flavor string) *registryConfig {
 		npmMinAge := c.applyNpmrcFiles(cfg, dir, flavor == flavorNPM || flavor == flavorPnpm)
 		switch flavor {
 		case flavorNPM:
-			cfg.gate.min = npmMinAge
+			cfg.gate.min = max(npmMinAge, 0)
+		case flavorDeno:
+			cfg.applyDenoGate(dir, npmMinAge)
 		case flavorPnpm:
 			applyPnpmGate(cfg, dir)
 		case flavorYarn:
@@ -563,7 +565,7 @@ func ancestors(dir string) []string {
 // npm_config_* variables. It returns npm's min-release-age, which is in
 // days.
 func (c *registryClient) applyNpmrcFiles(cfg *registryConfig, dir string, withGlobal bool) time.Duration {
-	var minAge time.Duration
+	minAge := time.Duration(-1)
 	userrc := c.npmUserconfig()
 	var user, project npmrcFile
 	if userrc != "" {
