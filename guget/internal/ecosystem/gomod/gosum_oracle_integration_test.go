@@ -3,12 +3,14 @@
 package gomod
 
 import (
+	"fmt"
 	"net"
 	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 )
 
@@ -52,11 +54,16 @@ func goTidy(t *testing.T, dir, proxy string) (string, error) {
 	return goShell(t, dir, proxy, "go mod tidy")
 }
 
+// containers numbers goShell's.
+var containers atomic.Int64
+
 // goShell runs script with sh in dir, in a fresh module cache, against
 // proxy.
 func goShell(t *testing.T, dir, proxy, script string) (string, error) {
 	t.Helper()
-	argv := []string{"run", "--rm", "--pull=never", "--tmpfs=/tmp:exec", "--network=host", "-v", dir + ":/work:Z", "-w", "/work",
+	name := fmt.Sprintf("guget-gomod-%d-%d", os.Getpid(), containers.Add(1))
+	t.Cleanup(func() { exec.Command("podman", "stop", "--ignore", name).Run() })
+	argv := []string{"run", "--rm", "--name=" + name, "--stop-timeout=1", "--pull=never", "--tmpfs=/tmp:exec", "--network=host", "-v", dir + ":/work:Z", "-w", "/work",
 		"-e", "GOPROXY=" + proxy, "-e", "GOSUMDB=off", "-e", "GOFLAGS=-mod=mod", "-e", "GOTOOLCHAIN=local",
 		"-e", "GONOSUMDB=", "-e", "GOPRIVATE=", "-e", "GOMODCACHE=/tmp/modcache", "-e", "GOCACHE=/tmp/gocache",
 		goOracleImage, "sh", "-c", script}
@@ -102,7 +109,11 @@ func recordSumScenario(t *testing.T, sc sumScenario, proxy string) {
 	save("before.sum", readFile(t, filepath.Join(dir, "go.sum")))
 	if sc.goget != "" {
 		get := copyDir(t, dir)
-		if out, err := goShell(t, get, proxy, "go get "+strings.ReplaceAll(sc.goget, " ", " && go get ")+" && go mod tidy"); err != nil {
+		gets := sc.goget
+		if !sc.jointGet {
+			gets = strings.ReplaceAll(gets, " ", " && go get ")
+		}
+		if out, err := goShell(t, get, proxy, "go get "+gets+" && go mod tidy"); err != nil {
 			save("goget-error.txt", out)
 		}
 		save("goget.mod", readFile(t, filepath.Join(get, "go.mod")))

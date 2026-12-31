@@ -3,6 +3,7 @@
 package gomod
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"math/rand"
@@ -29,6 +30,9 @@ type tidyCase struct {
 	project map[string]string
 	modules map[string][]string // the versions of each module, ascending
 	edits   []tidyEdit
+	// joint is set for several updates, which guget writes as one go get, and
+	// dropped when tidy drops the requirements of some of them.
+	joint, dropped bool
 }
 
 type tidyEdit struct{ name, version string } // version "none" removes
@@ -85,17 +89,19 @@ func TestRandomTidy(t *testing.T) {
 		c.mutate(t, rnd, filepath.Join(dir, "work"))
 		script := "cp -r work tool && cd tool"
 		for _, e := range c.edits {
-			script += " && go get " + e.name + "@" + e.version
+			if e.version == "none" {
+				script += " && go mod edit -droprequire=" + e.name
+			} else {
+				script += " && go get " + e.name + "@" + e.version
+			}
 		}
 		writeFiles(t, dir, map[string]string{"second": script + " && go mod tidy\n"})
 		ready = append(ready, c)
 	}
 	each("second")
 
-	// Guget plans several edits as one: a requirement that one edit raises
-	// past what another asks for stays there, where a go get of the other
-	// alone would lower the first. That is a go get of all of them, less
-	// those it goes past.
+	// Guget writes several updates as one go get, less those the others go past,
+	// and less those whose requirements go mod tidy drops, unless it drops all.
 	type result struct {
 		mod, sum string
 		settled  bool
@@ -109,18 +115,20 @@ func TestRandomTidy(t *testing.T) {
 			var r result
 			r.mod, r.sum, r.settled, r.why = gugetFiles(t, sumTestAdapter(t, proxy), filepath.Join(dir, "work"), c.edits)
 			results[c.name] = r
-			if len(c.edits) > 1 && r.why == "" {
-				all, less := "go get", "go get"
+			if len(c.edits) > 1 && r.why == "" && c.edits[0].version != "none" {
+				var all, kept string
 				for _, e := range c.edits {
 					arg := " " + e.name + "@" + e.version
 					switch v := requiredVersion(t, r.mod, e.name); {
-					case v == e.version, e.version == "none":
-						all, less = all+arg, less+arg
-					case v == "": // dropped, at this version or a higher one
+					case v == e.version:
+						kept += arg
+						fallthrough
+					case v == "":
 						all += arg
 					}
 				}
-				script = "rm -rf tool && cp -r work tool && cd tool && { " + all + " || " + less + "; } && go mod tidy\n"
+				c.joint, c.dropped = true, kept != "" && kept != all
+				script = "rm -rf tool && cp -r work tool && cd tool && go get" + cmp.Or(kept, all) + " && go mod tidy\n"
 			}
 		}
 		writeFiles(t, dir, map[string]string{"third": script})
@@ -137,7 +145,7 @@ func TestRandomTidy(t *testing.T) {
 	}
 	each("third")
 
-	same, together, rewritten, different, left := 0, 0, 0, 0, map[string]int{}
+	same, together, dropping, rewritten, different, left := 0, 0, 0, 0, 0, map[string]int{}
 	for _, c := range ready {
 		if len(c.edits) == 0 {
 			continue
@@ -146,6 +154,12 @@ func TestRandomTidy(t *testing.T) {
 		mod, sum, settled, why := results[c.name].mod, results[c.name].sum, results[c.name].settled, results[c.name].why
 		failed := strings.TrimSpace(readFile(t, filepath.Join(dir, "second.code"))) != "0"
 		toolMod, toolSum := kept[c.name][0], kept[c.name][1]
+		if c.joint {
+			failed = true // the third script has it
+		}
+		if c.dropped {
+			dropping++
+		}
 		if why == "" && (failed || mod != toolMod || sum != toolSum) && strings.TrimSpace(readFile(t, filepath.Join(dir, "third.code"))) == "0" {
 			failed = false
 			toolMod, toolSum = files(dir)[0], files(dir)[1]
@@ -167,7 +181,7 @@ func TestRandomTidy(t *testing.T) {
 			}
 		}
 	}
-	t.Logf("seed %d: %d same (%d with go.mod rewritten, %d as one go get), %d different, left: %v", seed, same, rewritten, together, different, left)
+	t.Logf("seed %d: %d same (%d with go.mod rewritten, %d as one go get, %d with an update dropped), %d different, left: %v", seed, same, rewritten, together, dropping, different, left)
 }
 
 // lineDiff is the lines a has and b lacks, with "-", and the reverse, with "+".
@@ -225,6 +239,17 @@ func gugetFiles(t *testing.T, a *Adapter, dir string, edits []tidyEdit) (mod, su
 	p := projects[0]
 	var changes []edit.Change
 	var moves []ecosystem.LockMove
+	var ahead []int
+	var versions []string
+	for _, e := range edits {
+		i := slices.IndexFunc(p.Dependencies, func(d ecosystem.Dependency) bool { return d.Name == e.name })
+		if i >= 0 && e.version != "none" {
+			ahead, versions = append(ahead, i), append(versions, e.version)
+		}
+	}
+	if len(ahead) > 1 {
+		a.ReadAhead(ctx, p, ahead, versions)
+	}
 	for _, e := range edits {
 		i := slices.IndexFunc(p.Dependencies, func(d ecosystem.Dependency) bool { return d.Name == e.name })
 		if i < 0 {
@@ -249,7 +274,7 @@ func gugetFiles(t *testing.T, a *Adapter, dir string, edits []tidyEdit) (mod, su
 		}
 		changes, moves = up.Changes, append(moves, up.Lock...)
 	}
-	var whole edit.Change
+	var whole ecosystem.Settled
 	change, _, ok, why, err := a.WriteLock(ecosystem.WithSettled(ctx, &whole), gosum, changes, moves)
 	if err != nil {
 		return "", "", false, err.Error()
@@ -262,13 +287,13 @@ func gugetFiles(t *testing.T, a *Adapter, dir string, edits []tidyEdit) (mod, su
 		t.Fatal(err)
 	}
 	mod, sum = string(data), readFile(t, gosum)
-	if whole.Path != "" {
-		mod = string(whole.After)
+	if whole.Change.Path != "" {
+		mod = string(whole.Change.After)
 	}
 	if change.Path != "" {
 		sum = string(change.After)
 	}
-	return mod, sum, whole.Path != "", ""
+	return mod, sum, whole.Change.Path != "", ""
 }
 
 func pick[T any](rnd *rand.Rand, list []T) T { return list[rnd.Intn(len(list))] }
@@ -288,6 +313,11 @@ func randomTidyCase(rnd *rand.Rand, name string, universe map[string]map[string]
 		c.modules[p] = versions[:1+rnd.Intn(4)]
 	}
 	goLines := []string{"1.16", "1.20", "1.21", "1.21", "1.21", "1.21", "1.22", "1.22", "1.23.0", "1.26", "1.27"}
+	mains := []string{"1.17", "1.18", "1.20", "1.21", "1.21", "1.22", "1.22", "1.23.0", "1.24", "1.27", "1.27.0"}
+	if rnd.Intn(4) == 0 { // an old module of old ones
+		goLines = []string{"1.16", "1.17", "1.17", "1.18", "1.18", "1.20"}
+		mains = []string{"1.17", "1.17", "1.18", "1.19", "1.20"}
+	}
 	imports := func(from, most int) map[string]string { // package -> module
 		out := map[string]string{}
 		for range rnd.Intn(most + 1) {
@@ -361,7 +391,7 @@ func randomTidyCase(rnd *rand.Rand, name string, universe map[string]map[string]
 	}
 	requires := map[string]bool{}
 	c.project = files(0, 4, requires)
-	c.project["go.mod"] = gomodFile("example.com/main", pick(rnd, []string{"1.21", "1.22", "1.23.0", "1.24", "1.27", "1.27.0"}), lines("", requires)...)
+	c.project["go.mod"] = gomodFile("example.com/main", pick(rnd, mains), lines("", requires)...)
 	return c
 }
 
@@ -406,7 +436,10 @@ func (c *tidyCase) mutate(t *testing.T, rnd *rand.Rand, dir string) {
 		}
 	}
 	if rnd.Intn(6) == 0 {
-		text = strings.Replace(text, "\ngo "+f.Go.Version+"\n", "\ngo 1.21\n", 1)
+		text = strings.Replace(text, "\ngo "+f.Go.Version+"\n", "\ngo "+pick(rnd, []string{"1.17", "1.19", "1.21", "1.21"})+"\n", 1)
+	}
+	if rnd.Intn(8) == 0 {
+		text += "\ntool " + pick(rnd, f.Require).Mod.Path + pick(rnd, []string{"", "/s"}) + "\n"
 	}
 	if rnd.Intn(8) == 0 {
 		now, _ := modfile.Parse(gomod, []byte(text), nil)
@@ -418,7 +451,15 @@ func (c *tidyCase) mutate(t *testing.T, rnd *rand.Rand, dir string) {
 		t.Fatal(err)
 	}
 	seen := map[string]bool{}
-	remove := rnd.Intn(7) == 0 // guget plans removals apart from updates
+	if rnd.Intn(4) == 0 { // update, without a package
+		for _, r := range now.Require {
+			if v := c.modules[r.Mod.Path][len(c.modules[r.Mod.Path])-1]; v != r.Mod.Version {
+				c.edits = append(c.edits, tidyEdit{r.Mod.Path, v})
+			}
+		}
+		return
+	}
+	remove := rnd.Intn(4) == 0 // guget plans removals apart from updates
 	for range 1 + rnd.Intn(3) {
 		if len(now.Require) == 0 {
 			return

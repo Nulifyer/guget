@@ -21,7 +21,10 @@ type publicCase struct {
 	mod   func(string) string
 	later map[string]string
 	edits []tidyEdit
-	why   string // guget's reason to leave it, or ""
+	// get is one go get in place of one for each of edits, without those of
+	// requirements that go mod tidy drops.
+	get string
+	why string // guget's reason to leave it, or ""
 }
 
 const goProxy = "https://proxy.golang.org"
@@ -88,6 +91,31 @@ var publicCases = []publicCase{
 	{name: "viper", goVersion: "1.21", requires: []string{"github.com/spf13/viper v1.18.2", "github.com/spf13/cobra v1.8.0"},
 		files: map[string]string{"main.go": goFile("main", "github.com/spf13/viper", "github.com/spf13/cobra")},
 		edits: []tidyEdit{{"github.com/spf13/viper", "v1.20.0"}}},
+	{name: "viper-bulk", goVersion: "1.21", requires: []string{"github.com/spf13/viper v1.10.0", "github.com/spf13/cobra v1.4.0"},
+		files: map[string]string{"main.go": goFile("main", "github.com/spf13/viper", "github.com/spf13/cobra")},
+		edits: []tidyEdit{{"github.com/spf13/cobra", "v1.10.2"}, {"github.com/spf13/viper", "v1.20.1"}, {"github.com/fsnotify/fsnotify", "v1.9.0"}, {"github.com/inconshreveable/mousetrap", "v1.1.0"},
+			{"github.com/magiconair/properties", "v1.19.0"}, {"github.com/mitchellh/mapstructure", "v1.5.0"}, {"github.com/pelletier/go-toml", "v1.9.5"}, {"github.com/spf13/afero", "v1.12.0"},
+			{"github.com/spf13/cast", "v1.11.0"}, {"github.com/spf13/pflag", "v1.1.0"}, {"github.com/subosito/gotenv", "v1.6.0"}, {"golang.org/x/sys", "v0.30.0"}, {"golang.org/x/text", "v0.22.0"}, {"gopkg.in/ini.v1", "v1.68.0"}},
+		get: "github.com/spf13/cobra@v1.10.2 github.com/spf13/viper@v1.20.1 github.com/fsnotify/fsnotify@v1.9.0 github.com/inconshreveable/mousetrap@v1.1.0 github.com/spf13/afero@v1.12.0 github.com/spf13/cast@v1.11.0 github.com/spf13/pflag@v1.1.0 github.com/subosito/gotenv@v1.6.0 golang.org/x/sys@v0.30.0 golang.org/x/text@v0.22.0"},
+	{name: "go-1.20-bulk", goVersion: "1.20", requires: []string{"golang.org/x/text v0.3.7", "github.com/stretchr/testify v1.8.0"},
+		files: map[string]string{"main.go": goFile("main", "golang.org/x/text/language"), "main_test.go": goFile("main", "github.com/stretchr/testify/assert")},
+		edits: []tidyEdit{{"golang.org/x/text", "v0.22.0"}, {"github.com/stretchr/testify", "v1.10.0"}}},
+	{name: "go-1.19-grpc", goVersion: "1.19", requires: []string{"google.golang.org/grpc v1.50.0"},
+		files: map[string]string{"main.go": goFile("main", "google.golang.org/grpc")},
+		edits: []tidyEdit{{"google.golang.org/grpc", "v1.64.0"}}},
+	{name: "go-1.17-crypto", goVersion: "1.17", requires: []string{"golang.org/x/crypto v0.1.0"},
+		files: map[string]string{"main.go": goFile("main", "golang.org/x/crypto/ssh")},
+		edits: []tidyEdit{{"golang.org/x/crypto", "v0.31.0"}}},
+	{name: "go-1.17-cobra", goVersion: "1.17", requires: []string{"github.com/spf13/cobra v1.4.0"},
+		files: map[string]string{"main.go": goFile("main", "github.com/spf13/cobra")},
+		edits: []tidyEdit{{"github.com/spf13/cobra", "v1.6.1"}}},
+	{name: "go-1.18-testify", goVersion: "1.18", requires: []string{"github.com/stretchr/testify v1.8.0"},
+		files: map[string]string{"main.go": goFile("main"), "main_test.go": goFile("main", "github.com/stretchr/testify/require")},
+		edits: []tidyEdit{{"github.com/stretchr/testify", "v1.10.0"}}},
+	{name: "removed-needed", goVersion: "1.21", requires: []string{"github.com/spf13/cobra v1.8.0", "github.com/spf13/pflag v1.0.6"},
+		files: map[string]string{"main.go": goFile("main", "github.com/spf13/cobra"), "flag.go": goFile("main", "github.com/spf13/pflag")},
+		later: map[string]string{"flag.go": ""},
+		edits: []tidyEdit{{"github.com/spf13/pflag", "none"}}},
 	{name: "pgx-go-1.27", goVersion: "1.27", requires: []string{"github.com/jackc/pgx/v5 v5.5.0", "github.com/stretchr/testify v1.8.4"},
 		files: map[string]string{"main.go": goFile("main", "github.com/jackc/pgx/v5/pgxpool"), "main_test.go": goFile("main", "github.com/stretchr/testify/suite")},
 		edits: []tidyEdit{{"github.com/jackc/pgx/v5", "v5.7.1"}, {"github.com/stretchr/testify", "v1.10.0"}}},
@@ -170,8 +198,15 @@ func TestPublicModules(t *testing.T) {
 			}
 		}
 		script := "cp -r work tool && cd tool"
+		if c.get != "" {
+			script += " && go get " + c.get
+		}
 		for _, e := range c.edits {
-			script += " && go get " + e.name + "@" + e.version
+			if e.version == "none" {
+				script += " && go mod edit -droprequire=" + e.name
+			} else if c.get == "" {
+				script += " && go get " + e.name + "@" + e.version
+			}
 		}
 		writeFiles(t, dir, map[string]string{"second": script + " && go mod tidy\n"})
 	}
