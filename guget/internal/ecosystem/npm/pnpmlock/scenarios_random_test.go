@@ -12,7 +12,8 @@ import (
 // ranges; the change pins one direct dependency or adds one.
 func randomScenarios() []scenario {
 	// Seeds where a name pnpm resolved afresh in one branch is met in
-	// another, so the outcome depends on which fetch returns first.
+	// another, so the outcome depends on which fetch returns first. pnpm 11
+	// keeps the locked version in both.
 	racy := map[int]bool{4: true}
 	// Seeds where a new package needs one the lockfile has, whose own
 	// dependency pnpm 12 resolves again.
@@ -101,7 +102,7 @@ func randomScenarios() []scenario {
 			sc.pins = map[string]string{d: "1.2.0"}
 		}
 		if racy[seed] {
-			sc.refused = []int{9, 10, 11, 12}
+			sc.refused = []int{9, 10, 12}
 		}
 		if keepsHigher[seed] || again[seed] {
 			sc.refused = []int{12}

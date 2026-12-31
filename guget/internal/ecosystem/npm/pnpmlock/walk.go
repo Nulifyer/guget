@@ -88,7 +88,7 @@ func (b *builder) round(projects []*project, updated map[string]bool, keyNames [
 				continue
 			}
 			name, version, _ := splitDepPath(d.depPath)
-			sc.with(name, version, selector{kindVersion, directWeight})
+			sc.with(name, version, selector{kindVersion, b.directWeight()})
 		}
 		for _, d := range all[i] {
 			if d.depPath == "" {
@@ -182,7 +182,7 @@ func (b *builder) directDeps(p *project, ws *walkState) ([]directDep, error) {
 				wanted = v
 			}
 			lockedDP := ""
-			if ref != "" {
+			if ref != "" && (lockedSpec[alias] == spec || b.in.Major >= 12) {
 				lockedDP = refDepPath(ref, alias)
 			}
 			if lockedDP != "" && b.refSatisfies(lockedDP, alias, wanted) {
@@ -194,6 +194,17 @@ func (b *builder) directDeps(p *project, ws *walkState) ([]directDep, error) {
 						continue
 					}
 					return nil, unsupported("%s's dependency %s has peer dependencies resolved", projectLabel(p.id), alias)
+				}
+				if lockedSpec[alias] != spec {
+					// pnpm 12 keeps the version or takes a higher locked one.
+					_, version, _ := splitDepPath(lockedDP)
+					v, err := b.pick(alias, wanted, b.staticFor(p.id, alias))
+					if err != nil {
+						return nil, err
+					}
+					if v != version {
+						return nil, unsupported("pnpm 12 may move %s's %s from %s to %s", projectLabel(p.id), alias, version, v)
+					}
 				}
 				d.ref, d.depPath = ref, lockedDP
 				out = append(out, d)
@@ -287,7 +298,6 @@ func (b *builder) visit(ws *walkState, depPath string, how reach, prev string, s
 	var err error
 	switch how {
 	case reachKept:
-		n.kept = true
 		kids, reaches, prevs, err = b.keptChildren(ws, n, sc, depth, imp)
 	default:
 		var prevDeps map[string]string
@@ -309,11 +319,20 @@ func (b *builder) visit(ws *walkState, depPath string, how reach, prev string, s
 	} else {
 		n.children, n.decided = kids, true
 	}
+	if b.in.Major >= 12 {
+		from := visited{depPath, how != reachKept}
+		if depth == 0 {
+			b.visits[visited{}] = append(b.visits[visited{}], from)
+		}
+		for i, c := range kids {
+			b.visits[from] = append(b.visits[from], visited{c.depPath, reaches[i] != reachKept})
+		}
+	}
 	b.lookahead(ws, kids, reaches)
 	inner := &scope{parent: sc}
 	for _, c := range kids {
 		name, version, _ := splitDepPath(c.depPath)
-		inner.with(name, version, selector{kindVersion, 1})
+		inner.with(name, version, selector{kindVersion, b.resolvedWeight()})
 	}
 	for i, c := range kids {
 		if c.depPath == depPath {
@@ -324,6 +343,41 @@ func (b *builder) visit(ws *walkState, depPath string, how reach, prev string, s
 		}
 	}
 	return nil
+}
+
+// visited is a package as the walk reached it: resolved afresh, or kept
+// from the lockfile.
+type visited struct {
+	depPath string
+	fresh   bool
+}
+
+// keptFirst reports whether the walk reaches the package at depPath
+// through its lockfile entry closer to a project than afresh: pnpm 12
+// takes its dependencies from where it meets the package first.
+func (b *builder) keptFirst(depPath string) bool {
+	seen := map[visited]bool{}
+	for level := []visited{{}}; len(level) > 0; {
+		var next []visited
+		kept, fresh := false, false
+		for _, v := range level {
+			for _, to := range b.visits[v] {
+				if seen[to] {
+					continue
+				}
+				seen[to] = true
+				next = append(next, to)
+				if to.depPath == depPath {
+					kept, fresh = kept || !to.fresh, fresh || to.fresh
+				}
+			}
+		}
+		if kept || fresh {
+			return !fresh
+		}
+		level = next
+	}
+	return false
 }
 
 // walkLookahead turns lookahead on; tests turn it off to compare.
@@ -513,8 +567,10 @@ func (b *builder) keptChildren(ws *walkState, n *gnode, sc *scope, depth, imp in
 	return kids, reaches, prevs, nil
 }
 
+// isUpdated reports whether pnpm resolves alias again where the lockfile
+// has it: a name it resolved afresh, in pnpm 11 only a project's own.
 func (b *builder) isUpdated(ws *walkState, alias string) bool {
-	if ws.updated[alias] {
+	if !b.in.since1129() && ws.updated[alias] {
 		return true
 	}
 	for _, d := range b.direct {
@@ -598,13 +654,26 @@ func (b *builder) freshChildren(ws *walkState, n *gnode, prevDeps map[string]str
 			}
 		}
 		p := b.prefsFor(alias, sc, imp)
-		if b.in.Major >= 11 && n.old == nil {
+		if (b.in.Major >= 12 || b.in.Major == 11 && !b.in.since1129()) && n.old == nil {
 			b.preferResolved(p, alias, sc)
 		}
+		locked := lockedChild(n.old, alias, spec)
+		if locked != "" && b.in.since1129() {
+			p = &prefs{}
+			p.add(locked, selector{kindVersion, 1})
+		}
 		v, err := b.pick(alias, spec, p)
-		if err == nil && b.in.Major >= 12 && n.old != nil && !n.kept {
+		if err == nil && locked != "" {
+			err = b.keepsHigher(n.depPath, alias, locked, v)
+		}
+		if err == nil && b.in.Major >= 12 {
+			if _, peer, _ := splitDepPath(b.peers.hoisted[b.ids[imp]][alias][0]); peer != "" && peer != v && satisfies(peer, spec) {
+				err = unsupported("pnpm 12 may give %s the %s@%s it installs for %s's missing peer", n.depPath, alias, peer, projectLabel(b.ids[imp]))
+			}
+		}
+		if err == nil && b.in.Major >= 12 && n.old != nil {
 			// pnpm 12 takes the resolved one here too, unless it reaches the
-			// package through its lockfile entry as well.
+			// package through its lockfile entry first (keptFirst).
 			b.preferResolved(p, alias, sc)
 			if other, err := b.pick(alias, spec, p); err != nil || other != v {
 				n.unsure = alias
@@ -621,6 +690,19 @@ func (b *builder) freshChildren(ws *walkState, n *gnode, prevDeps map[string]str
 		prevs = append(prevs, "")
 	}
 	return kids, reaches, prevs, nil
+}
+
+// lockedChild is the version of the dependency alias in the lockfile's
+// snapshot old, where spec allows it, or "".
+func lockedChild(old *Node, alias, spec string) string {
+	for _, sec := range []string{"dependencies", "optionalDependencies"} {
+		if ref := old.Get(sec).Get(alias); ref != nil {
+			if name, version, _ := splitDepPath(refDepPath(ref.S, alias)); name == alias && satisfies(version, spec) {
+				return version
+			}
+		}
+	}
+	return ""
 }
 
 // freshProblem is why the writer cannot resolve the package at depPath

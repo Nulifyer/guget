@@ -78,6 +78,14 @@ func (in Input) since(major int, release string) bool {
 	return !ok || int(v.Major) != major || npmsemver.Compare(v, npmsemver.MustParse(release)) >= 0
 }
 
+// since1129 reports whether pnpm 11.29.0 or a later 11 writes the lockfile,
+// or an 11 the project does not pin exactly. It edits in place, keeps the
+// locked dependencies of a package it resolves again, and weighs versions
+// otherwise than earlier releases.
+func (in Input) since1129() bool {
+	return in.since(11, "11.29.0")
+}
+
 // Override is one overrides entry: a selector ("name", "parent>name")
 // and the spec it sets.
 type Override struct {
@@ -93,7 +101,31 @@ type Result struct {
 	Rebuilt []string
 }
 
-const directWeight = 1000
+// directWeight and resolvedWeight are what a project's own dependency and
+// one resolved above weigh.
+func (b *builder) directWeight() int {
+	if b.in.since1129() {
+		return 1_000_000
+	}
+	return 1000
+}
+
+func (b *builder) resolvedWeight() int {
+	if b.in.since1129() {
+		return 1000
+	}
+	return 1
+}
+
+// prefer adds s to p: pnpm 11 adds up what a version weighs, the others
+// keep the first.
+func (b *builder) prefer(p *prefs, key string, s selector) {
+	if b.in.since1129() {
+		p.raise(key, s)
+		return
+	}
+	p.add(key, s)
+}
 
 type selector struct {
 	kind   string
@@ -116,6 +148,15 @@ func (p *prefs) add(key string, s selector) {
 	}
 	p.keys = append(p.keys, key)
 	p.sel[key] = s
+}
+
+// raise adds s to what key weighs already, as pnpm 11 does.
+func (p *prefs) raise(key string, s selector) {
+	if old, ok := p.sel[key]; ok {
+		p.sel[key] = selector{s.kind, old.weight + s.weight}
+		return
+	}
+	p.add(key, s)
 }
 
 func (p *prefs) clone() *prefs {
@@ -185,9 +226,8 @@ type gnode struct {
 	// how its children were decided, to compare with other ways of
 	// reaching it: kept from the lockfile, or resolved.
 	fresh bool
-	// kept is set when it is reached through the lockfile too, unsure to a
-	// dependency pnpm 12 picks otherwise when it is not.
-	kept   bool
+	// unsure is a dependency pnpm 12 picks otherwise when it reaches the
+	// package through its lockfile entry first.
 	unsure string
 }
 
@@ -227,6 +267,9 @@ type builder struct {
 	manifests  map[string]*manifestResult
 
 	nodes map[string]*gnode
+	// visits are the dependencies of each package as the walk reached them,
+	// the projects' own under the zero visited.
+	visits map[visited][]visited
 	// updated are the names pnpm resolves again wherever it meets them:
 	// the names it resolved afresh (direct[i] for project i's own).
 	updated map[string]bool
@@ -505,7 +548,7 @@ func (b *builder) build() (*Node, error) {
 		if round > 8 {
 			return nil, unsupported("its resolution does not settle")
 		}
-		b.nodes = map[string]*gnode{}
+		b.nodes, b.visits = map[string]*gnode{}, map[visited][]visited{}
 		direct, next, picked, err := b.round(projects, updated, keyNames)
 		if err != nil {
 			return nil, err
@@ -513,7 +556,7 @@ func (b *builder) build() (*Node, error) {
 		names := slices.Sorted(maps.Keys(picked))
 		if updated != nil && maps.Equal(next, updated) && slices.Equal(names, keyNames) {
 			for _, dp := range slices.Sorted(maps.Keys(b.nodes)) {
-				if n := b.nodes[dp]; n.unsure != "" && !n.kept {
+				if n := b.nodes[dp]; n.unsure != "" && !b.keptFirst(dp) {
 					return nil, unsupported("pnpm 12 may resolve %s's %s again", dp, n.unsure)
 				}
 			}
@@ -556,7 +599,7 @@ func (b *builder) staticPrefs(projects []*project) map[string]*prefs {
 			if _, ok := p.sel[spec]; !ok {
 				p.keys = append(p.keys, spec)
 			}
-			p.sel[spec] = selector{kind, directWeight}
+			p.sel[spec] = selector{kind, b.directWeight()}
 		}
 	}
 	for _, dp := range b.snap.Keys {
@@ -564,7 +607,7 @@ func (b *builder) staticPrefs(projects []*project) map[string]*prefs {
 		if name == "" {
 			continue
 		}
-		get(name).add(version, selector{kindVersion, 1})
+		b.prefer(get(name), version, selector{kindVersion, 1})
 	}
 	return out
 }
@@ -593,7 +636,7 @@ func (b *builder) prefsFor(name string, sc *scope, imp int) *prefs {
 	for i := len(chain) - 1; i >= 0; i-- {
 		s := chain[i]
 		for _, v := range s.order[name] {
-			p.add(v, s.adds[name][v])
+			b.prefer(p, v, s.adds[name][v])
 		}
 	}
 	return p

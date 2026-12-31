@@ -732,7 +732,9 @@ restore when:
   and resolved again, and its deprecation or `libc` changed since; a
   project names a version below one locked for another package; a new
   package needs a locked one whose own dependency pnpm 12 may resolve again;
-  or a package links to the workspace root.
+  a project's new range allows the locked version and a higher one that pnpm
+  12 may take; a package may share the version pnpm 12 installs for a missing
+  peer; or a package links to the workspace root.
 
 When an edit rules out the version `pnpm-lock.yaml` has for a missing peer,
 Guget picks it again as pnpm does and logs its name. Projects the lockfile
