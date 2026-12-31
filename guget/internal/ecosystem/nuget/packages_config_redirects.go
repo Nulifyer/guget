@@ -136,6 +136,8 @@ type bindings struct {
 	files      map[string]bool // the names of those, lower-cased
 	projects   map[string]bool
 	unchecked  []string // what it could not read
+
+	mu sync.Mutex // for e.moved, which read asks from several goroutines
 }
 
 // needed are the assemblies the project needs a binding redirect of once
@@ -276,7 +278,10 @@ func (b *bindings) read(ctx context.Context, p *msbuild.ParsedProject, file stri
 			if b.e.moved == nil {
 				continue
 			}
-			if to := nugetversion.ParseSemVer(b.e.moved.To(p.FilePath, entry.ID)); to.IsValid() && !to.Equal(at) {
+			b.mu.Lock()
+			target := b.e.moved.To(p.FilePath, entry.ID)
+			b.mu.Unlock()
+			if to := nugetversion.ParseSemVer(target); to.IsValid() && !to.Equal(at) {
 				listed[0].version = to
 				packages, err := b.e.a.configAssets(ctx, b.e.scope, listed)
 				if err != nil {
