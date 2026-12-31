@@ -24,7 +24,7 @@ Phase: definition for editing; the read-only listing is on main (dd1d57e6..5d871
 Plan: 1. read-only listing (done); 2. the owner's answers to the edit design (Risks and unknowns); 3. edits in stages, proposed: update of library-only packages (`packages.config`, `Reference` identity and `HintPath`, dependency moves; about 1,100 to 1,500 lines with a .NET metadata reader and a flat resolver), then add and remove, then a package's build imports, then analyzers, redirects, content files and transforms as the owner's projects need them
 Dependencies: none
 Integration: workers build in worktrees; the supervisor reviews, runs the full checks of TESTING.md and fast-forwards local main
-Next action: get the owner's answers to the questions in Risks and unknowns, then brief a worker on stage 1 of the edits
+Next action: brief a worker on stage 1 of the edits (update of library-only packages, proved against `nuget.exe update`)
 
 ## Decisions
 | Decision | Reason | Evidence |
@@ -47,7 +47,8 @@ Next action: get the owner's answers to the questions in Risks and unknowns, the
 | `guget/internal/ecosystem/nuget` (`msbuild` reads the file, `ConfigDependencies` lists it read-only), `guget/workspace_walk.go`, `docs/ecosystems/nuget.md`, the guget skill | The packages of `packages.config` projects are listed read-only; edits and restore are refused with a reason | gofmt, every vet and the race suite at 5d871ec2 (46 packages ok); the real-project run above. Not run on Windows, and not compared with `nuget.exe` or Visual Studio |
 
 ## Risks and unknowns
-- Asked of the owner, 2026-12-30, not answered: which kinds of packages the work projects use (libraries only, or content packages such as scripts and styles); whether editing must be in 2.0 stable; whether a package with `install.ps1` is edited with a warning, as `nuget.exe update` does without running it, or refused; whether an existing binding redirect is moved to the new assembly version.
+- Asked of the owner twice, not answered: which kinds of packages the work projects use (libraries only, content packages such as scripts and styles, build imports, analyzers), and whether editing must be in 2.0 stable. Stage 1 (update of library-only packages) is needed in every case.
+- Answered on 2026-12-30 by the rule to follow the tools (DECISIONS.md 2026-12-30-follow-the-tools): a package with `install.ps1` is edited and a warning says the script did not run, as `nuget.exe update` leaves it; binding redirects end as Visual Studio leaves them; the supervisor may install Visual Studio on the VM to get samples.
 - The supervisor's calls, for the owner to overrule: a dependency that must move goes to its own update target and is asked about once, as in every ecosystem (NuGet's own defaults differ by command); `packages.config` keeps its comments, order and encoding, unlike NuGet's writer; restore for these projects runs `msbuild -t:restore -p:RestorePackagesConfig=true` or `nuget restore`.
 - Not built in the listing: limits between the packages `packages.config` lists are not assessed (a listed package below what another listed package needs is not flagged); a project that sets `RestoreProjectStyle=PackagesConfig` and has `PackageReference` items still lists those items as editable.
-- Proof for removal, redirects, content items and analyzers needs Visual Studio samples: no command-line tool writes them. Whether the owner's VM may get Visual Studio is not asked.
+- Proof for removal, redirects, content items and analyzers needs Visual Studio samples: no command-line tool writes them. Visual Studio is not installed on the VM yet.
