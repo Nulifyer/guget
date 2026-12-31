@@ -51,6 +51,18 @@ func pipScenarios() []lockScenario {
 		"gnu": {{version: "1.0", requires: []string{"cat<3.0"}}},
 	}
 	firstNewer := stage1(first, map[string][]lockRelease{"idna": {{version: "3.8"}}})
+	// Packages an edit brings in: one behind an extra, one under a marker
+	// that does not hold, one with a pre-release only, one whose newest
+	// version is for other Pythons, and setuptools.
+	deep := stage1(tool, map[string][]lockRelease{
+		"top": {{version: "1.0", requires: []string{"mid[fast]>=1", `never; sys_platform == "win32"`, `brotli; platform_python_implementation == "CPython"`}, sdist: true}},
+		"mid": {{version: "1.0", requires: []string{`idna; extra == "fast"`, `certifi; extra == "slow"`}},
+			{version: "1.1", requires: []string{`idna<3.7; extra == "fast"`, "early", "tool"}}},
+		"brotli": {{version: "1.0"}, {version: "1.1", wheels: []string{"cp313-cp313-manylinux_2_17_x86_64"}}, {version: "1.2", python: ">=3.13"}},
+		"early":  {{version: "1.0b1"}, {version: "1.0rc1"}},
+	})
+	deepNewer := stage1(deep, map[string][]lockRelease{"early": {{version: "1.0rc2"}}})
+	old := `python_version < '3.11'`
 	hashes := []string{"--generate-hashes"}
 	in := "requirements.in"
 	pin := func(name, v string) []ecosystem.LockMove { return []ecosystem.LockMove{{Name: name, Version: v}} }
@@ -70,10 +82,30 @@ func pipScenarios() []lockScenario {
 		{name: "pip-compile add a name with an underscore", stages: two, input: in, manifest: pipIn("rich>=13"), after: pipIn("rich>=13", "Typing_Extensions>=4"),
 			moves: pin("Typing_Extensions", "4.10.0")},
 		{name: "pip-compile add beside a lost first asker", stages: []map[string][]lockRelease{first, firstNewer}, input: in,
-			manifest: pipIn("cat>=1.0", "dog>=1.0", "gnu>=1.0"), after: pipIn("cat>=1.0", "dog>=1.0", "gnu>=1.0", "idna>=3.8"), moves: pin("idna", "3.8"),
-			differs: [2]string{"elk==1.0\n    # via dog\n", "elk==1.0\n    # via\n    #   cat\n    #   dog\n"}},
-		{name: "pip-compile add with dependencies", stages: two, input: in, manifest: pipIn("certifi"), after: pipIn("certifi", "requests"),
-			refuse: "requirements.txt needs a full resolution: requests requires other packages: idna is not locked"},
+			manifest: pipIn("cat>=1.0", "dog>=1.0", "gnu>=1.0"), after: pipIn("cat>=1.0", "dog>=1.0", "gnu>=1.0", "idna>=3.8"), moves: pin("idna", "3.8")},
+		{name: "pip-compile add with dependencies", stages: two, input: in, manifest: pipIn("certifi"), after: pipIn("certifi", "requests")},
+		{name: "pip-compile add a package that brings in others", stages: []map[string][]lockRelease{deep, deepNewer}, input: in,
+			manifest: pipIn("rich"), after: pipIn("rich", "top"), moves: pin("top", "1.0")},
+		{name: "pip-compile with hashes add a package that brings in others", stages: []map[string][]lockRelease{deep, deepNewer}, input: in,
+			manifest: pipIn("rich"), after: pipIn("rich", "top"), moves: pin("top", "1.0"), compile: hashes},
+		{name: "pip-compile remove a package that brought in others", stages: []map[string][]lockRelease{deep, deepNewer}, input: in,
+			manifest: pipIn("rich", "top", "idna"), after: pipIn("rich", "idna")},
+		{name: "pip-compile go back past a package that brought in others", stages: []map[string][]lockRelease{deep, deepNewer}, input: in,
+			manifest: pipIn("top", "mid"), after: pipIn("top", "mid<1.1"), moves: pin("mid", "1.0")},
+		{name: "pip-compile edit beside a pre-release", stages: []map[string][]lockRelease{deep, deepNewer}, input: in,
+			manifest: pipIn("early", "idna<3.7"), after: pipIn("early", "idna>=3.7"), moves: pin("idna", "3.7")},
+		{name: "pip-compile ask for a newer pre-release", stages: []map[string][]lockRelease{deep, deepNewer}, input: in,
+			manifest: pipIn("early"), after: pipIn("early>=1.0rc2"), moves: pin("early", "1.0rc2")},
+		{name: "pip-compile edit beside markers", stages: two, input: in,
+			manifest: pipIn("idna>=3.6,<3.8", "rich; (sys_platform != 'win32' or os.name == 'nt') and python_version>='3.10'", "tomli; "+old, "tomli; "+old, "colorama; sys_platform=='win32'"),
+			after:    pipIn("idna>=3.8,<4", "rich; (sys_platform != 'win32' or os.name == 'nt') and python_version>='3.10'", "tomli; "+old, "tomli; "+old, "colorama; sys_platform=='win32'"),
+			moves:    pin("idna", "3.8"), refuse: "the .in file has requirements guget does not compile"},
+		{name: "pip-compile add with a marker", stages: two, input: in, manifest: pipIn("rich", "tomli; "+old),
+			after: pipIn("rich", "tomli; "+old, "requests; (sys_platform != 'win32' or os_name == 'nt') and ((python_version>='3.10'))")},
+		{name: "pip-compile change a marker", stages: two, input: in, compile: hashes, manifest: pipIn("requests; python_version > '3.8'", "idna"),
+			after: pipIn("requests; '3.9' < python_version", "idna")},
+		{name: "pip-compile marker that stops to hold", stages: two, input: in, manifest: pipIn("requests; python_version > '3.8'", "idna"),
+			after: pipIn("requests; python_version > '3.13'", "idna")},
 		{name: "pip-compile constrain a transitive package", stages: two, input: in, manifest: pipIn("requests>=2"), after: pipIn("requests>=2", "idna>=3.7"),
 			moves: pin("idna", "3.7")},
 		{name: "pip-compile constrain a transitive package past its pin", stages: two, input: in, manifest: pipIn("requests>=2"), after: pipIn("requests>=2", "urllib3>=2.2.2")},
@@ -96,16 +128,14 @@ func pipScenarios() []lockScenario {
 			after: pipIn("requests[socks]>=2", "idna>=3.8"), moves: pin("idna", "3.8")},
 		{name: "pip-compile edit an extras pin", stages: two, input: in, manifest: pipIn("requests[socks]>=2,<2.31"),
 			after: pipIn("requests[socks]>=2.31"), moves: pin("requests", "2.31.0")},
-		{name: "pip-compile add with extras", stages: two, input: in, manifest: pipIn("idna"), after: pipIn("idna", "requests[socks]>=2"),
-			refuse: "requirements.txt needs a full resolution: requests is asked for with extras"},
-		{name: "pip-compile ask for extras", stages: two, input: in, manifest: pipIn("requests>=2"), after: pipIn("requests[socks]>=2"),
-			refuse: "requirements.txt needs a full resolution: requests is asked for with other extras"},
+		{name: "pip-compile add with extras", stages: two, input: in, manifest: pipIn("idna"), after: pipIn("idna", "requests[socks]>=2")},
+		{name: "pip-compile ask for extras", stages: two, input: in, manifest: pipIn("requests>=2"), after: pipIn("requests[socks]>=2")},
 		{name: "pip-compile remove a requirement with extras", stages: two, input: in, manifest: pipIn("requests[socks]>=2", "rich>=13"),
 			after: pipIn("rich>=13")},
 		{name: "pip-compile extras from a dependency", stages: []map[string][]lockRelease{web, webNewer}, input: in,
 			manifest: pipIn("web[B]", "app", "packaging>=23,<24"), after: pipIn("web[B]", "app", "packaging>=24"), moves: pin("packaging", "24.0")},
 		{name: "pip-compile remove the package that asks for extras", stages: []map[string][]lockRelease{web, webNewer}, input: in,
-			manifest: pipIn("web", "app"), after: pipIn("web"), refuse: "requirements.txt needs a full resolution: web is pinned with extras"},
+			manifest: pipIn("web", "app"), after: pipIn("web")},
 		{name: "pip-compile edit a package named twice", stages: two, input: in, manifest: pipIn("idna>=3.6,<3.8", "rich>=13", "IDNA>=3.6"),
 			after: pipIn("idna>=3.8,<4", "rich>=13", "IDNA>=3.6"), moves: pin("idna", "3.8")},
 		{name: "pip-compile edit beside a package named twice", stages: two, input: in, manifest: pipIn("certifi", "idna>=3.6,<3.8", "certifi"),
@@ -117,7 +147,7 @@ func pipScenarios() []lockScenario {
 		{name: "pip-compile with setuptools asked for", stages: []map[string][]lockRelease{tool, toolNewer}, input: in,
 			manifest: pipIn("setuptools", "idna>=3.6,<3.8"), after: pipIn("setuptools", "idna>=3.8"), moves: pin("idna", "3.8")},
 		{name: "pip-compile remove setuptools", stages: []map[string][]lockRelease{tool, toolNewer}, input: in,
-			manifest: pipIn("setuptools", "idna"), after: pipIn("idna"), refuse: "pip-compile lists setuptools as an unsafe package"},
+			manifest: pipIn("setuptools", "idna"), after: pipIn("idna")},
 		{name: "pip-compile line annotations", stages: two, input: in, manifest: pipIn("idna>=3.6,<3.8"), after: pipIn("idna>=3.8,<4"),
 			compile: []string{"--annotation-style=line"}, moves: pin("idna", "3.8"), refuse: "requirements.txt was compiled with options guget does not write"},
 	}, append(pipPicks(pickScenarios("pip-tools", pipIn)), pipStale(append(staleScenarios("pip-tools", pipIn), nameScenarios(pipIn)...))...)...)
@@ -212,10 +242,13 @@ func pyprojectScenarios() []lockScenario {
 		{name: "pyproject with an extras requirement", stages: two, input: py, manifest: pipProject([]string{"idna>=3.6,<3.8", "requests[socks]>=2"}),
 			after: pipProject([]string{"idna>=3.8,<4", "requests[socks]>=2"}), moves: pin("idna", "3.8")},
 		{name: "pyproject with a marker", stages: two, input: py, manifest: pipProject([]string{"idna>=3.6,<3.8", `tomli; python_version < '3.11'`}),
-			after: pipProject([]string{"idna>=3.8,<4", `tomli; python_version < '3.11'`}), moves: pin("idna", "3.8"),
+			after: pipProject([]string{"idna>=3.8,<4", `tomli; python_version < '3.11'`}), moves: pin("idna", "3.8")},
+		{name: "pyproject with a marker in an extra", stages: two, input: py, compile: []string{"--all-extras"},
+			manifest: pipProject([]string{"idna>=3.6,<3.8"}, `dev = ["tomli; python_version < '3.11'"]`),
+			after:    pipProject([]string{"idna>=3.8,<4"}, `dev = ["tomli; python_version < '3.11'"]`), moves: pin("idna", "3.8"),
 			refuse: "pyproject.toml has requirements guget does not compile"},
 		{name: "pyproject add setuptools", stages: two, input: py, manifest: pipProject([]string{"idna>=3.6"}),
-			after: pipProject([]string{"idna>=3.6", "setuptools"}), refuse: "pip-compile lists setuptools as an unsafe package"},
+			after: pipProject([]string{"idna>=3.6", "setuptools"})},
 		{name: "pyproject with hashes", stages: two, input: py, compile: []string{"--generate-hashes"},
 			manifest: pipProject([]string{"idna>=3.6,<3.8"}), after: pipProject([]string{"idna>=3.8,<4"}), moves: pin("idna", "3.8")},
 	}

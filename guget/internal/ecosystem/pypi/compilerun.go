@@ -310,7 +310,7 @@ func primaryOutput(outs []compiledOutput) string {
 // dependencies; otherwise it asks the build backend, which guget does not
 // run. unchanged is set when the edit leaves the metadata as it was: the
 // file then stays as it is, unless a version is picked for a package in it.
-func pyprojectCompileInputs(run compileRun, picked bool, read, readOld func(string) ([]byte, error)) (label string, before, after *pipInput, unchanged bool, why string, err error) {
+func pyprojectCompileInputs(run compileRun, picked bool, env environment, read, readOld func(string) ([]byte, error)) (label string, before, after *pipInput, unchanged bool, why string, err error) {
 	pp := filepath.Join(filepath.Dir(run.input), "pyproject.toml")
 	oldData, err := readOld(pp)
 	if err != nil {
@@ -341,8 +341,8 @@ func pyprojectCompileInputs(run compileRun, picked bool, read, readOld func(stri
 	case strings.Contains(filepath.ToSlash(run.arg), ".."):
 		return "", nil, nil, false, "requirements.txt was compiled with options guget does not write", nil
 	}
-	label, before, bwhy := pyprojectStatic(oldData, extras, all)
-	_, after, awhy := pyprojectStatic(newData, extras, all)
+	label, before, bwhy := pyprojectStatic(oldData, extras, all, env)
+	_, after, awhy := pyprojectStatic(newData, extras, all, env)
 	arg := run.arg
 	if arg == "" {
 		arg = "pyproject.toml"
@@ -368,7 +368,7 @@ func pyprojectCompileInputs(run compileRun, picked bool, read, readOld func(stri
 // and those of the extras selected. why is "backend" or "dynamic" when
 // pip-compile asks the backend instead, or why guget does not compile
 // the requirements.
-func pyprojectStatic(data []byte, extras []string, all bool) (name string, in *pipInput, why string) {
+func pyprojectStatic(data []byte, extras []string, all bool, env environment) (name string, in *pipInput, why string) {
 	var doc map[string]any
 	if err := toml.Decode(data, &doc); err != nil {
 		return "", nil, "backend"
@@ -389,8 +389,8 @@ func pyprojectStatic(data []byte, extras []string, all bool) (name string, in *p
 	for _, e := range extras {
 		selected[normalize(e)] = true
 	}
-	in = newPipInput()
-	add := func(list any) string {
+	in = newPipInput(env)
+	add := func(list any, extra bool) string {
 		items, ok := list.([]any)
 		if list != nil && !ok {
 			return "pyproject.toml has requirements guget does not compile"
@@ -401,14 +401,13 @@ func pyprojectStatic(data []byte, extras []string, all bool) (name string, in *p
 				return "pyproject.toml has requirements guget does not compile"
 			}
 			r, err := parseRequirement(s)
-			if err != nil || r.url != "" || strings.TrimSpace(r.marker) != "" || normalize(r.name) == normalize(name) {
+			if err != nil || r.url != "" || extra && strings.TrimSpace(r.marker) != "" || normalize(r.name) == normalize(name) || !in.add(r) {
 				return "pyproject.toml has requirements guget does not compile"
 			}
-			in.add(r) // with those of the dependencies and other extras
 		}
 		return ""
 	}
-	if why := add(project["dependencies"]); why != "" {
+	if why := add(project["dependencies"], false); why != "" {
 		return "", nil, why
 	}
 	optional, _ := project["optional-dependencies"].(map[string]any)
@@ -422,7 +421,7 @@ func pyprojectStatic(data []byte, extras []string, all bool) (name string, in *p
 	sort.Strings(keys)
 	for _, k := range keys {
 		if all || selected[normalize(k)] {
-			if why := add(optional[k]); why != "" {
+			if why := add(optional[k], true); why != "" {
 				return "", nil, why
 			}
 		}

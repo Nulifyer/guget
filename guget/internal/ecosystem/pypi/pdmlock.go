@@ -616,8 +616,7 @@ func pdmPlainRequires(requires []string) []string {
 // extraOnly reports whether only an extra brings requirement r in.
 func extraOnly(r string) bool {
 	_, marker, _ := strings.Cut(r, ";")
-	m := strings.ReplaceAll(marker, " ", "")
-	return strings.Contains(m, "extra==") && !strings.Contains(m, "extra!=") && !strings.Contains(marker, " or ") && !strings.Contains(m, ")or") && !strings.Contains(m, "or(")
+	return strings.Contains(marker, "extra") && environment{extras: true}.holds(marker) == no
 }
 
 // pdmRequireKey is a requirement as PDM writes it in dependencies: the

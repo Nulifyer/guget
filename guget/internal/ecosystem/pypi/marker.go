@@ -230,6 +230,49 @@ const (
 	no
 )
 
+// markerText writes marker as Python's packaging library does. ok is unset
+// for one guget does not read.
+func markerText(marker string) (text string, ok bool) {
+	p := &markerParser{s: marker}
+	node, ok := p.or()
+	if p.skip(); !ok || p.i != len(p.s) || strings.Contains(marker, `\`) {
+		return "", false
+	}
+	return node.text(true)
+}
+
+func (n *markerNode) text(top bool) (string, bool) {
+	if n.op == "" {
+		// The variable is the operand without quotes, which this tree does
+		// not tell apart but by its name.
+		name := func(s string) bool { return markerNames[s] }
+		if name(n.lhs) == name(n.rhs) || strings.Contains(n.lhs+n.rhs, `"`) {
+			return "", false
+		} else if name(n.lhs) {
+			return n.lhs + " " + n.cmp + ` "` + n.rhs + `"`, true
+		}
+		return `"` + n.lhs + `" ` + n.cmp + " " + n.rhs, true
+	}
+	var parts []string
+	for _, c := range n.children {
+		s, ok := c.text(false)
+		if !ok {
+			return "", false
+		}
+		parts = append(parts, s)
+	}
+	s := strings.Join(parts, " "+n.op+" ")
+	if n.start < n.children[0].start && !top {
+		s = "(" + s + ")"
+	}
+	return s, true
+}
+
+// markerNames are the variables a marker compares.
+var markerNames = map[string]bool{"python_version": true, "python_full_version": true, "os_name": true, "sys_platform": true, "platform_release": true,
+	"platform_system": true, "platform_version": true, "platform_machine": true, "platform_python_implementation": true, "implementation_name": true,
+	"implementation_version": true}
+
 // environment is what is known of where a project runs.
 type environment struct {
 	// python is the lowest Python it supports, or the only one when exact;
@@ -238,6 +281,12 @@ type environment struct {
 	exact  bool
 	// goos is the one platform it runs on, or "" for any.
 	goos string
+	// machine is what platform_machine is there, or "" when not known.
+	machine string
+	// extra is the extra a marker is judged for, "" for none. It counts
+	// only with extras set; otherwise a marker about extras may go either way.
+	extra  string
+	extras bool
 }
 
 // holds reports whether marker holds in every environment of a project
@@ -285,6 +334,28 @@ func (n *markerNode) holds(e environment) truth {
 		if turned := map[string]string{"<": ">", "<=": ">=", ">": "<", ">=": "<="}[op]; turned != "" {
 			op = turned
 		}
+	case e.extras && (n.lhs == "extra" || n.rhs == "extra"):
+		if n.lhs != "extra" {
+			value = n.lhs
+		}
+		if op != "==" && op != "!=" {
+			return maybe
+		}
+		if (normalize(value) == normalize(e.extra)) == (op == "==") {
+			return yes
+		}
+		return no
+	case e.machine != "" && (n.lhs == "platform_machine" || n.rhs == "platform_machine"):
+		if n.lhs != "platform_machine" {
+			value = n.lhs
+		}
+		if op != "==" && op != "!=" {
+			return maybe
+		}
+		if (value == e.machine) == (op == "==") {
+			return yes
+		}
+		return no
 	default:
 		return n.onPlatform(e.goos)
 	}

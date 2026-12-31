@@ -28,6 +28,58 @@ type lockDep struct {
 	from   string // the package that requires it, "" for the project
 	// partly is set when only some Pythons of the project need it.
 	partly bool
+	// direct is set for what a package with extras requires of itself: the
+	// very version, which counts before every other requirement.
+	direct bool
+	// split names, in place of from, who asks when pip split the
+	// requirement from one with extras: askedByItself, or askedByNone.
+	split string
+}
+
+const (
+	askedByItself = "<itself>"
+	askedByNone   = "<none>"
+)
+
+// asker is who pip says asks for d first.
+func (d lockDep) asker() string {
+	if d.split != "" {
+		return d.split
+	}
+	return d.from
+}
+
+// splitAsker is lockDep.split for the plain part of name[extra]>=1: pip then
+// takes the requirement itself for the asker, and names it when it spells the
+// name in another way.
+func splitAsker(name string) string {
+	if normalize(name) == name {
+		return askedByNone
+	}
+	return askedByItself
+}
+
+// withExtras is the name a libSolver gives a package asked for with extras,
+// as resolvelib's users do: a package of its own, which requires the plain
+// one at its version.
+func withExtras(name string, extras []string) string {
+	if len(extras) == 0 {
+		return name
+	}
+	set := map[string]bool{}
+	for _, x := range extras {
+		set[normalize(x)] = true
+	}
+	return name + "[" + strings.Join(sortedKeys(set), ",") + "]"
+}
+
+// splitExtraName is withExtras undone.
+func splitExtraName(name string) (string, []string) {
+	base, rest, ok := strings.Cut(name, "[")
+	if !ok {
+		return name, nil
+	}
+	return base, strings.Split(strings.TrimSuffix(rest, "]"), ",")
 }
 
 // newLockDep reads spec. why is set for one guget does not read, or that
@@ -274,11 +326,15 @@ type libSolver struct {
 	// project, by name and version. It outlives the search, as pip keeps
 	// what it built for a version that lost.
 	asked map[[2]string]string
+	// parents are what requires each package of the solution, "" for the
+	// project, in the order they came to.
+	parents map[string][]lockDep
 }
 
 // ask records who asks for name at v when nobody did before.
 func (s *libSolver) ask(name string, v Version, from string) {
-	key := [2]string{name, v.String()}
+	base, _ := splitExtraName(name)
+	key := [2]string{base, v.String()}
 	if _, known := s.asked[key]; !known && s.asked != nil {
 		s.asked[key] = from
 	}
@@ -305,6 +361,8 @@ type libOpen struct {
 	// cause is set when its first candidate requires a package of the last
 	// conflict.
 	cause bool
+	// promoted is set for a package that keeps turning up in conflicts.
+	promoted bool
 }
 
 type libState struct {
@@ -331,7 +389,13 @@ func (s libState) clone() libState {
 // conflicted last.
 func (s *libSolver) solve() (out map[string]Version, conflict []string, why string, err error) {
 	rest := ""
-	matches := func(name string, deps []lockDep, bad map[string]bool) ([]Version, error) {
+	// matches weighs what is required of name, and for one with extras of
+	// the plain package too.
+	matches := func(name string, all map[string][]lockDep, bad map[string]bool) ([]Version, error) {
+		deps := all[name]
+		if base, extras := splitExtraName(name); extras != nil {
+			deps = append(slices.Clip(deps), all[base]...)
+		}
 		if name == needPython.name {
 			if bad[anyPython.String()] {
 				return nil, nil
@@ -352,17 +416,17 @@ func (s *libSolver) solve() (out map[string]Version, conflict []string, why stri
 		for _, d := range list {
 			d.from = from
 			deps[d.name] = append(slices.Clip(deps[d.name]), d)
-			fit, err := matches(d.name, deps[d.name], st.bad[d.name])
+			fit, err := matches(d.name, deps, st.bad[d.name])
 			if err != nil || why != "" {
 				return nil, nil, err
 			}
 			if len(fit) == 0 {
 				return nil, deps[d.name], nil
 			}
-			s.ask(d.name, fit[0], deps[d.name][0].from)
+			s.ask(d.name, fit[0], deps[d.name][0].asker())
 		}
 		for _, d := range list {
-			st.first[d.name] = deps[d.name][0].from
+			st.first[d.name] = deps[d.name][0].asker()
 		}
 		return deps, nil, nil
 	}
@@ -377,6 +441,7 @@ func (s *libSolver) solve() (out map[string]Version, conflict []string, why stri
 	first.deps = deps
 	states := []libState{first, first.clone()}
 	counts := map[string]int{}
+	promoted := map[string]bool{}
 	for range settleLimit / 2 { // the tools jump back that way for 1000 rounds or more
 		st := &states[len(states)-1]
 		held := func(name string) bool {
@@ -394,31 +459,35 @@ func (s *libSolver) solve() (out map[string]Version, conflict []string, why stri
 			return s.reached(st), nil, "", nil
 		}
 		if len(open) > 1 {
-			var caused []string
+			var caused, often []string
 			for name := range st.causes {
 				if _, ok := st.at[name]; !ok {
 					// The tools order packages of repeated conflicts first.
 					if counts[name]++; counts[name] >= 5 {
-						return nil, nil, "needs a full resolution: too many versions of " + name + " conflict", nil
+						promoted[name] = true
 					}
 				}
 			}
 			for _, name := range open {
 				if st.causes[name] {
 					caused = append(caused, name)
+				} else if promoted[name] {
+					often = append(often, name)
 				}
 			}
 			if slices.Contains(open, needPython.name) {
 				open = []string{needPython.name}
 			} else if len(caused) > 0 {
 				open = caused
+			} else if len(often) > 0 {
+				open = often
 			}
 		}
 		var next []libOpen
 		for _, name := range open {
-			o := libOpen{name: name, deps: st.deps[name]}
+			o := libOpen{name: name, deps: st.deps[name], promoted: promoted[name]}
 			if len(st.causes) > 0 && len(open) > 1 {
-				fit, err := matches(name, o.deps, st.bad[name])
+				fit, err := matches(name, st.deps, st.bad[name])
 				if err != nil || why != "" {
 					return nil, nil, why, err
 				}
@@ -442,7 +511,7 @@ func (s *libSolver) solve() (out map[string]Version, conflict []string, why stri
 			return 0
 		})
 		name := next[0].name
-		fit, err := matches(name, st.deps[name], st.bad[name])
+		fit, err := matches(name, st.deps, st.bad[name])
 		if err != nil || why != "" {
 			return nil, nil, why, err
 		}
@@ -504,7 +573,7 @@ func (s *libSolver) solve() (out map[string]Version, conflict []string, why stri
 
 // back goes back to the latest pin that has to do with causes and rules its
 // version out, or returns nil when there is none.
-func (s *libSolver) back(states []libState, causes []lockDep, matches func(string, []lockDep, map[string]bool) ([]Version, error)) ([]libState, error) {
+func (s *libSolver) back(states []libState, causes []lockDep, matches func(string, map[string][]lockDep, map[string]bool) ([]Version, error)) ([]libState, error) {
 	names := map[string]bool{}
 	for _, d := range causes {
 		names[d.name] = true
@@ -568,13 +637,13 @@ func (s *libSolver) back(states []libState, causes []lockDep, matches func(strin
 				continue
 			}
 			st.bad[n] = bad
-			fit, err := matches(n, st.deps[n], bad)
+			fit, err := matches(n, st.deps, bad)
 			if err != nil {
 				return nil, err
 			}
 			works = works && len(fit) > 0
 			if works && len(st.deps[n]) > 0 {
-				st.first[n] = st.deps[n][0].from
+				st.first[n] = st.deps[n][0].asker()
 				s.ask(n, fit[0], st.first[n])
 			}
 		}
@@ -606,6 +675,14 @@ func (s *libSolver) reached(st *libState) map[string]Version {
 		}
 	}
 	delete(out, needPython.name)
+	s.parents = map[string][]lockDep{}
+	for name := range out {
+		for _, d := range st.deps[name] {
+			if _, in := out[d.from]; in || d.from == "" {
+				s.parents[name] = append(s.parents[name], d)
+			}
+		}
+	}
 	return out
 }
 

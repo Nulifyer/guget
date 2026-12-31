@@ -5,7 +5,6 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
-	"strings"
 	"testing"
 
 	"github.com/nulifyer/guget/internal/ecosystem"
@@ -101,6 +100,33 @@ func replayFixedScenario(t *testing.T, tool, lockName string, sc lockScenario) {
 // replayFixedLock writes lockName from lock0 as sc's edit would and
 // checks it against want, or against sc.refuse.
 func replayFixedLock(t *testing.T, lockName string, sc lockScenario, lock0, want, toolErr []byte) {
+	change, held, ok, why, err := writeLockScenario(t, lockName, sc, lock0)
+	if sc.refuse != "" {
+		if ok || why != sc.refuse {
+			t.Fatalf("ok=%v why=%q err=%v, want refusal %q", ok, why, err, sc.refuse)
+		}
+		return
+	}
+	if err != nil || !ok {
+		t.Fatalf("ok=%v why=%q err=%v (tool: %s)", ok, why, err, toolErr)
+	}
+	if len(want) == 0 {
+		t.Fatalf("the tool refused but guget wrote: %s", toolErr)
+	}
+	got := lock0
+	if change.Path != "" {
+		got = change.After
+	}
+	want = []byte(rangedHash(t, lockName, sc, string(want)))
+	if string(got) != string(want) {
+		t.Errorf("held %v\n%s", held, lineDiff(string(want), string(got)))
+	}
+}
+
+// writeLockScenario is WriteLock's answer for sc's edit of a project locked
+// as lock0.
+func writeLockScenario(t *testing.T, lockName string, sc lockScenario, lock0 []byte) (edit.Change, []string, bool, string, error) {
+	t.Helper()
 	x := &lockIndex{stages: sc.stages[len(sc.stages)-1:]}
 	client := lockClient(t, x)
 	dir := filepath.Join(t.TempDir(), "demo")
@@ -130,31 +156,5 @@ func replayFixedLock(t *testing.T, lockName string, sc lockScenario, lock0, want
 		}
 		changes = append(changes, c)
 	}
-	change, held, ok, why, err := a.WriteLock(context.Background(), lockfile, changes, sc.moves)
-	if sc.refuse != "" {
-		if ok || why != sc.refuse {
-			t.Fatalf("ok=%v why=%q err=%v, want refusal %q", ok, why, err, sc.refuse)
-		}
-		return
-	}
-	if err != nil || !ok {
-		t.Fatalf("ok=%v why=%q err=%v (tool: %s)", ok, why, err, toolErr)
-	}
-	if len(want) == 0 {
-		t.Fatalf("the tool refused but guget wrote: %s", toolErr)
-	}
-	got := lock0
-	if change.Path != "" {
-		got = change.After
-	}
-	want = []byte(rangedHash(t, lockName, sc, string(want)))
-	if sc.differs[0] != "" {
-		if strings.Count(string(want), sc.differs[0]) != 1 || string(got) == string(want) {
-			t.Fatalf("the known difference %q is gone:\n%s", sc.differs, got)
-		}
-		want = []byte(strings.Replace(string(want), sc.differs[0], sc.differs[1], 1))
-	}
-	if string(got) != string(want) {
-		t.Errorf("held %v\n%s", held, lineDiff(string(want), string(got)))
-	}
+	return a.WriteLock(context.Background(), lockfile, changes, sc.moves)
 }

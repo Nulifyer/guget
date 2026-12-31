@@ -20,6 +20,11 @@ var estimateDiffers = map[string]string{
 	"poetry-1.1.15/add-a-leaf-dependency/outdated":                  "Poetry 1.1 takes yanked versions",
 	"pip-tools/*first-asker/*":                                      "pip-compile names a package that asked first, though its version lost",
 	"pip-tools/*asked-for-another-first/outdated":                   "pip-compile names a package that asked first, though its version lost",
+	"pip-tools/*brings-in-others/outdated":                          "guget's graph does not weigh which Pythons a version's wheels are for",
+	"pip-tools/*brought-in-others/no-lockfile":                      "guget's graph does not weigh which Pythons a version's wheels are for",
+	"pip-tools/pip-compile-add-with-a-marker/outdated":              "a compiled file is not called outdated for a requirement under a marker",
+	"pip-tools/pip-compile-marker-that-stops-to-hold/outdated":      "a compiled file is not called outdated for a requirement under a marker",
+	"pip-tools/pyproject-with-a-marker-in-an-extra/*":               "pip-compile lists an extra's requirement whatever its marker says",
 	"*/*stale-entry-with-a-newer-pre-release/outdated":              "guget's graph takes a pre-release when any range names one, as in <2.0a0, and the tools took the final release",
 }
 

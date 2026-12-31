@@ -290,12 +290,18 @@ func (x *lockIndex) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 // the host network reaches too.
 func serveLockIndex(t testing.TB, x *lockIndex) string {
 	t.Helper()
+	return serveHandler(t, x, x)
+}
+
+// serveHandler serves h on the loopback interface, at x's address.
+func serveHandler(t testing.TB, x *lockIndex, h http.Handler) string {
+	t.Helper()
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
 	}
 	x.base = "http://" + ln.Addr().String() + "/"
-	srv := &http.Server{Handler: x}
+	srv := &http.Server{Handler: h}
 	go srv.Serve(ln)
 	t.Cleanup(func() { srv.Close() })
 	return x.base
