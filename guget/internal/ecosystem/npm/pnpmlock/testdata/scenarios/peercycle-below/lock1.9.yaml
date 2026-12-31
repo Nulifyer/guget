@@ -1,0 +1,56 @@
+lockfileVersion: '9.0'
+
+settings:
+  autoInstallPeers: true
+  excludeLinksFromLockfile: false
+
+importers:
+
+  .:
+    dependencies:
+      ab:
+        specifier: 1.0.0
+        version: 1.0.0(ba@1.0.0)
+      ba:
+        specifier: 1.0.0
+        version: 1.0.0(ab@1.0.0)
+      n:
+        specifier: 1.0.0
+        version: 1.0.0
+
+packages:
+
+  ab@1.0.0:
+    resolution: {integrity: sha512-rIzyGFOT692yv6jkbdNQmZg3Rz3msn1GLnC8blNfChSfnWhfFtYKXv1AFKWu7ctUQsnmMWpWQWxqje3NNddp5Q==}
+    peerDependencies:
+      ba: '*'
+
+  ba@1.0.0:
+    resolution: {integrity: sha512-SiClYMrwE4FFsl0/V9EExnXTDbF0lTjbY3RStk/V6BF/XwUX+CoGGz7GbnN96sIbigDDkmkalDBpYQ82l+TAGg==}
+    peerDependencies:
+      ab: '*'
+
+  n@1.0.0:
+    resolution: {integrity: sha512-yTWDDpeVwbkQfXCojsBr3BNStLaGaWt4sTv+GfwGISVKkyrx/0OTq0BWGjBsbpDiBB3wvCx0ZubIdu8Bsi7T8A==}
+
+  tab@1.0.0:
+    resolution: {integrity: sha512-U/aZTApRv/t2CUByvBDrd/Fd8b5ozrLGjEsZP9qZ7lW/NLwia/IuSnr1DtKlePN85Kp4bzt74CFyCpc7caVG7A==}
+    peerDependencies:
+      ab: '*'
+
+snapshots:
+
+  ab@1.0.0(ba@1.0.0):
+    dependencies:
+      ba: 1.0.0(ab@1.0.0)
+      tab: 1.0.0(ab@1.0.0)
+
+  ba@1.0.0(ab@1.0.0):
+    dependencies:
+      ab: 1.0.0(ba@1.0.0)
+
+  n@1.0.0: {}
+
+  tab@1.0.0(ab@1.0.0):
+    dependencies:
+      ab: 1.0.0(ba@1.0.0)

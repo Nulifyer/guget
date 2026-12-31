@@ -109,7 +109,6 @@ func init() {
 		// Another version may fit better.
 		"optpeer-from-below":          {11, 12},
 		"optpeer-from-below-or-range": {11, 12},
-		"optpeer-ws-both-take":        {9, 10, 11, 12},
 	}
 	for i := range scenarios {
 		if m, ok := refused[scenarios[i].name]; ok {

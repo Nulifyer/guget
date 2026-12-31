@@ -26,7 +26,7 @@ func checkPeersOf(t *testing.T, path string) error {
 		sortImporters(lf, rootOrder)
 	}
 	major, _ := strconv.Atoi(strings.TrimPrefix(filepath.Ext(strings.TrimSuffix(path, ".yaml")), "."))
-	_, _, err = selfCheckPeers(lf, major)
+	_, _, err = selfCheckPeers(lf, Input{Major: major})
 	return err
 }
 
@@ -46,6 +46,10 @@ func TestPeerPassReproducesRecorded(t *testing.T) {
 			// Two packages of the project got another h for the same peer.
 			continue
 		}
+		if strings.Contains(f, "peercycle-ws-two") && strings.Contains(f, "lock1.") {
+			// Before 11.28.12 and 12.21.0 pnpm writes two packages under one name.
+			continue
+		}
 		err := checkPeersOf(t, f)
 		if err != nil && !strings.Contains(err.Error(), "to the workspace root") {
 			t.Errorf("%s: %v", f, err)
@@ -62,6 +66,10 @@ func TestPeerPassOnRealLockfiles(t *testing.T) {
 	}
 	files, _ := filepath.Glob(filepath.Join(dir, "*.yaml"))
 	for _, f := range files {
+		if strings.Contains(f, "peercycle-ws-two") && strings.Contains(f, "lock1.") {
+			// Before 11.28.12 and 12.21.0 pnpm writes two packages under one name.
+			continue
+		}
 		err := checkPeersOf(t, f)
 		switch {
 		case err == nil:

@@ -79,6 +79,12 @@ func (in Input) since(major int, release string) bool {
 	return !ok || int(v.Major) != major || npmsemver.Compare(v, npmsemver.MustParse(release)) >= 0
 }
 
+// namesCyclesLast reports whether pnpm names a cycle of peers once it has
+// resolved every project (nameCycles).
+func (in Input) namesCyclesLast() bool {
+	return in.since(11, "11.28.12") || in.since(12, "12.21.0")
+}
+
 // lightLock reports whether pnpm weighs the versions the lockfile has below
 // all others, as pnpm 11 does since 11.28.7; before, it weighs them highest.
 func (in Input) lightLock() bool {
@@ -435,7 +441,7 @@ func build(ctx context.Context, reg Registry, in Input) (*Result, error) {
 	}
 	// The builder works on the lockfile without its peers; the peer pass
 	// resolves them again at the end, as pnpm does.
-	unpeered, peers, err := selfCheckPeers(lf, in.Major)
+	unpeered, peers, err := selfCheckPeers(lf, in)
 	if err != nil {
 		return nil, err
 	}

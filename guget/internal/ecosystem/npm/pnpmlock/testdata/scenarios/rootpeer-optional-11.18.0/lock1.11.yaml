@@ -1,0 +1,68 @@
+lockfileVersion: '9.0'
+
+settings:
+  autoInstallPeers: true
+  excludeLinksFromLockfile: false
+
+importers:
+
+  .:
+    dependencies:
+      p:
+        specifier: 1.0.0
+        version: 1.0.0(r@2.0.0)
+      r:
+        specifier: 2.0.0
+        version: 2.0.0
+
+  packages/m:
+    dependencies:
+      r:
+        specifier: 1.0.0
+        version: 1.0.0
+      xo:
+        specifier: 1.0.0
+        version: 1.0.0(p@1.0.0(r@1.0.0))
+
+packages:
+
+  p@1.0.0:
+    resolution: {integrity: sha512-YFsQWX8a7NMbqaCG/gA1QSWT+QbAf/R5yxeZ7vMD/V5OQPfbk8LLmgPiDKB77y6j3dSrfeKpqUlZZKx10QnDpg==}
+    peerDependencies:
+      r: '*'
+
+  r@1.0.0:
+    resolution: {integrity: sha512-0jTRzV18dKNZ+YZ/je0aG/u76LlZ6kG8Yf4GGOm4hbs3d6lC8vM+yQBAi9b0/oW8K8QNx6hhCWd3qUEosUq2Zg==}
+
+  r@2.0.0:
+    resolution: {integrity: sha512-ldi8Sut9Z3HIVUhZQ1sPiUbdwR7RI1S2bObtlyQL6kBOtdufynASKvh8Jsne6eqXvoNYaV/qslozztm8WPBllg==}
+
+  xo@1.0.0:
+    resolution: {integrity: sha512-H1hMFYqQgLHy9ung8zYFBAqJNcVi3tfVLD0QogJX0iB13gyu0M1+JW05cRjD4a18B12S1CNxqmS+84ga2OtVQg==}
+    peerDependencies:
+      p: '*'
+      webpack: '>=1.11.0'
+    peerDependenciesMeta:
+      p:
+        optional: true
+      webpack:
+        optional: true
+
+snapshots:
+
+  p@1.0.0(r@1.0.0):
+    dependencies:
+      r: 1.0.0
+    optional: true
+
+  p@1.0.0(r@2.0.0):
+    dependencies:
+      r: 2.0.0
+
+  r@1.0.0: {}
+
+  r@2.0.0: {}
+
+  xo@1.0.0(p@1.0.0(r@1.0.0)):
+    optionalDependencies:
+      p: 1.0.0(r@1.0.0)

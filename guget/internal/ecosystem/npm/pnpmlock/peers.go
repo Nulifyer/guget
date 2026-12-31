@@ -270,6 +270,10 @@ type prov struct {
 	broken bool
 	// kid is set for a package's own dependency.
 	kid bool
+	// self is set where a package provides itself to those below it.
+	self bool
+	// fromRoot is set for the workspace root's in another project's scope.
+	fromRoot bool
 	// of is the missing peer it stands for, as a package's own dependency.
 	of *prov
 }
@@ -302,10 +306,9 @@ type variant struct {
 	// plain are the resolved peers pnpm names by name and version alone
 	// (see groupCycles).
 	plain map[string]bool
-	// waitsOnCycle is set when a provider of a peer below it is in a
-	// cycle among its siblings: whether pnpm names that peer by name and
-	// version alone depends on the order it finishes resolving them.
-	waitsOnCycle bool
+	// inCycle is set where it is in a cycle of peers among its siblings,
+	// outside where it is a dependency and is not.
+	inCycle, outside bool
 	// uses are the providers of its binding in each place it is reached;
 	// ownProv the providers of the peers it takes.
 	uses    []map[string]*prov
@@ -678,7 +681,7 @@ func (g *peerPass) resolve(v *variant, oldSnaps map[string]*Node) {
 	sc := map[string]*prov{}
 	for name, pr := range v.binding {
 		if pr == selfProv {
-			sc[name] = &prov{id: v.pkg.id, v: v}
+			sc[name] = &prov{id: v.pkg.id, v: v, self: true}
 			continue
 		}
 		sc[name] = pr
@@ -950,6 +953,9 @@ func (g *peerPass) groupCycles(aliases []string, provs []*prov, members []*varia
 	for i, pr := range provs {
 		if inCycle[i] {
 			pr.broken = true
+			members[i].inCycle = true
+		} else {
+			members[i].outside = true
 		}
 	}
 }
@@ -968,11 +974,12 @@ func (g *peerPass) plainPeers(v *variant) {
 			if pr == nil || pr == selfProv {
 				continue
 			}
-			if pr.broken || pr.of != nil && pr.of.broken {
+			if pr.self && pr.v.inCycle && pr.v.outside {
+				g.fail("pnpm names the peers of %s differently in different places", v.pkg.id)
+				return
+			}
+			if pr.broken || pr.of != nil && pr.of.broken || pr.self && pr.v.inCycle {
 				plain[name] = true
-				if v.ownProv[name] != pr {
-					v.waitsOnCycle = true
-				}
 			}
 		}
 		if i > 0 && !maps.Equal(plain, v.plain) {
@@ -1038,7 +1045,8 @@ type peerResult struct {
 // peers pnpm installed for each project, and first the pass without them;
 // old, when set, is the lockfile
 // read, whose dependency paths are followed alongside.
-func runPeers(u *Node, hoisted map[string]map[string][2]string, first *peerResult, old *Node, major int) (*peerResult, error) {
+func runPeers(u *Node, hoisted map[string]map[string][2]string, first *peerResult, old *Node, in Input) (*peerResult, error) {
+	major := in.Major
 	g, err := newPeerPass(u)
 	if err != nil {
 		return nil, err
@@ -1108,9 +1116,14 @@ func runPeers(u *Node, hoisted map[string]map[string][2]string, first *peerResul
 			// too (resolve-peers-from-workspace-root).
 			for name, pr := range root.root {
 				if pr.link != "" {
-					pr = &prov{link: pr.link, target: pr.target, rootLink: true, in: p.root}
+					p.root[name] = &prov{link: pr.link, target: pr.target, rootLink: true, in: p.root}
+					continue
 				}
-				p.root[name] = pr
+				// It installs one for the project, which takes its own peers
+				// from the project.
+				own := *pr
+				own.in, own.fromRoot, own.v = p.root, true, nil
+				p.root[name] = &own
 			}
 		}
 		if err := build(p); err != nil {
@@ -1125,27 +1138,39 @@ func runPeers(u *Node, hoisted map[string]map[string][2]string, first *peerResul
 			}
 			g.resolve(g.resolveProv(pr), oldSnaps)
 		}
-		var aliases, hoistedNames []string
-		var members, hoistedMembers []*variant
-		var provs, hoistedProvs []*prov
+		var own, installed siblings
 		for _, alias := range p.deps {
 			if pr := p.root[alias]; pr.link == "" {
-				aliases = append(aliases, alias)
-				members = append(members, pr.v)
-				provs = append(provs, pr)
+				own.add(alias, pr)
 			}
 		}
 		for _, name := range slices.Sorted(maps.Keys(p.hoisted)) {
 			g.resolve(g.resolveProv(p.root[name]), oldSnaps)
-			hoistedNames = append(hoistedNames, name)
-			hoistedMembers = append(hoistedMembers, p.root[name].v)
-			hoistedProvs = append(hoistedProvs, p.root[name])
+			installed.add(name, p.root[name])
+		}
+		for more := true; more && g.err == nil; {
+			more = false
+			for _, name := range slices.Sorted(maps.Keys(p.root)) {
+				if pr := p.root[name]; pr.fromRoot && pr.v != nil && !slices.Contains(installed.aliases, name) {
+					g.resolve(pr.v, oldSnaps)
+					installed.add(name, pr)
+					more = true
+				}
+			}
 		}
 		if g.err != nil {
 			return nil, g.err
 		}
-		g.groupCycles(aliases, provs, members, nil)
-		g.groupCycles(hoistedNames, hoistedProvs, hoistedMembers, nil)
+		if in.since(11, "11.11.0") || major == 12 {
+			// pnpm resolves those it installs after the project's own.
+			g.groupCycles(own.aliases, own.provs, own.members, nil)
+			g.groupCycles(installed.aliases, installed.provs, installed.members, nil)
+			own.join(installed)
+			own = own.unbroken()
+		} else {
+			own.join(installed)
+		}
+		g.groupCycles(own.aliases, own.provs, own.members, nil)
 		if g.err != nil {
 			return nil, g.err
 		}
@@ -1187,6 +1212,34 @@ func runPeers(u *Node, hoisted map[string]map[string][2]string, first *peerResul
 	return res, nil
 }
 
+// siblings are packages pnpm resolves the peers of together.
+type siblings struct {
+	aliases []string
+	provs   []*prov
+	members []*variant
+}
+
+func (s *siblings) add(alias string, pr *prov) {
+	s.aliases, s.provs, s.members = append(s.aliases, alias), append(s.provs, pr), append(s.members, pr.v)
+}
+
+func (s *siblings) join(o siblings) {
+	for i, alias := range o.aliases {
+		s.add(alias, o.provs[i])
+	}
+}
+
+// unbroken are those in no cycle found yet.
+func (s siblings) unbroken() siblings {
+	var out siblings
+	for i, alias := range s.aliases {
+		if !s.provs[i].broken {
+			out.add(alias, s.provs[i])
+		}
+	}
+	return out
+}
+
 // reachable are the variants project p reaches, in a fixed order.
 func (r *peerResult) reachable(p *peerProject) []*variant {
 	var out []*variant
@@ -1218,7 +1271,7 @@ func (r *peerResult) reachable(p *peerProject) []*variant {
 
 // lockfile writes u again with the peers resolved: importers refer to
 // dependency paths, and every variant reached has a snapshot.
-func (r *peerResult) lockfile(u *Node) (*Node, error) {
+func (r *peerResult) lockfile(u *Node, in Input) (*Node, error) {
 	g := r.g
 	out := u.Clone()
 	newSnaps := NewMap()
@@ -1228,8 +1281,14 @@ func (r *peerResult) lockfile(u *Node) (*Node, error) {
 	for _, p := range r.projects {
 		all = append(all, r.reachable(p)...)
 	}
-	for _, v := range all {
-		g.plainPeers(v)
+	if in.namesCyclesLast() {
+		seen := map[*variant]bool{}
+		all = slices.DeleteFunc(all, func(v *variant) bool { was := seen[v]; seen[v] = true; return was })
+		g.nameCycles(all)
+	} else {
+		for _, v := range all {
+			g.plainPeers(v)
+		}
 	}
 	if g.err != nil {
 		return nil, g.err
@@ -1399,8 +1458,8 @@ func dedupable(snaps map[string]*Node, dps []string) bool {
 // the lockfile read: where a package's required peer has no provider in
 // its tree, the snapshot names the package pnpm installed for it. It also
 // returns the pass that found them, run without any.
-func hoistedPeers(old, u *Node, major int) (map[string]map[string][2]string, *peerResult, error) {
-	res, err := runPeers(u, nil, nil, old, major)
+func hoistedPeers(old, u *Node, in Input) (map[string]map[string][2]string, *peerResult, error) {
+	res, err := runPeers(u, nil, nil, old, in)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -1461,7 +1520,7 @@ type oldPeers struct {
 // the writer leaves it to pnpm when the pass does not give it back as it
 // is. It returns the lockfile without its peers, which the builder works
 // on, and what it read of them.
-func selfCheckPeers(lf *Node, major int) (*Node, *oldPeers, error) {
+func selfCheckPeers(lf *Node, in Input) (*Node, *oldPeers, error) {
 	snaps := lf.Get("snapshots")
 	for i, id := range snaps.KeyList() {
 		for _, sec := range []string{"dependencies", "optionalDependencies"} {
@@ -1478,15 +1537,15 @@ func selfCheckPeers(lf *Node, major int) (*Node, *oldPeers, error) {
 	if err != nil {
 		return nil, nil, err
 	}
-	hoisted, first, err := hoistedPeers(lf, u, major)
+	hoisted, first, err := hoistedPeers(lf, u, in)
 	if err != nil {
 		return nil, nil, err
 	}
-	res, err := runPeers(u, hoisted, first, nil, major)
+	res, err := runPeers(u, hoisted, first, nil, in)
 	if err != nil {
 		return nil, nil, err
 	}
-	again, err := res.lockfile(u)
+	again, err := res.lockfile(u, in)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -1507,7 +1566,7 @@ var errHoists = unsupported("pnpm installs other missing peers")
 // peerLockfile resolves the peers of out, the builder's lockfile without
 // peers, as pnpm does once it has resolved every package.
 func (b *builder) peerLockfile(out *Node) (*Node, error) {
-	first, err := runPeers(out, nil, nil, b.peers.lf, b.in.Major)
+	first, err := runPeers(out, nil, nil, b.peers.lf, b.in)
 	if err != nil {
 		return nil, err
 	}
@@ -1558,7 +1617,7 @@ func (b *builder) peerLockfile(out *Node) (*Node, error) {
 		b.hoists = visit
 		return nil, errHoists
 	}
-	res, err := runPeers(out, hoisted, first, b.peers.lf, b.in.Major)
+	res, err := runPeers(out, hoisted, first, b.peers.lf, b.in)
 	if err != nil {
 		return nil, err
 	}
@@ -1580,20 +1639,12 @@ func (b *builder) peerLockfile(out *Node) (*Node, error) {
 	if err := b.checkStrict(res); err != nil {
 		return nil, err
 	}
-	final, err := res.lockfile(out)
+	final, err := res.lockfile(out, b.in)
 	if err != nil {
 		return nil, err
 	}
 	if err := b.checkPinned(res); err != nil {
 		return nil, err
-	}
-	oldSnaps := index(b.peers.lf.Get("snapshots"))
-	for _, p := range res.projects {
-		for _, v := range res.reachable(p) {
-			if v.waitsOnCycle && oldSnaps[v.depPath] == nil {
-				return nil, unsupported("pnpm names the peers of %s by the order it resolves a cycle of peers", v.pkg.id)
-			}
-		}
 	}
 	b.peerEdges(res, final)
 	for id, m := range hoisted {
@@ -1805,7 +1856,7 @@ func (b *builder) picksOptional() bool {
 // hoistOptional adds to hoisted what pnpm installs for the optional peers
 // open: a version it has already for another package, or none.
 func (b *builder) hoistOptional(out *Node, first *peerResult, hoisted map[string]map[string][2]string, open map[string][]string) error {
-	res, err := runPeers(out, hoisted, first, b.peers.lf, b.in.Major)
+	res, err := runPeers(out, hoisted, first, b.peers.lf, b.in)
 	if err != nil {
 		return err
 	}
@@ -2115,7 +2166,7 @@ func (b *builder) checkOptional(out *Node, first, res *peerResult) error {
 		fromRoot := map[string][]string{}
 		for _, v := range res.reachable(p) {
 			for name, pr := range v.ownProv {
-				if p.id != "." && v.ownOptional[name] && pr == res.root[name] && pr.link == "" {
+				if p.id != "." && v.ownOptional[name] && pr.fromRoot {
 					fromRoot[name] = append(fromRoot[name], v.pkg.taken[name].rng)
 				}
 			}
@@ -2309,6 +2360,10 @@ func (b *builder) checkPinned(res *peerResult) error {
 		v := u.v
 		s := oldSnaps[v.old]
 		if s == nil || v.depPath == v.old || pkgID(v.old) != v.pkg.id {
+			continue
+		}
+		if pr := u.p.root[v.pkg.name]; pr != nil && pr.fromRoot && pr.v == v && oldSnaps[v.depPath] != nil {
+			// old is the root's, and the project had this one.
 			continue
 		}
 		for _, name := range v.pkg.takenNames {
