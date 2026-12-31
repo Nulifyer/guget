@@ -333,9 +333,9 @@ func moreScenarios() []scenario {
 			name:     "late-deprecation-remove",
 			registry: lateRegistry,
 			files:    map[string]string{"package.json": app(`"a":"^1.0.0","c":"^1.0.0","z":"^1.0.0","zp":"^1.0.0"`)},
-			after:    map[string]string{"package.json": app(`"a":"^1.0.0","z":"^1.0.0","zp":"^1.0.0"`)},
-			// pnpm 11 does not always read deprecations again here.
-			refused: []int{11},
+			// pnpm 11 and 12 edit the lockfile in place, and read no
+			// deprecations.
+			after: map[string]string{"package.json": app(`"a":"^1.0.0","z":"^1.0.0","zp":"^1.0.0"`)},
 		},
 		{
 			name:     "late-deprecation-install",

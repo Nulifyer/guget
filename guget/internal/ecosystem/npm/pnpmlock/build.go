@@ -390,11 +390,29 @@ func build(ctx context.Context, reg Registry, in Input) (*Result, error) {
 	if settings.Len() != 2 {
 		return nil, unsupported("its settings are not pnpm's defaults")
 	}
+	projects, err := readProjects(lf, in)
+	if err != nil {
+		return nil, err
+	}
+	if in.Major >= 12 || in.since1129() {
+		if out := inPlace(lf, in, projects); out != nil {
+			data, err := Write(out)
+			if err != nil {
+				return nil, err
+			}
+			return &Result{Lockfile: data, Changed: string(data) != string(in.Lockfile)}, nil
+		}
+	}
 	// The builder works on the lockfile without its peers; the peer pass
 	// resolves them again at the end, as pnpm does.
 	unpeered, peers, err := selfCheckPeers(lf, in.Major)
 	if err != nil {
 		return nil, err
+	}
+	for _, p := range projects {
+		if im := unpeered.Get("importers").Get(p.id); im != nil {
+			p.old = im
+		}
 	}
 	b := &builder{
 		ctx: ctx, reg: reg, in: in, lf: unpeered, peers: peers,
@@ -413,13 +431,13 @@ func build(ctx context.Context, reg Registry, in Input) (*Result, error) {
 	}
 	defer b.ahead.Wait()
 	b.hoists = peers.hoisted
-	out, err := b.build()
+	out, err := b.build(projects)
 	if err != nil {
 		return nil, err
 	}
 	final, err := b.peerLockfile(out)
 	if errors.Is(err, errHoists) {
-		if out, err = b.build(); err != nil {
+		if out, err = b.build(projects); err != nil {
 			return nil, err
 		}
 		final, err = b.peerLockfile(out)
@@ -467,11 +485,13 @@ func projectLabel(id string) string {
 	return id
 }
 
-func (b *builder) build() (*Node, error) {
-	importers := b.lf.Get("importers")
+// readProjects reads the projects of in, and says what of them is left to
+// pnpm.
+func readProjects(lf *Node, in Input) ([]*project, error) {
+	importers := lf.Get("importers")
 	var projects []*project
 	seen := map[string]bool{}
-	for _, p := range b.in.Projects {
+	for _, p := range in.Projects {
 		m := &manifest{}
 		if err := json.Unmarshal(p.Manifest, m); err != nil {
 			return nil, fmt.Errorf("%s: %w", path.Join(p.Dir, "package.json"), err)
@@ -499,7 +519,7 @@ func (b *builder) build() (*Node, error) {
 		projects = append(projects, &project{id: p.Dir, m: m, old: old})
 		seen[p.Dir] = true
 	}
-	if b.in.LinkWorkspace {
+	if in.LinkWorkspace {
 		names := map[string]bool{}
 		for _, p := range projects {
 			if p.m.Name != "" {
@@ -529,7 +549,10 @@ func (b *builder) build() (*Node, error) {
 		}
 	}
 	sort.Slice(projects, func(i, j int) bool { return projects[i].id < projects[j].id })
+	return projects, nil
+}
 
+func (b *builder) build(projects []*project) (*Node, error) {
 	b.static = b.staticPrefs(projects)
 	b.own, b.ids = map[string]map[string]*prefs{}, nil
 	for _, p := range projects {

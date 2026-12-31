@@ -61,19 +61,16 @@ func init() {
 			name:     "libc-late-add-locked",
 			registry: natRegistry(0, true),
 			files:    map[string]string{"package.json": app(`"a":"^1.0.0","nat":"^1.0.0"`)},
-			after:    map[string]string{"package.json": app(`"a":"^1.0.0","b":"^1.1.0","nat":"^1.0.0"`)},
-			// pnpm 11 does not always read libc again here.
-			refused: []int{11},
+			// pnpm 11 and 12 edit the lockfile in place, and read no libc.
+			after: map[string]string{"package.json": app(`"a":"^1.0.0","b":"^1.1.0","nat":"^1.0.0"`)},
 		},
 		scenario{
 			name:     "late-deprecation-add-locked",
 			registry: lateRegistry,
 			files:    map[string]string{"package.json": app(`"a":"^1.0.0","zp":"^1.0.0"`)},
-			after:    map[string]string{"package.json": app(`"a":"^1.0.0","zp":"^1.0.0","zt":"^1.0.0"`)},
-			// pnpm 11 does not always read deprecations again here.
-			// pnpm 12 reuses zt through zp and resolves it afresh as a
-			// project's own.
-			refused: []int{11, 12},
+			// pnpm 11 and 12 edit the lockfile in place, and read no
+			// deprecations.
+			after: map[string]string{"package.json": app(`"a":"^1.0.0","zp":"^1.0.0","zt":"^1.0.0"`)},
 		},
 		scenario{
 			name:     "peer-reached-again",

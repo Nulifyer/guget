@@ -10,9 +10,9 @@ import (
 // from the registry, so a package deprecated (or no longer deprecated)
 // since the lockfile was written changes too. pnpm 10 does so on every
 // change; pnpm 11 when it resolves a project's own dependency to a
-// version the lockfile does not have yet, and not always when only
-// removals or overrides change, or a dependency is added at a version the
-// lockfile already has, which is refused when it matters.
+// version the lockfile does not have yet. It reads none when it edits the
+// lockfile in place (inplace.go), and not always where it resolves only
+// versions the lockfile has, which is refused when it matters.
 
 // resolvesDirect reports whether a project's own dependency is added or
 // changes its spec, section or version, and takes a version the lockfile

@@ -163,6 +163,7 @@ func TestWritePnpmLockSettingsAtDefaults(t *testing.T) {
 		{"pnpm-workspace.yaml", "packages:\n  - .\nautoInstallPeers: true\nignoreWorkspaceRootCheck: true\nlinkWorkspacePackages: true\n", ""},
 		{"pnpm-workspace.yaml", "packages:\n  - .\nautoInstallPeers: false\n", "pnpm-workspace.yaml sets autoInstallPeers"},
 		{"pnpm-workspace.yaml", "packages:\n  - .\nlinkWorkspacePackages: deep\n", "pnpm-workspace.yaml sets linkWorkspacePackages"},
+		{"pnpm-workspace.yaml", "packages:\n  - .\npreferFrozenLockfile: false\n", ""},
 	}
 	for _, c := range cases {
 		dir := pnpmProject(t)
@@ -174,6 +175,20 @@ func TestWritePnpmLockSettingsAtDefaults(t *testing.T) {
 			[]ecosystem.LockMove{{Name: "left-pad", Version: "1.1.0"}})
 		if err != nil || ok != (c.why == "") || why != c.why {
 			t.Errorf("%s %q: ok %v, why %q, err %v; want why %q", c.file, c.content, ok, why, err, c.why)
+		}
+	}
+}
+
+// Only pnpm 11 and later edit the lockfile without resolving it, which
+// preferFrozenLockfile turns off.
+func TestPnpmLockSettingPreferFrozen(t *testing.T) {
+	for _, c := range []struct {
+		major int
+		value string
+		want  bool
+	}{{10, "false", true}, {11, "false", false}, {12, "false", false}, {11, "true", true}} {
+		if got := pnpmLockSetting("prefer-frozen-lockfile", c.value, &pnpmlock.Input{Major: c.major}); got != c.want {
+			t.Errorf("pnpm %d with %s: %v, want %v", c.major, c.value, got, c.want)
 		}
 	}
 }

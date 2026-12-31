@@ -27,6 +27,7 @@ var pnpmLockSettings = []string{
 	"inject-workspace-packages", "link-workspace-packages", "prefer-workspace-packages",
 	"shared-workspace-lockfile", "lockfile", "pnpmfile", "global-pnpmfile",
 	"resolve-peers-from-workspace-root", "trust-policy", "ignored-optional-dependencies",
+	"prefer-frozen-lockfile",
 }
 
 // pnpmLockDefaults are pnpm's defaults for the settings above: one set to
@@ -37,7 +38,7 @@ var pnpmLockDefaults = map[string]string{
 	"lockfile-include-tarball-url": "false", "peers-suffix-max-length": "1000",
 	"inject-workspace-packages": "false", "link-workspace-packages": "false",
 	"prefer-workspace-packages": "false", "shared-workspace-lockfile": "true", "lockfile": "true",
-	"resolve-peers-from-workspace-root": "true",
+	"resolve-peers-from-workspace-root": "true", "prefer-frozen-lockfile": "true",
 }
 
 // pnpmLinkSettings link a project's dependency on a workspace project's
@@ -49,6 +50,10 @@ var pnpmLinkSettings = []string{"link-workspace-packages", "prefer-workspace-pac
 // kebab case) at value.
 func pnpmLockSetting(key, value string, in *pnpmlock.Input) bool {
 	if value == pnpmLockDefaults[key] {
+		return true
+	}
+	if key == "prefer-frozen-lockfile" && in.Major < 11 {
+		// Only pnpm 11 and later edit the lockfile without resolving it.
 		return true
 	}
 	if value == "true" && slices.Contains(pnpmLinkSettings, key) {

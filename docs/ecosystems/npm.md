@@ -672,7 +672,11 @@ pnpm. It follows `catalog:` entries and plain overrides
 (`name: version`) in `pnpm-workspace.yaml`, or `pnpm.overrides` in
 `package.json` under pnpm 10. Like pnpm, it also updates other packages'
 deprecation notices from the registry, and their `libc`, which pnpm
-records from 10.28.2 on for packages it reaches as optional. It resolves
+records from 10.28.2 on for packages it reaches as optional. When versions
+already in the lockfile serve everything an edit adds or changes, pnpm 11.29
+and later and pnpm 12 change only the project's entries and drop what nothing
+uses. The other packages keep their versions and deprecation notices, and
+Guget keeps them too. It resolves
 peer dependencies as pnpm does: suffixes such as `pp@1.0.0(react@18.2.0)`,
 nested and optional peers, peers from the workspace root or a workspace
 project, peer cycles, and missing peers pnpm installs from a version already
@@ -722,11 +726,12 @@ restore when:
 - the workspace has a `.pnpmfile.cjs`, `patchedDependencies`,
   `packageExtensions`,
   `resolutions`, a setting off its default that changes the lockfile (such
-  as `auto-install-peers=false`, `dedupe-peers`, `trustPolicy`, or
+  as `auto-install-peers=false`, `dedupe-peers`, `trustPolicy`,
+  `prefer-frozen-lockfile=false` under pnpm 11 and 12, or
   `supportedArchitectures.libc`), `minimumReleaseAgeExcludePrune` that
   would prune an entry;
-- under pnpm 11, only removals or overrides change, or a dependency is added
-  at a version the lockfile has, and a package's deprecation or `libc`
+- under pnpm 11, the edit makes pnpm resolve again but brings no new version
+  of a project's own dependency, and a package's deprecation or `libc`
   changed since the lockfile was written;
 - under pnpm 12, a catalog or override changes, or a package is both kept
   and resolved again, and its deprecation or `libc` changed since; a
