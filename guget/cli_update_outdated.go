@@ -220,8 +220,9 @@ func (r *cliRuntime) runUpdateOutdated(ctx context.Context, inv *cliInvocation, 
 	}
 	fail := func(p *outdatedPackage, code ExitCode, failure string) {
 		failed++
-		warning := fmt.Sprintf("%s (%s) left unchanged: %s", p.name, p.ecosystem, failure)
+		warning := p.up.staysNote(p.name, failure)
 		doc.Warnings = append(doc.Warnings, logging.RedactCredentials(warning))
+		r.emitWarnings([]string{warning})
 		if firstFailure == "" {
 			firstFailure, firstCode = warning, code
 		}

@@ -132,7 +132,7 @@ func TestPackagesConfigBulkSkipsWhatItCannotWrite(t *testing.T) {
 	if code != ExitPartial || !strings.Contains(text, `"A.Needs" version="1.0.0"`) || !strings.Contains(text, `"B.Build" version="1.0.0"`) || !strings.Contains(text, `"C.Lib" version="2.0.0"`) {
 		t.Errorf("code %d\n%s%s\n%s", code, stdout, stderr, text)
 	}
-	if strings.Count(stderr, "B.Build 2.0.0 has build imports") != 1 || strings.Count(stderr, "A.Needs 2.0.0 needs B.Build") != 1 {
+	if strings.Count(stderr, "warning: B.Build stays at 1.0.0: B.Build 2.0.0 has build imports") != 1 || strings.Count(stderr, "warning: A.Needs stays at 1.0.0: ") != 1 {
 		t.Errorf("stderr:\n%s", stderr)
 	}
 }

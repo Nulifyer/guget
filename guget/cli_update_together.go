@@ -41,16 +41,14 @@ func (r *cliRuntime) updateTogether(ctx context.Context, inv *cliInvocation, doc
 		return done, ExitInterrupted, ""
 	}
 
-	// A package's own failure is not the run's.
-	own := *inv
 	ups := make([]ecoUpdate, len(packages))
 	warnings := make([][]string, len(packages))
 	refused := make([]ExitCode, len(packages))
 	reasons := make([]string, len(packages))
-	refuse := func(i int, code ExitCode) { refused[i], reasons[i] = code, own.failure }
+	refuse := func(i int, reason string) { refused[i], reasons[i] = ExitRefused, reason }
 	for i, p := range packages {
 		if refusal := p.up.holdRefusal(func(path string) string { return relOrAbs(doc.Workspace, show(path)) }); refusal != "" {
-			refuse(i, own.fail(ExitRefused, "edit refused: %s", refusal))
+			refuse(i, refusal)
 			continue
 		}
 		ups[i] = p.up
@@ -73,7 +71,7 @@ func (r *cliRuntime) updateTogether(ctx context.Context, inv *cliInvocation, doc
 
 	for i, p := range packages {
 		if reason, ok := batch.refused[i]; ok && refused[i] == ExitSuccess && !batch.saved(i) && ctx.Err() == nil {
-			refuse(i, own.fail(ExitRefused, "edit refused: %s", reason))
+			refuse(i, reason)
 		}
 		if refused[i] != ExitSuccess {
 			fail(p, refused[i], reasons[i])

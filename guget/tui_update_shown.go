@@ -547,7 +547,7 @@ func (m *App) handleShownWritten(msg shownWrittenMsg) ui.Effect {
 		if reason, ok := msg.refused[i]; ok {
 			it.ended = true
 			s.refused = addProblem(s.refused, reason, it.name)
-			s.action.Note(logging.LevelWarn, it.name+" not updated: "+reason)
+			s.action.Note(logging.LevelWarn, it.up.staysNote(it.name, reason))
 		} else if reason, ok := msg.failed[i]; ok {
 			// One saved in some projects counts as updated too.
 			it.ended = !msg.saved(i)
