@@ -461,14 +461,31 @@ func kebabToCamel(s string) string {
 // pnpmRegistry is pnpmlock's Registry over lockRegistry.
 type pnpmRegistry struct{ lr *lockRegistry }
 
+// Packument hides the versions the release-age gate holds back. Where the
+// document changed since, pnpm holds back a version with no publish time
+// too.
 func (r *pnpmRegistry) Packument(ctx context.Context, name string) (*pnpmlock.Packument, error) {
-	doc, err := r.lr.Packument(ctx, name)
-	if err != nil {
+	if err := validatePackageName(name); err != nil {
 		return nil, err
 	}
+	gate, now := r.lr.cfg.gateFor(name), timeNow()
+	doc, err := r.lr.c.packument(ctx, r.lr.cfg, r.lr.cfg.registryFor(name), name, gate != nil)
+	if err != nil {
+		return nil, fmt.Errorf("%s: %w", name, err)
+	}
+	allowed := gateFilter(doc, name, gate, now)
+	timed := gate != nil && len(doc.Time) > 0
+	if modified := doc.publishTime("modified"); timed && !modified.IsZero() {
+		timed = now.Sub(modified) < gate.min
+	}
 	out := &pnpmlock.Packument{DistTags: doc.DistTags}
-	for _, v := range doc.Versions {
-		out.Versions = append(out.Versions, pnpmlock.PackumentVersion{Version: v.Version, Deprecated: v.Deprecated, Hidden: v.Hidden})
+	for v, meta := range doc.Versions {
+		pv := pnpmlock.PackumentVersion{Version: v, Deprecated: meta.isDeprecated(), Hidden: !allowed(v)}
+		pv.Undeprecated = !pv.Deprecated && len(meta.Deprecated) > 0 && string(meta.Deprecated) != "null"
+		if timed && doc.publishTime(v).IsZero() && !gate.exempt(name, v) {
+			pv.Hidden = true
+		}
+		out.Versions = append(out.Versions, pv)
 	}
 	return out, nil
 }

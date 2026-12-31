@@ -682,7 +682,9 @@ Guget keeps them too. It resolves
 peer dependencies as pnpm does: suffixes such as `pp@1.0.0(react@18.2.0)`,
 nested and optional peers, peers from the workspace root or a workspace
 project, peer cycles, and missing peers pnpm installs from a version already
-in the tree. pnpm adds dependencies and peers to some packages that leave them
+in the tree. A release-age gate counts for every package it resolves, and a tag
+that names a version held back stands for the older one pnpm takes. pnpm 11 and
+12 hold versions back for a day unless a setting says otherwise. pnpm adds dependencies and peers to some packages that leave them
 out of their own manifest, such as `supports-color` to `debug`. Guget adds the
 same ones the project's pnpm does. `ignoreCompatibilityDb: true` turns that
 off, and so does `ignore-compatibility-db=true` in `.npmrc` under pnpm 9
@@ -693,8 +695,10 @@ restore when:
 
 - its lockfile version is not 9.0, or the project pins pnpm 8 or earlier,
   13 or later, or pnpm 12 before 12.15.0;
-- a release-age gate holds back the latest version of a package pnpm has to
-  resolve, which pnpm 11 and 12 do for a day unless a setting says otherwise;
+- a release-age gate holds back every version a range allows, because pnpm 11
+  and 12 then take a new one and list it in `minimumReleaseAgeExclude`;
+- a release-age gate holds back a tag's version, and which older version pnpm
+  takes for it depends on a deprecation that was taken back;
 - under pnpm 9, `pnpm-workspace.yaml` sets `overrides` or
   `minimumReleaseAge`, which pnpm 9 does not read, or a catalog is used
   before pnpm 9.5.0;

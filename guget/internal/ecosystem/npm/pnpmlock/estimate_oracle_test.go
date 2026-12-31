@@ -27,6 +27,7 @@ func TestEstimateMatchesPnpm(t *testing.T) {
 		"peer-missing-optional-narrows/*/outdated":                    "the estimate does not narrow a required peer by an optional one",
 		"peer-optional-root-or-below/*/outdated":                      "the estimate takes the workspace root's version for an optional peer",
 		"peer-optional-out-of-range/*/outdated":                       "the estimate does not narrow a required peer by an optional one",
+		"young-*/*/outdated":                                          "the estimate reads a tag the release-age gate holds back, and an empty deprecation, otherwise than pnpm",
 		"older-*/*/outdated":                                          "the estimate weighs versions, peers and in-place edits as the newest release of a major does, or keeps what the lockfile has",
 		"peer-optional-from-root-gone/*/no-lockfile":                  "the estimate does not give a member an optional peer pnpm installed for the workspace root",
 		"compat-*/*/*":                                                compat,

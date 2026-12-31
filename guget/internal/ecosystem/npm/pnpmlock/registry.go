@@ -25,11 +25,13 @@ type Packument struct {
 }
 
 // PackumentVersion is one published version. Hidden is a version a
-// release-age gate holds back.
+// release-age gate holds back, Undeprecated one whose deprecation was taken
+// back: its message is there and empty.
 type PackumentVersion struct {
-	Version    string
-	Deprecated bool
-	Hidden     bool
+	Version      string
+	Deprecated   bool
+	Undeprecated bool
+	Hidden       bool
 }
 
 // Manifest is the part of one version's manifest pnpm records.

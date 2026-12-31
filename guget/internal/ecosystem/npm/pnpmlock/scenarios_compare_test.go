@@ -99,7 +99,7 @@ func TestScenariosUnchanged(t *testing.T) {
 				if err != nil {
 					t.Skipf("not recorded: %v", err)
 				}
-				reg := newFakeRegistry("http://registry.test/", sc.registry...)
+				reg := sc.registryAt(major)
 				res, err := Build(context.Background(), reg, input(t, lock, sc.filesAt(sc.files, major), nil, major, sc.pnpmVersion(major)))
 				if errors.Is(err, ErrUnsupported) {
 					t.Skipf("refused: %v", err)
@@ -125,7 +125,7 @@ func TestScenariosMatchPnpm(t *testing.T) {
 				if err != nil {
 					t.Skipf("not recorded: %v", err)
 				}
-				reg := newFakeRegistry("http://registry.test/", sc.registry...)
+				reg := sc.registryAt(major)
 				reg.stage = 1
 				files := stage1Files(t, sc, major)
 				in := input(t, lock, files, sc.pins, major, sc.pnpmVersion(major))
@@ -194,7 +194,7 @@ func TestRefusalNamesTheRootProject(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	reg := newFakeRegistry("http://registry.test/", sc.registry...)
+	reg := sc.registryAt(major)
 	reg.stage = 1
 	_, err = Build(context.Background(), reg, input(t, lock, sc.after, sc.pins, major, sc.pnpmVersion(major)))
 	if !errors.Is(err, ErrUnsupported) || !strings.Contains(err.Error(), "for package.json's missing peer") {
@@ -211,7 +211,7 @@ func TestRebuiltNamesTheOldEntries(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		reg := newFakeRegistry("http://registry.test/", sc.registry...)
+		reg := sc.registryAt(major)
 		reg.stage = 1
 		res, err := Build(context.Background(), reg, input(t, lock, stage1Files(t, sc, major), sc.pins, major, sc.pnpmVersion(major)))
 		if err != nil {

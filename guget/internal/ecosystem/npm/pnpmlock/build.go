@@ -7,6 +7,7 @@
 package pnpmlock
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -845,64 +846,90 @@ func (b *builder) pick(name, spec string, p *prefs) (string, error) {
 			continue
 		}
 		versions = append(versions, v.Version)
-		deprecated[v.Version] = v.Deprecated
+		// pnpm 12 reads an empty message as a deprecation.
+		deprecated[v.Version] = v.Deprecated || v.Undeprecated && b.in.Major > 11
 	}
 	exists := func(v string) bool { _, ok := deprecated[v]; return ok }
-	latest := doc.DistTags["latest"]
-	if latest != "" && !exists(latest) {
-		for _, v := range doc.Versions {
-			if v.Version == latest && v.Hidden {
-				return "", unsupported("the release-age gate holds back %s's latest version", name)
-			}
+	// held is set when the gate holds back a version spec allows, which pnpm
+	// takes where nothing older fits, naming it in minimumReleaseAgeExclude.
+	held := slices.ContainsFunc(doc.Versions, func(v PackumentVersion) bool {
+		return v.Hidden && (kind == kindVersion && v.Version == normalized || kind == kindRange && satisfies(v.Version, normalized))
+	})
+	none := func(format string, args ...any) error {
+		if held {
+			return unsupported("the release-age gate holds back every version of %s that %s allows", name, spec)
 		}
+		return unsupported(format, args...)
+	}
+	latest, err := b.tagged(doc, name, "latest")
+	if err != nil {
+		return "", err
 	}
 	switch kind {
 	case kindVersion:
 		if !exists(normalized) {
-			return "", unsupported("%s has no version %s", name, normalized)
+			return "", none("%s has no version %s", name, normalized)
 		}
 		return normalized, nil
 	case kindTag:
-		v := doc.DistTags[spec]
+		v, err := b.tagged(doc, name, spec)
+		if err != nil {
+			return "", err
+		}
 		if v == "" || !exists(v) {
 			return "", unsupported("%s has no %s version", name, spec)
 		}
 		return v, nil
 	}
+	// live is the pick from versions instead of a deprecated best one.
+	live := func(best string, versions []string) string {
+		if !deprecated[best] || len(versions) < 2 {
+			return best
+		}
+		v := maxSatisfying(slices.DeleteFunc(slices.Clone(versions), func(v string) bool { return deprecated[v] }), normalized)
+		return cmp.Or(v, best)
+	}
+	avoids := b.in.avoidsDeprecated()
 	if p != nil && len(p.keys) > 0 {
-		for _, group := range b.prioritize(doc, versions, exists, normalized, p) {
-			if slices.Contains(group, latest) && satisfies(latest, normalized) {
-				return latest, nil
+		groups, err := b.prioritize(doc, name, versions, exists, normalized, p)
+		if err != nil {
+			return "", err
+		}
+		for _, group := range groups {
+			best := latest
+			if !slices.Contains(group, latest) || !satisfies(latest, normalized) {
+				best = maxSatisfying(group, normalized)
 			}
-			if v := maxSatisfying(group, normalized); v != "" {
-				return v, nil
+			if best != "" && avoids {
+				best = live(best, group)
+			}
+			if best != "" {
+				return best, nil
 			}
 		}
 	}
 	if latest != "" && exists(latest) && (normalized == "*" || satisfies(latest, normalized)) {
+		if avoids {
+			return live(latest, versions), nil
+		}
 		return latest, nil
 	}
 	best := maxSatisfying(versions, normalized)
-	if best != "" && deprecated[best] && len(versions) > 1 {
-		var live []string
-		for _, v := range versions {
-			if !deprecated[v] {
-				live = append(live, v)
-			}
-		}
-		if v := maxSatisfying(live, normalized); v != "" {
-			return v, nil
-		}
-	}
 	if best == "" {
-		return "", unsupported("no version of %s satisfies %s", name, spec)
+		return "", none("no version of %s satisfies %s", name, spec)
 	}
-	return best, nil
+	return live(best, versions), nil
+}
+
+// avoidsDeprecated reports whether pnpm passes over a deprecated version it
+// prefers, latest too, where another one it prefers as much fits.
+func (in Input) avoidsDeprecated() bool {
+	return in.Major > 11 || in.since(11, "11.28.0")
 }
 
 // prioritize groups the preferred versions of name by weight, heaviest
 // first.
-func (b *builder) prioritize(doc *Packument, versions []string, exists func(string) bool, rng string, p *prefs) [][]string {
+func (b *builder) prioritize(doc *Packument, name string, versions []string, exists func(string) bool, rng string, p *prefs) ([][]string, error) {
 	weight := map[string]int{}
 	var order []string
 	add := func(v string, w int) {
@@ -918,7 +945,11 @@ func (b *builder) prioritize(doc *Packument, versions []string, exists func(stri
 		}
 		switch s.kind {
 		case kindTag:
-			add(doc.DistTags[key], s.weight)
+			v, err := b.tagged(doc, name, key)
+			if err != nil {
+				return nil, err
+			}
+			add(v, s.weight)
 		case kindRange:
 			for _, v := range versions {
 				if satisfies(v, key) {
@@ -945,5 +976,5 @@ func (b *builder) prioritize(doc *Packument, versions []string, exists func(stri
 	for i, w := range weights {
 		groups[i] = byWeight[w]
 	}
-	return groups
+	return groups, nil
 }

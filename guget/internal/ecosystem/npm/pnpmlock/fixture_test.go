@@ -32,7 +32,10 @@ type fakeVersion struct {
 	// lateDeprecated deprecates the version from stage 1 on.
 	lateDeprecated string
 	stage          int // the stage it is published at
-	extra          map[string]any
+	// young is a version published within the last day, which a release-age
+	// gate holds back. undeprecated has an empty deprecation message.
+	young, undeprecated bool
+	extra               map[string]any
 }
 
 type fakePackage struct {
@@ -41,11 +44,14 @@ type fakePackage struct {
 	// latest is the latest dist-tag by stage; by default the newest
 	// stable version published.
 	latest map[int]string
+	// tags are further dist-tags.
+	tags map[string]string
 }
 
 type fakeRegistry struct {
 	base     string
 	stage    int
+	gate     bool // a release-age gate holds back young versions
 	packages map[string]*fakePackage
 }
 
@@ -160,6 +166,8 @@ func (r *fakeRegistry) manifestJSON(p *fakePackage, v fakeVersion, full bool) ma
 	}
 	if d := r.deprecation(v); d != "" {
 		m["deprecated"] = d
+	} else if v.undeprecated {
+		m["deprecated"] = ""
 	}
 	maps.Copy(m, v.extra)
 	return m
@@ -179,6 +187,15 @@ func (r *fakeRegistry) deprecation(v fakeVersion) string {
 	return v.deprecated
 }
 
+// registryTime is how the npm registry writes a time.
+const registryTime = "2006-01-02T15:04:05.000Z"
+
+func (r *fakeRegistry) distTags(p *fakePackage) map[string]string {
+	tags := map[string]string{"latest": r.latestOf(p)}
+	maps.Copy(tags, p.tags)
+	return tags
+}
+
 // document is the package document at the current stage, full or
 // abbreviated, or nil.
 func (r *fakeRegistry) document(name string, full bool) map[string]any {
@@ -190,14 +207,20 @@ func (r *fakeRegistry) document(name string, full bool) map[string]any {
 	times := map[string]any{"created": "2020-01-01T00:00:00.000Z", "modified": "2020-06-01T00:00:00.000Z"}
 	for i, v := range r.published(p) {
 		versions[v.v] = r.manifestJSON(p, v, full)
-		times[v.v] = time.Date(2020, 1, 1+i, 0, 0, 0, 0, time.UTC).Format("2006-01-02T15:04:05.000Z")
+		published := time.Date(2020, 1, 1+i, 0, 0, 0, 0, time.UTC)
+		if v.young {
+			published = time.Now().UTC().Add(-time.Hour)
+			times["modified"] = published.Format(registryTime)
+		}
+		times[v.v] = published.Format(registryTime)
 	}
 	if len(versions) == 0 {
 		return nil
 	}
 	return map[string]any{
 		"name":      name,
-		"dist-tags": map[string]any{"latest": r.latestOf(p)},
+		"dist-tags": r.distTags(p),
+		"modified":  times["modified"],
 		"versions":  versions,
 		"time":      times,
 	}
@@ -208,9 +231,10 @@ func (r *fakeRegistry) Packument(_ context.Context, name string) (*Packument, er
 	if p == nil || len(r.published(p)) == 0 {
 		return nil, fmt.Errorf("%s: 404 Not Found", name)
 	}
-	doc := &Packument{DistTags: map[string]string{"latest": r.latestOf(p)}}
+	doc := &Packument{DistTags: r.distTags(p)}
 	for _, v := range r.published(p) {
-		doc.Versions = append(doc.Versions, PackumentVersion{Version: v.v, Deprecated: r.deprecation(v) != ""})
+		doc.Versions = append(doc.Versions, PackumentVersion{Version: v.v, Deprecated: r.deprecation(v) != "",
+			Undeprecated: v.undeprecated, Hidden: r.gate && v.young})
 	}
 	return doc, nil
 }
@@ -278,6 +302,14 @@ type scenario struct {
 	refused []int
 	// pnpm is the release of one major to record with, when not the default.
 	pnpm string
+}
+
+// registryAt is sc's registry as the project's pnpm of major reads it: pnpm
+// 11 and later hold back what is younger than a day.
+func (sc scenario) registryAt(major int) *fakeRegistry {
+	r := newFakeRegistry("http://registry.test/", sc.registry...)
+	r.gate = major >= 11 || major == 10 && strings.Contains(sc.files["pnpm-workspace.yaml"], "minimumReleaseAge: ")
+	return r
 }
 
 // oracleVersions are the pnpm releases the scenarios are recorded with,

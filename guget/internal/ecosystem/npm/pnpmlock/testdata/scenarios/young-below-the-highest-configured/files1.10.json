@@ -1,0 +1,4 @@
+{
+  "package.json": "{\"name\":\"app\",\"version\":\"1.0.0\",\"dependencies\":{\"gb\":\"*\",\"w\":\"1.0.0\"}}\n",
+  "pnpm-workspace.yaml": "minimumReleaseAge: 1440\n"
+}
