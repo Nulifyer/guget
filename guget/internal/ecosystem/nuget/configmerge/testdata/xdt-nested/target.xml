@@ -1,0 +1,12 @@
+<?xml version="1.0"?>
+<!-- site -->
+<configuration>
+    <appSettings>
+        <add key="a" value="1 &amp; 2"/>
+        <add key="mode"   value="x" />
+    </appSettings>
+
+    <system.web>
+        <compilation debug="true"></compilation>
+    </system.web>
+</configuration>

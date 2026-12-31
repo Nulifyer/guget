@@ -1,0 +1,16 @@
+﻿<?xml version="1.0" encoding="utf-8"?>
+<configuration>
+  <configSections>
+        <!-- about the section -->
+        <section name="lib" type="Lib.Section, Lib" />
+    </configSections>
+  <a />
+  <appSettings>
+        <!-- the mode -->
+        <add key="mode" value="y" />
+        <add key="lib" value="on" />
+    </appSettings>
+  <lib enabled="true">
+    <part />
+  </lib>
+</configuration>

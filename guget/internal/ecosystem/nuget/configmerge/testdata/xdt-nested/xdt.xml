@@ -1,0 +1,6 @@
+<configuration xmlns:xdt="http://schemas.microsoft.com/XML-Document-Transform">
+  <lib xdt:Transform="InsertIfMissing">
+    <parts xdt:Transform="InsertIfMissing"><!-- all --><part name="a" xdt:Transform="InsertIfMissing" xdt:Locator="Match(name)" /></parts>
+  </lib>
+  <appSettings><add key="mode" value="z" xdt:Transform="Insert" xdt:Locator="Match(key)" /></appSettings>
+</configuration>

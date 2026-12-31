@@ -1,0 +1,14 @@
+﻿<?xml version="1.0" encoding="utf-8"?>
+<configuration>
+  <configSections>
+        
+        
+        <section name="own" type="Own" />
+    </configSections>
+  <appSettings>
+    
+    
+    <add key="mode" value="changed" />
+  </appSettings>
+  
+</configuration>

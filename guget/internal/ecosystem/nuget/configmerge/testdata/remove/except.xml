@@ -1,0 +1,13 @@
+<configuration>
+    <configSections>
+        <!-- about the section -->
+        <section name="lib" type="Lib.Section, Lib" />
+    </configSections>
+    <appSettings>
+        <!-- the mode -->
+        <add key="mode" value="y" />
+        <add key="shared" value="1" />
+        <add key="lib" value="on" />
+    </appSettings>
+    <lib enabled="true"><part /></lib>
+</configuration>

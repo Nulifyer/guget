@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<configuration>
+  <c><list><item ext=".cs" /></list></c>
+  <!-- text -->
+  <t>a &lt; b <i /></t>
+</configuration>

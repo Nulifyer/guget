@@ -1,0 +1,5 @@
+<configuration xmlns:xdt="http://schemas.microsoft.com/XML-Document-Transform">
+  <c><list><item ext=".cs" xdt:Transform="Remove" xdt:Locator="Match(ext)" /></list></c>
+  <c><list xdt:Transform="Remove" xdt:Locator="Condition(count(child::*) = 0)" /></c>
+  <c xdt:Transform="Remove" xdt:Locator="Condition(count(child::*) = 0)" />
+</configuration>

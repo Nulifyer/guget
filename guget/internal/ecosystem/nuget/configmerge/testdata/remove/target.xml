@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<configuration>
+  <configSections>
+        <!-- about the section -->
+        <section name="lib" type="Lib.Section, Lib" />
+        <section name="own" type="Own" />
+    </configSections>
+  <appSettings>
+    <add key="lib" value="on" />
+    <add key="shared" value="1" />
+    <add key="mode" value="changed" />
+  </appSettings>
+  <lib enabled="true"><part /></lib>
+</configuration>
