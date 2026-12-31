@@ -242,6 +242,58 @@ var peerScenarios = []struct {
 		b@1.1.0+:
 		root:
 		w1: a ^0.9.0, b ^1.0.0 => a ~0.9.0, b ^1.1.0`},
+	// Ranges that name a pre-release, or start with an exact version.
+	{name: "prerelease-picks", text: `
+		a@1.0.0:
+		a@2.0.0-b.1:
+		a@2.0.0-b.10:
+		a@2.0.0-b.9:
+		latest a: 1.0.0
+		b@2.0.0-b.1:
+		b@2.0.0:
+		b@2.1.0:
+		b@2.2.0:
+		latest b: 2.1.0
+		c@1.0.0:
+		c@2.0.0-b.1:
+		c@2.0.0-b.2:
+		latest c: 2.0.0-b.1
+		d@1.0.0:
+		d@2.0.0-b.1:
+		latest d: 2.0.0-b.1
+		e@1.0.0:
+		e@1.1.0:
+		e@2.0.0-b.1:
+		latest e: 1.0.0
+		f@1.0.0:
+		f@2.0.0:
+		g@1.0.0:
+		g@2.0.0-b.1:
+		g@2.0.0:
+		latest g: 1.0.0
+		deprecated g: 2.0.0
+		k@1.0.0:
+		n@1.0.0+: a ^2.0.0-b.1, b ^2.0.0-b.1, c ^2.0.0-b.1, d *, e ^1.0.0 || ^2.0.0-b.1, f 1.0.0 || ^2.0.0, g ^2.0.0-b.1
+		root: k ^1.0.0 => k ^1.0.0, n ^1.0.0`},
+	{name: "prerelease-copies", refusedFor: map[string]string{"1.3": "bun 1.3 dedupes"}, text: `
+		k@1.0.0: t 2.0.0-b.1, u ^1.0.0, v 2.0.0-b.1
+		u@1.0.0: t 2.0.0
+		n@1.0.0+: t ^2.0.0-b.1, v ^2.0.0-b.1; ^v ^1.0.0 || ^2.0.0-b.1
+		t@2.0.0-b.1:
+		t@2.0.0:
+		t@2.1.0:
+		v@2.0.0-b.1:
+		v@2.1.0:
+		root: k ^1.0.0 => k ^1.0.0, n ^1.0.0`},
+	{name: "prerelease-moves", text: `
+		k@1.0.0: s ^1.0.0, t ^2.0.0-b.1
+		s@1.0.0:
+		s@2.0.0-b.1:
+		s@2.0.0-b.2:
+		latest s: 1.0.0
+		t@2.0.0-b.1:
+		t@2.0.0-b.2+:
+		root: k ^1.0.0, s ^1.0.0, t ^2.0.0-b.1 => k ^1.0.0, s ^2.0.0-b.1, t ^2.0.0-b.2`},
 }
 
 // parseScenario reads a scenario of peerScenarios.
@@ -275,6 +327,15 @@ func parseScenario(text string) scenario {
 		if name, ok := strings.CutPrefix(head, "latest "); ok {
 			i := slices.IndexFunc(sc.registry, func(p fakePackage) bool { return p.name == name })
 			sc.registry[i].latest = map[int]string{0: strings.TrimSpace(body)}
+			continue
+		}
+		if name, ok := strings.CutPrefix(head, "deprecated "); ok {
+			i := slices.IndexFunc(sc.registry, func(p fakePackage) bool { return p.name == name })
+			for k, v := range sc.registry[i].versions {
+				if slices.Contains(strings.Fields(body), v.v) {
+					sc.registry[i].versions[k].deprecated = "bad"
+				}
+			}
 			continue
 		}
 		if name, version, ok := strings.Cut(head, "@"); ok {

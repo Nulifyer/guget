@@ -597,13 +597,62 @@ func (g *graph) packument(ctx context.Context, name string) (*Packument, error) 
 	return doc, nil
 }
 
-// pick is bun's findBestVersion: an exact version, else latest when it
-// satisfies and is not deprecated, else the highest satisfying release
-// (a pre-release only for a range that names one), a deprecated one only
-// when nothing else satisfies.
+// headVersion is the version the first comparator of a range names in
+// full, and whether it asks for that one alone.
+func headVersion(rng string) (v npmsemver.Version, exact, ok bool) {
+	rng = strings.TrimLeft(rng, " ")
+	rest := strings.TrimLeft(rng, "<>=^~ ")
+	op := strings.TrimRight(rng[:len(rng)-len(rest)], " ")
+	rest = strings.TrimPrefix(rest, "v")
+	end := strings.IndexAny(rest, " |")
+	if end < 0 {
+		end = len(rest)
+	}
+	v, err := npmsemver.Parse(rest[:end])
+	hyphen := strings.HasPrefix(rest[end:], " - ")
+	return v, (op == "" || op == "=") && !hyphen, err == nil
+}
+
+// namesPrerelease reports whether a range has a pre-release version in it.
+func namesPrerelease(rng string) bool {
+	return slices.ContainsFunc(strings.FieldsFunc(rng, func(r rune) bool { return r == ' ' || r == '|' }), func(s string) bool {
+		s, _, _ = strings.Cut(s, "+")
+		return s != "-" && strings.Contains(s, "-")
+	})
+}
+
+// laterExact reports whether a comparator set has a bare version after its
+// first comparator.
+func laterExact(rng string) bool {
+	for _, set := range strings.Split(rng, "||") {
+		f := strings.Fields(set)
+		for i := 1; i < len(f); i++ {
+			if _, ok := exactVersion(f[i]); ok && strings.Trim(f[i-1], "<>=^~-") != "" {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// pick is the version bun takes for a range: an exact version, else latest
+// when it satisfies, else the highest satisfying release, else, for a range
+// that names a pre-release, the highest satisfying one. Such a range takes
+// latest only when its first comparator names that version. bun 1.3 takes a
+// range whose first comparator is an exact version for that version alone;
+// later releases take a deprecated version only when nothing else
+// satisfies, and latest for * though it is a pre-release.
 func pick(doc *Packument, rng string, rel release) (*Manifest, error) {
 	r, _ := parseRange(rng)
-	if v, ok := exactVersion(rng); ok {
+	head, headExact, headFull := headVersion(rng)
+	if rel == bun13 && laterExact(rng) {
+		return nil, unsupported("bun 1.3 reads range %s its own way", rng)
+	}
+	v, exact := exactVersion(rng)
+	if rel == bun13 && headFull && headExact {
+		v, exact = head, true
+	}
+	if exact {
 		for _, m := range doc.Versions {
 			if mv, err := npmsemver.Parse(m.Version); err == nil && npmsemver.Compare(mv, v) == 0 {
 				if m.Hidden {
@@ -614,7 +663,10 @@ func pick(doc *Packument, rng string, rel release) (*Manifest, error) {
 		}
 		return nil, nil
 	}
-	pre := strings.Contains(rng, "-")
+	pre := namesPrerelease(rng)
+	if strings.Contains(rng, "+") && strings.Contains(rng, "-") {
+		return nil, unsupported("range %s has build metadata", rng)
+	}
 	type cand struct {
 		m *Manifest
 		v npmsemver.Version
@@ -636,17 +688,36 @@ func pick(doc *Packument, rng string, rel release) (*Manifest, error) {
 		}
 		cands = append(cands, cand{m, mv})
 	}
-	if pre {
-		return nil, unsupported("range %s names a pre-release", rng)
-	}
-	if latest := doc.find(doc.Latest); latest != nil && (!latest.Deprecated || rel == bun13) {
-		if lv, err := npmsemver.Parse(latest.Version); err == nil && r.Satisfies(lv) && !lv.IsPrerelease() {
+	// Releases first, each kind from the highest.
+	slices.SortFunc(cands, func(a, b cand) int {
+		if a.v.IsPrerelease() != b.v.IsPrerelease() {
+			if a.v.IsPrerelease() {
+				return 1
+			}
+			return -1
+		}
+		return npmsemver.Compare(b.v, a.v)
+	})
+	usable := func(m *Manifest) bool { return !m.Deprecated || rel == bun13 }
+	if latest := doc.find(doc.Latest); latest != nil && usable(latest) {
+		lv, err := npmsemver.Parse(latest.Version)
+		switch {
+		case err != nil:
+		case rng == "*" && rel != bun13:
+			if latest.Hidden {
+				return nil, unsupported("a release-age gate holds back %s", latest.Version)
+			}
 			return latest, nil
+		case !r.Satisfies(lv) || lv.IsPrerelease() && !pre:
+		case !pre || headFull && npmsemver.Compare(lv, head) == 0:
+			return latest, nil
+		case !headFull && !lv.IsPrerelease() && lv.Minor*lv.Patch == 0 && len(cands) > 0 && cands[0].m != latest:
+			// 1 and ^1 name 1.0.0 to bun in different ways.
+			return nil, unsupported("range %s names a pre-release and latest is %s", rng, latest.Version)
 		}
 	}
-	slices.SortFunc(cands, func(a, b cand) int { return npmsemver.Compare(b.v, a.v) })
 	for _, c := range cands {
-		if !c.m.Deprecated || rel == bun13 {
+		if usable(c.m) {
 			return c.m, nil
 		}
 	}
@@ -717,7 +788,7 @@ func (g *graph) resolve(ctx context.Context, owner *node, d Dep) (*node, error) 
 			}
 			return pin(c)
 		}
-		if !c.semver.IsPrerelease() && r.Satisfies(c.semver) && (c.loaded || c.semver.Major >= mv.Major || g.rel == bun13 || g.pinned[c]) {
+		if r.Satisfies(c.semver) && (c.loaded || c.semver.Major >= mv.Major || g.rel == bun13 || g.pinned[c]) {
 			if g.rel == bun13 && !c.loaded && !cameBefore(c, owner) {
 				return nil, unsupported("bun 1.3 dedupes %s's dependency on %s", owner.pkg.id(), d.Name)
 			}
@@ -1536,7 +1607,7 @@ func (g *graph) unreachable() *node {
 // keeps reports whether a dependency whose range changed stays on n, the
 // package it had, though bun.lock may hold a higher one in the range.
 func (g *graph) keeps(n *node, d Dep) bool {
-	if n == nil || n.pkg == nil || n.pkg.Workspace || n.pkg.Name != d.Name || n.semver.IsPrerelease() {
+	if n == nil || n.pkg == nil || n.pkg.Workspace || n.pkg.Name != d.Name {
 		return false
 	}
 	r, ok := parseRange(g.want(d))
@@ -1585,8 +1656,11 @@ func (g *graph) checkTwice() error {
 // outOfRange reports whether a kept dependency's package no longer
 // satisfies its range, which bun resolves again.
 func (g *graph) outOfRange(n *node, d Dep) bool {
-	if n == nil || n.pkg == nil || n.pkg.Workspace || d.Behavior&(Optional|Peer) != 0 || n.semver.IsPrerelease() {
+	if n == nil || n.pkg == nil || n.pkg.Workspace || d.Behavior&(Optional|Peer) != 0 {
 		return false
+	}
+	if g.want(d) == "*" && g.rel == bun14 {
+		return false // bun takes a pre-release for it
 	}
 	r, ok := parseRange(g.want(d))
 	return ok && !r.Satisfies(n.semver)
@@ -1629,7 +1703,7 @@ func (g *graph) checkDedupe() error {
 			}
 			sat := 0
 			for _, c := range g.byName[d.Name] {
-				if !c.semver.IsPrerelease() && r.Satisfies(c.semver) {
+				if r.Satisfies(c.semver) {
 					sat++
 				}
 			}

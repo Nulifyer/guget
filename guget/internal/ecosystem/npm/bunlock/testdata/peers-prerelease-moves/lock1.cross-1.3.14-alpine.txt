@@ -1,0 +1,23 @@
+{
+  "lockfileVersion": 1,
+  "configVersion": 1,
+  "workspaces": {
+    "": {
+      "name": "app",
+      "dependencies": {
+        "k": "^1.0.0",
+        "s": "^2.0.0-b.1",
+        "t": "^2.0.0-b.2",
+      },
+    },
+  },
+  "packages": {
+    "k": ["k@1.0.0", "http://registry.test/k/-/k-1.0.0.tgz", { "dependencies": { "s": "^1.0.0", "t": "^2.0.0-b.1" } }, "sha512-6d/VPj376Ba1Ite2qgprMXspSQ/PfoC4gS/n8tE2ohYXZo0evtvDVaNAHI0WrJxv3tyIhaTCPfgUEKicK7bFgA=="],
+
+    "s": ["s@2.0.0-b.2", "http://registry.test/s/-/s-2.0.0-b.2.tgz", {}, "sha512-9VRiIRl1+LMhcLGGgdj/9DO7GhHgvTzv3K4TyDhzlwLH1JTKlKpDMF+QobjigV1x3vi4PnrPhc9i7vLj77HhfA=="],
+
+    "t": ["t@2.0.0-b.2", "http://registry.test/t/-/t-2.0.0-b.2.tgz", {}, "sha512-5sRSJmmhDgfILNHBjhBSZB0Kju5DjjEmxLagToJVw8JSdcbVNuVkCGBm0mTEWX3b083taTNFlo1s9cMPI476vg=="],
+
+    "k/s": ["s@1.0.0", "http://registry.test/s/-/s-1.0.0.tgz", {}, "sha512-lAye40kx/sFbYBpP9AXqg/6w4m1mPLkAFIIWscedZ0G79fch4o4nW0Jh2gt2tNVz+kCNnE6zeWWx+TUbCfNo0w=="],
+  }
+}

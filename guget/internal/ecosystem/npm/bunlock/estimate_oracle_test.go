@@ -43,6 +43,8 @@ func TestEstimateMatchesBun(t *testing.T) {
 		"peers-no-version/*/*":                          above,
 		"peers-peers-in-a-circle/*/*":                   above,
 		"peers-stays-beside-a-locked-peer/*/*":          "bun may keep the old copy for a new package",
+		"peers-prerelease-picks/*/outdated":             "bun takes latest for such a range only where the range starts there; the lockfile guget writes has it",
+		"peers-prerelease-copies/*/outdated":            "bun keeps the version it finds first; the lockfile guget writes has it",
 		"peers-tilde-before-a-range/*/*":                "bun keeps the version it finds first; the lockfile guget writes has it",
 	})
 }
