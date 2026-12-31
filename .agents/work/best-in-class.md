@@ -30,11 +30,11 @@ In: guget/ Go module, docs/, skills/guget, installers, vscode-guget.
 Out: publishing packages, SDK/toolchain/global tool upgrades, packages.config, a 1.12.x backport.
 
 ## Current state
-Phase: stable gate. The newest v2.0.0-rc tag is the newest pre-release.
-Plan: the owner tried rc.27 and it works on their `packages.config` project (2026-12-31). What that day's checks found is fixed on local main after the rc. Left: push main, green CI and Integration, the release notes, and the tag, each on the owner's word.
+Phase: release candidates until the owner says stable (2026-12-31). The newest v2.0.0-rc tag is the newest pre-release.
+Plan: the owner tried rc.27 and it works on their `packages.config` project (2026-12-31). What that day's checks found is fixed on local main after the rc. Left: push main, green CI and Integration, and the tag v2.0.0-rc.28, on the owner's word. The release notes wait for stable.
 Dependencies: the owner's word for stable.
-Integration: everything is on local main; an rc is tagged only on a commit with green CI and Integration. At 351ee61d, not pushed: gofmt, every vet and the race suite (48 packages ok); the suite on the Windows VM (48 ok, the main package 711 s); the 31 Visual Studio samples with real packages; the v1.12.0 comparison (423 scenarios, 267 differ, none without an upgrading row, restore refuses main in 10); the TUI in the legacy Windows console (`u`, `Ctrl+U`, `r` on a `packages.config` project).
-Next action: the owner says whether main is pushed, and whether it becomes rc.28 or 2.0.0.
+Integration: everything is on local main; an rc is tagged only on a commit with green CI and Integration. Not pushed. At 0f3857ec: gofmt, every vet and the race suite (48 packages ok); the suite on the Windows VM (48 ok, the main package 591 s); the built binary on scratch workspaces for the LibMan and exit 4 cases. At 351ee61d, which differs in the CLI's choice of project and ecosystem only: the 31 Visual Studio samples with real packages; the v1.12.0 comparison (423 scenarios, 267 differ, none without an upgrading row, restore refuses main in 10); the TUI in the legacy Windows console (`u`, `Ctrl+U`, `r` on a `packages.config` project).
+Next action: the owner says go; then push main, wait for CI, run Integration, and tag v2.0.0-rc.28.
 
 ## Decisions
 | Decision | Reason | Evidence |
@@ -68,7 +68,7 @@ The reports are on the owner's machine only, in ~/.cache/claude-guget-briefs und
 | guget/internal/ecosystem/npm/arbor | Compared with npm 12.2.3 | the 63 recorded scenarios, and `npm update` on vscode-guget from v1.12.0, write the same lockfile |
 
 ## Risks and unknowns
-- A second reader reviewed 52bfa43e, f2f42b10, 42ee4cc5 and 53b9a339 as they are on main on 2026-12-31. Fixed from it: a Maven query with a colon that was not exactly `group:artifact` went to Maven Central's search, as did free text in a project that mirrors Central privately and declares another public repository (68e90947); a project named as its folder took the folder's session, and an unsaved shared file above the folder was not offered for saving (359eb0ad). Left as documented, for the owner: the `which project` and `which ecosystem` questions of `add` and `search` exit 1, not 4, and `add` lists at most 10 paths; in a workspace of .NET projects alone `search com.corp:lib` asks the NuGet sources, where `add` refuses the name.
+- A second reader reviewed 52bfa43e, f2f42b10, 42ee4cc5 and 53b9a339 as they are on main on 2026-12-31. Fixed from it: a Maven query with a colon that was not exactly `group:artifact` went to Maven Central's search, as did free text in a project that mirrors Central privately and declares another public repository (68e90947); a project named as its folder took the folder's session, and an unsaved shared file above the folder was not offered for saving (359eb0ad). Closed on the owner's comments of 2026-12-31 (0f3857ec, 444c5cf0): the `which project` and `which ecosystem` questions of `add` and `search` exit 4 with every choice in `couldTake` or `couldSearch`; a name of npm's form goes to a `libman.json` beside .NET projects; in a workspace of .NET projects alone `search com.corp:lib` is refused as everywhere else, which is the supervisor's call and the owner may overrule it.
 - `/` in the TUI searches while the user types, so the start of a private name can reach the search service of a registry the project uses (docs/tui.md says so).
 - The next stable release is the first to publish the 2.0 extension. The Marketplace token's state is in [UPKEEP.md](../UPKEEP.md).
 - Shift+R hang on a dotnet and npm repository was reported once and never reproduced.

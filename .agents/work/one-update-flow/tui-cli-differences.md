@@ -142,8 +142,8 @@ These are expected and not counted.
 | Other packages must move too | y/n question | y/n on a terminal. Else exit 4 with `alsoUpdates`, and `--include-needed` |
 | Remove from several projects | y/n question | y/n on a terminal. Else exit 4 with `removesFrom`, and `--all` |
 | Update all | One question | None. `--dry-run` shows the plan |
-| Which project to add to | Project list | Numbered list, or exit 1 and `--file` |
-| Which ecosystem to search | Starts on the first, `Tab` moves | Numbered list, or exit 1 and `--ecosystem` |
+| Which project to add to | Project list | Numbered list, or exit 4 with `couldTake`, and `--file` |
+| Which ecosystem to search | Starts on the first, `Tab` moves | Numbered list, or exit 4 with `couldSearch`, and `--ecosystem` |
 | A lockfile move that waits | Kept for `r` | The same command with `--restore` |
 | A move the restore did not make | Notice | Warning, exit 6 |
 | Results and reasons | Status line and log | Rows, warnings, JSON |
