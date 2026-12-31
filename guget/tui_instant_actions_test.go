@@ -165,7 +165,7 @@ func TestQuickUpdatesAreWrittenAtOnceAndRunNoTool(t *testing.T) {
 	if g.m.refreshJob != nil || g.m.eco.refreshing != 0 {
 		t.Fatal("a tool job started")
 	}
-	if hint := ecoLockfileHint([]*ecoProject{g.m.selectedEco()}); hint != "; lockfile behind, r restores" {
+	if hint := ecoLockfileHint([]*ecoProject{g.m.selectedEco()}, nil); hint != "; lockfile behind, r restores" {
 		t.Errorf("hint = %q", hint)
 	}
 }

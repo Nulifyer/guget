@@ -920,6 +920,9 @@ func (m *App) shownHint(s *shownUpdate) string {
 	}
 	steps := restoreRefreshes(others, nil, s.moves)
 	if !restores && len(steps) == 0 {
+		if packagesConfigWarning(unique, nil) != "" {
+			return packagesConfigHint // as in ecoLockfileHint
+		}
 		return ""
 	}
 	key := "r"

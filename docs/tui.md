@@ -758,9 +758,9 @@ project selected, both say `R`, which restores them all. So does the reminder
 when an edit of another project waits. Guget cannot restore a project that uses
 `packages.config`, so its files do not count. While the packages folder lacks a
 package such a project lists, the row names it without a key: `App.csproj:
-restore with nuget.exe or Visual Studio`. After that restore, press `Ctrl+R`. A
-run that takes
-under a second states no time.
+restore with nuget.exe or Visual Studio`. In a narrow window
+the end of the status line says it instead. After that restore, press `Ctrl+R`.
+A run that takes under a second states no time.
 If a reload fails while a file is being saved, you can keep browsing the previous
 view. Finish or repair the save, then reload successfully before making changes.
 After a restore failure, open logs with `l` and inspect the message before retrying. See [restore troubleshooting](troubleshooting.md#restore-failed-after-an-edit).

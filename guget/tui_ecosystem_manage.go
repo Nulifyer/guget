@@ -559,7 +559,7 @@ func (m *App) applyEcoUpdate(up ecoUpdate, name, written string, follow bool) ui
 		// wrote them too, and a move inside the declared spec that guget
 		// cannot write waits for r: nothing runs a tool.
 		touched := up.touched(projects, nil)
-		hint := ecoLockfileHint(touched, up.locked...)
+		hint := ecoLockfileHint(touched, up.writes(), up.locked...)
 		lockNotes := append(slices.Clone(up.held), lockNotesAt(dir, up.lockLeft, up.lockLeftFiles)...)
 		raises := ""
 		if len(up.changeRefs) > 0 {
@@ -743,8 +743,11 @@ func (m *App) writeEcoChanges(refused, start, name string, plan func(context.Con
 // after a status line: r restores (dotnet restore, npm install, uv sync),
 // or R when more than one restore runs. An edit leaves a lockfile behind
 // until then, and the hint says so: "; lockfile behind, r restores". The
-// lockfiles guget wrote itself, locked, are not behind.
-func ecoLockfileHint(touched []*ecoProject, locked ...string) string {
+// lockfiles guget wrote itself, locked, are not behind. For packages.config
+// projects alone that miss packages once changes are written it is
+// packagesConfigHint, which the status row shows only
+// when their reminder has no room (renderFooter).
+func ecoLockfileHint(touched []*ecoProject, changes []edit.Change, locked ...string) string {
 	if slices.ContainsFunc(touched, restoresWithDotnet) {
 		// NuGet's projects need a restore to take an edit.
 		return "; r restores"
@@ -758,6 +761,9 @@ func ecoLockfileHint(touched []*ecoProject, locked ...string) string {
 		return ";" + behind + " r restores"
 	case len(steps) > 1:
 		return ";" + behind + " R restores"
+	}
+	if packagesConfigWarning(touched, changes) != "" {
+		return packagesConfigHint
 	}
 	return ""
 }
@@ -848,7 +854,7 @@ func (m *App) removeEcoPackage(name string, refs []ecoRef) ui.Effect {
 			}
 			return ecoWrite{notice: name + " unchanged"}
 		}
-		hint := ecoLockfileHint(plan.touched, plan.locked...)
+		hint := ecoLockfileHint(plan.touched, changes, plan.locked...)
 		refused, refusal, touched, lockLeft := plan.refused, plan.refusal, plan.touched, append(slices.Clip(plan.warnings), lockNotesAt(dir, plan.lockLeft, plan.lockLeftFiles)...)
 		stays, removed := plan.stayNotes(), len(touched)-len(plan.stays)
 		return ecoWrite{changes: changes, restores: slices.ContainsFunc(touched, workspaceRestore), eco: refs[0].project.project.Ecosystem, touched: touched, locked: plan.locked, summary: func(changed int) string {
@@ -940,7 +946,7 @@ func (m *App) addEcoPackageKinds(name, version string, kinds []string, targets [
 			}
 			return ecoWrite{notice: name + " unchanged"}
 		}
-		hint := ecoLockfileHint(plan.touched, plan.locked...)
+		hint := ecoLockfileHint(plan.touched, changes, plan.locked...)
 		refused, refusal, touched, lockLeft := plan.refused, plan.refusal, plan.touched, append(slices.Clip(plan.warnings), lockNotesAt(dir, plan.lockLeft, plan.lockLeftFiles)...)
 		for _, p := range req.targets {
 			if note := newSections[p]; note != "" {

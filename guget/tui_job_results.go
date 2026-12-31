@@ -638,6 +638,19 @@ func (m *App) noteEcoPendingRestore(touched []*ecoProject, changed, locked []str
 // packages.config projects that miss packages follow without a key
 // (packagesConfigNote).
 func (m *App) pendingRestoreNote() string {
+	note, missing := m.pendingEditsNote(), m.missingPackagesNote()
+	if missing != "" {
+		if note != "" {
+			note += styleMuted.Render(" · ")
+		}
+		note += styleYellow.Render(missing)
+	}
+	return note
+}
+
+// pendingEditsNote is pendingRestoreNote of the edits a restore of guget's
+// covers.
+func (m *App) pendingEditsNote() string {
 	locks := m.lockfilesBehindEdits(m.pendingRestoreChanges)
 	files := slices.DeleteFunc(slices.Clone(m.pendingRestoreChanges), func(file string) bool { return slices.Contains(locks, file) })
 	key := m.restoreKeyFor(files)
@@ -654,24 +667,20 @@ func (m *App) pendingRestoreNote() string {
 	}
 	slices.Sort(files)
 	files = slices.Compact(files)
-	missing := slices.DeleteFunc(slices.Clone(m.eco.projects), func(p *ecoProject) bool { return !p.missing })
-	elsewhere := packagesConfigNote(missing, 1)
-	if elsewhere != "" {
-		elsewhere = styleYellow.Render(elsewhere)
-	}
 	if len(files) == 0 {
-		return elsewhere
+		return ""
 	}
 	what := plural(len(files), "edited file") + " not restored"
 	slices.Sort(behind)
 	if n := len(slices.Compact(behind)); n > 0 {
 		what += ", " + plural(n, "lockfile") + " behind"
 	}
-	note := styleYellow.Render(what) + styleMuted.Render(" · ") + styleAccentBold.Render(key)
-	if elsewhere != "" {
-		note += styleMuted.Render(" · ") + elsewhere
-	}
-	return note
+	return styleYellow.Render(what) + styleMuted.Render(" · ") + styleAccentBold.Render(key)
+}
+
+// missingPackagesNote is packagesConfigNote of the loaded projects.
+func (m *App) missingPackagesNote() string {
+	return packagesConfigNote(slices.DeleteFunc(slices.Clone(m.eco.projects), func(p *ecoProject) bool { return !p.missing }), 1)
 }
 
 // notePendingRestore adds changed, the files an edit wrote, to the edits

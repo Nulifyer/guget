@@ -283,7 +283,7 @@ func (m *App) applyTransitiveFix(f *transitiveFix) ui.Effect {
 		for _, note := range f.lockNotes {
 			summary += "; " + note
 		}
-		return summary + ecoLockfileHint(f.touched, f.locked...)
+		return summary + ecoLockfileHint(f.touched, w.changes, f.locked...)
 	}
 	return m.writeEcoChanges("Not fixed", "Fixing "+f.name+": "+what, f.name, func(context.Context) ecoWrite { return w })
 }

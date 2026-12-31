@@ -298,7 +298,7 @@ func TestPackagesConfigKeys(t *testing.T) {
 		t.Errorf("u wrote:\n%s", text)
 	}
 	g.press("ctrl+u", "y")
-	if text := readText(t, config); !strings.Contains(text, `"Dev.Tool" version="4.1.0"`) || !strings.Contains(text, `"Held.Lib" version="1.1.0"`) || strings.Contains(g.m.ctx.StatusLine, "restore") || strings.Count(statusRow(g.m), "Web.csproj: restore with nuget.exe or Visual Studio") != 1 {
+	if text := readText(t, config); !strings.Contains(text, `"Dev.Tool" version="4.1.0"`) || !strings.Contains(text, `"Held.Lib" version="1.1.0"`) || strings.Count(statusRow(g.m), "restore with nuget.exe or Visual Studio") != 1 {
 		t.Errorf("ctrl+u: status %q\n%s", g.m.ctx.StatusLine, text)
 	}
 }
@@ -348,6 +348,7 @@ func TestPackagesConfigRestoreNote(t *testing.T) {
 		{"on disk", []string{"A.Lib.1.0.0", "a.lib.2.0.0"}, []string{"update", "A.Lib"}, []string{"u"}, "", ""},
 		{"bulk, on disk", []string{"A.Lib.1.0.0", "A.Lib.2.0.0"}, []string{"update"}, []string{"ctrl+u", "y"}, "", ""},
 		{"never restored", nil, []string{"update", "A.Lib"}, []string{"u"}, elsewhere, elsewhere},
+		{"same version", []string{"a.LIB.1.0", "A.Lib.2.0.0.0"}, []string{"update", "A.Lib"}, []string{"u"}, "", ""},
 		{"remove", nil, []string{"remove", "A.Lib"}, []string{"d", "y"}, elsewhere, ""},
 	} {
 		t.Run(c.name, func(t *testing.T) {
@@ -366,8 +367,20 @@ func TestPackagesConfigRestoreNote(t *testing.T) {
 			if row := statusRow(g.m); strings.Count(row, "restore") != strings.Count(c.after, elsewhere) {
 				t.Errorf("status row %q", row)
 			}
+			if logged := strings.Contains(g.logged(), "restore with"); logged && c.after == "" {
+				t.Errorf("the log says to restore:\n%s", g.logged())
+			}
 			if c.after == "" {
 				return
+			}
+			// The row says it once at any width, on the left when the note has
+			// no room.
+			for _, width := range []int{80, 100, 200} {
+				g.m.ctx.Width = width
+				row := statusRow(g.m)
+				if strings.Count(row, "restore with nuget.exe or Visual Studio") != 1 || strings.Contains(row, "App.csproj") != (width > 80) || !strings.HasPrefix(row, "  ✓ Updated") {
+					t.Errorf("width %d: %q", width, row)
+				}
 			}
 			for _, key := range []string{"r", "R"} {
 				g.press(key)

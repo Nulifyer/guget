@@ -423,8 +423,15 @@ func packagesConfigNote(projects []*ecoProject, limit int) string {
 	case len(names) > limit:
 		names = []string{plural(len(names), "project")}
 	}
-	return strings.Join(names, ", ") + ": restore with nuget.exe or Visual Studio"
+	return strings.Join(names, ", ") + ": " + packagesConfigRestore
 }
+
+// packagesConfigRestore says what restores a packages.config, and
+// packagesConfigHint says it after the result of an edit.
+const (
+	packagesConfigRestore = "restore with nuget.exe or Visual Studio"
+	packagesConfigHint    = "; " + packagesConfigRestore
+)
 
 // packagesConfigWarning is packagesConfigNote for the CLI, of those of edited
 // that miss packages once changes are written.

@@ -166,7 +166,7 @@ func TestLibManRestoreReadsAsARestore(t *testing.T) {
 	if frame := text.Strip(m.Render().Content); !strings.Contains(frame, "restore/all") || strings.Contains(frame, "lockfile/all") {
 		t.Errorf("LibMan footer:\n%s", frame)
 	}
-	if got := ecoLockfileHint([]*ecoProject{web}); got != "; r restores" {
+	if got := ecoLockfileHint([]*ecoProject{web}, nil); got != "; r restores" {
 		t.Errorf("hint = %q", got)
 	}
 	selectEcoProject(t, m, ecosystem.NPM)

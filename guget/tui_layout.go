@@ -398,6 +398,16 @@ func (m *App) renderFooter() string {
 	}
 	keybinds := strings.Join(lines, "\n")
 
+	note := ""
+	if !m.busyLine() {
+		note = m.pendingRestoreNote()
+	}
+	busy := m.ctx.Restoring || m.eco.refreshing > 0 || m.ctx.Saving || m.ctx.Reloading || m.readingUpdate || m.settles.waiting || m.ctx.LoadingDone < m.ctx.LoadingTotal
+	notice := ""
+	if !busy && m.updateVersion != "" && (m.ctx.StatusLine == "" || !m.ctx.StatusIsErr) {
+		notice = fmt.Sprintf("guget %s available · guget self-update", m.updateVersion)
+	}
+
 	// Status line — always reserve the row so height is stable.
 	statusStr := ""
 	statusW := w - m.scopeStripRoom(w)
@@ -427,20 +437,28 @@ func (m *App) renderFooter() string {
 		statusStr = line
 	} else if m.ctx.StatusLine != "" {
 		s := statusStyle(m.ctx.StatusLine, m.ctx.StatusIsErr)
+		text := m.ctx.StatusLine
+		if bare := strings.Replace(text, packagesConfigHint, "", 1); bare != text {
+			// The restore is said once: by the note when it has room, else
+			// by the status, in its place.
+			beside := bare
+			if notice != "" {
+				beside += " · " + notice
+			}
+			if m.missingPackagesNote() == "" || m.noteFits(beside, note, w) {
+				text = bare
+			} else {
+				note = m.pendingEditsNote()
+			}
+		}
 		room := statusW
 		if m.ctx.StatusIsErr {
 			room = w // an error keeps all of its room; the filter goes first
 		}
-		statusStr = s.Render(fitStatus(m.ctx.StatusLine, room))
-	}
-	note := ""
-	if !m.busyLine() {
-		note = m.pendingRestoreNote()
+		statusStr = s.Render(fitStatus(text, room))
 	}
 
-	busy := m.ctx.Restoring || m.eco.refreshing > 0 || m.ctx.Saving || m.ctx.Reloading || m.readingUpdate || m.settles.waiting || m.ctx.LoadingDone < m.ctx.LoadingTotal
-	if !busy && m.updateVersion != "" && (m.ctx.StatusLine == "" || !m.ctx.StatusIsErr) {
-		notice := fmt.Sprintf("guget %s available · guget self-update", m.updateVersion)
+	if notice != "" {
 		if statusStr == "" {
 			notice += " · ctrl+x dismiss"
 		}
@@ -498,6 +516,16 @@ func (m *App) withScopeStrip(status, note string, width int) string {
 	}
 	status = truncateStyled(status, width-lastW-gap)
 	return status + strings.Repeat(" ", width-style.Width(status)-lastW) + last
+}
+
+// noteFits reports whether withScopeStrip shows note beside the whole status.
+func (m *App) noteFits(status, note string, width int) bool {
+	if m.multiEcosystem() && !m.overlayActive() {
+		_, short := m.scopeStrips()
+		note += "  " + short
+	}
+	const gap = 2
+	return style.Width(status)+gap+style.Width(note) <= width
 }
 
 // scopeStripRoom is the width withScopeStrip takes from a status row of
