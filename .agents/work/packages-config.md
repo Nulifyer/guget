@@ -24,11 +24,11 @@ In: reading `packages.config` and `packages.<ProjectName>.config` beside a proje
 Out: converting a project to `PackageReference`; running install scripts; building old-style projects.
 
 ## Current state
-Phase: every planned edit is built and merged, and the release checks pass; the owner's own project remains
+Phase: every planned edit is built, merged and released in rc.27, and it worked on the owner's own project
 Plan: 1. read-only listing (done); 2. update of library-only packages (done, 3d567432..792efcb0); 3. content files, install scripts, analyzers and build imports (done, 67281476..f0498e61); 4. binding redirects, add and remove, linked SDK-style libraries, folded output (done, 22cd4f75..406198d3); 5. the 17 Visual Studio samples in the worker's report of 2026-12-31, then what they change; 6. the follow-ups under Findings
 Dependencies: none
 Integration: workers build in worktrees; the supervisor reviews, runs the full checks of TESTING.md and a run against `nuget.exe` under Mono, and fast-forwards local main
-Next action: ask the owner whether the rc.27 they tried ran on a work project with `packages.config`; a fault found there comes back here
+Next action: the owner chooses which open findings to close before 2.0 stable
 
 ## Decisions
 | Decision | Reason | Evidence |
@@ -74,7 +74,7 @@ Next action: ask the owner whether the rc.27 they tried ran on a work project wi
 | EntityFramework 6.5.1's `install.ps1` does not run on net45 and later, so guget warns of no script there | the worker's reading of `MSBuildNuGetProject.cs` and the package's files; not rerun | recorded |
 | Serilog 4.4.2 ships `build/Serilog.targets`, and nuget.exe imports `build/netstandard2.0/*.targets` into a net48 project | the worker's report; not rerun | input to build imports |
 | What `nuget.exe update` and Visual Studio write, what MSBuild needs of a `Reference`, and what an oracle can prove | [research.md](packages-config/research.md), a worker's reading of NuGet.Client and runs under Mono; not rerun | input to the design |
-| The owner tried rc.27: "rc.27 seems to be working". Which project, and whether it has `packages.config`, was not said | the owner, 2026-12-31 | asked |
+| The owner tried rc.27 on a work project with `packages.config`: "rc.27 seems to be working", and to the question whether it was such a project, "yes, that worked" | the owner, 2026-12-31 | done; the first run on a project not made for the tests |
 | The design rules hold for edits: guget can fetch a `.nupkg` and read it in memory. They cannot cover install scripts (arbitrary PowerShell against Visual Studio), and restore needs `msbuild` or `nuget.exe`, which is the user-started restore | research.md | told to the owner |
 
 ## Changes
