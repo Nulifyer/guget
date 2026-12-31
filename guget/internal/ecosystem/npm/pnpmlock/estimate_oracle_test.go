@@ -30,6 +30,8 @@ func TestEstimateMatchesPnpm(t *testing.T) {
 		"older-*/*/outdated":                                          "the estimate weighs versions, peers and in-place edits as the newest release of a major does, or keeps what the lockfile has",
 		"peer-optional-from-root-gone/*/no-lockfile":                  "the estimate does not give a member an optional peer pnpm installed for the workspace root",
 		"compat-*/*/*":                                                compat,
+		"optpeer-meta-*/9/no-lockfile":                                "the estimate gives a peer that only peerDependenciesMeta names a version too",
+		"optpeer-meta-*/10/no-lockfile":                               "the estimate gives a peer that only peerDependenciesMeta names a version too",
 		"workspace-order-per-project/*/*":                             "the order in which pnpm resolves the projects decides",
 		"override-same-as-spec-removed/10/outdated":                   "pnpm 10 keeps the locked version when an override goes",
 		"catalog-moves-down-elsewhere/11/outdated":                    "the estimate does not weigh what another project's catalog entry names",
@@ -39,5 +41,7 @@ func TestEstimateMatchesPnpm(t *testing.T) {
 		"override-gone-below-new/10/outdated":                         "pnpm 10 keeps the locked version when an override goes",
 		"dependency-becomes-missing-peer/*/outdated":                  "pnpm moves the dependency of a peer it installs down to the version the project names",
 		"peer-raises-dependency/12/outdated":                          "pnpm 12 moves a project's own dependency for a peer",
+		"optpeer-*/*/outdated":                                        "the estimate gives an optional peer the highest version other packages have, and not the one an outdated lockfile has",
+		"optpeer-ws-*/*/no-lockfile":                                  "without a lockfile the estimate reads one project, and not what another one brings for its optional peers",
 	})
 }

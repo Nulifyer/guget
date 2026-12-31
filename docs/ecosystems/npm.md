@@ -701,9 +701,14 @@ restore when:
 - pnpm would install a missing peer that a project also names or that two
   packages ask for in ranges with no version in common;
 - pnpm may pick an optional peer again, because its versions or ranges
-  changed, the package that required it is gone, a package below a project
-  brings a version of its own, or a project took it from the workspace root
-  under pnpm 9 or 10 and the root no longer has it;
+  changed, and the project pins pnpm 11 before 11.29.0 or pnpm 12 before
+  12.25.0. For other releases Guget picks the version pnpm does, except where
+  several fit under pnpm 11 and 12, the packages that ask for it have ranges
+  with no version in common under pnpm 9 and 10, a package below a project
+  brings another version, or a package that stays has another one in the
+  lockfile;
+- a project took an optional peer from the workspace root under pnpm 9 or 10,
+  and the root no longer has it;
 - under pnpm 11 and 12, a package has an optional peer installed outside its
   range, and it had one in the lockfile or the workspace root brought it;
 - under pnpm 11 and 12, the workspace root has an optional peer outside the

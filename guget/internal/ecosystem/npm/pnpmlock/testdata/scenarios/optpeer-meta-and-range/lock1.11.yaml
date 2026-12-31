@@ -1,0 +1,59 @@
+lockfileVersion: '9.0'
+
+settings:
+  autoInstallPeers: true
+  excludeLinksFromLockfile: false
+
+importers:
+
+  .:
+    dependencies:
+      dx:
+        specifier: 1.0.0
+        version: 1.0.0
+      om:
+        specifier: 1.0.0
+        version: 1.0.0(ox@1.2.0)
+      op:
+        specifier: 1.0.0
+        version: 1.0.0(ox@1.2.0)
+
+packages:
+
+  dx@1.0.0:
+    resolution: {integrity: sha512-lMGLRhV/FI5XX+5CukSNN0Izw/zXzctTBAoUsSgizj7KM63vyT4CiECmBLzRNpK7I8PumAdZRKpdRjB/5o885g==}
+
+  om@1.0.0:
+    resolution: {integrity: sha512-Ho+TuKTXPlzl24j89FgyjmY0RKH68BOjuJjXMG1EvSysLLZUeNV7QZvEjadyrsRnPluuzuyCpYwXfHT3c+bTSg==}
+    peerDependencies:
+      ox: '*'
+    peerDependenciesMeta:
+      ox:
+        optional: true
+
+  op@1.0.0:
+    resolution: {integrity: sha512-QtwW+/rq+I7xuJOAM7/Mwxfna1yOC0dN6xwM8py9aJcZLm2+6ixN2K74fPyonVOSg0Uys4LrRydI0TIpDF/nGQ==}
+    peerDependencies:
+      ox: ^1.0.0
+    peerDependenciesMeta:
+      ox:
+        optional: true
+
+  ox@1.2.0:
+    resolution: {integrity: sha512-ON9gTvRKVY281rL9HFAbcpajLQKBbTAhF+m2cE7hZDDs8aIiaHqV5D90otgv8Jzw4k6C+Oe52QYiC8OUzT/Upg==}
+
+snapshots:
+
+  dx@1.0.0:
+    dependencies:
+      ox: 1.2.0
+
+  om@1.0.0(ox@1.2.0):
+    optionalDependencies:
+      ox: 1.2.0
+
+  op@1.0.0(ox@1.2.0):
+    optionalDependencies:
+      ox: 1.2.0
+
+  ox@1.2.0: {}

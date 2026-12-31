@@ -190,9 +190,8 @@ func init() {
 				pkg("ox", ver("1.0.0"), ver("1.1.0"), ver("1.2.0")),
 				pkg("rq", fakeVersion{v: "1.0.0", peer: map[string]string{"host": "^1.0.0"}}),
 			},
-			files:   map[string]string{"package.json": app(`"n":"1.0.0"`)},
-			after:   map[string]string{"package.json": app(`"n":"1.0.0","op":"1.0.0","rq":"1.0.0"`)},
-			refused: []int{9, 10, 11, 12},
+			files: map[string]string{"package.json": app(`"n":"1.0.0"`)},
+			after: map[string]string{"package.json": app(`"n":"1.0.0","op":"1.0.0","rq":"1.0.0"`)},
 		},
 		scenario{
 			// The project takes the root's z for w's optional peer, or the one
