@@ -707,12 +707,13 @@ restore when:
 - pnpm would install a missing peer that a project also names or that two
   packages ask for in ranges with no version in common;
 - pnpm may pick an optional peer again, because its versions or ranges
-  changed, and the project pins pnpm 11 before 11.29.0 or pnpm 12 before
-  12.25.0. For other releases Guget picks the version pnpm does, except where
-  several fit under pnpm 11 and 12, the packages that ask for it have ranges
-  with no version in common under pnpm 9 and 10, a package below a project
-  brings another version, or a package that stays has another one in the
-  lockfile;
+  changed, and the project pins pnpm 11 before 11.7.0, 11.28.6, 12.20.1 to
+  12.20.x, or 12.23.1 to 12.24.x. For other releases Guget picks the version
+  pnpm does, except where the packages that ask for it have ranges with no
+  version in common under pnpm 9 and 10, or a package below a project brings
+  another version;
+- before pnpm 10.20.0, a project misses a peer that a package below it got at
+  another version, which pnpm may install for the project;
 - a project took an optional peer from the workspace root under pnpm 9 or 10,
   and the root no longer has it;
 - under pnpm 11 and 12, a package has an optional peer installed outside its
@@ -724,7 +725,7 @@ restore when:
   `v` or `--version` is written under pnpm 9 to 11, because `pnpm add` only
   warns there;
 - pnpm may merge peer variants (`dedupe-peer-dependents`), keep a peer at
-  the version the lockfile had, name a new package's peers by the order it
+  the version the lockfile had under pnpm 11 and 12, name a new package's peers by the order it
   resolves a cycle, or resolve peers through an alias;
 - a package lists a name as both an optional peer and a dependency, and the
   project pins pnpm 11.28.0 to 11.28.6, or the edit removes what brought the

@@ -1,0 +1,35 @@
+lockfileVersion: '9.0'
+
+settings:
+  autoInstallPeers: true
+  excludeLinksFromLockfile: false
+
+importers:
+
+  .:
+    dependencies:
+      p:
+        specifier: 1.1.0
+        version: 1.1.0(h@1.0.0)
+
+packages:
+
+  h@1.0.0:
+    resolution: {integrity: sha512-ip2TVbWM7aaCPHSy1xWCGvrr3qxhBhzP728HY1vcO4AU5EDmRUVA4oX6zKelpl08KNdaS8QIzOdfxf1Nor3BJA==}
+
+  p@1.1.0:
+    resolution: {integrity: sha512-XVlb5JAlwR4+15Rh+7TZ6XZU/Dy6sQVFCtHSEToSUkFsXRVXTFZWRqNT6Ci3kSBMuJqZIdE6ub1p31th1ZA3Pg==}
+    peerDependencies:
+      h: '>=1.0.0'
+    peerDependenciesMeta:
+      h:
+        optional: true
+
+snapshots:
+
+  h@1.0.0:
+    optional: true
+
+  p@1.1.0(h@1.0.0):
+    optionalDependencies:
+      h: 1.0.0

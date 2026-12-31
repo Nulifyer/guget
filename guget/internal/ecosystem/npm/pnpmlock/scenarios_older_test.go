@@ -78,9 +78,8 @@ func init() {
 				"packages/m/package.json": `{"name":"m","version":"1.0.0","dependencies":{"f":"1.0.0"}}` + "\n",
 				"pnpm-workspace.yaml":     "packages:\n  - packages/*\n",
 			},
-			after:   map[string]string{"package.json": app(`"i":"1.0.0"`)},
-			majors:  []int{10, 11, 12},
-			refused: []int{10},
+			after:  map[string]string{"package.json": app(`"i":"1.0.0"`)},
+			majors: []int{10, 11, 12},
 		},
 	)
 }

@@ -106,10 +106,6 @@ func init() {
 	refused := map[string][]int{
 		// The lockfile has another version for a taker that stays.
 		"optpeer-two-ranges": {9, 10, 11, 12},
-		// Two versions fit.
-		"optpeer-two-versions":           {11, 12},
-		"optpeer-two-versions-low-first": {9, 10, 11, 12},
-		"optpeer-newer-resolved":         {9, 10, 11, 12},
 		// Another version may fit better.
 		"optpeer-from-below":          {11, 12},
 		"optpeer-from-below-or-range": {11, 12},

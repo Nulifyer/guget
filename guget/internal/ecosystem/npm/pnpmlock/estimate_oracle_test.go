@@ -44,6 +44,7 @@ func TestEstimateMatchesPnpm(t *testing.T) {
 		"dependency-becomes-missing-peer/*/outdated":                  "pnpm moves the dependency of a peer it installs down to the version the project names",
 		"peer-raises-dependency/12/outdated":                          "pnpm 12 moves a project's own dependency for a peer",
 		"optpeer-*/*/outdated":                                        "the estimate gives an optional peer the highest version other packages have, and not the one an outdated lockfile has",
+		"pick-*/*/outdated":                                           "the estimate gives an optional peer the highest version other packages have, and not the one an outdated lockfile has",
 		"optpeer-ws-*/*/no-lockfile":                                  "without a lockfile the estimate reads one project, and not what another one brings for its optional peers",
 	})
 }
