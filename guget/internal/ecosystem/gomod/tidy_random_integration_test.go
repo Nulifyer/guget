@@ -109,13 +109,17 @@ func TestRandomTidy(t *testing.T) {
 			r.mod, r.sum, r.settled, r.why = gugetFiles(t, sumTestAdapter(t, proxy), filepath.Join(dir, "work"), c.edits)
 			results[c.name] = r
 			if len(c.edits) > 1 && r.why == "" {
-				script = "rm -rf tool && cp -r work tool && cd tool && go get"
+				all, less := "go get", "go get"
 				for _, e := range c.edits {
-					if v := requiredVersion(t, r.mod, e.name); v == "" || v == e.version {
-						script += " " + e.name + "@" + e.version
+					arg := " " + e.name + "@" + e.version
+					switch v := requiredVersion(t, r.mod, e.name); {
+					case v == e.version, e.version == "none":
+						all, less = all+arg, less+arg
+					case v == "": // dropped, at this version or a higher one
+						all += arg
 					}
 				}
-				script += " && go mod tidy\n"
+				script = "rm -rf tool && cp -r work tool && cd tool && { " + all + " || " + less + "; } && go mod tidy\n"
 			}
 		}
 		writeFiles(t, dir, map[string]string{"third": script})
