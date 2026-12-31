@@ -33,8 +33,8 @@ several ecosystems could be meant, `search` asks, or exits 4 with no terminal.
 
 A query in another ecosystem's form, such as `@scope/name`, `group:artifact`,
 or `example.com/mod`, is no longer sent to the NuGet sources. `search` exits 4
-when the workspace has no project of that ecosystem. `--ecosystem nuget` sends
-it to NuGet all the same.
+when the workspace has no project of that ecosystem. `--ecosystem nuget`, or
+`--source` with the name of a NuGet source, sends it to NuGet all the same.
 
 ## The `--latest-stable` flag is gone
 

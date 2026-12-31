@@ -114,7 +114,9 @@ library whose name matches your query exactly comes first. A project whose
 Without `--ecosystem`, `search` and `add` take a name of npm's form, such as
 `@popperjs/core`, to the `libman.json` when the workspace has no npm project,
 also beside .NET projects. Any other name beside a .NET project is NuGet's
-unless `--ecosystem libman` or `--file` says otherwise.
+unless `--ecosystem libman` or `--file` says otherwise. cdnjs has no scoped
+names: where `defaultProvider` is `cdnjs`, pass `--source jsdelivr` or
+`--source unpkg` for one.
 
 In the TUI, press `/` to search and add.
 

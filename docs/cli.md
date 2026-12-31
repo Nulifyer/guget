@@ -435,7 +435,8 @@ applies decides:
    a source of that ecosystem.
 2. `--source`, in a workspace with .NET projects: it names a NuGet source.
 3. A query of one of those forms, in a workspace with no project of its
-   ecosystem: `search` sends the query nowhere and exits 4.
+   ecosystem: `search` sends the query nowhere and exits 4. A query of NuGet's
+   form in a workspace with no projects at all still searches NuGet.
 4. The only ecosystem the workspace has projects of, or NuGet when it has no
    projects. A `libman.json` counts only when there is nothing else. When a
    .NET project is in the workspace directory itself, only the projects in that
@@ -443,8 +444,8 @@ applies decides:
 
 When several ecosystems are left, `search` asks which one on a terminal. With
 no terminal, or with `--format json` or `jsonl`, it searches nothing, exits 4,
-and lists them in the message and in the document's `couldSearch`. Run it again
-with `--ecosystem`:
+and lists them in the message. The JSON document lists them in `couldSearch`
+too. Run it again with `--ecosystem`:
 
 ```console
 $ guget search redis --project ./repo
@@ -1196,12 +1197,14 @@ A POM or a Gradle build is not listed for a name without a group, such as
 
 It asks only when stdin and stderr are a terminal, and never with
 `--format json` or `jsonl`. Otherwise it changes nothing and exits 4 at once.
-The message lists the first 10 projects and the document's `couldTake` lists
-all of them. `--file` or `--ecosystem` chooses.
+The message lists the first 10 projects and the JSON document's `couldTake`
+lists all of them. `--file` or `--ecosystem` chooses.
 
 LibMan's providers serve npm packages. A name of npm's form, such as
 `@popperjs/core`, goes to a `libman.json` when no `package.json` could take it,
-also in a workspace with .NET projects.
+also in a workspace with .NET projects. cdnjs has no scoped names, so a
+`libman.json` whose `defaultProvider` is `cdnjs` needs `--source jsdelivr` or
+`--source unpkg` for one.
 
 Without `--version`, `add` writes the update target of a new reference: under
 the default `compatible-stable` policy, the newest stable version that every

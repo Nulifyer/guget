@@ -479,6 +479,9 @@ func TestPackageAsksEachProvider(t *testing.T) {
 	if _, err := a.Package(ctx, p, "@other/lib"); err == nil || !strings.Contains(err.Error(), "jsdelivr and unpkg serve npm's") {
 		t.Errorf("a scoped name asked of cdnjs: %v", err)
 	}
+	if _, err := a.Package(ctx, p, "nosuch"); err == nil || strings.Contains(err.Error(), "scoped") {
+		t.Errorf("a plain name cdnjs does not have: %v", err)
+	}
 
 	info, err = a.Package(ctx, p, "@scope/lib")
 	if err != nil {

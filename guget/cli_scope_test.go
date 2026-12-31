@@ -77,6 +77,28 @@ func TestAddTakesNPMNamesToLibMan(t *testing.T) {
 			t.Errorf("with %v in %q: code %d, %q, want %q: %s", tc.others, tc.at, code, got, want, inv.failure)
 		}
 	}
+	// Copies without a libman.json, and a package.json nobody could read,
+	// do not make npm's name LibMan's.
+	declared := &ecoProject{adapter: &fakeManager{}, project: ecosystem.Project{Ecosystem: libman, Manifest: filepath.Join(dir, "libman.json")}}
+	copies := &ecoProject{adapter: &fakeManager{}, project: ecosystem.Project{Ecosystem: libman, Tool: "none", Manifest: filepath.Join(dir, "A.csproj")}}
+	crate := &ecoProject{adapter: &fakeManager{}, project: ecosystem.Project{Ecosystem: cargo, Manifest: filepath.Join(dir, "svc", "Cargo.toml")}}
+	unread := []unreadManifest{{path: filepath.Join(dir, "package.json"), warning: "cannot read package.json", readers: []ecosystem.ID{npm}}}
+	for name, c := range map[string]struct {
+		projects []*ecoProject
+		unread   []unreadManifest
+		code     ExitCode
+	}{
+		"copies":                 {[]*ecoProject{copies, crate}, nil, ExitRefused},
+		"an unread package.json": {[]*ecoProject{declared}, unread, ExitWorkspace},
+	} {
+		snapshot := &workspaceSnapshot{ProjectDir: dir, ParsedProjects: []*msbuild.ParsedProject{{FilePath: filepath.Join(dir, "A.csproj")}}}
+		r := &cliRuntime{stdin: strings.NewReader(""), stdout: io.Discard, stderr: io.Discard}
+		inv := &cliInvocation{runtime: r, args: cliArgs{positionals: []string{"@contoso/ui"}}}
+		doc := &planDocument{Workspace: dir}
+		if got, code := r.addTargets(context.Background(), inv, doc, cliEcosystemScope{}, c.projects, snapshot, c.unread, nil); got != nil || code != c.code {
+			t.Errorf("%s: code %d, %q: %s", name, code, got, inv.failure)
+		}
+	}
 }
 
 // add without --file writes to the project in the workspace directory, or

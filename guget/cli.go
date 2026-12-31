@@ -120,7 +120,7 @@ func init() {
 			flagInteractiveSignIn,
 		}, outputFlags(), []cliFlagSpec{timeoutFlag("30s")}, tailFlags()),
 		Topics: []helpTopic{
-			{"Which ecosystem is searched", "--ecosystem names it. Without it, search covers the ecosystem the workspace has projects of, and NuGet when there are no projects. With a .NET project in the workspace directory itself, only the projects in that directory count. A QUERY that can only be one ecosystem's package goes to that one: @scope/name to npm, or to LibMan where a libman.json and no npm project is here, packageid:NAME and what package source mapping makes a private NuGet package to NuGet, group:artifact to Maven, and a module path such as example.com/mod to Go. With no project here for it, it is refused. When that leaves several ecosystems, search asks which on a terminal. Otherwise, or with --format json or jsonl, it exits 4 and lists them, in the document's couldSearch too. --source without --ecosystem names a source of the ecosystem QUERY goes to by its form, and otherwise a NuGet source when there are .NET projects."},
+			{"Which ecosystem is searched", "--ecosystem names it. Without it, search covers the ecosystem the workspace has projects of, and NuGet when there are no projects. With a .NET project in the workspace directory itself, only the projects in that directory count. A QUERY that can only be one ecosystem's package goes to that one: @scope/name to npm, or to LibMan where a libman.json and no npm project is here, packageid:NAME and what package source mapping makes a private NuGet package to NuGet, group:artifact to Maven, and a module path such as example.com/mod to Go. With no project here for it, it is refused. When that leaves several ecosystems, search asks which on a terminal. Otherwise, or with --format json or jsonl, it exits 4 and lists them, in the JSON document's couldSearch too. --source without --ecosystem names a source of the ecosystem QUERY goes to by its form, and otherwise a NuGet source when there are .NET projects."},
 			{"Results", "  NuGet\tversion is the newest stable version, or the newest version with --prerelease. downloads and verified are what the source reports (nuget.org reports both) and null when it reports nothing. Local and UNC NuGet sources support restore only and are skipped with a warning.\n" +
 				"  Python\tPyPI has no search service: QUERY is looked up as an exact package name, and the result is that package or nothing.\n" +
 				"  Go\tGo searches pkg.go.dev, except that a QUERY matching GOPRIVATE, GONOSUMDB, or GONOPROXY is looked up as an exact module path through the configured proxies and never sent to pkg.go.dev."},
@@ -219,7 +219,7 @@ func mutationVerbSpec(verb string, order int) cliVerbSpec {
 	switch verb {
 	case "add":
 		spec.Summary = "add a package to a project"
-		spec.Description = "Add PACKAGE to the project in the workspace directory, to the only project below it, or to each --file target. At the root of a repository with projects of several ecosystems, --ecosystem or --file says which is meant. When several could take it, add asks on a terminal. Otherwise, or with --format json or jsonl, it exits 4 and lists them, in the document's couldTake too. A target is a .NET project, or a manifest of another ecosystem (package.json, Cargo.toml, go.mod, pyproject.toml, pom.xml, build.gradle, libman.json, ...). One add writes to one ecosystem.\nIn a central package management workspace the version goes to Directory.Packages.props. Other ecosystems write the declaration the way their package manager does, such as npm's ^ prefix."
+		spec.Description = "Add PACKAGE to the project in the workspace directory, to the only project below it, or to each --file target. At the root of a repository with projects of several ecosystems, --ecosystem or --file says which is meant. When several could take it, add asks on a terminal. Otherwise, or with --format json or jsonl, it exits 4 and lists them, in the JSON document's couldTake too. A target is a .NET project, or a manifest of another ecosystem (package.json, Cargo.toml, go.mod, pyproject.toml, pom.xml, build.gradle, libman.json, ...). One add writes to one ecosystem.\nIn a central package management workspace the version goes to Directory.Packages.props. Other ecosystems write the declaration the way their package manager does, such as npm's ^ prefix."
 		scope[0].Description = "add to this project: its name, folder, or manifest, relative to --project; needed only when several could take PACKAGE"
 		selectors = append(selectors, versionSelectorFlags("add")...)
 		extra = append(extra, flagEcosystem, cliFlagSpec{Name: "source", Value: "NAME", Group: groupTarget, Description: "take PACKAGE from this source of another ecosystem's manifest: a LibMan provider (cdnjs, jsdelivr, unpkg) or a Cargo registry; default: the manifest's default source. .NET projects and ecosystems that pick the source from configuration take none"}, cliFlagSpec{Name: "kind", Value: "KIND", Description: "the section of another ecosystem's manifest to add to, in its own words (devDependencies, dev-dependencies, testImplementation, ...); default: the first section the manifest offers, its regular dependencies. .NET: PackageReference, or an imported .props file such as Directory.Build.props"})
@@ -1811,7 +1811,8 @@ var searchColumns = []cliColumn{{"PACKAGE", "package"}, {"VERSION", "version"}, 
 // hear query. --ecosystem names it, or else, in this order: what query can
 // only be a package of (queryEcosystem, or a private NuGet package by source
 // mapping), where npm's name is LibMan's too when a libman.json and no npm
-// project is here, and --source is then a source of that ecosystem;
+// project is here and every manifest that could be npm's was read (unread),
+// and --source is then a source of that ecosystem;
 // --source, a NuGet source where NuGet has projects, before a query of an
 // ecosystem with no project here is refused;
 // the only ecosystem with projects here, where a libman.json counts only by
@@ -1820,7 +1821,7 @@ var searchColumns = []cliColumn{{"PACKAGE", "package"}, {"VERSION", "version"}, 
 // projects searches NuGet. When that leaves several, it asks which, or
 // refuses and lists them in doc when nobody can answer. It is "" for one
 // that --ecosystem names and nothing here uses.
-func (r *cliRuntime) searchEcosystem(ctx context.Context, inv *cliInvocation, doc *searchDocument, scope cliEcosystemScope, snapshot *workspaceSnapshot, projects []*ecoProject) (ecosystem.ID, ExitCode) {
+func (r *cliRuntime) searchEcosystem(ctx context.Context, inv *cliInvocation, doc *searchDocument, scope cliEcosystemScope, snapshot *workspaceSnapshot, projects []*ecoProject, unread []unreadManifest) (ecosystem.ID, ExitCode) {
 	query := inv.args.positionals[0]
 	var present []ecosystem.ID
 	for _, choice := range ecosystemChoices {
@@ -1838,8 +1839,11 @@ func (r *cliRuntime) searchEcosystem(ctx context.Context, inv *cliInvocation, do
 		if privateNuGetQuery(snapshot, query) {
 			only, refusal = ecosystem.NuGet, "%s is a private %s package by its source mapping, and no project here is one; choose where to search with --ecosystem"
 		}
-		if only == ecosystem.NPM && !slices.Contains(present, only) && slices.Contains(present, ecosystem.LibMan) {
-			// LibMan's CDNs serve npm's packages.
+		if only == ecosystem.NPM && !slices.Contains(present, only) && slices.Contains(present, ecosystem.LibMan) && len(thatTake(unread, only)) == 0 &&
+			slices.ContainsFunc(projects, func(p *ecoProject) bool { return p.project.Ecosystem == ecosystem.LibMan && !vendoredOnly(p.project) }) {
+			// LibMan's CDNs serve npm's packages, so a libman.json takes
+			// the name. Copies without one do not say that LibMan is
+			// meant, and a manifest nobody could read may be npm's.
 			only = ecosystem.LibMan
 		}
 		switch {
@@ -1932,7 +1936,7 @@ func (r *cliRuntime) runSearch(ctx context.Context, inv *cliInvocation) ExitCode
 	warnings = append(warnings, missingEcosystemWarnings(scope, snapshot, ecoProjects)...)
 	// --source names a source of the ecosystem searched.
 	sourceNames := inv.args.values["source"]
-	searched, code := r.searchEcosystem(ctx, inv, doc, scope, snapshot, ecoProjects)
+	searched, code := r.searchEcosystem(ctx, inv, doc, scope, snapshot, ecoProjects, unreadManifests(snapshot, ecoProjects, warnings))
 	if code != ExitSuccess {
 		return code
 	}

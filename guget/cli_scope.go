@@ -71,9 +71,13 @@ func (r *cliRuntime) addTargets(ctx context.Context, inv *cliInvocation, doc *pl
 		manifests = slices.DeleteFunc(manifests, func(path string) bool { return cannotHave(ecosystemOf(path), name) })
 	}
 	fits := of(only)
-	if only == ecosystem.NPM && len(fits) == 0 {
-		// LibMan's CDNs serve npm's packages.
-		fits = of(ecosystem.LibMan)
+	if only == ecosystem.NPM && len(fits) == 0 && len(unread) == 0 {
+		// LibMan's CDNs serve npm's packages, so a libman.json takes the
+		// name. Copies without one do not say that LibMan is meant, and a
+		// manifest nobody could read may be npm's.
+		fits = slices.DeleteFunc(of(ecosystem.LibMan), func(path string) bool {
+			return slices.ContainsFunc(projects, func(p *ecoProject) bool { return vendoredOnly(p.project) && sameOwnerFile(ownManifest(p), path) })
+		})
 	}
 	if len(fits) > 0 {
 		manifests = fits

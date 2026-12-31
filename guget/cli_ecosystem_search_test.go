@@ -86,6 +86,7 @@ func TestSearchCoversOneEcosystem(t *testing.T) {
 	}{
 		{"odd", "", []string{"--format", names}, ExitRefused, "", "choose with --ecosystem: npm, cargo", 0, 0},
 		{"odd", "1\n", []string{"--format", "json"}, ExitRefused, `"couldSearch":["npm","cargo"]`, "choose with --ecosystem: npm, cargo", 0, 0},
+		{"odd", "1\n", []string{"--format", "jsonl"}, ExitRefused, "", "choose with --ecosystem: npm, cargo", 0, 0},
 		{"odd", "1\n", []string{"--format", names}, ExitSuccess, "odd\nis-odd\n", "2  cargo", 1, 0},
 		{"odd", "2\n", []string{"--format", names}, ExitSuccess, "odd-rs\n", "1  npm", 0, 1},
 		{"odd", "1,2\n", []string{"--format", names}, ExitUsage, "", "one number", 0, 0},
@@ -136,6 +137,8 @@ func TestSearchEcosystem(t *testing.T) {
 		{"json", "A.csproj", []ecosystem.ID{libman}, "", ecosystem.NuGet, "nuget.org"},
 		{"json", "src/A.csproj", []ecosystem.ID{npm}, "web", ecosystem.NuGet, "nuget.org"},
 		{"packageid:A.B", "", []ecosystem.ID{cargo}, "web", refuse, "crates-io"},
+		{"com.corp:lib", "A.csproj", nil, "web", ecosystem.NuGet, "nuget.org"},
+		{"com.corp:lib", "A.csproj", []ecosystem.ID{libman}, "", ecosystem.NuGet, "nuget.org"},
 		{"json", "", nil, "web", ecosystem.NuGet, ""},
 		{"json", "", []ecosystem.ID{cargo}, "web", cargo, ""},
 		{"json", "src/A.csproj", nil, "web", ecosystem.NuGet, ""},
@@ -175,7 +178,7 @@ func TestSearchEcosystem(t *testing.T) {
 		if tc.source != "" {
 			inv.args.values = map[string][]string{"source": {tc.source}}
 		}
-		got, code := r.searchEcosystem(context.Background(), inv, doc, cliEcosystemScope{}, project(tc.dotnet), others)
+		got, code := r.searchEcosystem(context.Background(), inv, doc, cliEcosystemScope{}, project(tc.dotnet), others, nil)
 		switch {
 		case len(doc.CouldSearch) > 0:
 			got = ask
@@ -184,6 +187,64 @@ func TestSearchEcosystem(t *testing.T) {
 		}
 		if got != tc.want {
 			t.Errorf("%s with %q and %v: %q, want %q", tc.query, tc.dotnet, tc.others, got, tc.want)
+		}
+	}
+	// Copies without a libman.json, and a package.json nobody could read,
+	// do not make npm's name LibMan's.
+	declared := &ecoProject{project: ecosystem.Project{Ecosystem: libman, Manifest: filepath.Join(dir, "libman.json")}}
+	copies := &ecoProject{project: ecosystem.Project{Ecosystem: libman, Tool: "none", Manifest: filepath.Join(dir, "A.csproj")}}
+	crate := &ecoProject{project: ecosystem.Project{Ecosystem: cargo, Manifest: filepath.Join(dir, "svc", "Cargo.toml")}}
+	unread := []unreadManifest{{path: filepath.Join(dir, "package.json"), readers: []ecosystem.ID{npm}}}
+	for name, c := range map[string]struct {
+		projects []*ecoProject
+		unread   []unreadManifest
+		want     ecosystem.ID
+	}{
+		"a libman.json":          {[]*ecoProject{declared, crate}, nil, libman},
+		"copies":                 {[]*ecoProject{copies, crate}, nil, ""},
+		"an unread package.json": {[]*ecoProject{declared}, unread, ""},
+	} {
+		r := &cliRuntime{stdin: strings.NewReader(""), stdout: io.Discard, stderr: io.Discard}
+		inv := &cliInvocation{runtime: r, args: cliArgs{positionals: []string{"@contoso/ui"}}}
+		got, code := r.searchEcosystem(context.Background(), inv, &searchDocument{}, cliEcosystemScope{}, project("A.csproj"), c.projects, c.unread)
+		if got != c.want || (code == ExitRefused) != (c.want == "") {
+			t.Errorf("%s: %q, code %d", name, got, code)
+		}
+	}
+}
+
+// A name of npm's form beside .NET projects reaches LibMan's providers
+// only for a libman.json, and only when every package.json was read.
+func TestSearchTakesNPMNamesToALibManFile(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	resetEcosystemsAfter(t)
+	libman := &fakeManager{search: map[string][]ecosystem.SearchResult{"@acme/ui": {{Name: "@acme/ui"}}}}
+	useFakeManagers(t, func(a ecosystem.Adapter) ecosystem.Adapter {
+		if a.ID() != ecosystem.LibMan {
+			return a
+		}
+		libman.Adapter = a
+		return libman
+	})
+	const file = `{"version":"1.0","defaultProvider":"unpkg","libraries":[]}`
+	for _, tc := range []struct {
+		name     string
+		files    map[string]string
+		code     ExitCode
+		searched int
+	}{
+		{"a libman.json", map[string]string{"App/libman.json": file}, ExitSuccess, 1},
+		{"copies without one", map[string]string{"App/wwwroot/lib/jquery/jquery.js": "/*! jQuery v3.7.1 */\n", "svc/Cargo.toml": "[package]\nname = \"svc\"\nversion = \"0.1.0\"\n"}, ExitRefused, 0},
+		{"a package.json nobody could read", map[string]string{"App/libman.json": file, "App/package.json": "{"}, ExitRefused, 0},
+	} {
+		root := t.TempDir()
+		writeCLIProject(t, root, "App", `<Project Sdk="Microsoft.NET.Sdk.Web"><PropertyGroup><TargetFramework>net8.0</TargetFramework></PropertyGroup></Project>`)
+		for path, text := range tc.files {
+			mustWriteFile(t, filepath.Join(root, path), text)
+		}
+		libman.searched = 0
+		if code, _, stderr := runHermetic(t, "search", "@acme/ui", "--project", root); code != tc.code || libman.searched != tc.searched {
+			t.Errorf("%s: code %d, LibMan searched %d times: %s", tc.name, code, libman.searched, stderr)
 		}
 	}
 }
