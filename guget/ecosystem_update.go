@@ -230,7 +230,7 @@ func leftBehind(projects []*ecoProject, name string, all, scope, edited []ecoRef
 		if i := slices.Index(names, project); i < 0 || ats[i] != b.At {
 			names, ats = append(names, project), append(ats, b.At)
 		}
-		if b.Referenced || b.References {
+		if (b.Referenced || b.References) && restoreRefusal(owners[b.Ref.Project]) == "" {
 			refused = "; restore may refuse a downgrade until they have one version"
 		}
 	}
@@ -385,13 +385,21 @@ func modelRefs(refs []ecoRef) ([]model.Ref, map[*model.Project]*ecoProject) {
 // It runs no command. Each edit is planned on top of those already in
 // files; when one is refused, the update is, and files stays as it was. A
 // project whose adapter does not write the package there
-// (ecosystem.ErrReadOnly) is left out while the update has another.
+// (ecosystem.ErrReadOnly) is left out while the update has another, and so are
+// the projects that must not pass it (heldBy).
 func (up *ecoUpdate) makeChanges(ctx context.Context, files *filePlan) error {
+	var first error
 	for {
-		err := up.planChanges(ctx, files)
+		err := up.heldBack(files)
+		if err == nil {
+			err = up.planChanges(ctx, files)
+		}
 		var refused *refusedRef
 		if !errors.As(err, &refused) || !errors.Is(err, ecosystem.ErrReadOnly) {
 			return err
+		}
+		if first == nil {
+			first = err
 		}
 		drop := map[int]*model.Blocker{}
 		var stay []ecoRef
@@ -400,13 +408,71 @@ func (up *ecoUpdate) makeChanges(ctx context.Context, files *filePlan) error {
 				drop[i], stay = nil, append(stay, ref)
 			}
 		}
+		files.stay(stay)
 		if len(stay) == len(up.edited) {
-			return err
+			return first
 		}
-		files.drop(stay)
 		*up = up.without(drop)
-		up.left = append(up.left, leftProject{stay[0], err.Error()})
+		up.left = append(up.left, leftProject{refused.ref, err.Error()})
 	}
+}
+
+// heldBack is the refusal of the first declaration of up that stays because of
+// one of files.stayed, or nil.
+func (up *ecoUpdate) heldBack(files *filePlan) error {
+	if len(files.stayed) == 0 {
+		return nil
+	}
+	for i, ref := range up.edited {
+		if slices.Contains(up.picked, ref) {
+			continue // the user named the version
+		}
+		if reason := up.heldBy(ref, up.versions[i], files.stayed); reason != "" {
+			return &refusedRef{ref, ecosystem.ReadOnly(reason)}
+		}
+	}
+	return nil
+}
+
+// heldBy says which of stayed keeps ref from moving to to, or "": the same
+// package in a project that references ref's, which would be left lower, or one
+// that to needs newer. It speaks for each project that shares ref's version
+// entry.
+func (up *ecoUpdate) heldBy(ref ecoRef, to string, stayed []ecoRef) string {
+	all := append([]ecoRef{ref}, stayed...)
+	for _, p := range up.sharers {
+		if p.adapter != ref.project.adapter || p == ref.project {
+			continue
+		}
+		for i, d := range p.project.Dependencies {
+			if model.SamePackage(p.project.Ecosystem, d.Name, ref.project.project.Dependencies[ref.index].Name) {
+				all = append(all, ecoRef{project: p, index: i})
+			}
+		}
+	}
+	refs, _ := modelRefs(all)
+	stays, v := refs[1:1+len(stayed)], ref.project.adapter.Versioning()
+	for i, c := range refs {
+		if i > 0 && (i <= len(stayed) || !model.SharesEntry(refs[0], c)) {
+			continue
+		}
+		needs := model.NeedsOf(c, to)
+		for _, s := range stays {
+			if s.Project.Ecosystem != c.Project.Ecosystem {
+				continue
+			}
+			name, at := s.Dependency().Name, model.CurrentVersion(s)
+			if slices.Contains(s.Project.References, c.Project.Manifest) && model.SamePackage(c.Project.Ecosystem, name, c.Dependency().Name) && ecosystem.Newer(v, to, at) {
+				return stayReason(projectAmong(up.sharers, s.Project.Manifest), name, "", at, false, false)
+			}
+			for _, need := range needs {
+				if need.Project == s.Project.Manifest && model.SamePackage(c.Project.Ecosystem, name, need.Name) && !model.MeetsMinimum(v, at, need.Minimum) {
+					return passedNote(up.sharers, need, 0)
+				}
+			}
+		}
+	}
+	return ""
 }
 
 // leftProject is a project makeChanges left out, by its declaration that
@@ -422,8 +488,8 @@ type leftProject struct {
 func (up *ecoUpdate) leftNotes() []string {
 	notes := slices.Clone(up.undone)
 	for _, left := range up.left {
-		dep := left.ref.project.project.Dependencies[left.ref.index]
-		notes = append(notes, fmt.Sprintf("%s stays at %s in %s: %s", dep.Name, dep.Resolved, ecoProjectName(left.ref.project), left.reason))
+		dep, at := left.ref.project.project.Dependencies[left.ref.index], model.CurrentVersion(model.Ref{Project: left.ref.project.modelProject(), Dep: left.ref.index})
+		notes = append(notes, fmt.Sprintf("%s stays at %s in %s: %s", dep.Name, at, ecoProjectName(left.ref.project), left.reason))
 	}
 	return notes
 }

@@ -277,16 +277,22 @@ func (a *Adapter) Load(root string, files []string) ([]ecosystem.Project, []stri
 		a.parsed[file.FilePath] = file
 	}
 	references := ProjectReferences(parsed)
-	a.workspace, a.graph = parsed, NewProjectGraph(parsed, references)
+	graph := NewProjectGraph(parsed, references)
+	a.workspace, a.graph = parsed, graph
 	a.sources, a.sourcesErr = sources, err
 	a.mu.Unlock()
 	projects := make([]ecosystem.Project, 0, len(parsed)+len(imported))
 	for _, project := range parsed {
 		p := a.project(project, sources, err == nil)
-		if !project.UsesPackagesConfig() {
-			// Restore gives a packages.config project nothing from the
-			// projects it references, so their versions need not match.
-			p.References = references[project.FilePath]
+		p.References = references[project.FilePath]
+		if project.UsesPackagesConfig() {
+			// It runs with the assemblies of the libraries it references, so it
+			// needs their packages at least as new. NuGet holds two
+			// packages.config projects to nothing.
+			p.References = slices.DeleteFunc(slices.Clone(p.References), func(path string) bool {
+				other := graph.byKey[OwnerKey(filepath.Clean(path))]
+				return other == nil || other.UsesPackagesConfig()
+			})
 		}
 		projects = append(projects, p)
 	}

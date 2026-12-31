@@ -293,6 +293,18 @@ func needsOf(p *Project, after ecosystem.Project, dep int, to ecosystem.Publishe
 	})
 }
 
+// NeedsOf are what ref needs moved before it can move to to, in its own project
+// and in those that restore with it.
+func NeedsOf(ref Ref, to string) []Blocker {
+	var out []Blocker
+	for _, b := range needsOf(ref.Project, ref.Project.Project, ref.Dep, publishedAs(ref, to), true) {
+		if need, ok := blockerOf(ref, b); ok {
+			out = append(out, need)
+		}
+	}
+	return out
+}
+
 // after is p as set leaves it: each package moved is asked for, and
 // installed, at exactly its new version.
 func (t *coupling) after(p *Project, set moveSet) ecosystem.Project {

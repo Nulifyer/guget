@@ -222,18 +222,6 @@ func TestPackagesConfigBesidePackageReferences(t *testing.T) {
 	}
 }
 
-// Restore gives a packages.config project nothing from the projects it
-// references, so its versions do not hold theirs back.
-func TestPackagesConfigDoesNotHoldLinkedProjects(t *testing.T) {
-	root, project := packagesConfigWorkspace(t)
-	mustWriteFile(t, project, strings.Replace(oldStyleProject, "<ItemGroup>", `<ItemGroup><ProjectReference Include="..\Lib\Lib.csproj" />`, 1))
-	lib := writeCLIProject(t, root, "Lib", `<Project><PropertyGroup><TargetFramework>net48</TargetFramework></PropertyGroup><ItemGroup><PackageReference Include="Core.Lib" Version="1.0.0" /></ItemGroup></Project>`)
-	code, _, stderr := runHermetic(t, "update", "Core.Lib", "--project", root)
-	if text := readText(t, lib); code != ExitSuccess || !strings.Contains(text, `Version="1.5.0"`) {
-		t.Fatalf("code %d %s\n%s", code, stderr, text)
-	}
-}
-
 // A packages.config NuGet ignores does not hold back the projects its own
 // project references.
 func TestIgnoredPackagesConfigDoesNotHoldLinkedProjects(t *testing.T) {

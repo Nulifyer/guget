@@ -407,6 +407,14 @@ there.
   reason (`A.Lib stays at 1.0.0: ...`), moves the others, and exits 7. When
   other projects have the package too, it moves in those and a warning names
   the project it stays in.
+- A library with `PackageReference` items that the project references goes no
+  further than the project's own list, because the project runs with the
+  library's packages. A package both have gets one version, and a package that
+  the library's update needs newer in `packages.config` moves with it, as for
+  [linked projects](cli.md#let-guget-choose-the-version). If Guget cannot write
+  it there, or `allowedVersions` holds it, the library stays too. NuGet and
+  Visual Studio do not check this. Two `packages.config` projects do not hold
+  each other.
 - `update` also refuses a project whose `packages.config` another project
   uses, or that has a `packages.lock.json`, and a `Reference` that has a
   condition, is there twice, or has no `HintPath` into the packages folder.

@@ -120,13 +120,14 @@ func writeUpdateBatch(ctx context.Context, updates []ecoUpdate, projects []*ecoP
 	readAhead(ctx, updates)
 	// An update planned because a refused one was to move too is planned again
 	// without that one, and one that relied on a project left out too.
+	var stayed []ecoRef // filePlan.stayed of every plan so far
 	planAll := func(items []int, of func(item int) ecoUpdate) (*filePlan, map[int]ecoUpdate, []planned) {
 		from := map[int]ecoUpdate{}
 		for _, item := range items {
 			from[item] = of(item)
 		}
 		for {
-			files := &filePlan{}
+			files := &filePlan{stayed: stayed}
 			for _, item := range items {
 				files.add(from[item].edited, from[item].versions)
 			}
@@ -144,6 +145,12 @@ func writeUpdateBatch(ctx context.Context, updates []ecoUpdate, projects []*ecoP
 				}
 				from[item] = up
 				left, ups[item], changes = append(left, item), up, append(changes, edits...)
+			}
+			stayed = files.stayed
+			// One planned before another turned out to stay may rest on it.
+			for _, item := range left {
+				up := ups[item]
+				again = again || up.heldBack(files) != nil
 			}
 			if items = left; !again {
 				return files, ups, changes

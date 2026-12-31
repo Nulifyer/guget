@@ -27,6 +27,9 @@ type filePlan struct {
 	asked map[plannedMove]bool
 	// settled are the paths of the files settle rewrote.
 	settled []string
+	// stayed are the declarations whose adapter does not write their update
+	// (ecosystem.ErrReadOnly), and those that stay for one of them.
+	stayed []ecoRef
 }
 
 // plannedMove is a package an update moves in the project of manifest.
@@ -52,6 +55,12 @@ func (f *filePlan) drop(refs []ecoRef) {
 	for _, ref := range refs {
 		delete(f.moves, plannedMoveOf(ref))
 	}
+}
+
+// stay is drop for refs that hold others back too (ecoUpdate.heldBy).
+func (f *filePlan) stay(refs []ecoRef) {
+	f.drop(refs)
+	f.stayed = append(f.stayed, refs...)
 }
 
 // moved is project with what the update moves (ecosystem.Project.Moved).

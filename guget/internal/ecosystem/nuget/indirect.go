@@ -81,6 +81,9 @@ func (x *Indirect) Needs(p *msbuild.ParsedProject, packageID string, to nugetver
 //
 // A project that references packageID itself has its own version of it, so
 // p's does not reach its restore.
+//
+// A packages.config project that builds against p gets nothing from restore,
+// but p's packages run with the versions its file lists, so those count too.
 func (x *Indirect) LinkedNeeds(g *ProjectGraph, p *msbuild.ParsedProject, packageID string, to nugetversion.SemVer) []Need {
 	x.mu.Lock()
 	defer x.mu.Unlock()
@@ -103,6 +106,9 @@ func (x *Indirect) LinkedNeeds(g *ProjectGraph, p *msbuild.ParsedProject, packag
 		if root != p {
 			own := x.follow(p, p, packageID, to)
 			for _, need := range w.tooOld() {
+				if need.Lack != "" && root.UsesPackagesConfig() {
+					continue // nothing restores it there
+				}
 				if need.Lack != "" && slices.ContainsFunc(own.lacks, func(n Need) bool { return n.Name == need.Name }) {
 					continue // p's own restore lacks it
 				}
@@ -155,12 +161,13 @@ func (x *Indirect) LinkedUnread(g *ProjectGraph, p *msbuild.ParsedProject, packa
 
 // restoresOf are the projects whose restores read p's reference to
 // packageID: p, and unless the reference is private, those that build
-// against p and do not reference the package themselves.
+// against p and do not reference the package themselves, those with a
+// packages.config too.
 func (g *ProjectGraph) restoresOf(p *msbuild.ParsedProject, packageID string) []*msbuild.ParsedProject {
 	out := []*msbuild.ParsedProject{p}
 	if !privateReference(p, packageID) {
 		for _, root := range g.referencedBy[OwnerKey(filepath.Clean(p.FilePath))] {
-			if !ReferencesPackage(root, packageID) {
+			if !ReferencesPackage(root, packageID) && !listsPackage(root, packageID) {
 				out = append(out, root)
 			}
 		}
@@ -279,7 +286,11 @@ func (x *Indirect) follow(root, p *msbuild.ParsedProject, packageID string, to n
 		return w
 	}
 	w := &indirectWalk{reader: x, project: root, declared: x.declaredBy(root), seen: map[indirectStep]bool{}}
-	for _, target := range sortedFrameworks(root) {
+	targets := sortedFrameworks(root)
+	if root != p && root.UsesPackagesConfig() {
+		targets = frameworksUsed(p, targets)
+	}
+	for _, target := range targets {
 		w.step(indirectStep{target, self, at, was}, info)
 	}
 	w.found.needs = slices.DeleteFunc(w.found.needs, func(m minimum) bool { return m.id == self })
@@ -298,6 +309,11 @@ func (x *Indirect) declaredBy(p *msbuild.ParsedProject) map[string]declared {
 		id := strings.ToLower(ref.Name)
 		references[id] = append(references[id], ref)
 	}
+	if p.UsesPackagesConfig() {
+		for _, entry := range p.PackagesConfig.Packages {
+			references[strings.ToLower(entry.ID)] = []msbuild.PackageReference{{Name: entry.ID, Version: nugetversion.ParseSemVer(entry.Version), Requested: entry.Version}}
+		}
+	}
 	out := make(map[string]declared, len(references))
 	for id, refs := range references {
 		out[id], _ = declaredFor(p, id, refs, x.info)
@@ -313,6 +329,28 @@ func (x *Indirect) declaredBy(p *msbuild.ParsedProject) map[string]declared {
 	}
 	x.declared[p] = out
 	return out
+}
+
+// frameworksUsed are the frameworks of p that projects for targets build
+// against, whose packages come along: all of p's where that is not known.
+func frameworksUsed(p *msbuild.ParsedProject, targets []framework.TargetFramework) []framework.TargetFramework {
+	has := sortedFrameworks(p)
+	var out []framework.TargetFramework
+	for _, target := range targets {
+		at, err := framework.Nearest(target, has)
+		if err != nil || at < 0 {
+			return has
+		}
+		if !slices.Contains(out, has[at]) {
+			out = append(out, has[at])
+		}
+	}
+	return out
+}
+
+// listsPackage reports whether p's packages.config lists packageID.
+func listsPackage(p *msbuild.ParsedProject, packageID string) bool {
+	return p.UsesPackagesConfig() && slices.ContainsFunc(p.PackagesConfig.Packages, func(entry msbuild.ConfigPackage) bool { return strings.EqualFold(entry.ID, packageID) })
 }
 
 // step follows what one package's new version asks for and the version it
