@@ -38,8 +38,7 @@ func (s *NugetService) FlatVersionsContext(ctx context.Context, packageID string
 	}
 	u := fmt.Sprintf("%s/%s/index.json", strings.TrimSuffix(ready.flatBase, "/"), strings.ToLower(packageID))
 	err = ready.getJSONContext(ctx, u, &index)
-	var status *httpStatusError
-	if errors.As(err, &status) && status.Code == http.StatusNotFound {
+	if IsNotFound(err) {
 		return nil, nil
 	}
 	if err != nil {
@@ -62,46 +61,16 @@ func (s *NugetService) NuspecContext(ctx context.Context, packageID, version str
 	return body, err == nil && body != "", err
 }
 
-// maxPackageSize bounds a .nupkg read to hash it.
+// maxPackageSize bounds a .nupkg read into memory.
 const maxPackageSize = 1 << 30
 
 // PackageContext downloads version's .nupkg of packageID from the flat
 // container and returns the contentHash restore records for it
 // (ContentHash) and the paths of its files.
 func (s *NugetService) PackageContext(ctx context.Context, packageID, version string) (string, []string, error) {
-	ready, err := s.Resolve(ctx)
+	data, err := s.PackageFileContext(ctx, packageID, version)
 	if err != nil {
 		return "", nil, err
-	}
-	if ready.flatBase == "" {
-		return "", nil, ErrNoFlatContainer
-	}
-	id, v := strings.ToLower(packageID), strings.ToLower(version)
-	u := fmt.Sprintf("%s/%s/%s/%s.%s.nupkg", strings.TrimSuffix(ready.flatBase, "/"), id, v, id, v)
-	logging.Trace("[%s] GET %s", ready.sourceName, u)
-	release, err := ready.slot(ctx)
-	if err != nil {
-		return "", nil, err
-	}
-	defer release()
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u, nil)
-	if err != nil {
-		return "", nil, err
-	}
-	resp, err := ready.client.Do(req)
-	if err != nil {
-		return "", nil, err
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		return "", nil, &httpStatusError{Code: resp.StatusCode, URL: u, Credentials: ready.sentCredentials(resp.StatusCode)}
-	}
-	data, err := io.ReadAll(io.LimitReader(resp.Body, maxPackageSize+1))
-	if err != nil {
-		return "", nil, err
-	}
-	if len(data) > maxPackageSize {
-		return "", nil, fmt.Errorf("%s %s from %s is larger than %d bytes", packageID, version, ready.sourceName, maxPackageSize)
 	}
 	hash, err := ContentHash(data)
 	if err != nil {
@@ -116,6 +85,53 @@ func (s *NugetService) PackageContext(ctx context.Context, packageID, version st
 		files = append(files, f.Name)
 	}
 	return hash, files, nil
+}
+
+// PackageFileContext downloads version's .nupkg of packageID from the flat
+// container.
+func (s *NugetService) PackageFileContext(ctx context.Context, packageID, version string) ([]byte, error) {
+	ready, err := s.Resolve(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if ready.flatBase == "" {
+		return nil, ErrNoFlatContainer
+	}
+	id, v := strings.ToLower(packageID), strings.ToLower(version)
+	u := fmt.Sprintf("%s/%s/%s/%s.%s.nupkg", strings.TrimSuffix(ready.flatBase, "/"), id, v, id, v)
+	logging.Trace("[%s] GET %s", ready.sourceName, u)
+	release, err := ready.slot(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer release()
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u, nil)
+	if err != nil {
+		return nil, err
+	}
+	resp, err := ready.client.Do(req)
+	if err != nil {
+		return nil, err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return nil, &httpStatusError{Code: resp.StatusCode, URL: u, Credentials: ready.sentCredentials(resp.StatusCode)}
+	}
+	data, err := io.ReadAll(io.LimitReader(resp.Body, maxPackageSize+1))
+	if err != nil {
+		return nil, err
+	}
+	if len(data) > maxPackageSize {
+		return nil, fmt.Errorf("%s %s from %s is larger than %d bytes", packageID, version, ready.sourceName, maxPackageSize)
+	}
+	return data, nil
+}
+
+// IsNotFound reports whether err is a source's answer that it does not have
+// what was asked for.
+func IsNotFound(err error) bool {
+	var status *httpStatusError
+	return errors.As(err, &status) && status.Code == http.StatusNotFound
 }
 
 // signaturePath is the package signature's entry in a signed .nupkg.
