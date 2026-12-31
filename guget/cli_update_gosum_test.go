@@ -119,9 +119,9 @@ func TestUpdateReadsZipsAheadSideBySide(t *testing.T) {
 }
 
 // A zip that cannot be had when it is read ahead is asked for again by its
-// module's own step and by the go.sum write. When it never comes, go.mod is
-// written, and go.sum is left to restore with the reason; when it comes the
-// second time, both files are written.
+// module's own step. When it never comes, go.mod is written, and go.sum is left
+// to restore with the reason, since guget does not know what go get would
+// write. When it comes the second time, both files are written.
 func TestUpdateAfterAFailedReadAhead(t *testing.T) {
 	for _, comesBack := range []bool{false, true} {
 		world, _ := newGoWorld(t, 24, 4, true, true, 0)
@@ -139,7 +139,7 @@ func TestUpdateAfterAFailedReadAhead(t *testing.T) {
 		if code != ExitSuccess {
 			t.Fatalf("comes back %v: exit %d\n%s", comesBack, code, stderr)
 		}
-		wantSum, wantNote, wantAsked := world.project("v1.0.0")["go.sum"], true, int32(3)
+		wantSum, wantNote, wantAsked := world.project("v1.0.0")["go.sum"], true, int32(2)
 		if comesBack {
 			wantSum, wantNote, wantAsked = world.project("v1.1.0")["go.sum"], false, 2
 		}
