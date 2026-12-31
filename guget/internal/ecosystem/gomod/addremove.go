@@ -359,9 +359,9 @@ func appendStatement(data []byte, stmt, nl string) []byte {
 // for the path stay, as they do with the go command. It refuses when the
 // module's code (any .go file, tests included) or a tool directive still
 // uses a package of the module, because `go mod tidy` would add the
-// requirement back. WriteLock writes go.sum (or leaves it to Restore,
-// `go mod tidy`, when tidy would also drop requirements only the removed
-// module needed).
+// requirement back. WriteLock then writes what tidy leaves: the requirements
+// only the removed module needed go too, and one another module needs is back
+// as // indirect (ecosystem.Stay).
 func (a *Adapter) RemoveDependency(_ context.Context, pending []edit.Change, project ecosystem.Project, index int) ([]edit.Change, error) {
 	if index < 0 || index >= len(project.Dependencies) {
 		return nil, fmt.Errorf("%s has no dependency %d", project.Manifest, index)

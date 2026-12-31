@@ -1397,13 +1397,14 @@ Plan rows, in `changes`, have these fields:
 
 | Field | Meaning |
 | --- | --- |
-| `operation` | `add reference`, `add central version` (the version goes to a file for several projects: `Directory.Packages.props`, or a pnpm or Gradle catalog), `update version`, `update property` (the version is in an MSBuild or Maven property or a Gradle variable), `remove reference`, `skip (pinned)` (an exact pin that `update` without a package leaves), or `unchanged` (nothing newer). Other ecosystems have one row per file, `update lockfile` for each declared package, or vulnerable transitive package you asked to fix, that moves in a lockfile, by itself or after an override (the transitive packages that move with it are not listed), written by Guget or, for an update inside the declared range, by the package manager (see [lockfiles follow a restore](#lockfiles-follow-a-restore)), `create file` and `delete file` for the content files a `packages.config` update adds and deletes, and `delete file` for each installed file a LibMan remove deletes. |
+| `operation` | `add reference`, `add central version` (the version goes to a file for several projects: `Directory.Packages.props`, or a pnpm or Gradle catalog), `update version`, `update property` (the version is in an MSBuild or Maven property or a Gradle variable), `remove reference`, `keep as indirect` (a Go requirement you removed that another module needs), `skip (pinned)` (an exact pin that `update` without a package leaves), or `unchanged` (nothing newer). Other ecosystems have one row per file, `update lockfile` for each declared package, or vulnerable transitive package you asked to fix, that moves in a lockfile, by itself or after an override (the transitive packages that move with it are not listed), written by Guget or, for an update inside the declared range, by the package manager (see [lockfiles follow a restore](#lockfiles-follow-a-restore)), `create file` and `delete file` for the content files a `packages.config` update adds and deletes, and `delete file` for each installed file a LibMan remove deletes. |
 | `package` | Package ID. |
 | `version` | Version written, the current version for a skip or `unchanged`, or an empty string for a removal and for an added reference whose version is in the central file. |
 | `path` | File the operation edits: for `update lockfile`, the lockfile. |
 | `property` | For `update property`, the property that holds the version. Left out otherwise. |
 | `sharedWith` | For `update property`, the other packages whose version that property also sets, separated by commas. Left out otherwise. |
 | `raisedBy` | For an `update version`, `add reference`, or `remove reference` row that the edit of another package makes too, that package: Go raises and adds the requirements a new version needs, as `go get` does, and drops those no package needs, as `go mod tidy` does (left out when several updates share a `go.mod`). Other ecosystems move the [packages that must move too](#packages-that-must-move-too) and those that [share a version](#packages-that-share-a-version). Left out otherwise. |
+| `neededBy` | For `keep as indirect`, the package that needs the requirement. Left out otherwise. |
 | `projectPath` | The manifest of the project whose declaration moves, when [you did not ask to update that project](#packages-that-share-a-version). Left out otherwise. |
 | `targetFramework` | The target framework the version is for, when the project has a version of the package for each. Such an update has one row for each version. Several frameworks that share one are separated by commas. Left out otherwise. |
 
@@ -1411,8 +1412,8 @@ The document also has `lockfilesBehind`, the projects whose lockfiles the
 command leaves behind; see
 [lockfiles follow a restore](#lockfiles-follow-a-restore). `notes`, present
 only when there is one, says how a version was chosen where that is not
-plain, such as `Npgsql: linked projects share 8.0.9`, and which old lockfile
-entries Guget rebuilt.
+plain, such as `Npgsql: linked projects share 8.0.9`, what a Go removal keeps as
+indirect, and which old lockfile entries Guget rebuilt.
 
 ## Restore projects
 

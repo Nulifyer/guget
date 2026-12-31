@@ -415,8 +415,8 @@ func (f *transitiveFix) planFixes(ctx context.Context, version string, unfit map
 		for _, step := range plan.steps {
 			lockMoves = append(lockMoves, step.Lock...)
 		}
-		change, held, rebuilt, left, err := writeLockfile(ctx, plan.writer, plan.lockfile, f.files.pending, lockMoves, func(settled edit.Change) error {
-			own, err := f.files.settle(settled)
+		change, held, rebuilt, left, err := writeLockfile(ctx, plan.writer, plan.lockfile, f.files.pending, lockMoves, func(settled ecosystem.Settled) error {
+			own, err := f.files.settle(settled.Change)
 			for _, change := range own {
 				for _, row := range raisedRows(plan.sets[0].owner.adapter, change, plan.steps[0].Package) {
 					f.changes = append(f.changes, transitiveChange{PlanRow: row, from: declaredAt(plan.sets[0].owner, row.Package)})

@@ -7,7 +7,6 @@ import (
 	"testing"
 
 	"github.com/nulifyer/guget/internal/ecosystem"
-	"github.com/nulifyer/guget/internal/edit"
 )
 
 // A go line that cannot rise leaves go.sum to restore and go.mod with the
@@ -48,7 +47,7 @@ func TestGoLineHeld(t *testing.T) {
 			a, ctx := New(Options{Env: envOf(env)}), context.Background()
 			projects, _ := a.Load(dir, []string{filepath.Join(dir, "go.mod")})
 			up := bump("example.com/a", "v1.3.0")(t, a, projects[0])
-			var settled edit.Change
+			var settled ecosystem.Settled
 			_, _, ok, why, err := a.WriteLock(ecosystem.WithSettled(ctx, &settled), filepath.Join(dir, "go.sum"), up.Changes, up.Lock)
 			if err != nil || why != tc.why || ok != (tc.why == "") {
 				t.Fatalf("WriteLock: ok %v, why %q, err %v; want why %q", ok, why, err, tc.why)
@@ -59,8 +58,8 @@ func TestGoLineHeld(t *testing.T) {
 			}
 			want := gomodFile("example.com/m", goLine, "example.com/a v1.3.0") + "\nrequire example.com/b v1.0.0 // indirect\n"
 			got := string(up.Changes[0].After)
-			if settled.Path != "" {
-				got, want = string(settled.After), "module example.com/m\n\ngo 1.23\n\nrequire example.com/a v1.3.0\n\nrequire example.com/b v1.0.0 // indirect\n"
+			if settled.Change.Path != "" {
+				got, want = string(settled.Change.After), "module example.com/m\n\ngo 1.23\n\nrequire example.com/a v1.3.0\n\nrequire example.com/b v1.0.0 // indirect\n"
 			}
 			if got != want {
 				t.Errorf("go.mod:\n%s\nwant:\n%s", got, want)

@@ -65,6 +65,26 @@ type ecoChangePlan struct {
 	sharers []*ecoProject
 	// raised are addRequest.raised.
 	raised map[*ecoProject]string
+	// stays are the removed declarations that the tool keeps, by manifest.
+	stays map[string][]ecosystem.Stay
+}
+
+// stayNotes say what a removal leaves and which package needs it:
+// "example.com/b stays as indirect: example.com/a needs it".
+func (c *ecoChangePlan) stayNotes() []string {
+	var notes []string
+	for _, p := range c.touched {
+		for _, s := range c.stays[p.project.Manifest] {
+			if note := keptNote(s); !slices.Contains(notes, note) {
+				notes = append(notes, note)
+			}
+		}
+	}
+	return notes
+}
+
+func keptNote(s ecosystem.Stay) string {
+	return s.Name + " stays as indirect: " + s.By + " needs it"
 }
 
 // changes are what the plan writes: one change for each file, and the
@@ -105,8 +125,14 @@ func (c *ecoChangePlan) writeLocks(ctx context.Context, name, version string) er
 		if version != "" && slices.Contains(c.touched, p) {
 			moves = []ecosystem.LockMove{{Name: name, Version: version}}
 		}
-		change, _, rebuilt, left, err := writeLockfile(ctx, writer, lockfile, c.files.pending, moves, func(settled edit.Change) error {
-			own, err := c.files.settle(settled)
+		change, _, rebuilt, left, err := writeLockfile(ctx, writer, lockfile, c.files.pending, moves, func(settled ecosystem.Settled) error {
+			if len(settled.Stays) > 0 {
+				if c.stays == nil {
+					c.stays = map[string][]ecosystem.Stay{}
+				}
+				c.stays[p.project.Manifest] = settled.Stays
+			}
+			own, err := c.files.settle(settled.Change)
 			for _, change := range own {
 				for _, row := range raisedRows(p.adapter, change, name) {
 					if row.Package != name && !slices.Contains(c.rows, row) {
@@ -139,7 +165,34 @@ func (c *ecoChangePlan) writeLocks(ctx context.Context, name, version string) er
 		}
 	}
 	c.rows = lastingRows(targets[0].adapter, c.rows, c.files.rewritten())
+	c.keepStays()
 	return nil
+}
+
+// keepStays adds a row for each removed declaration that stays as an indirect
+// one, and refuses the removal of one that was that before: its manifest ends
+// as it was.
+func (c *ecoChangePlan) keepStays() {
+	for _, p := range slices.Clone(c.touched) {
+		stays := c.stays[p.project.Manifest]
+		if len(stays) == 0 {
+			continue
+		}
+		same := func(change edit.Change) bool {
+			return change.Path == p.project.Manifest && bytes.Equal(change.Before, change.After)
+		}
+		if slices.ContainsFunc(c.files.pending, same) && !slices.ContainsFunc(c.locks, func(l edit.Change) bool { return l.Path == p.project.Lockfile }) {
+			c.files.pending = slices.DeleteFunc(c.files.pending, same)
+			c.touched = slices.DeleteFunc(c.touched, func(t *ecoProject) bool { return t == p })
+			c.locked = slices.DeleteFunc(c.locked, func(l string) bool { return l == p.project.Lockfile })
+			reason := keptNote(stays[0])
+			c.refuse(p, errors.New(reason), reason)
+			continue
+		}
+		for _, s := range stays {
+			c.rows = append(c.rows, nuget.PlanRow{Operation: keepOperation, Package: s.Name, Version: s.Version, Path: p.project.Manifest, NeededBy: s.By})
+		}
+	}
 }
 
 // addTo plans one target's edit with planned, on top of the targets before
@@ -177,6 +230,7 @@ const (
 	addOperation        = "add reference"
 	removeOperation     = "remove reference"
 	addCentralOperation = "add central version"
+	keepOperation       = "keep as indirect"
 )
 
 // addRow is the operation and the version of the row for change, one of the

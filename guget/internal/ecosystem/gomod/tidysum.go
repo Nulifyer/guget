@@ -23,7 +23,7 @@ import (
 // go.mod edit. It follows cmd/go/internal/modload (load.go's loadFromRoots, import.go's
 // importFromModules, buildlist.go's tidyPrunedRoots and updatePrunedRoots,
 // init.go's UpdateGoModFromReqs and keepSums) and cmd/go/internal/modfetch
-// (fetch.go's TrimGoSum, WriteGoSum and tidyGoSum), for a module whose go line is 1.21
+// (fetch.go's TrimGoSum, WriteGoSum and tidyGoSum), for a module whose go line is 1.17
 // or later:
 //
 //   - The packages are those of "all": the main module's (with tests) and
@@ -51,6 +51,10 @@ import (
 //     checksum database, where the go command asks it). When nothing is
 //     added or dropped, go.sum keeps its bytes; otherwise it is written
 //     sorted, one "path version hash" line each.
+//   - Below go 1.21, go.sum lacks the go.mod hash of a package's module that
+//     the graph did not read. At go 1.17 it also keeps what go 1.16 needs,
+//     whose graph is not pruned, and tidy fails when go 1.16 would load a
+//     package from another module.
 
 // tidyRefusal is what guget does not do as tidy does, or a package error
 // that makes tidy fail: go.sum is then left to the go command.
@@ -94,7 +98,7 @@ type tidyRun struct {
 	roots   []module.Version
 	rootVer map[string]string // roots and the main module ("")
 	g       *mvsGraph
-	edited  *mvsGraph // that of the go.mod before tidy
+	g116    *mvsGraph // go 1.16's, for a go line of 1.17
 
 	// goLine is the go line's version, raised to what the graphs loaded need.
 	goLine string
@@ -123,8 +127,11 @@ func (a *Adapter) newTidyRun(ctx context.Context, dir string, data []byte) (*tid
 	return r, nil
 }
 
+// goBefore reports whether the go line's version is older than than.
+func goBefore(version, than string) bool { return goversion.Compare("go"+version, "go"+than) < 0 }
+
 // newGraphRun is a tidyRun that only loads the module graph of the go.mod
-// data: one with a module line, a go line of 1.21 or later (what writes
+// data: one with a module line, a go line of 1.17 or later (what writes
 // the refusal names), and no replace or exclude directives.
 func (a *Adapter) newGraphRun(ctx context.Context, dir string, data []byte, what string) (*tidyRun, error) {
 	name := filepath.Join(dir, "go.mod")
@@ -137,8 +144,10 @@ func (a *Adapter) newGraphRun(ctx context.Context, dir string, data []byte, what
 		return nil, refuse("go.mod has no module line")
 	case f.Go == nil:
 		return nil, refuse("go.mod has no go line")
-	case goversion.Compare("go"+f.Go.Version, "go1.21") < 0:
-		return nil, refuse("go.mod says go %s; %s for go 1.21 and later", f.Go.Version, what)
+	case goBefore(f.Go.Version, "1.17"):
+		return nil, refuse("go.mod says go %s; %s for go 1.17 and later", f.Go.Version, what)
+	case goBefore(f.Go.Version, "1.21") && goversion.Lang("go"+f.Go.Version) != "go"+f.Go.Version:
+		return nil, refuse("go.mod says go %s, not go %s", f.Go.Version, strings.TrimPrefix(goversion.Lang("go"+f.Go.Version), "go"))
 	case len(f.Replace) > 0:
 		return nil, refuse("go.mod has replace directives")
 	case len(f.Exclude) > 0:
@@ -173,10 +182,14 @@ func (a *Adapter) newGraphRun(ctx context.Context, dir string, data []byte, what
 
 // graph is the pruned module graph of roots.
 func (r *tidyRun) graph(ctx context.Context, roots []module.Version) (*mvsGraph, error) {
+	return r.graphAs(ctx, roots, pruned)
+}
+
+func (r *tidyRun) graphAs(ctx context.Context, roots []module.Version, mode pruning) (*mvsGraph, error) {
 	main := module.Version{Path: r.main}
 	g := newMVSGraph([]module.Version{main})
 	g.require(main, roots)
-	if err := r.l.load(ctx, g, roots, pruned); err != nil {
+	if err := r.l.load(ctx, g, roots, mode); err != nil {
 		return nil, err
 	}
 	return g, nil
@@ -196,10 +209,7 @@ func (r *tidyRun) tidy(ctx context.Context) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	r.g, r.edited = g, g
-	if err := r.checkDropped(g); err != nil {
-		return nil, err
-	}
+	r.g = g
 	if err := r.checkGraph(ctx); err != nil {
 		return nil, err
 	}
@@ -240,7 +250,41 @@ func (r *tidyRun) tidy(ctx context.Context) ([]byte, error) {
 	if r.g, err = r.graph(ctx, roots); err != nil {
 		return nil, err
 	}
+	if r.goLine == "1.17" {
+		if err := r.checkGo116(ctx, roots); err != nil {
+			return nil, err
+		}
+	}
 	return r.formatGoMod(roots)
+}
+
+// checkGo116 loads the graph go 1.16 has of roots, which is not pruned, and
+// refuses where a package then comes from another module: tidy fails there.
+func (r *tidyRun) checkGo116(ctx context.Context, roots []module.Version) error {
+	g, err := r.graphAs(ctx, roots, unpruned)
+	if err != nil {
+		return err
+	}
+	for _, p := range r.sortedPkgs() {
+		if p.mod.Path == "" {
+			continue
+		}
+		m, _, _, err := r.importFrom(ctx, p.path, nil, g)
+		var ie *importError
+		if err != nil && !errors.As(err, &ie) {
+			return err
+		}
+		if m != p.mod {
+			return refuse("go mod tidy fails: go 1.16 would not load %s from %s %s", p.path, p.mod.Path, p.mod.Version)
+		}
+	}
+	for _, m := range roots {
+		if v := selected(g, m.Path); v != m.Version {
+			return refuse("go mod tidy fails: go 1.16 would select %s %s", m.Path, v)
+		}
+	}
+	r.g116 = g
+	return nil
 }
 
 // addToolModules requires the module of each tool the go.mod names, before
@@ -323,9 +367,31 @@ func (r *tidyRun) grow(ctx context.Context) (roots []module.Version, grown, agai
 	return roots, true, false, nil
 }
 
-// checkDropped refuses a removed requirement that another module of the
-// graph still requires: go get path@none would lower that module too,
-// which a removal of the line alone does not.
+// neededBy is a module whose package or test imports a package of module
+// path, or else one that requires it.
+func (r *tidyRun) neededBy(path string) string {
+	pkgs := r.sortedPkgs()
+	for _, imports := range []func(*tidyPkg) []string{
+		func(p *tidyPkg) []string { return p.imports },
+		func(p *tidyPkg) []string { return p.testImports },
+	} {
+		for _, p := range pkgs {
+			if !r.external(p) || p.mod.Path == path {
+				continue
+			}
+			for _, imp := range imports(p) {
+				if dep := r.pkgs[imp]; dep != nil && dep.mod.Path == path {
+					return p.mod.Path
+				}
+			}
+		}
+	}
+	return requirerOf(r.g, r.main, module.Version{Path: path, Version: selected(r.g, path)})
+}
+
+// checkDropped refuses a removal planned with an update when another module
+// of the graph still requires what it removes: go get path@none would lower
+// that module too, which a removal of the line alone does not.
 func (r *tidyRun) checkDropped(g *mvsGraph) error {
 	for _, p := range r.dropped {
 		if v := selected(g, p); v != "none" {
@@ -461,7 +527,7 @@ func (r *tidyRun) importFrom(ctx context.Context, path string, roots map[string]
 		case len(mods) > 1:
 			return module.Version{}, "", nil, &importError{path, "ambiguous import: found in " + mods[len(mods)-1].Path + " and " + mods[0].Path}
 		case len(mods) == 1:
-			if mods[0].Path != r.main {
+			if mods[0].Path != r.main && !goBefore(r.goLine, "1.21") {
 				// The go command reads the module's go.mod for its go line.
 				if _, err := r.l.summary(ctx, mods[0]); err != nil {
 					return module.Version{}, "", nil, err
@@ -895,7 +961,16 @@ func (r *tidyRun) keep() map[module.Version]bool {
 		if p.std || module.CheckImportPath(p.path) != nil {
 			continue
 		}
-		keep[modKey(p.mod)] = true
+		if r.g116 != nil {
+			for prefix := p.path; prefix != "."; prefix = pathpkg.Dir(prefix) {
+				if v := selected(r.g116, prefix); v != "none" {
+					keep[module.Version{Path: prefix, Version: v}] = true
+				}
+			}
+		}
+		if !goBefore(r.goLine, "1.21") {
+			keep[modKey(p.mod)] = true
+		}
 		if p.mod.Path != "" {
 			if v, ok := r.rootVer[p.mod.Path]; ok && v == p.mod.Version {
 				for prefix := p.path; prefix != "."; prefix = pathpkg.Dir(prefix) {
@@ -914,6 +989,11 @@ func (r *tidyRun) keep() map[module.Version]bool {
 	}
 	for m := range r.g.required {
 		keep[modKey(m)] = true
+	}
+	if r.g116 != nil {
+		for m := range r.g116.required {
+			keep[modKey(m)] = true
+		}
 	}
 	for m := range keep {
 		if strings.TrimSuffix(m.Version, "/go.mod") == "" {
@@ -981,24 +1061,7 @@ func (r *tidyRun) writeSum(ctx context.Context, oldSum []byte) ([]byte, error) {
 		}
 	}
 	if !dropped && len(added) == 0 {
-		// go get has written the hashes of the graph it left, and tidy
-		// dropped what it no longer needs of them.
-		for m := range r.edited.required {
-			if m.Version != "" && !keep[modKey(m)] {
-				return oldSum, nil
-			}
-		}
-		// tidy writes go.sum once more with its go.mod, and then keeps what
-		// it read of any module the graph selects, unless it wrote before.
-		for m := range computed {
-			path, version := m.Path, strings.TrimSuffix(m.Version, "/go.mod")
-			if _, ok := old[m]; !ok && selected(r.g, path) == version {
-				added = append(added, m)
-			}
-		}
-		if len(added) == 0 {
-			return oldSum, nil
-		}
+		return oldSum, nil
 	}
 	module.Sort(added)
 	fresh := map[module.Version]string{}

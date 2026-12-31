@@ -819,8 +819,8 @@ func (up *ecoUpdate) writeLocks(ctx context.Context, locks []*lockPlan) error {
 		for _, e := range entries {
 			moves = append(moves, e.moves...)
 		}
-		change, held, rebuilt, left, err := writeLockfile(ctx, plan.writer, plan.lockfile, up.writes(), moves, func(settled edit.Change) error {
-			own, err := up.files.settle(settled)
+		change, held, rebuilt, left, err := writeLockfile(ctx, plan.writer, plan.lockfile, up.writes(), moves, func(settled ecosystem.Settled) error {
+			own, err := up.files.settle(settled.Change)
 			up.addSettled(entries[0].ref, own)
 			return err
 		})
@@ -978,10 +978,10 @@ func (e lockEntry) lockedAt(lockfile string, change edit.Change) (version, note 
 // registry did not answer, or the tool would refuse the tree too. settle takes
 // the manifest the tool rewrites with a lockfile that is written
 // (ecosystem.SettleManifest). Only an ended ctx, or settle's, is an error.
-func writeLockfile(ctx context.Context, writer ecosystem.LockWriter, lockfile string, changes []edit.Change, moves []ecosystem.LockMove, settle func(edit.Change) error) (change edit.Change, held []string, rebuilt, left string, err error) {
+func writeLockfile(ctx context.Context, writer ecosystem.LockWriter, lockfile string, changes []edit.Change, moves []ecosystem.LockMove, settle func(ecosystem.Settled) error) (change edit.Change, held []string, rebuilt, left string, err error) {
 	ctx, sp := timing.Start(ctx, timing.Lockfile, "write", lockfile)
 	defer sp.End()
-	var settled edit.Change
+	var settled ecosystem.Settled
 	change, held, ok, why, err := writer.WriteLock(ecosystem.WithSettled(ecosystem.WithRebuilt(ctx, &rebuilt), &settled), lockfile, changes, moves)
 	if err != nil && ctx.Err() != nil {
 		return edit.Change{}, nil, "", "", err
@@ -990,7 +990,7 @@ func writeLockfile(ctx context.Context, writer ecosystem.LockWriter, lockfile st
 		ok, why = false, err.Error()
 	}
 	if ok {
-		if settled.Path != "" {
+		if settled.Change.Path != "" {
 			err = settle(settled)
 		}
 		return change, held, rebuilt, "", err

@@ -372,12 +372,21 @@ the required module with the longest matching path, so removing
 `example.com/lib` is allowed while only `example.com/lib/sub`, a module of
 its own, is imported.
 
-An `// indirect` requirement can be removed. If another module still needs
-it, the next restore lists it again as `// indirect`, at the version
-that module asks for. `go get path@none` would lower that module instead, so
-Guget leaves `go.sum` to the restore, as in `go.sum is left to restore:
-example.com/a requires example.com/b; go get example.com/b@none would lower
-it`.
+When another module still needs the one you remove, `go mod tidy` lists it again
+as `// indirect`, at the version that module asks for. Guget writes that, and
+the plan has a `keep as indirect` row with the module that needs it:
+
+```text
+guget: github.com/spf13/pflag stays as indirect: github.com/spf13/cobra needs it
+```
+
+`d` shows the same text in the status line. When the requirement was
+`// indirect` at that version already, nothing would change, so Guget refuses
+with the same words. `go get path@none` is another thing: it lowers or removes
+the module that needs it.
+
+Without a `go.sum`, Guget only deletes the line, and the next restore lists the
+module again.
 
 A `replace` in `go.work` is not a requirement. Guget refuses to remove it and
 suggests `go work edit -dropreplace=<path>`.
@@ -448,10 +457,15 @@ following the module's own graph, as with `GOWORK=off`:
 
 - The `go` line rises to the highest `go` line of the modules in the graph. A
   `toolchain` line that names that release or an older one is removed.
+- A `go.mod` with `tool` lines gets at least `go 1.24`.
 
 `go mod tidy` then adds the requirements that are missing, drops those no
 package needs, and sets `// indirect`. Guget writes that too, together with
 `go.sum`.
+
+`Ctrl+U`, and `guget update` without a module, end as one `go get` of all the
+updates. When `go mod tidy` drops a module that was updated, what only that
+update raised goes back to where the other updates need it.
 
 The status line names the changes, such as `raises golang.org/x/net to
 v0.30.0; adds golang.org/x/image v0.45.0; drops golang.org/x/sys`. The CLI plan
@@ -465,7 +479,7 @@ when it cannot match `go get`:
   `go get` meets by lowering other modules;
 - an imported package is missing or ambiguous, which `go get` looks up or
   fails on;
-- the `go` line is older than 1.21, or missing;
+- the `go` line is older than 1.17, or missing;
 - `go.mod` has `replace` or `exclude` directives;
 - a `go.mod` or module of the graph cannot be read.
 
@@ -612,8 +626,10 @@ v0.30.0`, when:
   (see [What moves with it](#what-moves-with-it)).
 - `go.mod` had a requirement below what another module needs before the edit.
 - tidy would raise a module again that the edit lowers.
-- a removed module is still required by another module of the graph.
-- the `go` line is older than 1.21, or missing.
+- the `go` line is older than 1.17, or missing.
+- the `go` line is 1.17 and Go 1.16 would load a package from another module.
+  Tidy fails there too.
+- `go.mod` has `tool` lines, a `toolchain` line, and a `go` line older than 1.24.
 - `go.mod` has `replace`, `exclude`, or `ignore` directives.
 - the module is vendored.
 - an import is ambiguous.

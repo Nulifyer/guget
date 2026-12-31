@@ -1,0 +1,18 @@
+go: downloading example.com/v v1.3.0
+go: downloading example.com/vv v1.1.0
+go: upgraded example.com/v v1.1.0 => v1.3.0
+go: downloading example.com/vvv v1.0.0
+go: downloading example.com/vvv v1.1.0
+go: example.com/m imports
+	example.com/vvv loaded from example.com/vvv@v1.0.0,
+	but go 1.16 would select v1.1.0
+
+To upgrade to the versions selected by go 1.16:
+	go mod tidy -go=1.16 && go mod tidy -go=1.17
+If reproducibility with go 1.16 is not needed:
+	go mod tidy -compat=1.17
+For information about 'go mod tidy' compatibility, see:
+	https://go.dev/ref/mod#graph-pruning
+go: example.com/m imports
+	example.com/vvv loaded from example.com/vvv@v1.0.0,
+	but go 1.16 would select v1.1.0

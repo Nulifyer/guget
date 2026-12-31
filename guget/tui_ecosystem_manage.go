@@ -853,9 +853,15 @@ func (m *App) removeEcoPackage(name string, refs []ecoRef) ui.Effect {
 		}
 		hint := ecoLockfileHint(plan.touched, plan.locked...)
 		refused, refusal, touched, lockLeft := plan.refused, plan.refusal, plan.touched, lockNotesAt(dir, plan.lockLeft, plan.lockLeftFiles)
+		stays, removed := plan.stayNotes(), len(touched)-len(plan.stays)
 		return ecoWrite{changes: changes, restores: slices.ContainsFunc(touched, workspaceRestore), eco: refs[0].project.project.Ecosystem, touched: touched, locked: plan.locked, summary: func(changed int) string {
 			summary := mutationSummary("remove", name, "", changed, 0)
 			if changed > 0 {
+				if len(stays) > 0 && removed == 0 {
+					summary = fmt.Sprintf("✓ %s (%s)", stays[0], plural(changed, "file"))
+				} else if len(stays) > 0 {
+					summary += "; " + stays[0]
+				}
 				if refused > 0 {
 					summary += fmt.Sprintf("; %d not removed: %s", refused, strings.TrimSuffix(refusal, "."))
 				}

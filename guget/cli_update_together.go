@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"fmt"
+	"path/filepath"
 	"slices"
 	"strings"
 
@@ -231,7 +232,25 @@ func writtenRows(up ecoUpdate, name string, transactions []batchTransaction) []n
 	for _, t := range transactions {
 		rewritten = append(rewritten, t.rewritten...)
 	}
-	return lastingRows(up.changeRefs[0].project.adapter, written, rewritten)
+	written = lastingRows(up.changeRefs[0].project.adapter, written, rewritten)
+	// A lockfile that others move has no row for what its manifest drops.
+	return slices.DeleteFunc(written, func(row nuget.PlanRow) bool {
+		return row.Operation == lockfileMoveOperation && slices.ContainsFunc(rewritten, func(c edit.Change) bool {
+			return filepath.Dir(c.Path) == filepath.Dir(row.Path) && dropsAmongOthers(up.changeRefs[0].project.adapter, c, row.Package)
+		})
+	})
+}
+
+// dropsAmongOthers reports whether change, a manifest a tool rewrote, drops
+// name and moves or adds something else.
+func dropsAmongOthers(adapter ecosystem.Adapter, change edit.Change, name string) bool {
+	raiser, ok := adapter.(ecosystem.Raiser)
+	if !ok {
+		return false
+	}
+	ends := raiser.Raised(change, "")
+	return slices.ContainsFunc(ends, func(r ecosystem.Raise) bool { return r.Dropped && r.Name == name }) &&
+		slices.ContainsFunc(ends, func(r ecosystem.Raise) bool { return !r.Dropped })
 }
 
 // noteLockfiles notes the old entries a batch rebuilt in the lockfiles, warns

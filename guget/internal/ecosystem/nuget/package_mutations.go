@@ -60,6 +60,8 @@ type PlanRow struct {
 	// declaration with it, as go get raises the requirements a new
 	// version needs.
 	RaisedBy string `json:"raisedBy,omitempty"`
+	// NeededBy names the package that needs a declaration a removal keeps.
+	NeededBy string `json:"neededBy,omitempty"`
 	// ProjectPath is the manifest of a project the update was not asked
 	// for, whose declaration moves because it takes its version from Path.
 	ProjectPath string `json:"projectPath,omitempty"`

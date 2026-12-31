@@ -1,2 +1,3 @@
-example.com/legacy v1.1.0 h1:/KMCZoareM1h6MlmZ/43HaLcHXdRqf2Spyz+jD7Dvg4=
-example.com/legacy v1.1.0/go.mod h1:ImWHh3syJMxfXtRxOHfFegAKn4HYTz2nD0NEh1FYPWU=
+example.com/v v1.1.0 h1:rNSiLDXvRV/pryd/BJbwgeJMjawCyrwQnbpkEpQVcz0=
+example.com/v v1.1.0/go.mod h1:+bQid58UeExdFeo97uHnHqa5rWPD6qhYcsVICbJ04Qo=
+example.com/vv v1.0.0 h1:ZnhHNc/4hI+8EGvZ4MTAnSQwDbDSVTKl/aHiTmXl8a8=

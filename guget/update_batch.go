@@ -326,8 +326,8 @@ func writeUpdateBatch(ctx context.Context, updates []ecoUpdate, projects []*ecoP
 					}
 				}
 			}
-			change, held, rebuilt, left, err := writeLockfile(ctx, writer, lockfile, manifests, moves, func(settled edit.Change) error {
-				own, err := groupFiles.settle(settled)
+			change, held, rebuilt, left, err := writeLockfile(ctx, writer, lockfile, manifests, moves, func(settled ecosystem.Settled) error {
+				own, err := groupFiles.settle(settled.Change)
 				if err != nil {
 					return err
 				}

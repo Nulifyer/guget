@@ -48,7 +48,7 @@ func (a *Adapter) WriteLock(ctx context.Context, lockfile string, changes []edit
 	if err != nil {
 		return edit.Change{}, nil, false, "", err
 	}
-	after, settled, err := a.tidyFiles(ctx, dir, data, before, changes, moves)
+	after, settled, stays, err := a.tidyFiles(ctx, dir, data, before, changes, moves)
 	var refusal *tidyRefusal
 	if errors.As(err, &refusal) {
 		return edit.Change{}, nil, false, refusal.why, nil
@@ -56,7 +56,7 @@ func (a *Adapter) WriteLock(ctx context.Context, lockfile string, changes []edit
 	if err != nil {
 		return edit.Change{}, nil, false, "", err
 	}
-	if settled.Path != "" && !ecosystem.SettleManifest(ctx, settled) {
+	if settled.Path != "" && !ecosystem.SettleManifest(ctx, settled, stays...) {
 		return edit.Change{}, nil, false, "go mod tidy would rewrite go.mod", nil
 	}
 	if string(after) == string(before) {
@@ -71,39 +71,112 @@ func (a *Adapter) WriteLock(ctx context.Context, lockfile string, changes []edit
 
 // tidyFiles is go.sum as go mod tidy writes it for the module in dir whose
 // go.mod is data after changes, from oldSum, and the change to go.mod when
-// tidy leaves another one. A *tidyRefusal says what guget leaves to the go
+// tidy leaves another one, with the removed requirements it keeps. A *tidyRefusal says what guget leaves to the go
 // command.
-func (a *Adapter) tidyFiles(ctx context.Context, dir string, data, oldSum []byte, changes []edit.Change, moves []ecosystem.LockMove) (sum []byte, settled edit.Change, err error) {
-	r, err := a.newTidyRun(ctx, dir, data)
-	if err != nil {
-		return nil, settled, err
-	}
+func (a *Adapter) tidyFiles(ctx context.Context, dir string, data, oldSum []byte, changes []edit.Change, moves []ecosystem.LockMove) (sum []byte, settled edit.Change, stays []ecosystem.Stay, err error) {
 	gomod := filepath.Join(dir, "go.mod")
-	for _, m := range moves {
-		if why := a.trees(ctx).goMods().unmatchedGet(gomod, module.Version{Path: m.Name, Version: m.Version}); why != "" {
-			return nil, settled, refuse("%s", why)
+	kept := moves
+	joint := len(moves) > 1 && jointGet(gomod, changes, data, moves)
+	var r *tidyRun
+	var tidied []byte
+	for {
+		edited := data
+		if joint {
+			if edited, err = a.goGetAll(ctx, gomod, changes, kept); err != nil {
+				return nil, settled, nil, err
+			}
 		}
-	}
-	r.dropped = droppedRequires(changes, gomod, data, moves)
-	if err := a.followGoGet(ctx, r, dir, changes); err != nil {
-		return nil, settled, err
-	}
-	tidied, err := r.tidy(ctx)
-	if err != nil {
-		return nil, settled, err
+		if r, tidied, err = a.tidyEdit(ctx, dir, edited, changes, kept, joint); err != nil {
+			return nil, settled, nil, err
+		}
+		rest, dropped := keptMoves(gomod, tidied, kept)
+		for _, m := range moves {
+			if !slices.Contains(kept, m) && requires(gomod, tidied, m.Name) {
+				return nil, settled, nil, refuse("%s", unneeded(m.Name))
+			}
+		}
+		if dropped == "" || len(rest) == 0 && len(kept) == len(moves) {
+			break
+		}
+		if len(rest) == 0 || !joint {
+			return nil, settled, nil, refuse("%s", unneeded(dropped))
+		}
+		kept = rest
 	}
 	if !bytes.Equal(tidied, data) {
 		if settled, err = a.settleGoMod(ctx, r, gomod, tidied, changes, moves); err != nil {
-			return nil, edit.Change{}, err
+			return nil, edit.Change{}, nil, err
+		}
+	}
+	for _, name := range r.dropped {
+		if v, ok := requiredAt(gomod, tidied, name); ok {
+			stays = append(stays, ecosystem.Stay{Name: name, Version: v, By: r.neededBy(name)})
 		}
 	}
 	sum, err = r.writeSum(ctx, oldSum)
-	return sum, settled, err
+	return sum, settled, stays, err
+}
+
+// tidyEdit is the go.mod go mod tidy leaves of data, which changes and moves
+// made, and the run that has its packages and graph. joint is set when data is
+// goGetAll's, whatever the single edits could not match.
+func (a *Adapter) tidyEdit(ctx context.Context, dir string, data []byte, changes []edit.Change, moves []ecosystem.LockMove, joint bool) (*tidyRun, []byte, error) {
+	r, err := a.newTidyRun(ctx, dir, data)
+	if err != nil {
+		return nil, nil, err
+	}
+	gomod := filepath.Join(dir, "go.mod")
+	for _, m := range moves {
+		if why := a.trees(ctx).goMods().unmatchedGet(gomod, module.Version{Path: m.Name, Version: m.Version}); why != "" && !joint {
+			return nil, nil, refuse("%s", why)
+		}
+	}
+	// A removal alone is go mod edit -droprequire, and no go get.
+	r.dropped = droppedRequires(changes, gomod, data, moves)
+	if len(moves) > 0 || len(r.dropped) == 0 {
+		if err := a.followGoGet(ctx, r, dir, changes); err != nil {
+			return nil, nil, err
+		}
+	}
+	tidied, err := r.tidy(ctx)
+	return r, tidied, err
+}
+
+// keptMoves are those of moves whose requirement tidied has, and the first
+// module of the others.
+func keptMoves(path string, tidied []byte, moves []ecosystem.LockMove) (kept []ecosystem.LockMove, dropped string) {
+	for _, m := range moves {
+		if requires(path, tidied, m.Name) {
+			kept = append(kept, m)
+		} else if dropped == "" {
+			dropped = m.Name
+		}
+	}
+	return kept, dropped
+}
+
+// jointGet reports whether moves are all updates of requirements the go.mod at
+// path has on disk, each named once, and changes, whose go.mod is data, remove
+// none: they are then one go get.
+func jointGet(path string, changes []edit.Change, data []byte, moves []ecosystem.LockMove) bool {
+	disk, err := edit.ReadBefore(changes, path)
+	if err != nil || len(droppedRequires(changes, path, data, moves)) > 0 {
+		return false
+	}
+	seen := map[string]bool{}
+	for _, m := range moves {
+		if seen[m.Name] || !requires(path, disk, m.Name) {
+			return false
+		}
+		seen[m.Name] = true
+	}
+	return true
 }
 
 // followGoGet does what go get does with changes' go.mod besides the edits:
 // it raises the go line to what the graph of the go.mod on disk needs, and lays
-// the requirements out again, which tidy starts from. It refuses a requirement
+// the requirements out again, which tidy starts from. A go.mod with tool lines
+// gets go 1.24. It refuses a requirement
 // that go get would first raise, as the go.mod on disk had it too low, and a
 // removed one that the go.mod on disk needs without its line, whatever a
 // later edit drops.
@@ -138,6 +211,12 @@ func (a *Adapter) followGoGet(ctx context.Context, r *tidyRun, dir string, chang
 		if err := r.checkDropped(g); err != nil {
 			return err
 		}
+	}
+	if len(r.file.Tool) > 0 && goBefore(r.goLine, "1.24") {
+		if old.file.Toolchain != nil {
+			return refuse("go.mod has tool lines and a toolchain line, with go %s", old.file.Go.Version)
+		}
+		r.goLine = "1.24" // the first with tool lines
 	}
 	f, err := modfile.Parse(gomod, r.data, nil)
 	if err != nil {

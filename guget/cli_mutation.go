@@ -88,6 +88,9 @@ func planColumnsFor(rows []nuget.PlanRow) []cliColumn {
 	if slices.ContainsFunc(rows, func(row nuget.PlanRow) bool { return row.RaisedBy != "" }) {
 		columns = append(slices.Clone(columns), cliColumn{"RAISED BY", "raisedBy"})
 	}
+	if slices.ContainsFunc(rows, func(row nuget.PlanRow) bool { return row.NeededBy != "" }) {
+		columns = append(slices.Clone(columns), cliColumn{"NEEDED BY", "neededBy"})
+	}
 	if slices.ContainsFunc(rows, func(row nuget.PlanRow) bool { return row.ProjectPath != "" }) {
 		columns = append(slices.Clone(columns), cliColumn{"PROJECT", "projectPath"})
 	}

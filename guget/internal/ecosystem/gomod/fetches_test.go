@@ -188,7 +188,7 @@ func TestSkippedImportsAddNothing(t *testing.T) {
 					continue
 				}
 				skipped++
-				added, err := r.rootImports(ctx, roots, g, target)
+				added, err := r.rootImports(ctx, roots, g, []string{target.Path})
 				if _, refused := err.(*tidyRefusal); err != nil && !refused || len(added) > 0 {
 					t.Errorf("%s: %s: added %v, err %v", sc.name, target, added, err)
 				}

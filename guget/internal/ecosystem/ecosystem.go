@@ -618,9 +618,20 @@ type LockWriter interface {
 
 type settledKey struct{}
 
+// Settled is an edited manifest as the tool leaves it with its lockfile.
+type Settled struct {
+	Change edit.Change
+	// Stays are the removed declarations the tool writes again.
+	Stays []Stay
+}
+
+// Stay is a removed declaration that the tool keeps at Version, as By, another
+// package, needs it.
+type Stay struct{ Name, Version, By string }
+
 // WithSettled marks ctx for a WriteLock whose caller also writes the
 // manifest SettleManifest hands over, which goes to into.
-func WithSettled(ctx context.Context, into *edit.Change) context.Context {
+func WithSettled(ctx context.Context, into *Settled) context.Context {
 	return context.WithValue(ctx, settledKey{}, into)
 }
 
@@ -628,10 +639,10 @@ func WithSettled(ctx context.Context, into *edit.Change) context.Context {
 // leaves it once it has resolved the lockfile (go mod tidy's go.mod): change
 // goes from the file on disk to that, in place of the edit. It is false when
 // the caller takes none, and the writer then leaves the lockfile.
-func SettleManifest(ctx context.Context, change edit.Change) bool {
-	into, ok := ctx.Value(settledKey{}).(*edit.Change)
+func SettleManifest(ctx context.Context, change edit.Change, stays ...Stay) bool {
+	into, ok := ctx.Value(settledKey{}).(*Settled)
 	if ok {
-		*into = change
+		*into = Settled{change, stays}
 	}
 	return ok
 }
