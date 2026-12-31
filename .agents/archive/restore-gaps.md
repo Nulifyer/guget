@@ -1,10 +1,10 @@
 # Restore gaps
 
-Status: active
+Status: complete
 Owner: nulifyer (the supervisor session reviews and merges)
 Repository: guget (Go module in `guget/`)
 Base: main at 6dde22bd
-Project: none; [one-update-flow](one-update-flow.md) holds the release state
+Project: none; [one-update-flow](../work/one-update-flow.md) holds the release state
 Request source: the owner in chat, 2026-12-30, answering the supervisor's list of open decisions: "I think we should follow the tools for the end results. / Finish the restore gaps. / RC when we don't have more questions and items."
 
 ## Goal
@@ -18,18 +18,18 @@ Guget writes the lockfile itself in the cases the supervisor listed as left to r
 - [x] Go: `go.mod` and `go.sum` are written as `go mod tidy` leaves them where an edit needs it
 - [x] A bulk update stops at a locked package's peer range where the tool's install would fail, in every npm-family tool
 - [x] For each: 0 lockfiles that differ from the tool's in the worker's recorded and random runs and in the supervisor's own run on real packages; what is still left is listed with its reason in [lockfile-refusals.md](../reference/lockfile-refusals.md)
-- [ ] Full checks of TESTING.md, the integration build, and the suite in the Windows VM pass on main; then rc.27
+- [x] Full checks of TESTING.md, the integration build, and the suite in the Windows VM pass on main; then rc.27
 
 ## Scope
 In: the six items above, one worker each, in `guget/internal/ecosystem/{pypi,npm,gomod}` and the npm adapter's update rules.
-Out: `packages.config` editing ([packages-config.md](packages-config.md)); the older counts in lockfile-refusals.md that the supervisor did not list (NuGet package pruning, bun `trustedDependencies`, yarn `resolutions`, Gradle plugins).
+Out: `packages.config` editing ([packages-config.md](../work/packages-config.md)); the older counts in lockfile-refusals.md that the supervisor did not list (NuGet package pruning, bun `trustedDependencies`, yarn `resolutions`, Gradle plugins).
 
 ## Current state
-Phase: the release checks pass on local main; CI on GitHub and the rc.27 tag remain
+Phase: released in v2.0.0-rc.27 (4a42dbab)
 Plan: one worker per item in its own worktree; the supervisor reviews each return, reruns real packages against the tool in containers, merges; then the release steps of CONTRIBUTING.md.
 Dependencies: none
-Integration: main is pushed; the first push (5976ac4c) failed CI on Windows at the checkout. The owner's word for rc.27 is given for the moment no question or item is open (DECISIONS.md 2026-12-30-follow-the-tools).
-Next action: wait for CI and the Integration workflow on main, then `.scripts/release.sh v2.0.0-rc.27`
+Integration: main is pushed; the tag v2.0.0-rc.27 is at 4a42dbab, where CI and Integration are green on Linux, macOS and Windows and the Release run published seven assets as a pre-release.
+Next action: none
 
 ## Decisions
 | Decision | Reason | Evidence |
@@ -55,9 +55,9 @@ Next action: wait for CI and the Integration workflow on main, then `.scripts/re
 | Go, a fault in the first round: a waiting download could start after another had failed (`TestAFailedZipStopsTheOthers`, 17 zips where 16 were expected); `loadAll` now cancels before it frees its slot | the supervisor's race run; the worker's `-race -count=20` | fixed |
 | Go, most random edits left are removals of a module the code still imports (1,618 of 2,339) and lower versions another module rules out (634) | the worker's report | by design |
 | Release checks on main d7d90c65: gofmt, every vet and the race suite (48 packages ok); the integration build in the .NET SDK container (48 ok); the Visual Studio sample test with real packages (59 subtests); the suite in the Windows VM (48 ok; 31 unchanged packages reused their pass from the run on 4df51cdd). The v1.12.0 comparison ran on 4df51cdd, before three small fixes that touch no CLI path it covers: 423 scenarios, 268 different, 59 same, 96 same but for the restore note, as in the run before | the supervisor's runs of 2026-12-31 | done |
-| The first Windows run on 4df51cdd failed in three tests: one real fault (see [packages-config.md](packages-config.md), content file spelling) and two tests that compared paths with `/` (the pnpm peer scenarios' skip list, the JSON output of the peer hold test) | 82ea112c, e012326c | done |
+| The first Windows run on 4df51cdd failed in three tests: one real fault (see [packages-config.md](../work/packages-config.md), content file spelling) and two tests that compared paths with `/` (the pnpm peer scenarios' skip list, the JSON output of the peer hold test) | 82ea112c, e012326c | done |
 | CI on GitHub for 5976ac4c failed on Windows before any test: Git there refused the checkout over two `packages.config` fixture names Windows reserves (a folder `Con`, a file `con.map.js`). Renamed to `Conf` and `conf.map.js`; nuget.exe records the same files with the new names; `TestRepositoryPathsWorkOnWindows` now fails on such a name. The VM run had missed it because it unpacks an archive | CI run 52955309537; abae9360; gofmt, every vet and the race suite at abae9360 (48 packages ok) | done |
-| Where each gap stood on 2026-12-30 | [one-update-flow.md](one-update-flow.md) Findings and Changes; lockfile-refusals.md | input |
+| Where each gap stood on 2026-12-30 | [one-update-flow.md](../work/one-update-flow.md) Findings and Changes; lockfile-refusals.md | input |
 
 ## Changes
 | Path or artifact | Change | Verification |
