@@ -1496,6 +1496,11 @@ For example, PyPI has no search service, so `/` looks up the exact name you
 type. In npm, the package whose name is exactly what you typed comes first in
 the results.
 
+`/` searches while you type, after a pause of half a second, so part of a name
+can reach the search service of the project's registries. For a private Maven
+artifact in a build that also uses Maven Central, paste the whole
+`group:artifact`: a query with a colon goes to no search service.
+
 | Key | On another ecosystem's project or row |
 | --- | --- |
 | `/` | Searches the selected project's registries. Choose a result, the projects when you start from All Projects, a version, and the section when the project has more than one (`dependencies` or `devDependencies`, for example). Guget writes the declaration the way the package manager would and reports `✓ Added left-pad 1.3.0 (2 files); r restores`. A package the project has in another section [moves or is declared twice](#add-a-package), by ecosystem. |
