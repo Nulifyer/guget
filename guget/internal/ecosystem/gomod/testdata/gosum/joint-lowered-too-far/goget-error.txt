@@ -1,0 +1,3 @@
+go: downloading example.com/a v1.2.0
+go: downloading example.com/b v1.0.0
+go: example.com/a@v1.2.0 requires example.com/b@v1.1.0, not example.com/b@v1.0.0

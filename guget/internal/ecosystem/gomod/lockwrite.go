@@ -160,7 +160,11 @@ func keptMoves(path string, tidied []byte, moves []ecosystem.LockMove) (kept []e
 // none: they are then one go get.
 func jointGet(path string, changes []edit.Change, data []byte, moves []ecosystem.LockMove) bool {
 	disk, err := edit.ReadBefore(changes, path)
-	if err != nil || len(droppedRequires(changes, path, data, moves)) > 0 {
+	if err != nil {
+		return false
+	}
+	f, err := modfile.Parse(path, disk, keepVersion)
+	if err != nil || slices.ContainsFunc(f.Require, func(r *modfile.Require) bool { return !requires(path, data, r.Mod.Path) }) {
 		return false
 	}
 	seen := map[string]bool{}

@@ -705,6 +705,15 @@ var sumScenarios = []sumScenario{
 		goget: "example.com/h@v1.1.0 example.com/j@v1.2.0",
 	},
 	{
+		// go get of both at once fails: a v1.2.0 needs b v1.1.0.
+		name:     "joint-lowered-too-far",
+		project:  map[string]string{"go.mod": gomodFile("example.com/m", "1.22", "example.com/a v1.0.0", "example.com/b v1.2.0"), "main.go": goFile("main", "example.com/a", "example.com/b")},
+		edit:     bumps("example.com/b", "v1.0.0", "example.com/a", "v1.2.0"),
+		jointGet: true, replayed: true,
+		why:   "example.com/a requires example.com/b v1.1.0; go get would lower it",
+		goget: "example.com/b@v1.0.0 example.com/a@v1.2.0",
+	},
+	{
 		// The first edit raises g to the version the second asks for: go get
 		// of g still loads what it imports, and raises c.
 		name:    "already-raised",
