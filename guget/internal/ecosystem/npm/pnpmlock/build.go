@@ -184,6 +184,14 @@ type scope struct {
 	parent *scope
 	adds   map[string]map[string]selector // name -> version -> selector
 	order  map[string][]string
+	names  map[string]bool // the aliases of the level
+}
+
+func (s *scope) name(alias string) {
+	if s.names == nil {
+		s.names = map[string]bool{}
+	}
+	s.names[alias] = true
 }
 
 func (s *scope) with(name, version string, sel selector) {
@@ -298,6 +306,11 @@ type builder struct {
 	wholesale      bool
 	// edges are how each package is reached, by package id.
 	edges map[string]edgeKinds
+	// scoped are the names a package lists as an optional peer and as a
+	// dependency: which of the two depends on what is above it.
+	// scopedMore is set when the round found another.
+	scoped     map[string]bool
+	scopedMore bool
 	// peers is what the lockfile read says of peers.
 	peers *oldPeers
 	// hoists are the missing peers the walk resolves for each project: the
@@ -578,7 +591,7 @@ func readProjects(lf *Node, in Input) ([]*project, error) {
 }
 
 func (b *builder) build(projects []*project) (*Node, error) {
-	b.static = b.staticPrefs(projects)
+	b.static, b.scoped = b.staticPrefs(projects), map[string]bool{}
 	b.own, b.ids = map[string]map[string]*prefs{}, nil
 	for _, p := range projects {
 		b.ids = append(b.ids, p.id)
@@ -596,13 +609,13 @@ func (b *builder) build(projects []*project) (*Node, error) {
 		if round > 8 {
 			return nil, unsupported("its resolution does not settle")
 		}
-		b.nodes, b.visits = map[string]*gnode{}, map[visited][]visited{}
+		b.nodes, b.visits, b.scopedMore = map[string]*gnode{}, map[visited][]visited{}, false
 		direct, next, picked, err := b.round(projects, updated, keyNames)
 		if err != nil {
 			return nil, err
 		}
 		names := slices.Sorted(maps.Keys(picked))
-		if updated != nil && maps.Equal(next, updated) && slices.Equal(names, keyNames) {
+		if updated != nil && !b.scopedMore && maps.Equal(next, updated) && slices.Equal(names, keyNames) {
 			for _, dp := range slices.Sorted(maps.Keys(b.nodes)) {
 				if n := b.nodes[dp]; n.unsure != "" && !b.keptFirst(dp) {
 					return nil, unsupported("pnpm 12 may resolve %s's %s again", dp, n.unsure)

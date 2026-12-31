@@ -86,6 +86,7 @@ func (b *builder) round(projects []*project, updated map[string]bool, keyNames [
 	for i := range projects {
 		sc := &scope{}
 		for _, d := range all[i] {
+			sc.name(d.alias)
 			if d.depPath == "" {
 				continue
 			}
@@ -310,7 +311,7 @@ func (b *builder) visit(ws *walkState, depPath string, how reach, prev string, s
 		// (seesUpdate).
 		at = imp
 	}
-	key := fmt.Sprintf("%s|%d|%s|%d|%s", depPath, how, prev, at, b.prefsKey(ws.keyNames, sc, imp))
+	key := fmt.Sprintf("%s|%d|%s|%d|%s", depPath, how, prev, at, b.prefsKey(ws.keyNames, sc, imp)+b.scopeKey(ws, sc, depth, imp))
 	if ws.seen[key] {
 		return nil
 	}
@@ -361,6 +362,7 @@ func (b *builder) visit(ws *walkState, depPath string, how reach, prev string, s
 	inner := &scope{parent: sc}
 	for _, c := range kids {
 		name, version, _ := splitDepPath(c.depPath)
+		inner.name(c.alias)
 		inner.with(name, version, selector{kindVersion, b.resolvedWeight()})
 	}
 	for i, c := range kids {
@@ -433,6 +435,10 @@ func (b *builder) lookahead(ws *walkState, kids []child, reaches []reach) {
 				return
 			}
 			for _, n := range freshNames(m) {
+				if has(m.PeerDependencies, n) {
+					// ownDependencies may take it out.
+					continue
+				}
 				b.aheadGo(func() { b.packument(n) })
 			}
 		})
@@ -464,14 +470,15 @@ func (b *builder) aheadKept(ws *walkState, depPath string) {
 	if old == nil {
 		return
 	}
-	if b.rereads(ws, old) {
+	peers := declaredPeers(b.pkgs.Get(pkgID(depPath)))
+	if b.rereads(ws, old, peers) {
 		name, version, _ := splitDepPath(depPath)
 		b.aheadGo(func() { b.manifest(name, version) })
 	}
 	for _, sec := range []string{"dependencies", "optionalDependencies"} {
 		deps := old.Get(sec)
 		for i, alias := range deps.KeyList() {
-			if b.changedOverrides[alias] {
+			if _, peer := peers[alias]; b.changedOverrides[alias] || peer {
 				continue
 			}
 			if b.isUpdated(ws, alias) {
@@ -487,11 +494,12 @@ func (b *builder) aheadKept(ws *walkState, depPath string) {
 }
 
 // rereads reports whether keptChildren reads the manifest of the kept
-// snapshot old: when it resolves one of its dependencies again.
-func (b *builder) rereads(ws *walkState, old *Node) bool {
+// snapshot old, which lists peers: when it resolves one of its dependencies
+// again.
+func (b *builder) rereads(ws *walkState, old *Node, peers map[string]peerDecl) bool {
 	for _, sec := range []string{"dependencies", "optionalDependencies"} {
 		for _, alias := range old.Get(sec).KeyList() {
-			if b.changedOverrides[alias] || b.isUpdated(ws, alias) {
+			if _, peer := peers[alias]; !peer && (b.changedOverrides[alias] || b.isUpdated(ws, alias)) {
 				return true
 			}
 		}
@@ -517,6 +525,9 @@ func (b *builder) keptChildren(ws *walkState, n *gnode, sc *scope, depth, imp in
 	if n.old == nil {
 		return nil, nil, nil, unsupported("the lockfile has no snapshot %s", n.depPath)
 	}
+	if err := b.checkKeptPeers(ws, n, sc, depth, imp); err != nil {
+		return nil, nil, nil, err
+	}
 	var kids []child
 	var reaches []reach
 	var prevs []string
@@ -528,6 +539,11 @@ func (b *builder) keptChildren(ws *walkState, n *gnode, sc *scope, depth, imp in
 			dp := refDepPath(ref, alias)
 			if dp == "" {
 				return nil, nil, nil, unsupported("%s links %s", n.depPath, alias)
+			}
+			if peer, err := b.keptPeer(ws, n, alias, sc, depth, imp); err != nil {
+				return nil, nil, nil, err
+			} else if peer {
+				continue
 			}
 			c := child{alias: alias, depPath: dp, optional: sec == "optionalDependencies"}
 			how := reachKept
@@ -663,6 +679,9 @@ func (b *builder) freshChildren(ws *walkState, n *gnode, prevDeps map[string]str
 	if err := freshProblem(n.depPath, m); err != nil {
 		return nil, nil, nil, err
 	}
+	if m, err = b.ownDependencies(ws, m, sc, depth, imp); err != nil {
+		return nil, nil, nil, err
+	}
 	wanted := map[string]string{}
 	maps.Copy(wanted, m.OptionalDependencies)
 	maps.Copy(wanted, m.Dependencies)
@@ -771,9 +790,6 @@ func freshProblem(depPath string, m *Manifest) error {
 		return unsupported("%s: %s", depPath, m.Unsupported)
 	}
 	for peer, rng := range m.PeerDependencies {
-		if has(m.Dependencies, peer) {
-			return unsupported("%s lists %s as a peer and as a dependency", depPath, peer)
-		}
 		if strings.HasPrefix(rng, "catalog:") {
 			return unsupported("%s takes its peer %s from a catalog", depPath, peer)
 		}

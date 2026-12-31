@@ -1449,11 +1449,12 @@ func hoistedPeers(old, u *Node, major int) (map[string]map[string][2]string, *pe
 
 // oldPeers is what the lockfile read says of peers.
 type oldPeers struct {
-	lf *Node // the lockfile read, with its peers
+	lf, unpeered *Node // the lockfile read, with its peers and without
 	// hoisted are the missing peers pnpm installed for each project.
 	hoisted map[string]map[string][2]string
 	// first is the peer pass on it without those, full with them.
 	first, full *peerResult
+	boundTo     map[string][]string // bound
 }
 
 // selfCheckPeers runs the peer pass on the lockfile read and reports why
@@ -1497,7 +1498,7 @@ func selfCheckPeers(lf *Node, major int) (*Node, *oldPeers, error) {
 			return nil, nil, unsupported("guget does not resolve its peer dependencies as pnpm did (%s)", firstDifference(key, lf.Get(key), again.Get(key)))
 		}
 	}
-	return u, &oldPeers{lf: lf, hoisted: hoisted, first: first, full: res}, nil
+	return u, &oldPeers{lf: lf, unpeered: u, hoisted: hoisted, first: first, full: res}, nil
 }
 
 // errHoists asks for another build with the missing peers in b.hoists.

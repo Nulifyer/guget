@@ -726,7 +726,9 @@ restore when:
 - pnpm may merge peer variants (`dedupe-peer-dependents`), keep a peer at
   the version the lockfile had, name a new package's peers by the order it
   resolves a cycle, or resolve peers through an alias;
-- a new package lists a name as both a peer and a dependency;
+- a package lists a name as both an optional peer and a dependency, and the
+  project pins pnpm 11.28.0 to 11.28.6, or the edit removes what brought the
+  peer under a later release;
 - a package only a missing peer reaches would get other dependencies, as
   pnpm resolves it again;
 - pnpm's result would depend on the order its downloads finish, or on the order
