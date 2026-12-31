@@ -154,7 +154,7 @@ func SetFiles(pending []editplan.Change, path string, removed []string, added []
 		}
 		patches = append(patches, p...)
 	}
-	after, err := applyPatches(data, patches)
+	after, err := applyPatches(data, withoutEmptied(data, root, patches))
 	if err != nil {
 		return editplan.Change{}, fmt.Errorf("%s: %w", file, err)
 	}
@@ -205,13 +205,14 @@ func pattern(include string) *regexp.Regexp {
 
 const importTarget = "EnsureNuGetPackageBuildImports"
 
-const importErrorText = "This project references NuGet package(s) that are missing on this computer. Enable NuGet Package Restore to download them.  For more information, see http://go.microsoft.com/fwlink/?LinkID=322105.The missing file is {0}."
+const importErrorText = "This project references NuGet package(s) that are missing on this computer. Use NuGet Package Restore to download them.  For more information, see http://go.microsoft.com/fwlink/?LinkID=322105. The missing file is {0}."
 
 // SetImports plans the Import elements of the project file at path for a
 // package: those of the files in was go and those in now are added, .props
 // first in the project and .targets last, each with its line in the target
-// that says a file is missing (MSBuildProjectSystem.AddImport). was and now
-// are under the packages folder, and folder is as for SetReferences.
+// that says a file is missing, and the property Visual Studio leaves
+// (VsMSBuildProjectSystem.AddImport). was and now are under the packages
+// folder, and folder is as for SetReferences.
 func SetImports(pending []editplan.Change, path string, was, now []string, folder string) (editplan.Change, error) {
 	before, data, err := readBoth(pending, path)
 	if err != nil {
@@ -247,7 +248,38 @@ func SetImports(pending []editplan.Change, path string, was, now []string, folde
 			return fail(err)
 		}
 	}
+	if err := step(func(root *element) []patch { return stampImports(data, root) }); err != nil {
+		return fail(err)
+	}
 	return newProjectChange(path, before, data)
+}
+
+// stampImports leaves the property Visual Studio sets when an import changes
+// as it does: there, and empty (UpdateImportStamp).
+func stampImports(data []byte, root *element) []patch {
+	const stamp = "NuGetPackageImportStamp"
+	newline := newlineOf(data)
+	var first *element
+	for _, group := range root.children {
+		if group.name != "PropertyGroup" {
+			continue
+		}
+		if own := group.child(stamp); own != nil {
+			if text, plain := own.text(data); own.conditional || !plain || text == "" {
+				return nil
+			}
+			return []patch{{own.tagEnd, own.innerEnd, newline + lineIndent(data, own.start)}}
+		}
+		if first == nil && !group.conditional && len(group.children) > 0 {
+			first = group
+		}
+	}
+	if first == nil {
+		return nil
+	}
+	prefix, at := tagPrefix(data[first.start:first.tagEnd]), first.children[len(first.children)-1]
+	indent := lineIndent(data, at.start)
+	return []patch{{at.end, at.end, fmt.Sprintf("%s%s<%s%s>%[1]s%[2]s</%[3]s%[4]s>", newline, indent, prefix, stamp)}}
 }
 
 // imports are the Import elements of a project's root.

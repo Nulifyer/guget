@@ -232,12 +232,12 @@ func TestPackagesConfigNewDependencies(t *testing.T) {
 }
 
 // Add and update write the framework's assemblies a package names once each,
-// as Visual Studio does, but not those the project has or the package brings.
-// Not compared with Visual Studio.
+// as Visual Studio does, but not those the project has or the package brings,
+// nor mscorlib (the sample 17-framework-refs).
 func TestPackagesConfigFrameworkReferences(t *testing.T) {
 	packages := editPackages()
 	for i := range packages.Packages {
-		packages.Packages[i].Framework = []string{"System", "System.Net.Http"}
+		packages.Packages[i].Framework = []string{"System", "System.Net.Http", "mscorlib"}
 	}
 	const added, present = `<Reference Include="System.Net.Http" />`, `<Reference Include="System" />`
 	for _, args := range [][]string{{"update", "A.Lib"}, {"add", "D.Lib"}} {
@@ -245,7 +245,7 @@ func TestPackagesConfigFrameworkReferences(t *testing.T) {
 		project, _ := madeUpProject(t, root, "A.Lib")
 		editText(t, project, "    <None", "    "+present+"\n    <None")
 		code, _, stderr := runHermetic(t, append(args, "--project", root)...)
-		if text := readText(t, project); code != ExitSuccess || strings.Count(text, added) != 1 || strings.Count(text, present) != 1 || strings.Contains(stderr, "framework references") {
+		if text := readText(t, project); code != ExitSuccess || strings.Count(text, added) != 1 || strings.Count(text, present) != 1 || strings.Contains(text, "mscorlib") {
 			t.Errorf("%s: code %d\n%s\n%s", args[0], code, stderr, text)
 		}
 	}

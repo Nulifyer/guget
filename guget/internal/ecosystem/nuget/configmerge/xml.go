@@ -127,7 +127,8 @@ func parse(data []byte) (*node, error) {
 			}
 			at.add(&node{kind: text, text: string(token)})
 		case xml.Comment:
-			at.add(&node{kind: comment, text: string(token)})
+			// An XML reader gives each line ending as a line feed.
+			at.add(&node{kind: comment, text: lineEnds.Replace(string(token))})
 		case xml.ProcInst:
 			at.add(&node{kind: instruction, name: name{local: token.Target}, text: string(token.Inst)})
 		default:
@@ -211,6 +212,10 @@ func (n *node) clone() *node {
 type writer struct {
 	bytes.Buffer
 	level int
+	// plain are the places in it of the line feeds that stay one.
+	plain []int
+	// rawComments is set for a writer that leaves the lines of a comment.
+	rawComments bool
 }
 
 func (w *writer) line(level int) {
@@ -221,6 +226,7 @@ func (w *writer) line(level int) {
 }
 
 var (
+	lineEnds    = strings.NewReplacer("\r\n", "\n", "\r", "\n")
 	textEscapes = strings.NewReplacer("&", "&amp;", "<", "&lt;", ">", "&gt;")
 	attrEscapes = strings.NewReplacer("&", "&amp;", "<", "&lt;", ">", "&gt;", `"`, "&quot;")
 )
@@ -259,7 +265,13 @@ func (n *node) tag() string {
 func (w *writer) misc(n *node) {
 	switch n.kind {
 	case comment:
-		w.WriteString("<!--" + n.text + "-->")
+		w.WriteString("<!--")
+		for i := range len(n.text) {
+			if n.text[i] == '\n' && w.rawComments {
+				w.plain = append(w.plain, w.Len()+i)
+			}
+		}
+		w.WriteString(n.text + "-->")
 	case instruction:
 		w.WriteString("<?" + n.local)
 		if n.text != "" {
@@ -274,7 +286,14 @@ func (w *writer) misc(n *node) {
 func (w *writer) finish(like []byte, mark bool) []byte {
 	out := w.Bytes()
 	if bytes.Contains(like, []byte("\r\n")) {
-		out = bytes.ReplaceAll(out, []byte("\n"), []byte("\r\n"))
+		var ended []byte
+		for i, b := range out {
+			if b == '\n' && !slices.Contains(w.plain, i) {
+				ended = append(ended, '\r')
+			}
+			ended = append(ended, b)
+		}
+		out = ended
 	}
 	if mark {
 		out = append(slices.Clone(bom), out...)

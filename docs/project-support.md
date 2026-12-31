@@ -373,13 +373,14 @@ hand goes past, and a `developmentDependency` package has the role `dev`. As in 
 there.
 
 - `update`, `u`, and `Ctrl+U` write the version in `packages.config` and, in the
-  project file, the `Reference` and `HintPath` of each assembly, as
-  `nuget.exe update` does. Guget reads the packages from the project's own
+  project file, the `Reference` and `HintPath` of each assembly, as Visual
+  Studio does. Guget reads the packages from the project's own
   sources. It keeps comments, the order of the entries, and metadata such as
-  `Aliases` on a `Reference`, which `nuget.exe` loses.
+  `Aliases` on a `Reference`, which Visual Studio and `nuget.exe` lose.
 - Files in the package's `build` folder get their `Import`, and the target
-  `EnsureNuGetPackageBuildImports` its `Error` line, as `nuget.exe` writes
-  them. Those of the old version go.
+  `EnsureNuGetPackageBuildImports` its `Error` line, with the text and the empty
+  `NuGetPackageImportStamp` property that Visual Studio writes. Those of the old
+  version go.
 - [Content files](#content-files-of-a-packagesconfig-package) are written to the
   project.
 - Only Visual Studio runs `install.ps1` and `uninstall.ps1` and adds analyzers.
@@ -462,9 +463,11 @@ deletes a file that both versions have.
 - A new file takes the item type of the file it replaces, also when only the
   version in the name differs (`jquery-3.3.1.js`, `jquery-3.7.1.js`). Another
   source file of the project's language is `Compile`, and in a web application
-  any other file is `Content`. In other projects Guget cannot tell the type and
-  refuses the package.
-- In a `.pp` file, tokens such as `$rootnamespace$` take the project's value.
+  any other file is `Content`. In other projects `.js` and `.txt` files are
+  `Content`, and `.map` and `.config` files `None`. Guget cannot tell the type of
+  any other file there and refuses the package.
+- In a `.pp` file, tokens such as `$rootnamespace$` and `$ProjectName$` take the
+  project's value.
 - `web.config.transform` and `app.config.transform` are merged into the config
   file, and what the old version merged is taken out. `.install.xdt` and
   `.uninstall.xdt` transforms run too. As with `nuget.exe`, an XDT transform

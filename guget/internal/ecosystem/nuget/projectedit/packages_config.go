@@ -21,7 +21,7 @@ type AssemblyReference struct {
 	// Assembly is the simple name: the file's, without its extension.
 	Assembly string
 	// Include is the assembly's identity, and AnyCPU whether it runs on every
-	// processor.
+	// processor, which Visual Studio writes with it.
 	Include string
 	AnyCPU  bool
 	// Path is the file under the packages folder: "Id.1.0.0/lib/net45/A.dll".
@@ -301,7 +301,7 @@ func SetReferences(pending []editplan.Change, path string, was []string, now []A
 			added = append(added, n)
 			continue
 		}
-		includes[ref] = n.Include
+		includes[ref] = n.identity()
 		p, err := updateReference(data, ref, n, folder+strings.ReplaceAll(escape(n.Path), "/", separator), newline)
 		if err != nil {
 			return editplan.Change{}, fmt.Errorf("%s: %w", file, err)
@@ -315,7 +315,7 @@ func SetReferences(pending []editplan.Change, path string, was []string, now []A
 				items = append(items, newItem{include: n.Include})
 				continue
 			}
-			items = append(items, newItem{n.Include, [][2]string{{"HintPath", folder + strings.ReplaceAll(escape(n.Path), "/", separator)}, {"Private", "True"}}})
+			items = append(items, newItem{n.identity(), [][2]string{{"HintPath", folder + strings.ReplaceAll(escape(n.Path), "/", separator)}}})
 		}
 		p, err := addItems(data, root, "Reference", items, includes, newline)
 		if err != nil {
@@ -323,73 +323,81 @@ func SetReferences(pending []editplan.Change, path string, was []string, now []A
 		}
 		patches = append(patches, p...)
 	}
-	after, err := applyPatches(data, patches)
+	after, err := applyPatches(data, withoutEmptied(data, root, patches))
 	if err != nil {
 		return editplan.Change{}, fmt.Errorf("%s: %w", file, err)
 	}
 	return newProjectChange(path, before, after)
 }
 
-const processorMSIL = ", processorArchitecture=MSIL"
+// identity is the Include of n, with its processor.
+func (n AssemblyReference) identity() string {
+	if n.AnyCPU && strings.Contains(n.Include, ",") {
+		return n.Include + ", processorArchitecture=MSIL"
+	}
+	return n.Include
+}
+
+// withoutEmptied is patches with each group under root that loses its last
+// item gone whole, as MSBuild leaves it (Project.RemoveItem).
+func withoutEmptied(data []byte, root *element, patches []patch) []patch {
+	for _, group := range root.children {
+		if group.name != "ItemGroup" || group.commented || len(group.children) == 0 {
+			continue
+		}
+		within := func(p patch) bool { return p.start >= group.tagEnd && p.end <= group.innerEnd }
+		if slices.ContainsFunc(patches, func(p patch) bool { return within(p) && p.text != "" }) {
+			continue
+		}
+		if slices.ContainsFunc(group.children, func(c *element) bool {
+			return !slices.ContainsFunc(patches, func(p patch) bool { return p.start <= c.start && p.end >= c.end })
+		}) {
+			continue
+		}
+		patches = append(slices.DeleteFunc(patches, within), removal(data, group))
+	}
+	return patches
+}
 
 func updateReference(data []byte, ref *element, n AssemblyReference, hint, newline string) ([]patch, error) {
 	if _, ok := ref.attr("HintPath"); ok {
 		return nil, fmt.Errorf("the Reference of %s has its HintPath in an attribute", n.Assembly)
 	}
-	include := n.Include
-	// Visual Studio writes the processor, nuget.exe does not.
-	if old, _ := ref.attr("Include"); n.AnyCPU && strings.Contains(include, ",") && strings.Contains(strings.ToLower(strings.ReplaceAll(old, " ", "")), "processorarchitecture=msil") {
-		include += processorMSIL
-	}
-	p, err := setAttribute(data, ref, "Include", include)
+	p, err := setAttribute(data, ref, "Include", n.identity())
 	if err != nil {
 		return nil, err
 	}
 	patches := []patch{p}
-	var missing []string
-	if old := ref.child("HintPath"); old == nil {
-		missing = append(missing, "<%sHintPath>"+strings.ReplaceAll(hint, "%", "%%")+"</%[1]sHintPath>")
-	} else if _, plain := old.text(data); !plain || old.conditional {
-		return nil, fmt.Errorf("the HintPath of %s is not plain text", n.Assembly)
-	} else if old.tagEnd == old.end {
-		return nil, fmt.Errorf("the HintPath of %s is empty", n.Assembly)
-	} else {
-		patches = append(patches, patch{old.tagEnd, old.innerEnd, hint})
-	}
-	if _, ok := ref.attr("Private"); !ok && ref.child("Private") == nil {
-		missing = append(missing, "<%sPrivate>True</%[1]sPrivate>")
-	}
-	if len(missing) == 0 {
-		return patches, nil
+	if old := ref.child("HintPath"); old != nil {
+		if _, plain := old.text(data); !plain || old.conditional {
+			return nil, fmt.Errorf("the HintPath of %s is not plain text", n.Assembly)
+		}
+		if old.tagEnd == old.end {
+			return nil, fmt.Errorf("the HintPath of %s is empty", n.Assembly)
+		}
+		return append(patches, patch{old.tagEnd, old.innerEnd, hint}), nil
 	}
 	prefix, indent := tagPrefix(data[ref.start:ref.tagEnd]), lineIndent(data, ref.start)
 	inner := childIndent(data, ref, indent)
-	var text strings.Builder
-	for i, m := range missing {
-		if i > 0 {
-			text.WriteString(newline + inner)
-		}
-		fmt.Fprintf(&text, m, prefix)
-	}
+	text := fmt.Sprintf("<%sHintPath>%s</%[1]sHintPath>", prefix, hint)
 	if ref.tagEnd == ref.end { // <Reference Include="A" />
 		slash := ref.start + bytes.LastIndexByte(data[ref.start:ref.tagEnd], '/')
 		for slash > ref.start && (data[slash-1] == ' ' || data[slash-1] == '\t') {
 			slash--
 		}
-		return append(patches, patch{slash, ref.end, ">" + newline + inner + text.String() + newline + indent + "</" + prefix + "Reference>"}), nil
+		return append(patches, patch{slash, ref.end, ">" + newline + inner + text + newline + indent + "</" + prefix + "Reference>"}), nil
 	}
-	at := ref.innerEnd
 	if len(ref.children) > 0 {
-		at = ref.children[len(ref.children)-1].end
-		if bytes.IndexByte(data[ref.start:ref.end], '\n') < 0 {
-			return append(patches, patch{at, at, strings.ReplaceAll(text.String(), newline+inner, "")}), nil
+		at := ref.children[len(ref.children)-1].end
+		if bytes.IndexByte(data[ref.start:ref.end], '\n') >= 0 {
+			text = newline + inner + text
 		}
-		return append(patches, patch{at, at, newline + inner + text.String()}), nil
+		return append(patches, patch{at, at, text}), nil
 	}
 	if ref.commented {
 		return nil, fmt.Errorf("the Reference of %s has only a comment in it", n.Assembly)
 	}
-	return append(patches, patch{ref.tagEnd, at, newline + inner + text.String() + newline + indent}), nil
+	return append(patches, patch{ref.tagEnd, ref.innerEnd, newline + inner + text + newline + indent}), nil
 }
 
 // childIndent is the indent of what is in ref, whose own is indent.

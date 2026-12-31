@@ -87,6 +87,25 @@ func TestPackagesConfigContentItems(t *testing.T) {
 	}
 }
 
+// In a project that is no web application, the item types and the values of
+// the tokens are those of the Visual Studio sample 04-content-library, and
+// the types of a script and its map those of 02-jquery-library.
+func TestPackagesConfigLibraryContent(t *testing.T) {
+	packages := contentVersions(nil, map[string]string{"content/a.txt": "2", "content/a.js": "2", "content/a.min.map": "2", "content/B.cs.pp": "$ProjectName$ $filename$ $TargetFrameworkMoniker$"})
+	root := nugetWorkspace(t, configFeed(t, packages))
+	project, _ := madeUpProject(t, root, "A.Lib")
+	code, stdout, stderr := runHermetic(t, "update", "A.Lib", "--project", root)
+	files := folderFiles(t, filepath.Dir(project))
+	if code != ExitSuccess || files["B.cs"] != "App App.csproj .NETFramework,Version=v4.8" {
+		t.Errorf("code %d, B.cs %q\n%s%s", code, files["B.cs"], stdout, stderr)
+	}
+	for _, item := range []string{`<Content Include="a.txt" />`, `<Content Include="a.js" />`, `<None Include="a.min.map" />`, `<Compile Include="B.cs" />`} {
+		if strings.Count(files["App.csproj"], item) != 1 {
+			t.Errorf("no %s:\n%s", item, files["App.csproj"])
+		}
+	}
+}
+
 // What only Visual Studio does is said once, on the status row after u, and
 // in the bulk update's log.
 func TestPackagesConfigWarningInTheTUI(t *testing.T) {

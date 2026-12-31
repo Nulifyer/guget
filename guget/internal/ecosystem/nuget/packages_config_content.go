@@ -332,13 +332,29 @@ func (c *configContent) tokens(data []byte) ([]byte, error) {
 		if name == "" {
 			return []byte("$")
 		}
-		value, plain := projectedit.Property(c.project, name)
+		value, plain := c.property(name)
 		if !plain {
 			err = cmp.Or(err, fmt.Errorf("the project gives $%s$ no plain value", name))
 		}
 		return []byte(value)
 	})
 	return out, err
+}
+
+// property is the value Visual Studio has for a $token$: one of the project
+// itself, else a property of the project file.
+func (c *configContent) property(name string) (string, bool) {
+	switch strings.ToLower(name) {
+	case "projectname":
+		return strings.TrimSuffix(c.name, filepath.Ext(c.name)), true
+	case "filename":
+		return c.name, true
+	case "targetframeworkmoniker":
+		version, plain := projectedit.Property(c.project, "TargetFrameworkVersion")
+		_, profile := projectedit.Property(c.project, "TargetFrameworkProfile")
+		return ".NETFramework,Version=" + version, plain && !profile
+	}
+	return projectedit.Property(c.project, name)
 }
 
 // utf8Text is the text in data, of UTF-8 or of UTF-16 with a byte order mark,
@@ -540,6 +556,10 @@ func (c *configContent) follows(name string) string {
 	return c.old[at]
 }
 
+// libraryItems are the item types Visual Studio gives files in a project that
+// is no web application, as far as the samples of visual-studio show them.
+var libraryItems = map[string]string{".js": "Content", ".txt": "Content", ".map": "None", ".config": "None"}
+
 // itemType is the type of item for an added file that follows none.
 func (c *configContent) itemType(file string) (string, error) {
 	switch {
@@ -547,6 +567,9 @@ func (c *configContent) itemType(file string) (string, error) {
 		return "Compile", nil
 	case c.web:
 		return "Content", nil
+	}
+	if kind := libraryItems[strings.ToLower(path.Ext(file))]; kind != "" {
+		return kind, nil
 	}
 	return "", fmt.Errorf("%s: guget cannot tell the item type of %s in a project that is no web application", c.files[strings.ToLower(file)].by, file)
 }

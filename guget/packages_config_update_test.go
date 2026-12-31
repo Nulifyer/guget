@@ -351,7 +351,8 @@ func (c packagesConfigCase) write(t *testing.T, root, source string) (project, c
 // projectReferences are the Reference items of a project file, each with its
 // Include and metadata, by assembly name. HintPaths are written with
 // backslashes: nuget.exe under Mono writes slashes. The processor, which
-// Visual Studio adds and nuget.exe does not, is left out.
+// Visual Studio writes and nuget.exe does not, and nuget.exe's Private are left
+// out.
 func projectReferences(t *testing.T, text string) map[string]map[string]string {
 	t.Helper()
 	var project struct {
@@ -377,6 +378,9 @@ func projectReferences(t *testing.T, text string) map[string]map[string]string {
 			}
 			out[name] = map[string]string{"Include": strings.Replace(r.Include, ", processorArchitecture=MSIL", "", 1)}
 			for _, m := range r.Metadata {
+				if m.XMLName.Local == "Private" && m.Text == "True" {
+					continue
+				}
 				out[name][m.XMLName.Local] = strings.ReplaceAll(m.Text, "/", `\`)
 			}
 		}
@@ -494,9 +498,21 @@ func TestPackagesConfigUpdates(t *testing.T) {
 var contentItem = regexp.MustCompile(`(?m)^ *<(Content|Compile|None) Include=.*\n`)
 var emptyGroup = regexp.MustCompile(`(?m)^ *<ItemGroup>\n *</ItemGroup>\n|^ *<ItemGroup />\n`)
 
+var importStamp = regexp.MustCompile(` *<NuGetPackageImportStamp>\s*</NuGetPackageImportStamp>\n`)
+
+// visualStudioText are texts of nuget.exe that Visual Studio and guget write
+// in another way, or not at all.
+var visualStudioText = strings.NewReplacer(
+	"      <Private>True</Private>\n", "",
+	", processorArchitecture=MSIL", "",
+	"Enable NuGet Package Restore", "Use NuGet Package Restore",
+	"LinkID=322105.The missing", "LinkID=322105. The missing")
+
 // comparedProject is a project file without the items of its content files and
-// packages.config, which nuget.exe does not write, and without the line break nuget.exe drops at its end.
+// packages.config, which nuget.exe does not write, without the line break
+// nuget.exe drops at its end, and with visualStudioText.
 func comparedProject(text string) string {
+	text = visualStudioText.Replace(importStamp.ReplaceAllString(text, ""))
 	return strings.TrimRight(emptyGroup.ReplaceAllString(contentItem.ReplaceAllString(strings.TrimPrefix(text, "\ufeff"), ""), ""), "\n")
 }
 

@@ -25,8 +25,8 @@ import (
 // updateConfig is UpdateVersion for a package of a packages.config: its entry
 // and those of the packages the new version adds, and the project file's
 // References of their assemblies, the Imports of their build files and their
-// content files, as nuget.exe update leaves them, but for the files of
-// configContent and the framework's assemblies, which Visual Studio adds. What only Visual Studio does is a warning. It refuses an
+// content files, as Visual Studio leaves them. What guget cannot do as Visual
+// Studio does, such as a script, is a warning. It refuses an
 // update that would leave a need of a listed package unmet once all of
 // project.Moved is made. The packages are read from the project's own
 // sources; nothing is unpacked.
@@ -155,7 +155,8 @@ func (e *configEdit) write(ctx context.Context, old *msbuild.ConfigPackage, now 
 	// it does as a removal and an install. nuget.exe update does not.
 	for _, read := range assets[1:] {
 		for _, name := range read.frameworkReferences {
-			if !slices.ContainsFunc(references, func(r projectedit.AssemblyReference) bool { return strings.EqualFold(r.Assembly, name) }) {
+			// Visual Studio takes the compiler's own reference for mscorlib.
+			if !strings.EqualFold(name, "mscorlib") && !slices.ContainsFunc(references, func(r projectedit.AssemblyReference) bool { return strings.EqualFold(r.Assembly, name) }) {
 				references = append(references, projectedit.AssemblyReference{Assembly: name, Include: name})
 			}
 		}
@@ -170,7 +171,7 @@ func (e *configEdit) write(ctx context.Context, old *msbuild.ConfigPackage, now 
 		}
 		return err
 	}
-	if config.Create || config.Delete {
+	if config.Delete {
 		if err := step(itemOf(whole, manifest, config)); err != nil {
 			return ecosystem.Update{}, err
 		}
@@ -187,6 +188,11 @@ func (e *configEdit) write(ctx context.Context, old *msbuild.ConfigPackage, now 
 	if len(files) > 0 {
 		_ = step(files[0], nil)
 		files = files[1:]
+	}
+	if config.Create { // after the content files, as in Visual Studio
+		if err := step(itemOf(whole, manifest, config)); err != nil {
+			return ecosystem.Update{}, err
+		}
 	}
 	if len(oldImports)+len(imports) > 0 {
 		if err := step(projectedit.SetImports(whole, manifest, oldImports, imports, folder)); err != nil {

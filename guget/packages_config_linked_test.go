@@ -20,7 +20,7 @@ func TestPackagesConfigHoldsLinkedProjects(t *testing.T) {
 		}}
 	}
 	const (
-		unwritten = "content/a.txt" // guget does not know its item type
+		unwritten = "content/a.css" // guget does not know its item type
 		allowed   = ` allowedVersions="[1.0,2.0)"`
 		needs     = "A.Lib 1.0.0 in App.csproj needs >=2.0.0"
 		moved     = "App 2.0.0, Lib 2.0.0"
@@ -38,8 +38,8 @@ func TestPackagesConfigHoldsLinkedProjects(t *testing.T) {
 		{name: "same package", lib: "A.Lib", args: []string{"A.Lib"}, keys: []string{"u"}, want: moved},
 		{name: "same package, bulk", lib: "A.Lib", keys: []string{"ctrl+u", "y"}, want: moved},
 		{name: "allowedVersions", lib: "A.Lib", entry: allowed, keys: []string{"ctrl+u"}, want: same, says: "App.csproj pins A.Lib to [1.0,2.0)"},
-		{name: "not written", lib: "A.Lib", files: []string{unwritten}, args: []string{"A.Lib"}, keys: []string{"u"}, code: ExitRefused, want: same, says: "guget cannot tell the item type of a.txt"},
-		{name: "not written, bulk", lib: "A.Lib", files: []string{unwritten}, keys: []string{"ctrl+u", "y"}, code: ExitRefused, want: same, says: "guget cannot tell the item type of a.txt"},
+		{name: "not written", lib: "A.Lib", files: []string{unwritten}, args: []string{"A.Lib"}, keys: []string{"u"}, code: ExitRefused, want: same, says: "guget cannot tell the item type of a.css"},
+		{name: "not written, bulk", lib: "A.Lib", files: []string{unwritten}, keys: []string{"ctrl+u", "y"}, code: ExitRefused, want: same, says: "guget cannot tell the item type of a.css"},
 		{name: "library alone", lib: "A.Lib", args: []string{"A.Lib", "--file", "Lib/Lib.csproj"}, want: alone, says: "App.csproj is linked and stays at 1.0.0"},
 		{name: "need", lib: "Top", args: []string{"Top"}, code: ExitRefused, want: same, says: "A.Lib"},
 		{name: "need, agreed", lib: "Top", args: []string{"Top", "--include-needed"}, keys: []string{"u", "y"}, want: moved},
@@ -83,7 +83,7 @@ func TestPackagesConfigHoldsLinkedProjects(t *testing.T) {
 // packages.config, and the library of that packages.config stays. Another
 // packages.config project it references goes its own way, as in Visual Studio.
 func TestPackagesConfigHoldsOnlyItsLibraries(t *testing.T) {
-	root := nugetWorkspace(t, configFeed(t, configPackages{Packages: []configPackage{madeUp("A.Lib", "1.0.0", nil), madeUp("A.Lib", "2.0.0", nil, "content/a.txt")}}))
+	root := nugetWorkspace(t, configFeed(t, configPackages{Packages: []configPackage{madeUp("A.Lib", "1.0.0", nil), madeUp("A.Lib", "2.0.0", nil, "content/a.css")}}))
 	project, config := madeUpProject(t, root, "A.Lib")
 	const sdk = `<Project Sdk="Microsoft.NET.Sdk"><PropertyGroup><TargetFramework>net48</TargetFramework></PropertyGroup><ItemGroup><PackageReference Include="A.Lib" Version="1.0.0" /></ItemGroup></Project>`
 	lib, far := writeCLIProject(t, root, "Lib", sdk), writeCLIProject(t, root, "Far", sdk)

@@ -42,6 +42,7 @@ func TestSetReferences(t *testing.T) {
 		return "    <Reference Include=\"" + include + "\">\n" + inner + "    </Reference>\n"
 	}
 	hint := func(path string) string { return "      <HintPath>" + path + "</HintPath>\n" }
+	const json = jsonInclude + ", processorArchitecture=MSIL"
 	const private = "      <Private>True</Private>\n"
 	extra := AssemblyReference{Assembly: "Extra", Include: "Extra, Version=1.0.0.0, Culture=neutral, PublicKeyToken=null", Path: "Newtonsoft.Json.13.0.3/lib/net45/Extra.dll"}
 	for _, tt := range []struct {
@@ -50,19 +51,18 @@ func TestSetReferences(t *testing.T) {
 		now                 []AssemblyReference
 		folder              string
 	}{
-		{name: "nuget.exe form", before: item(old, hint(oldHint)+private), after: item(jsonInclude, hint(newHint)+private)},
-		{name: "private added", before: item(old, hint(oldHint)), after: item(jsonInclude, hint(newHint)+private)},
-		{name: "processor kept", before: item(old+", processorArchitecture=MSIL", hint(oldHint)+private), after: item(jsonInclude+", processorArchitecture=MSIL", hint(newHint)+private)},
-		{name: "metadata kept", before: item(old, "      <Aliases>json</Aliases>\n      <Private>False</Private>\n"+hint(oldHint)), after: item(jsonInclude, "      <Aliases>json</Aliases>\n      <Private>False</Private>\n"+hint(newHint))},
-		{name: "short name", before: "    <Reference Include=\"newtonsoft.json\" />\n", after: item(jsonInclude, hint(newHint)+private)},
-		{name: "one line", before: "    <Reference Include=\"" + old + "\"><HintPath>" + oldHint + "</HintPath></Reference>\n", after: "    <Reference Include=\"" + jsonInclude + "\"><HintPath>" + newHint + "</HintPath><Private>True</Private></Reference>\n"},
-		{name: "slashes", folder: "../packages/", before: item(old, hint(strings.ReplaceAll(oldHint, `\`, "/"))+private), after: item(jsonInclude, hint(strings.ReplaceAll(newHint, `\`, "/"))+private)},
+		{name: "nuget.exe form", before: item(old, hint(oldHint)+private), after: item(json, hint(newHint)+private)},
+		{name: "Visual Studio form", before: item(old+", processorArchitecture=MSIL", hint(oldHint)), after: item(json, hint(newHint))},
+		{name: "metadata kept", before: item(old, "      <Aliases>json</Aliases>\n      <Private>False</Private>\n"+hint(oldHint)), after: item(json, "      <Aliases>json</Aliases>\n      <Private>False</Private>\n"+hint(newHint))},
+		{name: "short name", before: "    <Reference Include=\"newtonsoft.json\" />\n", after: item(json, hint(newHint))},
+		{name: "one line", before: "    <Reference Include=\"" + old + "\"><HintPath>" + oldHint + "</HintPath></Reference>\n", after: "    <Reference Include=\"" + json + "\"><HintPath>" + newHint + "</HintPath></Reference>\n"},
+		{name: "slashes", folder: "../packages/", before: item(old, hint(strings.ReplaceAll(oldHint, `\`, "/"))+private), after: item(json, hint(strings.ReplaceAll(newHint, `\`, "/"))+private)},
 		{name: "assembly added", before: item(old, hint(oldHint)+private), now: append([]AssemblyReference{extra}, jsonNow...),
-			after: item(extra.Include, hint(`..\packages\Newtonsoft.Json.13.0.3\lib\net45\Extra.dll`)+private) + item(jsonInclude, hint(newHint)+private)},
+			after: item(extra.Include, hint(`..\packages\Newtonsoft.Json.13.0.3\lib\net45\Extra.dll`)) + item(json, hint(newHint)+private)},
 		{name: "sorted in", was: []string{"Gone"}, now: []AssemblyReference{extra}, before: item("Gone", hint(`a`)) + item("Humanizer", "") + item("EA", ""),
-			after: item(extra.Include, hint(`..\packages\Newtonsoft.Json.13.0.3\lib\net45\Extra.dll`)+private) + item("Humanizer", "") + item("EA", "")},
-		{name: "had none", before: item("Aaa", ""), after: item("Aaa", "") + item(jsonInclude, hint(newHint)+private)},
-		{name: "assembly dropped", was: []string{"Newtonsoft.Json", "Gone"}, before: item("Gone, Version=1.0.0.0", hint(`..\packages\Newtonsoft.Json.12.0.3\lib\net45\Gone.dll`)) + item(old, hint(oldHint)+private), after: item(jsonInclude, hint(newHint)+private)},
+			after: item(extra.Include, hint(`..\packages\Newtonsoft.Json.13.0.3\lib\net45\Extra.dll`)) + item("Humanizer", "") + item("EA", "")},
+		{name: "had none", before: item("Aaa", ""), after: item("Aaa", "") + item(json, hint(newHint))},
+		{name: "assembly dropped", was: []string{"Newtonsoft.Json", "Gone"}, before: item("Gone, Version=1.0.0.0", hint(`..\packages\Newtonsoft.Json.12.0.3\lib\net45\Gone.dll`)) + item(old, hint(oldHint)+private), after: item(json, hint(newHint)+private)},
 	} {
 		for _, style := range []struct{ name, bom, newline string }{{"LF", "", "\n"}, {"CRLF and BOM", "\xef\xbb\xbf", "\r\n"}} {
 			t.Run(tt.name+"/"+style.name, func(t *testing.T) {
@@ -243,5 +243,49 @@ func TestSetImports(t *testing.T) {
 	}
 	if _, err := SetImports(nil, path, nil, []string{"A'.1.0.0/build/A.targets"}, ""); err == nil {
 		t.Error("a path with a quote is written")
+	}
+}
+
+// Visual Studio leaves an empty NuGetPackageImportStamp when an import changes.
+func TestSetImportsStamps(t *testing.T) {
+	project := func(properties string) string {
+		return strings.Replace(frameworkProject(""), "  <ItemGroup>\n", "  <PropertyGroup Condition=\"a\">\n    <B />\n  </PropertyGroup>\n  <PropertyGroup>\n    <A>1</A>\n"+properties+"  </PropertyGroup>\n  <ItemGroup>\n", 1)
+	}
+	const stamp = "    <NuGetPackageImportStamp>\n    </NuGetPackageImportStamp>\n"
+	for before, want := range map[string]string{
+		"":    stamp,
+		stamp: stamp,
+		"    <NuGetPackageImportStamp>af617720</NuGetPackageImportStamp>\n":          stamp,
+		"    <NuGetPackageImportStamp Condition=\"a\">b</NuGetPackageImportStamp>\n": "    <NuGetPackageImportStamp Condition=\"a\">b</NuGetPackageImportStamp>\n",
+	} {
+		path := writeProject(t, "App.csproj", project(before))
+		change, err := SetImports(nil, path, []string{"A.1.0.0/build/A.targets"}, nil, "")
+		if got := planned(t, change, err); got != project(want) {
+			t.Errorf("got\n%s\nwant\n%s", got, project(want))
+		}
+	}
+}
+
+// A group goes with its last item, but not with a comment in it.
+func TestAnEmptiedGroupGoes(t *testing.T) {
+	const group, other = "  <ItemGroup>\n    <None Include=\"packages.config\" />\n  </ItemGroup>\n", "  <ItemGroup>\n    <None Include=\"a.txt\" />\n  </ItemGroup>\n"
+	kept := strings.Replace(group, "    <None", "    <!-- why -->\n    <None", 1)
+	for before, want := range map[string]string{
+		group + other: other,
+		other + kept:  other + "  <ItemGroup>\n    <!-- why -->\n  </ItemGroup>\n",
+	} {
+		path := writeProject(t, "App.csproj", "<Project>\n"+before+"</Project>\n")
+		change, err := SetFiles(nil, path, []string{"packages.config"}, nil, nil)
+		if got := planned(t, change, err); got != "<Project>\n"+want+"</Project>\n" {
+			t.Errorf("got\n%s\nwant\n%s", got, want)
+		}
+	}
+	path := writeProject(t, "App.csproj", "<Project>\n"+`  <ItemGroup>
+    <Reference Include="A"><HintPath>a</HintPath></Reference>
+  </ItemGroup>
+`+other+"</Project>\n")
+	change, err := SetReferences(nil, path, []string{"A"}, nil, "")
+	if got := planned(t, change, err); got != "<Project>\n"+other+"</Project>\n" {
+		t.Errorf("got\n%s", got)
 	}
 }

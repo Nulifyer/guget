@@ -203,13 +203,14 @@ func locate(n *node, locator string) (func(*node) bool, error) {
 }
 
 // saveIndented writes doc as XmlTextWriter does with Formatting.Indented: a
-// line for each element, but in one that has text.
+// line for each element, but in one that has text. It leaves the line feeds of
+// comments as they are.
 func saveIndented(like []byte, doc *node) ([]byte, error) {
 	declared, ok, err := doc.declaration()
 	if err != nil {
 		return nil, err
 	}
-	w := &writer{}
+	w := &writer{rawComments: true}
 	if ok {
 		w.WriteString("<?xml " + declared + "?>")
 	}

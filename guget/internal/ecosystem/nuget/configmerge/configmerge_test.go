@@ -65,6 +65,21 @@ func TestRecorded(t *testing.T) {
 	}
 }
 
+// The lines of a comment in a file with CRLF end as Visual Studio leaves them:
+// in CRLF, but in LF after an XDT transform (the samples 05-ef-web and
+// 18-ef-uninstall-web).
+func TestCommentLines(t *testing.T) {
+	const before = "<c>\r\n  <!-- a\r\n b -->\r\n  <d />\r\n</c>"
+	merged, err := Merge([]byte(before), []byte("<c><e /></c>"))
+	if err != nil || !strings.Contains(string(merged), "<!-- a\r\n b -->\r\n") {
+		t.Errorf("%v: %q", err, merged)
+	}
+	transformed, err := Transform([]byte(before), []byte(`<c xmlns:xdt="http://schemas.microsoft.com/XML-Document-Transform"><e xdt:Transform="Insert" /></c>`))
+	if err != nil || !strings.Contains(string(transformed), "<!-- a\n b -->\r\n") {
+		t.Errorf("%v: %q", err, transformed)
+	}
+}
+
 // What this package does not do as NuGet does is refused.
 func TestRefused(t *testing.T) {
 	xdt := func(body string) string {
