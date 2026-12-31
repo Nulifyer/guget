@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"errors"
+	goversion "go/version"
 	"path/filepath"
 	"slices"
 	"sort"
@@ -30,29 +31,38 @@ import (
 //     require yet, // indirect, at its selected version; then it raises
 //     again, until nothing more is added. Guget skips this when it cannot
 //     change go.mod (importsAddNothing).
+//   - The go line rises to the highest go line of the modules whose
+//     requirements the graph has seen on the way, and a toolchain line that
+//     it then implies goes.
 //
-// go.sum is then written as go mod tidy writes it (tidysum.go), which also
-// checks the go line and everything else tidy would change.
+// go.mod and go.sum are then written as go mod tidy leaves them
+// (tidysum.go).
+
+// goGet is what go get writes to a go.mod besides its target's own line.
+type goGet struct {
+	raised map[string]string // the version of each requirement it raises
+	added  []module.Version  // the requirements it adds, sorted
+	goLine string            // the go line it raises to, or ""
+}
 
 // goGetEdit is what `go get target` writes to the go.mod data of the
-// module in dir, besides target's own line: the other requirements it
-// raises, by path, and the ones it adds, sorted. A *tidyRefusal says why
+// module in dir, besides target's own line. A *tidyRefusal says why
 // guget cannot match go get there: the go.mod then gets only target's
 // line, and WriteLock says what tidy would change.
 //
 // With dry set it loads no packages: dry counts the edit that would have, and
 // the raises are those known without them.
-func (a *Adapter) goGetEdit(ctx context.Context, dir string, data []byte, target module.Version, dry *drySteps) (map[string]string, []module.Version, error) {
+func (a *Adapter) goGetEdit(ctx context.Context, dir string, data []byte, target module.Version, dry *drySteps) (goGet, error) {
 	mods, step := a.trees(ctx).goMods(), loneEdit{sha256.Sum256(data), target}
 	if mods.isAlone(step) {
-		return nil, nil, ctx.Err()
+		return goGet{}, ctx.Err()
 	}
 	r, err := a.newGraphRun(ctx, dir, data, "guget raises requirements")
 	if err != nil {
-		return nil, nil, err
+		return goGet{}, err
 	}
 	if target.Path == r.main {
-		return nil, nil, refuse("%s is this module's own path", target.Path)
+		return goGet{}, refuse("%s is this module's own path", target.Path)
 	}
 	roots := map[string]string{}
 	for _, m := range r.roots {
@@ -62,11 +72,14 @@ func (a *Adapter) goGetEdit(ctx context.Context, dir string, data []byte, target
 	for {
 		g, err := r.settle(ctx, roots, target)
 		if err != nil {
-			return nil, nil, err
+			return goGet{}, err
 		}
 		if r.importsAddNothing(roots, g, target) {
+			if r.goLine != r.file.Go.Version {
+				break
+			}
 			mods.keepAlone(step)
-			return nil, nil, nil
+			return goGet{}, nil
 		}
 		if dry != nil {
 			dry.zips++
@@ -74,7 +87,7 @@ func (a *Adapter) goGetEdit(ctx context.Context, dir string, data []byte, target
 		}
 		added, err := r.rootImports(ctx, roots, g, target)
 		if err != nil {
-			return nil, nil, err
+			return goGet{}, err
 		}
 		if len(added) == 0 {
 			break
@@ -97,29 +110,40 @@ func (a *Adapter) goGetEdit(ctx context.Context, dir string, data []byte, target
 			added = append(added, module.Version{Path: p, Version: v})
 		}
 	}
-	return raised, sortedVersions(added), nil
+	out := goGet{raised: raised, added: sortedVersions(added)}
+	if r.goLine != r.file.Go.Version {
+		out.goLine = r.goLine
+	}
+	return out, nil
 }
 
 // settle raises roots, in place, until each is the version the pruned
-// graph of roots selects, and returns that graph. It refuses when the
+// graph of roots selects, and r.goLine with them, and returns that graph.
+// Without a target it only does that. With one, it refuses when the
 // graph selects target higher than asked: go get would lower the modules
 // that require more, which guget does not do.
 func (r *tidyRun) settle(ctx context.Context, roots map[string]string, target module.Version) (*mvsGraph, error) {
 	for {
 		list := make([]module.Version, 0, len(roots))
 		for p, v := range roots {
+			if p == r.main {
+				continue
+			}
 			list = append(list, module.Version{Path: p, Version: v})
 		}
 		g, err := r.graph(ctx, sortedVersions(list))
 		if err != nil {
 			return nil, err
 		}
-		if v := selected(g, target.Path); cmpVersion(v, target.Version) > 0 {
+		if r.goLine, err = r.graphGo(ctx, g, r.goLine); err != nil {
+			return nil, err
+		}
+		if v := selected(g, target.Path); target.Path != "" && cmpVersion(v, target.Version) > 0 {
 			return nil, refuse("%s requires %s %s; go get would lower it", requirerOf(g, r.main, module.Version{Path: target.Path, Version: v}), target.Path, v)
 		}
 		raised := false
 		for p, v := range roots {
-			if s := selected(g, p); cmpVersion(s, v) > 0 {
+			if s := selected(g, p); p != r.main && cmpVersion(s, v) > 0 {
 				roots[p] = s
 				raised = true
 			}
@@ -214,12 +238,21 @@ func requirerOf(g *mvsGraph, main string, m module.Version) string {
 // returned as it is, and go.sum is left to restore with what tidy would
 // change. dry is goGetEdit's.
 func (a *Adapter) withRaises(ctx context.Context, path string, before, after []byte, target module.Version, dry *drySteps) ([]byte, error) {
-	raised, added, err := a.goGetEdit(ctx, filepath.Dir(path), before, target, dry)
+	get, err := a.goGetEdit(ctx, filepath.Dir(path), before, target, dry)
+	if err == nil && get.goLine != "" {
+		if why := a.goLineHeld(path, get.goLine); why != "" {
+			logging.Debug("go get %s@%s: go line left at its version: %s", target.Path, target.Version, why)
+			get.goLine = "" // WriteLock says why
+		}
+	}
 	if err == nil {
 		var out []byte
-		if out, err = setVersions(path, after, raised); err == nil {
-			if out, err = addIndirect(path, out, added); err == nil {
-				return out, nil
+		if out, err = setVersions(path, after, get.raised); err == nil {
+			if out, err = setGoLine(path, out, get.goLine); err == nil {
+				if out, err = addIndirect(path, out, get.added); err == nil {
+					a.trees(ctx).goMods().noteGet(path, target, "")
+					return out, nil
+				}
 			}
 		}
 	}
@@ -232,13 +265,62 @@ func (a *Adapter) withRaises(ctx context.Context, path string, before, after []b
 	default:
 		logging.Debug("go get %s@%s: requirements left as they are: %v", target.Path, target.Version, err)
 	}
+	if dry == nil {
+		a.trees(ctx).goMods().noteGet(path, target, err.Error())
+	}
 	return after, nil
+}
+
+// goLineHeld is why the go line of the go.mod at path cannot rise to
+// version, or "": the go.work that uses the module names an older go, which
+// go get raises too and guget does not, or GOTOOLCHAIN keeps the go command
+// at an older release, which then refuses the module.
+func (a *Adapter) goLineHeld(path, version string) string {
+	if work := a.workOf(ecosystem.Project{Manifest: path}); work != "" {
+		f, _, err := parseWork(work)
+		if err != nil {
+			return err.Error()
+		}
+		if f.Go == nil || goversion.Compare("go"+f.Go.Version, "go"+version) < 0 {
+			return "go.work needs go raised to " + version
+		}
+	}
+	if has := a.env.fixedToolchain(); has != "" && goversion.Compare("go"+has, "go"+version) < 0 {
+		return "go.mod needs go " + version + "; GOTOOLCHAIN has go " + has
+	}
+	return ""
+}
+
+// setGoLine sets the go line's version in place, unless it is "", and drops
+// a toolchain line that names that release or an older one, as the go
+// command does. Every other byte stays.
+func setGoLine(path string, data []byte, version string) ([]byte, error) {
+	if version == "" {
+		return data, nil
+	}
+	f, err := modfile.Parse(path, data, keepVersion)
+	if err != nil {
+		return nil, err
+	}
+	if data, err = replaceLastToken(data, f.Go.Syntax, version); err != nil {
+		return nil, err
+	}
+	if f, err = modfile.Parse(path, data, keepVersion); err != nil {
+		return nil, err
+	}
+	if f.Toolchain == nil || goversion.Compare(f.Toolchain.Name, "go"+version) > 0 {
+		return data, nil
+	}
+	line := f.Toolchain.Syntax
+	at := statementSpan(data, line, lineEnd(data, line.End.Byte))
+	return splice(data, at.start, at.end, ""), nil
 }
 
 // addIndirect adds a // indirect requirement for each of mods, as go get
 // writes one: sorted into the last block of // indirect requirements, or,
 // in a go.mod with no // indirect line, as a require line of its own after
-// the last require statement.
+// the last require statement. A go.mod with neither gets its requirements laid
+// out again (setRequires).
 func addIndirect(path string, data []byte, mods []module.Version) ([]byte, error) {
 	for _, m := range mods {
 		f, err := modfile.Parse(path, data, keepVersion)
@@ -266,12 +348,30 @@ func addIndirect(path string, data []byte, mods []module.Version) ([]byte, error
 		}
 		indirect := slices.ContainsFunc(f.Require, func(r *modfile.Require) bool { return r.Indirect })
 		if last == nil || indirect {
-			return nil, refuse("go.mod has no block of // indirect requirements to add %s to", m.Path)
+			list := f.Require
+			for _, m := range mods {
+				if !slices.ContainsFunc(f.Require, func(r *modfile.Require) bool { return r.Mod.Path == m.Path }) {
+					list = append(list, &modfile.Require{Mod: m, Indirect: true})
+				}
+			}
+			setRequires(f, list)
+			return f.Format()
 		}
 		at := lineEnd(data, stmtEnd(last))
 		data = splice(data, at, at, nl+"require "+strings.Join(tokens, " ")+nl)
 	}
 	return data, nil
+}
+
+// setRequires makes list f's requirements, laid out as the go command of f's
+// go line does.
+func setRequires(f *modfile.File, list []*modfile.Require) {
+	if f.Go != nil && goversion.Compare("go"+f.Go.Version, "go1.27") >= 0 {
+		f.SetRequireAtMostTwo(list)
+	} else {
+		f.SetRequireSeparateIndirect(list)
+	}
+	f.Cleanup()
 }
 
 // setVersions rewrites the version of each requirement in versions, in
@@ -306,8 +406,9 @@ func setVersions(path string, data []byte, versions map[string]string) ([]byte, 
 
 var _ ecosystem.Raiser = (*Adapter)(nil)
 
-// Raised are the requirements a go.mod change raises or adds besides
-// name's: the ones go get raises or adds with it.
+// Raised are the requirements a go.mod change raises, adds or drops besides
+// name's: the ones go get raises or adds with it, the go line it raises, and
+// what go mod tidy adds and drops (name's too).
 func (a *Adapter) Raised(change edit.Change, name string) []ecosystem.Raise {
 	if filepath.Base(change.Path) != "go.mod" || change.Delete {
 		return nil
@@ -331,6 +432,16 @@ func (a *Adapter) Raised(change edit.Change, name string) []ecosystem.Raise {
 		case cmpVersion(r.Mod.Version, v) > 0:
 			out = append(out, ecosystem.Raise{Name: r.Mod.Path, Version: r.Mod.Version})
 		}
+		delete(was, r.Mod.Path)
+	}
+	for _, r := range before.Require {
+		if _, dropped := was[r.Mod.Path]; dropped {
+			delete(was, r.Mod.Path)
+			out = append(out, ecosystem.Raise{Name: r.Mod.Path, Dropped: true})
+		}
+	}
+	if before.Go != nil && after.Go != nil && before.Go.Version != after.Go.Version {
+		out = append(out, ecosystem.Raise{Name: "go", Version: after.Go.Version})
 	}
 	return out
 }

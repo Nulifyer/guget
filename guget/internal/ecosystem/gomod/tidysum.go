@@ -6,8 +6,10 @@ import (
 	"errors"
 	"fmt"
 	goversion "go/version"
+	"maps"
 	pathpkg "path"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -17,12 +19,11 @@ import (
 	"golang.org/x/mod/semver"
 )
 
-// guget writes go.sum as `go mod tidy` would after guget's go.mod edit, and
-// only when tidy would leave that go.mod exactly as guget wrote it. It
-// follows cmd/go/internal/modload (load.go's loadFromRoots, import.go's
+// guget writes go.mod and go.sum as `go mod tidy` leaves them after guget's
+// go.mod edit. It follows cmd/go/internal/modload (load.go's loadFromRoots, import.go's
 // importFromModules, buildlist.go's tidyPrunedRoots and updatePrunedRoots,
-// init.go's keepSums) and cmd/go/internal/modfetch (fetch.go's
-// TrimGoSum, WriteGoSum and tidyGoSum), for a module whose go line is 1.21
+// init.go's UpdateGoModFromReqs and keepSums) and cmd/go/internal/modfetch
+// (fetch.go's TrimGoSum, WriteGoSum and tidyGoSum), for a module whose go line is 1.21
 // or later:
 //
 //   - The packages are those of "all": the main module's (with tests) and
@@ -36,6 +37,13 @@ import (
 //   - Tidy's requirements are the modules of the packages in "all", those
 //     that keep a test dependency at its version, and those that keep an
 //     import unambiguous; direct are those the main module imports.
+//   - While tidy's requirements hold a module go.mod lacks, it is added, every
+//     requirement and the go line rise to what the graph then selects, and
+//     the packages are loaded again when that moved a module of theirs. Only
+//     then does what no package needs go.
+//   - go.mod is written with the go line, without a toolchain line it
+//     implies, and with direct and // indirect requirements apart: at most one
+//     block of each from go 1.27.
 //   - go.sum keeps the go.mod hash of every module whose requirements the
 //     graph holds and of every package's module, and the zip hash of every
 //     module that was a candidate for a package. Kept lines already in
@@ -44,7 +52,7 @@ import (
 //     added or dropped, go.sum keeps its bytes; otherwise it is written
 //     sorted, one "path version hash" line each.
 
-// tidyRefusal is a change tidy would make to go.mod, or a package error
+// tidyRefusal is what guget does not do as tidy does, or a package error
 // that makes tidy fail: go.sum is then left to the go command.
 type tidyRefusal struct{ why string }
 
@@ -67,11 +75,18 @@ type tidyPkg struct {
 	err                  error
 }
 
+// scannedPkg is what scanPackage read of a module's directory.
+type scannedPkg struct {
+	imports, testImports []string
+	err                  error
+}
+
 type tidyRun struct {
 	a       *Adapter
 	dir     string
 	file    *modfile.File
 	data    []byte
+	laidOut []byte // data as go get lays it out, which tidy rewrites
 	main    string
 	l       *graphLoader
 	src     *moduleSource
@@ -79,26 +94,19 @@ type tidyRun struct {
 	roots   []module.Version
 	rootVer map[string]string // roots and the main module ("")
 	g       *mvsGraph
+	edited  *mvsGraph // that of the go.mod before tidy
+
+	// goLine is the go line's version, raised to what the graphs loaded need.
+	goLine string
 
 	mainPkgs []string
 	// dropped are the requirements the edit removed.
 	dropped []string
 
-	mu     sync.Mutex
-	goMods map[module.Version][]byte
-	pkgs   map[string]*tidyPkg
-}
-
-// tidySum is go.sum as go mod tidy writes it for the module in dir whose
-// go.mod is data, from oldSum. dropped are the requirements the edit
-// removed. A *tidyRefusal says what tidy would do instead.
-func (a *Adapter) tidySum(ctx context.Context, dir string, data, oldSum []byte, dropped []string) ([]byte, error) {
-	r, err := a.newTidyRun(ctx, dir, data)
-	if err != nil {
-		return nil, err
-	}
-	r.dropped = dropped
-	return r.run(ctx, oldSum)
+	mu      sync.Mutex
+	goMods  map[module.Version][]byte
+	pkgs    map[string]*tidyPkg
+	scanned map[module.Version]map[string]scannedPkg // by module and directory
 }
 
 func (a *Adapter) newTidyRun(ctx context.Context, dir string, data []byte) (*tidyRun, error) {
@@ -137,9 +145,10 @@ func (a *Adapter) newGraphRun(ctx context.Context, dir string, data []byte, what
 		return nil, refuse("go.mod has exclude directives")
 	}
 	trees := a.trees(ctx)
-	r := &tidyRun{a: a, dir: dir, file: f, data: data, main: f.Module.Mod.Path, src: newModuleSource(a, trees),
+	r := &tidyRun{a: a, dir: dir, file: f, data: data, laidOut: data, main: f.Module.Mod.Path, src: newModuleSource(a, trees),
 		local: dirFiles{root: dir, isLocal: true}, rootVer: map[string]string{f.Module.Mod.Path: ""},
-		goMods: map[module.Version][]byte{}, pkgs: map[string]*tidyPkg{}}
+		goMods: map[module.Version][]byte{}, pkgs: map[string]*tidyPkg{},
+		goLine: f.Go.Version, scanned: map[module.Version]map[string]scannedPkg{}}
 	for _, req := range f.Require {
 		m := req.Mod
 		if _, dup := r.rootVer[m.Path]; dup {
@@ -180,66 +189,182 @@ func selected(g *mvsGraph, path string) string {
 	return "none"
 }
 
-func (r *tidyRun) run(ctx context.Context, oldSum []byte) ([]byte, error) {
+// tidy is go.mod as go mod tidy leaves it. r then has tidy's requirements,
+// their graph and the packages loaded, for writeSum.
+func (r *tidyRun) tidy(ctx context.Context) ([]byte, error) {
 	g, err := r.graph(ctx, r.roots)
 	if err != nil {
 		return nil, err
 	}
-	r.g = g
-	if err := r.checkDropped(); err != nil {
+	r.g, r.edited = g, g
+	if err := r.checkDropped(g); err != nil {
 		return nil, err
 	}
 	if err := r.checkGraph(ctx); err != nil {
 		return nil, err
 	}
-	if err := r.loadPackages(ctx); err != nil {
+	if err := r.addToolModules(ctx); err != nil {
 		return nil, err
 	}
-	if err := r.checkTidyGoMod(ctx); err != nil {
+	var roots []module.Version
+	for {
+		if err := r.loadPackages(ctx); err != nil {
+			return nil, err
+		}
+		var again, grown bool
+		if roots, grown, again, err = r.grow(ctx); err != nil {
+			return nil, err
+		}
+		if again {
+			continue
+		}
+		if err := r.packageError(); err != nil {
+			return nil, err
+		}
+		if grown {
+			if roots, err = r.tidyRoots(ctx); err != nil {
+				return nil, err
+			}
+		}
+		break
+	}
+	for _, m := range roots {
+		if v, ok := r.rootVer[m.Path]; !ok || v != m.Version {
+			return nil, refuse("go.mod needs %s at %s", m.Path, m.Version)
+		}
+	}
+	r.rootVer = map[string]string{r.main: ""}
+	for _, m := range roots {
+		r.rootVer[m.Path] = m.Version
+	}
+	if r.g, err = r.graph(ctx, roots); err != nil {
 		return nil, err
 	}
-	return r.writeSum(ctx, oldSum)
+	return r.formatGoMod(roots)
+}
+
+// addToolModules requires the module of each tool the go.mod names, before
+// the packages are loaded, so that what the tools import is loaded at the
+// versions they need.
+func (r *tidyRun) addToolModules(ctx context.Context) error {
+	for {
+		next := maps.Clone(r.rootVer)
+		for _, t := range r.file.Tool {
+			m, _, _, err := r.importFrom(ctx, t.Path, r.rootVer, r.g)
+			var ie *importError
+			if errors.As(err, &ie) {
+				continue // loadPackages says so
+			}
+			if err != nil {
+				return err
+			}
+			if _, ok := next[m.Path]; !ok && m.Path != "" {
+				next[m.Path] = m.Version
+			}
+		}
+		if len(next) == len(r.rootVer) {
+			return nil
+		}
+		if err := r.require(ctx, next); err != nil {
+			return err
+		}
+	}
+}
+
+// require makes roots, raised to what their graph selects, r's
+// requirements.
+func (r *tidyRun) require(ctx context.Context, roots map[string]string) error {
+	g, err := r.settle(ctx, roots, module.Version{})
+	if err != nil {
+		return err
+	}
+	r.rootVer, r.g = roots, g
+	return nil
+}
+
+// grow adds to r's requirements the modules of tidy's (tidyRoots, which it
+// returns) that they lack. again reports whether that, or a higher go line,
+// changed the module of a package loaded: the packages have to be loaded
+// again.
+func (r *tidyRun) grow(ctx context.Context) (roots []module.Version, grown, again bool, err error) {
+	if roots, err = r.tidyRoots(ctx); err != nil {
+		return nil, false, false, err
+	}
+	next := maps.Clone(r.rootVer)
+	for _, m := range roots {
+		if v, ok := next[m.Path]; !ok || cmpModVersion(v, m.Version) < 0 {
+			next[m.Path] = m.Version
+			grown = true
+		}
+	}
+	if !grown {
+		return roots, false, false, nil
+	}
+	goLine := r.goLine
+	if err := r.require(ctx, next); err != nil {
+		return nil, false, false, err
+	}
+	if r.goLine != goLine {
+		return roots, true, true, nil
+	}
+	for _, p := range r.sortedPkgs() {
+		if r.external(p) && selected(r.g, p.mod.Path) != p.mod.Version {
+			return roots, true, true, nil
+		}
+		var ie *importError
+		if errors.As(p.err, &ie) {
+			if _, _, _, err := r.importFrom(ctx, p.path, r.rootVer, r.g); err == nil {
+				return roots, true, true, nil
+			} else if !errors.As(err, &ie) {
+				return nil, false, false, err
+			}
+		}
+	}
+	return roots, true, false, nil
 }
 
 // checkDropped refuses a removed requirement that another module of the
 // graph still requires: go get path@none would lower that module too,
 // which a removal of the line alone does not.
-func (r *tidyRun) checkDropped() error {
+func (r *tidyRun) checkDropped(g *mvsGraph) error {
 	for _, p := range r.dropped {
-		if v := selected(r.g, p); v != "none" {
-			return refuse("%s requires %s; go get %s@none would lower it", requirerOf(r.g, r.main, module.Version{Path: p, Version: v}), p, p)
+		if v := selected(g, p); v != "none" {
+			return refuse("%s requires %s; go get %s@none would lower it", requirerOf(g, r.main, module.Version{Path: p, Version: v}), p, p)
 		}
 	}
 	return nil
 }
 
-// checkGraph refuses a go.mod whose requirements tidy would raise: one the
-// graph selects higher, or a go line below a dependency's.
+// checkGraph refuses a go.mod with a requirement its graph selects higher:
+// guget could not match go get, which may lower the modules that need more.
+// It raises r.goLine to the highest go line the graph has.
 func (r *tidyRun) checkGraph(ctx context.Context) error {
-	roots := append([]module.Version(nil), r.roots...)
-	sort.Slice(roots, func(i, j int) bool { return roots[i].Path < roots[j].Path })
-	for _, m := range roots {
+	for _, m := range sortedVersions(r.roots) {
 		if v := selected(r.g, m.Path); cmpVersion(v, m.Version) > 0 {
 			return refuse("go.mod needs %s raised to %s", m.Path, v)
 		}
 	}
-	goVersion := r.file.Go.Version
-	for m := range r.g.required {
+	var err error
+	r.goLine, err = r.graphGo(ctx, r.g, r.goLine)
+	return err
+}
+
+// graphGo is the highest of version and the go lines, from 1.21 on, of the
+// modules whose requirements g has.
+func (r *tidyRun) graphGo(ctx context.Context, g *mvsGraph, version string) (string, error) {
+	for m := range g.required {
 		if m.Version == "" {
 			continue
 		}
 		s, err := r.l.summary(ctx, m)
-		if err != nil || s.goVersion == "" || goversion.Compare("go"+s.goVersion, "go1.21") < 0 {
-			continue
+		if err != nil {
+			return "", err
 		}
-		if goversion.Compare("go"+s.goVersion, "go"+goVersion) > 0 {
-			goVersion = s.goVersion
+		if s.goVersion != "" && goversion.Compare("go"+s.goVersion, "go1.21") >= 0 && goversion.Compare("go"+s.goVersion, "go"+version) > 0 {
+			version = s.goVersion
 		}
 	}
-	if goVersion != r.file.Go.Version {
-		return refuse("go.mod needs go raised to %s", goVersion)
-	}
-	return nil
+	return version, nil
 }
 
 // importError is a package import tidy fails on (an ambiguous or invalid
@@ -352,14 +477,18 @@ func (r *tidyRun) importFrom(ctx context.Context, path string, roots map[string]
 }
 
 // loadPackages loads "all" and, for each package in it, its test's
-// imports, as tidy does.
+// imports, as tidy does, from r's requirements and their graph. packageError
+// says what is wrong with them.
 func (r *tidyRun) loadPackages(ctx context.Context) error {
-	mainPkgs, err := mainPackages(r.dir, r.main)
-	if err != nil {
-		return err
+	if r.mainPkgs == nil {
+		mainPkgs, err := mainPackages(r.dir, r.main)
+		if err != nil {
+			return err
+		}
+		r.mainPkgs = mainPkgs
 	}
-	r.mainPkgs = mainPkgs
-	start := append([]string(nil), mainPkgs...)
+	r.pkgs = map[string]*tidyPkg{}
+	start := append([]string(nil), r.mainPkgs...)
 	for _, t := range r.file.Tool {
 		start = append(start, t.Path)
 	}
@@ -375,6 +504,18 @@ func (r *tidyRun) loadPackages(ctx context.Context) error {
 	if err := r.loadAll(ctx, tests, false); err != nil {
 		return err
 	}
+	all := r.inAll()
+	for _, p := range r.sortedPkgs() {
+		if p.mod.Path == r.main && !all[p.path] {
+			return refuse("a dependency's test imports %s", p.path)
+		}
+	}
+	return nil
+}
+
+// packageError is the first package tidy fails on, or that needs a module no
+// requirement brings in, which guget does not look up.
+func (r *tidyRun) packageError() error {
 	for _, p := range r.sortedPkgs() {
 		if p.err != nil {
 			var ie *importError
@@ -476,7 +617,19 @@ func (r *tidyRun) loadPkg(ctx context.Context, p *tidyPkg) error {
 		p.std = true
 		return nil
 	}
-	p.imports, p.testImports, p.err = scanPackage(files, dir)
+	r.mu.Lock()
+	s, ok := r.scanned[m][dir]
+	r.mu.Unlock()
+	if !ok {
+		s.imports, s.testImports, s.err = scanPackage(files, dir)
+		r.mu.Lock()
+		if r.scanned[m] == nil {
+			r.scanned[m] = map[string]scannedPkg{}
+		}
+		r.scanned[m][dir] = s
+		r.mu.Unlock()
+	}
+	p.imports, p.testImports, p.err = s.imports, s.testImports, s.err
 	return nil
 }
 
@@ -517,10 +670,8 @@ func (r *tidyRun) inAll() map[string]bool {
 	return all
 }
 
-// checkTidyGoMod refuses when go mod tidy would write go.mod otherwise
-// than it is: other requirements, other // indirect marks, another
-// toolchain line, or another layout.
-func (r *tidyRun) checkTidyGoMod(ctx context.Context) error {
+// tidyRoots are the requirements tidy keeps for the packages loaded.
+func (r *tidyRun) tidyRoots(ctx context.Context) ([]module.Version, error) {
 	all := r.inAll()
 	pkgs := r.sortedPkgs()
 
@@ -550,7 +701,7 @@ func (r *tidyRun) checkTidyGoMod(ctx context.Context) error {
 	}
 	tidy, err := r.graph(ctx, sortedVersions(roots))
 	if err != nil {
-		return err
+		return nil, err
 	}
 	for len(queue) > 0 {
 		prev := queue
@@ -591,7 +742,7 @@ func (r *tidyRun) checkTidyGoMod(ctx context.Context) error {
 		}
 		if added {
 			if tidy, err = r.graph(ctx, sortedVersions(roots)); err != nil {
-				return err
+				return nil, err
 			}
 		}
 	}
@@ -613,91 +764,96 @@ func (r *tidyRun) checkTidyGoMod(ctx context.Context) error {
 				pathIsRoot[p.mod.Path] = true
 				added = true
 			} else if err != nil && !errors.As(err, &ie) {
-				return err
+				return nil, err
 			}
 		}
 		if !added {
 			break
 		}
 		if tidy, err = r.graph(ctx, sortedVersions(roots)); err != nil {
-			return err
+			return nil, err
 		}
 	}
 
-	// Compare with go.mod's requirements.
-	want := map[string]string{}
-	for _, m := range roots {
-		want[m.Path] = m.Version
-	}
-	for _, m := range sortedVersions(roots) {
-		v, ok := r.rootVer[m.Path]
-		switch {
-		case !ok:
-			return refuse("go.mod needs %s %s added", m.Path, m.Version)
-		case v != m.Version:
-			if cmpModVersion(v, m.Version) < 0 {
-				return refuse("go.mod needs %s raised to %s", m.Path, m.Version)
-			}
-			return refuse("go.mod needs %s at %s", m.Path, m.Version)
-		}
-	}
-	for _, m := range sortedVersions(r.roots) {
-		if _, ok := want[m.Path]; !ok {
-			return refuse("go mod tidy would drop %s: no package needs it", m.Path)
-		}
-	}
+	return sortedVersions(roots), nil
+}
+
+// formatGoMod is go.mod as tidy writes it with the requirements roots.
+func (r *tidyRun) formatGoMod(roots []module.Version) ([]byte, error) {
 	direct := map[string]bool{}
-	for _, p := range pkgs {
+	for _, p := range r.sortedPkgs() {
 		if p.mod.Path != r.main || p.mod.Version != "" {
 			continue
 		}
-		for _, imp := range append(append([]string(nil), p.imports...), p.testImports...) {
+		for _, imp := range slices.Concat(p.imports, p.testImports) {
 			if dep := r.pkgs[imp]; dep != nil && r.external(dep) {
 				direct[dep.mod.Path] = true
 			}
 		}
 	}
-	for _, req := range r.file.Require {
-		switch {
-		case req.Indirect && direct[req.Mod.Path]:
-			return refuse("go.mod needs %s without // indirect", req.Mod.Path)
-		case !req.Indirect && !direct[req.Mod.Path]:
-			return refuse("go.mod needs %s marked // indirect", req.Mod.Path)
+	f, err := modfile.Parse(filepath.Join(r.dir, "go.mod"), r.laidOut, nil)
+	if err != nil {
+		return nil, err
+	}
+	if f.Go.Version != r.goLine {
+		if err := f.AddGoStmt(r.goLine); err != nil {
+			return nil, err
 		}
 	}
-
-	// Write go.mod as tidy does and compare the bytes.
-	f, err := modfile.Parse(filepath.Join(r.dir, "go.mod"), r.data, nil)
-	if err != nil {
-		return err
-	}
-	goVersion := f.Go.Version
 	toolchain := ""
 	if f.Toolchain != nil {
 		toolchain = f.Toolchain.Name
 	}
-	if toolchain == "" || goversion.Compare(toolchain, "go"+goVersion) < 0 {
-		toolchain = "go" + goVersion
-	}
-	if toolchain == "go"+goVersion || goversion.Compare(toolchain, "go1.21") < 0 {
+	if toolchain == "" || goversion.Compare(toolchain, "go"+r.goLine) <= 0 || goversion.Compare(toolchain, "go1.21") < 0 {
 		f.DropToolchainStmt()
 	} else if err := f.AddToolchainStmt(toolchain); err != nil {
-		return err
+		return nil, err
 	}
 	var list []*modfile.Require
-	for _, m := range sortedVersions(roots) {
+	for _, m := range roots {
 		list = append(list, &modfile.Require{Mod: m, Indirect: !direct[m.Path]})
 	}
-	f.SetRequireSeparateIndirect(list)
-	f.Cleanup()
-	out, err := f.Format()
+	setRequires(f, list)
+	return f.Format()
+}
+
+// goModDiff is one thing tidy changes in go.mod to get to after.
+func (r *tidyRun) goModDiff(after []byte) string {
+	f, err := modfile.Parse(filepath.Join(r.dir, "go.mod"), after, nil)
 	if err != nil {
-		return err
+		return err.Error()
 	}
-	if !bytes.Equal(out, r.data) {
-		return refuse("go mod tidy would rewrite go.mod")
+	was := map[string]*modfile.Require{}
+	for _, req := range r.file.Require {
+		was[req.Mod.Path] = req
 	}
-	return nil
+	if f.Go.Version != r.file.Go.Version {
+		return "go.mod needs go raised to " + f.Go.Version
+	}
+	for _, req := range f.Require {
+		old := was[req.Mod.Path]
+		delete(was, req.Mod.Path)
+		switch {
+		case old == nil:
+			return fmt.Sprintf("go.mod needs %s %s added", req.Mod.Path, req.Mod.Version)
+		case old.Mod.Version != req.Mod.Version:
+			return fmt.Sprintf("go.mod needs %s raised to %s", req.Mod.Path, req.Mod.Version)
+		case old.Indirect && !req.Indirect:
+			return fmt.Sprintf("go.mod needs %s without // indirect", req.Mod.Path)
+		case !old.Indirect && req.Indirect:
+			return fmt.Sprintf("go.mod needs %s marked // indirect", req.Mod.Path)
+		}
+	}
+	for _, m := range sortedVersions(r.roots) {
+		if was[m.Path] != nil {
+			return unneeded(m.Path)
+		}
+	}
+	return "go mod tidy would rewrite go.mod"
+}
+
+func unneeded(path string) string {
+	return "go mod tidy would drop " + path + ": no package needs it"
 }
 
 // cmpModVersion is gover.ModCompare for a module: "none" is lowest.
@@ -822,7 +978,24 @@ func (r *tidyRun) writeSum(ctx context.Context, oldSum []byte) ([]byte, error) {
 		}
 	}
 	if !dropped && len(added) == 0 {
-		return oldSum, nil
+		// go get has written the hashes of the graph it left, and tidy
+		// dropped what it no longer needs of them.
+		for m := range r.edited.required {
+			if m.Version != "" && !keep[modKey(m)] {
+				return oldSum, nil
+			}
+		}
+		// tidy writes go.sum once more with its go.mod, and then keeps what
+		// it read of any module the graph selects, unless it wrote before.
+		for m := range computed {
+			path, version := m.Path, strings.TrimSuffix(m.Version, "/go.mod")
+			if _, ok := old[m]; !ok && selected(r.g, path) == version {
+				added = append(added, m)
+			}
+		}
+		if len(added) == 0 {
+			return oldSum, nil
+		}
 	}
 	module.Sort(added)
 	fresh := map[module.Version]string{}

@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"errors"
 	"fmt"
+	goversion "go/version"
 	"net/url"
 	"os"
 	"os/exec"
@@ -172,6 +173,39 @@ func (e *goEnv) findGOROOT(fromFile string) string {
 		}
 	}
 	return ""
+}
+
+// fixedToolchain is the version of the one go release GOTOOLCHAIN lets the
+// go command run ("local", or a name without +auto or +path), or "" when it
+// may switch to a newer one or the version is not known.
+func (e *goEnv) fixedToolchain() string {
+	switch v := e.get("GOTOOLCHAIN"); {
+	case v == "", v == "auto", v == "path", strings.HasSuffix(v, "+auto"), strings.HasSuffix(v, "+path"):
+		return ""
+	case v != "local":
+		v = strings.TrimPrefix(v, "local+")
+		return goVersionOf(v)
+	}
+	e.fileOnce.Do(e.readFiles)
+	if e.goroot == "" {
+		return ""
+	}
+	data, err := os.ReadFile(filepath.Join(e.goroot, "VERSION"))
+	if err != nil {
+		return ""
+	}
+	first, _, _ := strings.Cut(string(data), "\n")
+	return goVersionOf(strings.TrimSpace(first))
+}
+
+// goVersionOf is the version a release name such as go1.27.5 names, or "".
+func goVersionOf(name string) string {
+	name, _, _ = strings.Cut(name, "-")
+	name, _, _ = strings.Cut(name, " ")
+	if !goversion.IsValid(name) {
+		return ""
+	}
+	return strings.TrimPrefix(name, "go")
 }
 
 func isGOROOT(dir string) bool {

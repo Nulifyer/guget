@@ -1,6 +1,6 @@
 module example.com/m
 
-go 1.22
+go 1.23
 
 require example.com/a v1.4.0
 

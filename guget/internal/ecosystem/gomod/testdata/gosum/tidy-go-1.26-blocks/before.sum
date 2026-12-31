@@ -1,0 +1,14 @@
+example.com/a v1.4.0 h1:MM8m3JkyJt/HnjwkHfmOVHcV9+HfJ/WcQHmYJ6W/E2s=
+example.com/a v1.4.0/go.mod h1:J2Dv9q1XYk41gXPMCApxxQA2gl1qtc9FDa5n+q120iw=
+example.com/b v1.2.0 h1:cikVMFYRWvHoxZv2U+E5jhAhpnk3AQSL012vv7aKmAg=
+example.com/b v1.2.0/go.mod h1:qhsnViB+vQ6VOMRm6LXPH6xEXImjt4x5NlJB+/NoUq8=
+example.com/c v1.1.0 h1:QYLG8ICBUdmIyvQ9bLLIpWUh6hjwNM6Hf0zPNVMj/PM=
+example.com/c v1.1.0/go.mod h1:E6d7WHGw46yw5JBOs+HEMPZsa5kRQPU9NLua7Q1EllI=
+example.com/p v1.1.0 h1:GS/RaqxNXVJcPutJWJ+3ziXXB8KdGhUJ7xIaRK/Rkas=
+example.com/p v1.1.0/go.mod h1:61xdRa7f3dCL/eVY/ryJgiVZvjeBP1rlCHNIPbb0ijc=
+example.com/q v1.1.0 h1:F8gpVVbFXjf6iVIKXuqEiYljNx8nRdQEqPRam5ddl9E=
+example.com/q v1.1.0/go.mod h1:h9XLGKnzJrK74KaI2jVkMoa6Ug1ll62P1OCZzcSeyTE=
+example.com/r v1.1.0 h1:umMEC+c2KEXE4+SwmNFrKiHL5zqm5TAYV1o+3K7j+4o=
+example.com/r v1.1.0/go.mod h1:+4cz1K9UqI5KVyYtRq9vNEIN6rTcfuzLcZUMUJp2sCs=
+example.com/t v1.0.0 h1:Z89AtlrwFYRQtBqYCJ45V7g2p8mMnVz/Itrbr+92NT8=
+example.com/t v1.0.0/go.mod h1:CXkX4RFb16bTErFv19meNEZ4Ux3KlNkVK0vnwd3vHxg=

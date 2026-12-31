@@ -1,0 +1,14 @@
+module example.com/m
+
+go 1.23
+
+require (
+	example.com/a v1.4.0
+	example.com/p v1.1.0
+)
+
+require (
+	example.com/b v1.2.0 // indirect
+	example.com/q v1.1.0 // indirect
+	example.com/r v1.1.0 // indirect
+)

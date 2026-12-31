@@ -200,6 +200,9 @@ type goModStore struct {
 	// (goGetEdit), which follows from the go.mod's bytes and mods: the step
 	// planned after ReadAhead need not find it again.
 	alone map[loneEdit]bool
+	// gets are the edits guget could not match go get for, by go.mod and
+	// target, with why.
+	gets map[string]string
 }
 
 // loneEdit is moving target in the go.mod with this hash.
@@ -220,13 +223,36 @@ func (g *goModStore) keepAlone(e loneEdit) {
 	g.alone[e] = true
 }
 
+func getKey(goMod string, target module.Version) string {
+	return goMod + "\x00" + target.String()
+}
+
+// noteGet keeps why guget could not match go get target in the go.mod at
+// path, or, with why empty, that it could.
+func (g *goModStore) noteGet(path string, target module.Version, why string) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if why == "" {
+		delete(g.gets, getKey(path, target))
+		return
+	}
+	g.gets[getKey(path, target)] = why
+}
+
+// unmatchedGet is the why noteGet kept last for target, or "".
+func (g *goModStore) unmatchedGet(path string, target module.Version) string {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	return g.gets[getKey(path, target)]
+}
+
 type keptGoMod struct {
 	data []byte
 	s    *modSummary
 }
 
 func newGoModStore() *goModStore {
-	return &goModStore{mods: map[module.Version]keptGoMod{}, alone: map[loneEdit]bool{}}
+	return &goModStore{mods: map[module.Version]keptGoMod{}, alone: map[loneEdit]bool{}, gets: map[string]string{}}
 }
 
 func (g *goModStore) get(m module.Version) (keptGoMod, bool) {

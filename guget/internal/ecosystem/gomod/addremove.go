@@ -131,8 +131,21 @@ func oneChange(path string, before, after []byte) ([]edit.Change, error) {
 
 // requires reports whether the go.mod data requires the module name.
 func requires(path string, data []byte, name string) bool {
+	_, ok := requiredAt(path, data, name)
+	return ok
+}
+
+// requiredAt is the version the go.mod data requires the module name at.
+func requiredAt(path string, data []byte, name string) (string, bool) {
 	f, err := modfile.Parse(path, data, keepVersion)
-	return err == nil && slices.ContainsFunc(f.Require, func(r *modfile.Require) bool { return r.Mod.Path == name })
+	if err != nil {
+		return "", false
+	}
+	i := slices.IndexFunc(f.Require, func(r *modfile.Require) bool { return r.Mod.Path == name })
+	if i < 0 {
+		return "", false
+	}
+	return f.Require[i].Mod.Version, true
 }
 
 // separateIndirect reports whether the go command keeps direct and indirect

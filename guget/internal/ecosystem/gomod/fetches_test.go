@@ -473,7 +473,7 @@ func TestStepsShareTheGoModsTheyRead(t *testing.T) {
 		"main.go": goFile("main", "example.com/a", "example.com/c", "example.com/s"), "go.sum": "",
 	})
 	projects, _ := a.Load(dir, []string{filepath.Join(dir, "go.mod")})
-	if _, _, err := a.goGetEdit(ctx, dir, []byte(gomodFile("example.com/m", "1.22", "example.com/a v1.0.0")), modVersion("example.com/a", "v1.1.0"), nil); err == nil {
+	if _, err := a.goGetEdit(ctx, dir, []byte(gomodFile("example.com/m", "1.22", "example.com/a v1.0.0")), modVersion("example.com/a", "v1.1.0"), nil); err == nil {
 		t.Fatal("a go.mod the proxy refuses was read")
 	}
 	down = false

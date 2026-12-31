@@ -4,9 +4,9 @@ Guget manages the requirements in a module's `go.mod` and the `replace`
 versions in a `go.work`. It reads these files and asks module proxies about
 versions over HTTP, the same way the go command does, and builds the module
 graph from `go.mod` files. When you opt in, it also looks up modules no proxy
-serves in their own repositories. After an edit it writes `go.sum` itself,
-as `go mod tidy` would, when tidy would keep `go.mod` as Guget wrote it. It
-runs the go command only to restore a module.
+serves in their own repositories. After an edit it writes `go.mod` and
+`go.sum` itself, as `go get` and then `go mod tidy` leave them. It runs the go
+command only to restore a module.
 
 ## Files Guget reads
 
@@ -301,9 +301,10 @@ pseudo-version of its newest commit, as `go get` does. `go get` raises your
 `go` line when that version needs a newer Go; Guget refuses instead and names
 the limit, and `--version` adds the version anyway.
 
-Guget writes a direct requirement where the go command keeps direct
-requirements. This is the line `go mod tidy` writes when your code imports
-the module:
+When Guget writes `go.sum` too, `go.mod` ends as `go mod tidy` leaves it (see
+[Guget writes go.mod and go.sum](#guget-writes-gomod-and-gosum)). When Guget
+leaves `go.sum` to the restore, it writes a direct requirement where the go
+command keeps direct requirements:
 
 - From `go 1.17` on, the new line goes into the last `require` block that
   holds only direct requirements without comments, where sorting puts it.
@@ -322,18 +323,14 @@ require (
 require github.com/inconshreveable/mousetrap v1.1.0 // indirect
 ```
 
-Guget keeps every other byte of `go.mod`: indentation, line endings,
-comments, and the order of existing lines. The go command reformats the whole
-file when it writes it, and from `go 1.27` it also gathers all requirements
-into one direct and one indirect block. A single block that mixes direct and
-`// indirect` lines is split in two by the go command; Guget adds the new line
-to that block instead. The requirements are the same either way.
+It then keeps every other byte of `go.mod`: indentation, line endings,
+comments, and the order of existing lines. The restore formats the file: the
+go command splits a block that mixes direct and `// indirect` lines, and from
+`go 1.27` it gathers all requirements into one direct and one indirect block.
 
 `go get` itself writes a newly added module with `// indirect`, even when your
 code imports it, and `go mod tidy` removes the marker later. Guget writes the
-line `go mod tidy` would leave. With no `// indirect` block, `go get` and
-`go mod tidy` leave the new line as a `require` statement of its own; Guget
-puts it in the direct block. The requirements are the same.
+line without the marker.
 
 An add, and a fix, raises the other requirements as an update does.
 
@@ -357,7 +354,8 @@ guget remove github.com/spf13/cobra --project ./src --file svc/go.mod --dry-run
 Guget deletes what `go mod edit -droprequire=github.com/spf13/cobra` deletes:
 every `require` line for the module, with the comment lines directly above
 it. A block left with one line becomes a single `require` line, and an empty
-block goes, as the go command writes them. `replace` and `exclude` directives
+block goes, as the go command writes them. The requirements that only the
+removed module needed go too, when Guget writes `go.sum`. `replace` and `exclude` directives
 for the module stay, as they do with the go command.
 
 Guget refuses while the module is still used, because `go mod tidy` would add
@@ -448,9 +446,17 @@ following the module's own graph, as with `GOWORK=off`:
   When several modules move at once and `go.sum` exists, Guget first downloads
   the zips that writing `go.sum` needs anyway, up to 16 at a time.
 
-The status line names them, such as `raises golang.org/x/net to v0.30.0;
-adds golang.org/x/image v0.45.0`. The CLI plan has an `update version` or
-`add reference` row for each, with `raisedBy`.
+- The `go` line rises to the highest `go` line of the modules in the graph. A
+  `toolchain` line that names that release or an older one is removed.
+
+`go mod tidy` then adds the requirements that are missing, drops those no
+package needs, and sets `// indirect`. Guget writes that too, together with
+`go.sum`.
+
+The status line names the changes, such as `raises golang.org/x/net to
+v0.30.0; adds golang.org/x/image v0.45.0; drops golang.org/x/sys`. The CLI plan
+has an `update version`, `add reference`, or `remove reference` row for each.
+The package of the `go` line's row is `go`.
 
 Guget edits only the module's own line, and leaves `go.sum` to the restore,
 when it cannot match `go get`:
@@ -463,13 +469,13 @@ when it cannot match `go get`:
 - `go.mod` has `replace` or `exclude` directives;
 - a `go.mod` or module of the graph cannot be read.
 
-`go mod tidy` can still change what `go get` writes, for example dropping a
-requirement nothing needs any more. Guget then leaves `go.sum` to the
-restore, with tidy's reason.
+Guget writes the raises but not the `go` line, and leaves `go.sum` to the
+restore, when the `go` line cannot rise:
 
-When the raised graph needs a newer `go` line, Guget writes the raises but
-not the `go` line, and leaves `go.sum` to the restore with
-`go.mod needs go raised to 1.23`.
+- The `go.work` that uses the module names an older Go. `go get` raises that
+  line too, and Guget does not: `go.work needs go raised to 1.23`.
+- `GOTOOLCHAIN` is `local` or one release, and that release is older: `go.mod
+  needs go 1.23; GOTOOLCHAIN has go 1.22.12`.
 
 Guget offers the versions the go command would. The latest stable version is
 what `go get -u` and `go list -m -u` upgrade to:
@@ -560,9 +566,9 @@ deprecated module shows its deprecation message.
 
 An add, a removal, or an update, in the TUI or with `guget add`, `update`,
 or `remove` without `--restore`, edits `go.mod` and writes `go.sum` (see
-[Guget writes go.sum](#guget-writes-gosum)), and runs nothing. When Guget
-leaves `go.sum` to the restore, it stays behind until the restore runs
-these steps. Guget plans them from `go.mod` as written, so `go get` fetches
+[Guget writes go.mod and go.sum](#guget-writes-gomod-and-gosum)), and runs
+nothing. When Guget leaves `go.sum` to the restore, it stays behind until the
+restore runs these steps. Guget plans them from `go.mod` as written, so `go get` fetches
 the version an update wrote and the module an add declared.
 
 After a `guget add` of a module no code imports, the warning says to import
@@ -582,10 +588,12 @@ updates `go.work.sum`.
 `go.mod` checksums, and the build then fails with `missing go.sum entry`.
 That is why it runs after `go mod tidy`.
 
-### Guget writes go.sum
+### Guget writes go.mod and go.sum
 
-After an edit, Guget writes an existing `go.sum` byte for byte as
-`go mod tidy` (Go 1.27) would. It never creates one. It loads the packages
+After an edit, Guget writes `go.mod` and an existing `go.sum` byte for byte as
+`go get` and then `go mod tidy` (Go 1.27) would. It never creates a `go.sum`,
+and without one it writes only the edit and [what `go get` moves with
+it](#what-moves-with-it). It loads the packages
 tidy loads: the main module's, with tests and `tool` packages, what they
 import, and what the tests of those packages import. Every file counts
 whatever its build tags, except files that need `ignore`. Kept lines stay
@@ -598,16 +606,19 @@ Guget leaves `go.sum` to the restore, with the reason on the status line,
 as in `go.sum is left to restore: go.mod needs golang.org/x/net raised to
 v0.30.0`, when:
 
-- tidy would change `go.mod`: raise a requirement or the `go` line, add or
-  drop one, change `// indirect`, or reformat the file. An added module no
-  `.go` file imports yet is one of these. A requirement left lower after an
-  edit Guget could not match with `go get` (see
-  [Update a module](#update-a-module)) is another.
+- the edit added a module that no `.go` file imports yet, which tidy would
+  drop.
+- Guget could not match `go get` for the edit, or the `go` line cannot rise
+  (see [What moves with it](#what-moves-with-it)).
+- `go.mod` had a requirement below what another module needs before the edit.
+- tidy would raise a module again that the edit lowers.
 - a removed module is still required by another module of the graph.
 - the `go` line is older than 1.21, or missing.
 - `go.mod` has `replace`, `exclude`, or `ignore` directives.
 - the module is vendored.
-- an import is ambiguous, or no required module provides it.
+- an import is ambiguous.
+- no module of the graph provides an import, as in `no module in go.mod
+  provides go.uber.org/zap`. Tidy would look for its latest version.
 
 `go.work.sum` is always left to the go command.
 
@@ -658,8 +669,9 @@ without `// indirect`.
 - Search needs pkg.go.dev. With your module settings private or `GOPROXY`
   off, it finds a module by its full path only.
 - A `go.work` `replace` can have its version changed but cannot be removed.
-- Guget does not change `replace` directives in `go.mod`, or `exclude`,
-  `retract`, `tool`, `go`, or `toolchain` directives.
+- Guget does not change `replace`, `exclude`, `retract`, or `tool` directives
+  in `go.mod`. It changes the `go` and `toolchain` lines only as an edit of a
+  requirement does.
 - Moving to a new major version means changing the module path and your
   imports. Guget names the successor but does not make that change.
 
