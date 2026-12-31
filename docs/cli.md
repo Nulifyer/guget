@@ -425,16 +425,18 @@ projects of [other ecosystems](#other-ecosystems) use.
 see the query. `--ecosystem` chooses it. Without it, the first of these that
 applies decides:
 
-1. `--source`, in a workspace with .NET projects: it names a NuGet source.
-2. A query that can only be one ecosystem's package: `@scope/name` goes to npm,
-   `packageid:NAME` to NuGet, `group:artifact` to Maven, and a module path such
-   as `example.com/mod` to Go. So does a private NuGet package's ID, as package
-   source mapping has it, alone or among other words: it goes to NuGet. When
-   the workspace has no project of that ecosystem, `search` sends the query
-   nowhere and exits 4. One case differs: LibMan's providers serve npm
-   packages, so `@scope/name` goes to LibMan when the workspace has a
-   `libman.json` and no npm project.
-3. The only ecosystem the workspace has projects of, or NuGet when it has no
+1. A query that can only be one ecosystem's package, in a workspace with a
+   project of that ecosystem: `@scope/name` goes to npm, `packageid:NAME` to
+   NuGet, `group:artifact` to Maven, and a module path such as
+   `example.com/mod` to Go. So does a private NuGet package's ID, as package
+   source mapping has it, alone or among other words: it goes to NuGet.
+   LibMan's providers serve npm packages, so `@scope/name` goes to LibMan when
+   the workspace has a `libman.json` and no npm project. `--source` then names
+   a source of that ecosystem.
+2. `--source`, in a workspace with .NET projects: it names a NuGet source.
+3. A query of one of those forms, in a workspace with no project of its
+   ecosystem: `search` sends the query nowhere and exits 4.
+4. The only ecosystem the workspace has projects of, or NuGet when it has no
    projects. A `libman.json` counts only when there is nothing else. When a
    .NET project is in the workspace directory itself, only the projects in that
    directory count, so a `package.json` further down does not raise a question.

@@ -128,35 +128,42 @@ func TestSearchEcosystem(t *testing.T) {
 		others        []ecosystem.ID
 		at            string // the directory of others
 		want          ecosystem.ID
+		source        string // --source
 	}{
-		{"json", "", nil, "web", ecosystem.NuGet},
-		{"json", "", []ecosystem.ID{cargo}, "web", cargo},
-		{"json", "src/A.csproj", nil, "web", ecosystem.NuGet},
-		{"json", "src/A.csproj", []ecosystem.ID{npm}, "web", ask},
-		{"json", "A.csproj", []ecosystem.ID{npm}, "web", ecosystem.NuGet},
-		{"json", "A.csproj", []ecosystem.ID{npm}, "", ask},
-		{"json", "A.csproj", []ecosystem.ID{libman}, "", ecosystem.NuGet},
-		{"json", "", []ecosystem.ID{npm, cargo}, "web", ask},
-		{"json", "", []ecosystem.ID{libman}, "web", libman},
-		{"json", "", []ecosystem.ID{libman, cargo}, "web", cargo},
-		{"json", "src/A.csproj", []ecosystem.ID{libman}, "web", ecosystem.NuGet},
-		{"@contoso/ui", "", nil, "web", refuse},
-		{"@contoso/ui", "A.csproj", nil, "web", refuse},
-		{"@contoso/ui", "A.csproj", []ecosystem.ID{npm}, "web", npm},
-		{"@contoso/ui", "", []ecosystem.ID{cargo}, "web", refuse},
-		{"@contoso/ui", "", []ecosystem.ID{libman}, "web", libman},
-		{"@contoso/ui", "A.csproj", []ecosystem.ID{libman}, "", libman},
-		{"@contoso/ui", "src/A.csproj", []ecosystem.ID{libman, cargo}, "web", libman},
-		{"@contoso/ui", "A.csproj", []ecosystem.ID{libman, npm}, "", npm},
-		{"packageid:A.B", "", nil, "web", ecosystem.NuGet},
-		{"packageid:A.B", "", []ecosystem.ID{cargo}, "web", refuse},
-		{"packageid:A.B", "src/A.csproj", []ecosystem.ID{npm}, "web", ecosystem.NuGet},
-		{"example.com/a", "A.csproj", nil, "web", refuse},
-		{"com.corp:lib", "A.csproj", nil, "web", refuse},
-		{"com.corp:lib", "A.csproj", []ecosystem.ID{libman}, "", refuse},
-		{"example.com/a", "A.csproj", []ecosystem.ID{npm}, "web", refuse},
-		{"example.com/a", "A.csproj", []ecosystem.ID{golang}, "web", golang},
-		{"example.com/a", "", []ecosystem.ID{cargo}, "web", refuse},
+		{"@contoso/ui", "A.csproj", []ecosystem.ID{libman}, "", libman, "unpkg"},
+		{"@contoso/ui", "A.csproj", []ecosystem.ID{npm}, "web", npm, "nuget.org"},
+		{"@contoso/ui", "A.csproj", nil, "web", ecosystem.NuGet, "nuget.org"},
+		{"json", "A.csproj", []ecosystem.ID{libman}, "", ecosystem.NuGet, "nuget.org"},
+		{"json", "src/A.csproj", []ecosystem.ID{npm}, "web", ecosystem.NuGet, "nuget.org"},
+		{"packageid:A.B", "", []ecosystem.ID{cargo}, "web", refuse, "crates-io"},
+		{"json", "", nil, "web", ecosystem.NuGet, ""},
+		{"json", "", []ecosystem.ID{cargo}, "web", cargo, ""},
+		{"json", "src/A.csproj", nil, "web", ecosystem.NuGet, ""},
+		{"json", "src/A.csproj", []ecosystem.ID{npm}, "web", ask, ""},
+		{"json", "A.csproj", []ecosystem.ID{npm}, "web", ecosystem.NuGet, ""},
+		{"json", "A.csproj", []ecosystem.ID{npm}, "", ask, ""},
+		{"json", "A.csproj", []ecosystem.ID{libman}, "", ecosystem.NuGet, ""},
+		{"json", "", []ecosystem.ID{npm, cargo}, "web", ask, ""},
+		{"json", "", []ecosystem.ID{libman}, "web", libman, ""},
+		{"json", "", []ecosystem.ID{libman, cargo}, "web", cargo, ""},
+		{"json", "src/A.csproj", []ecosystem.ID{libman}, "web", ecosystem.NuGet, ""},
+		{"@contoso/ui", "", nil, "web", refuse, ""},
+		{"@contoso/ui", "A.csproj", nil, "web", refuse, ""},
+		{"@contoso/ui", "A.csproj", []ecosystem.ID{npm}, "web", npm, ""},
+		{"@contoso/ui", "", []ecosystem.ID{cargo}, "web", refuse, ""},
+		{"@contoso/ui", "", []ecosystem.ID{libman}, "web", libman, ""},
+		{"@contoso/ui", "A.csproj", []ecosystem.ID{libman}, "", libman, ""},
+		{"@contoso/ui", "src/A.csproj", []ecosystem.ID{libman, cargo}, "web", libman, ""},
+		{"@contoso/ui", "A.csproj", []ecosystem.ID{libman, npm}, "", npm, ""},
+		{"packageid:A.B", "", nil, "web", ecosystem.NuGet, ""},
+		{"packageid:A.B", "", []ecosystem.ID{cargo}, "web", refuse, ""},
+		{"packageid:A.B", "src/A.csproj", []ecosystem.ID{npm}, "web", ecosystem.NuGet, ""},
+		{"example.com/a", "A.csproj", nil, "web", refuse, ""},
+		{"com.corp:lib", "A.csproj", nil, "web", refuse, ""},
+		{"com.corp:lib", "A.csproj", []ecosystem.ID{libman}, "", refuse, ""},
+		{"example.com/a", "A.csproj", []ecosystem.ID{npm}, "web", refuse, ""},
+		{"example.com/a", "A.csproj", []ecosystem.ID{golang}, "web", golang, ""},
+		{"example.com/a", "", []ecosystem.ID{cargo}, "web", refuse, ""},
 	} {
 		var others []*ecoProject
 		for _, id := range tc.others {
@@ -165,6 +172,9 @@ func TestSearchEcosystem(t *testing.T) {
 		r := &cliRuntime{stdin: strings.NewReader(""), stdout: io.Discard, stderr: io.Discard}
 		inv := &cliInvocation{runtime: r, args: cliArgs{positionals: []string{tc.query}}}
 		doc := &searchDocument{}
+		if tc.source != "" {
+			inv.args.values = map[string][]string{"source": {tc.source}}
+		}
 		got, code := r.searchEcosystem(context.Background(), inv, doc, cliEcosystemScope{}, project(tc.dotnet), others)
 		switch {
 		case len(doc.CouldSearch) > 0:

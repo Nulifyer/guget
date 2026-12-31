@@ -120,7 +120,7 @@ func init() {
 			flagInteractiveSignIn,
 		}, outputFlags(), []cliFlagSpec{timeoutFlag("30s")}, tailFlags()),
 		Topics: []helpTopic{
-			{"Which ecosystem is searched", "--ecosystem names it. Without it, search covers the ecosystem the workspace has projects of, and NuGet when there are no projects. With a .NET project in the workspace directory itself, only the projects in that directory count. A QUERY that can only be one ecosystem's package goes to that one: @scope/name to npm, or to LibMan where a libman.json and no npm project is here, packageid:NAME and what package source mapping makes a private NuGet package to NuGet, group:artifact to Maven, and a module path such as example.com/mod to Go. With no project here for it, it is refused. When that leaves several ecosystems, search asks which on a terminal. Otherwise, or with --format json or jsonl, it exits 4 and lists them, in the document's couldSearch too. --source without --ecosystem names a NuGet source when there are .NET projects."},
+			{"Which ecosystem is searched", "--ecosystem names it. Without it, search covers the ecosystem the workspace has projects of, and NuGet when there are no projects. With a .NET project in the workspace directory itself, only the projects in that directory count. A QUERY that can only be one ecosystem's package goes to that one: @scope/name to npm, or to LibMan where a libman.json and no npm project is here, packageid:NAME and what package source mapping makes a private NuGet package to NuGet, group:artifact to Maven, and a module path such as example.com/mod to Go. With no project here for it, it is refused. When that leaves several ecosystems, search asks which on a terminal. Otherwise, or with --format json or jsonl, it exits 4 and lists them, in the document's couldSearch too. --source without --ecosystem names a source of the ecosystem QUERY goes to by its form, and otherwise a NuGet source when there are .NET projects."},
 			{"Results", "  NuGet\tversion is the newest stable version, or the newest version with --prerelease. downloads and verified are what the source reports (nuget.org reports both) and null when it reports nothing. Local and UNC NuGet sources support restore only and are skipped with a warning.\n" +
 				"  Python\tPyPI has no search service: QUERY is looked up as an exact package name, and the result is that package or nothing.\n" +
 				"  Go\tGo searches pkg.go.dev, except that a QUERY matching GOPRIVATE, GONOSUMDB, or GONOPROXY is looked up as an exact module path through the configured proxies and never sent to pkg.go.dev."},
@@ -1808,10 +1808,12 @@ type searchDocument struct {
 var searchColumns = []cliColumn{{"PACKAGE", "package"}, {"VERSION", "version"}, {"SOURCE", "source"}, {"DESCRIPTION", "description"}}
 
 // searchEcosystem is the one ecosystem search covers, whose registries then
-// hear query. --ecosystem names it, or else, in this order: --source, a
-// NuGet source where NuGet has projects; what query can only be a package
-// of (queryEcosystem, or a private NuGet package by source mapping), where
-// npm's name is LibMan's too when a libman.json and no npm project is here;
+// hear query. --ecosystem names it, or else, in this order: what query can
+// only be a package of (queryEcosystem, or a private NuGet package by source
+// mapping), where npm's name is LibMan's too when a libman.json and no npm
+// project is here, and --source is then a source of that ecosystem;
+// --source, a NuGet source where NuGet has projects, before a query of an
+// ecosystem with no project here is refused;
 // the only ecosystem with projects here, where a libman.json counts only by
 // itself, and with a .NET project in the workspace directory itself only
 // the projects there count, as for add (addTargets). A workspace of no
@@ -1841,10 +1843,10 @@ func (r *cliRuntime) searchEcosystem(ctx context.Context, inv *cliInvocation, do
 			only = ecosystem.LibMan
 		}
 		switch {
-		case len(inv.args.values["source"]) > 0 && dotnet:
-			return ecosystem.NuGet, ExitSuccess
 		case slices.Contains(present, only):
 			return only, ExitSuccess
+		case len(inv.args.values["source"]) > 0 && dotnet:
+			return ecosystem.NuGet, ExitSuccess
 		case only != "" && (len(present) > 0 || only != ecosystem.NuGet):
 			return "", inv.fail(ExitRefused, refusal, query, only)
 		case len(present) == 0 && !scope.wants(ecosystem.NuGet):
