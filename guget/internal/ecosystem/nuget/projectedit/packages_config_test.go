@@ -58,7 +58,10 @@ func TestSetReferences(t *testing.T) {
 		{name: "one line", before: "    <Reference Include=\"" + old + "\"><HintPath>" + oldHint + "</HintPath></Reference>\n", after: "    <Reference Include=\"" + jsonInclude + "\"><HintPath>" + newHint + "</HintPath><Private>True</Private></Reference>\n"},
 		{name: "slashes", folder: "../packages/", before: item(old, hint(strings.ReplaceAll(oldHint, `\`, "/"))+private), after: item(jsonInclude, hint(strings.ReplaceAll(newHint, `\`, "/"))+private)},
 		{name: "assembly added", before: item(old, hint(oldHint)+private), now: append([]AssemblyReference{extra}, jsonNow...),
-			after: item(jsonInclude, hint(newHint)+private) + item(extra.Include, hint(`..\packages\Newtonsoft.Json.13.0.3\lib\net45\Extra.dll`)+private)},
+			after: item(extra.Include, hint(`..\packages\Newtonsoft.Json.13.0.3\lib\net45\Extra.dll`)+private) + item(jsonInclude, hint(newHint)+private)},
+		{name: "sorted in", was: []string{"Gone"}, now: []AssemblyReference{extra}, before: item("Gone", hint(`a`)) + item("Humanizer", "") + item("EA", ""),
+			after: item(extra.Include, hint(`..\packages\Newtonsoft.Json.13.0.3\lib\net45\Extra.dll`)+private) + item("Humanizer", "") + item("EA", "")},
+		{name: "had none", before: item("Aaa", ""), after: item("Aaa", "") + item(jsonInclude, hint(newHint)+private)},
 		{name: "assembly dropped", was: []string{"Newtonsoft.Json", "Gone"}, before: item("Gone, Version=1.0.0.0", hint(`..\packages\Newtonsoft.Json.12.0.3\lib\net45\Gone.dll`)) + item(old, hint(oldHint)+private), after: item(jsonInclude, hint(newHint)+private)},
 	} {
 		for _, style := range []struct{ name, bom, newline string }{{"LF", "", "\n"}, {"CRLF and BOM", "\xef\xbb\xbf", "\r\n"}} {
@@ -92,9 +95,7 @@ func TestSetReferencesRefuses(t *testing.T) {
 		"condition":       {`<Project><ItemGroup Condition="'$(Configuration)' == 'Debug'">` + ref + `</ItemGroup></Project>`, "has a condition"},
 		"choose":          {`<Project><Choose><When Condition="true"><ItemGroup>` + ref + `</ItemGroup></When></Choose></Project>`, "has a condition"},
 		"twice":           {`<Project><ItemGroup>` + ref + ref + `</ItemGroup></Project>`, "more than one Reference"},
-		"none":            {`<Project><ItemGroup><Reference Include="System" /></ItemGroup></Project>`, "no Reference of Newtonsoft.Json"},
-		"a list":          {`<Project><ItemGroup><Reference Include="Newtonsoft.Json;System" /></ItemGroup></Project>`, "no Reference of Newtonsoft.Json"},
-		"in a target":     {`<Project><Target Name="T"><ItemGroup>` + ref + `</ItemGroup></Target></Project>`, "no Reference of Newtonsoft.Json"},
+		"a list":          {`<Project><ItemGroup><Reference Include="Newtonsoft.Json;System" /></ItemGroup></Project>`, "in a list"},
 		"attribute":       {`<Project><ItemGroup><Reference Include="Newtonsoft.Json" HintPath="a.dll" /></ItemGroup></Project>`, "in an attribute"},
 		"hint with child": {`<Project><ItemGroup><Reference Include="Newtonsoft.Json"><HintPath><!-- a --></HintPath></Reference></ItemGroup></Project>`, "not plain text"},
 	} {

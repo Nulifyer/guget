@@ -88,8 +88,8 @@ func TestPackagesConfigUpdateRefusals(t *testing.T) {
 		{name: "conditional Reference", packages: plain, want: "the Reference of A.Lib in App.csproj has a condition", change: func(t *testing.T, project, config string) {
 			editText(t, project, `PublicKeyToken=null">`, `PublicKeyToken=null" Condition="'$(X)' == ''">`)
 		}},
-		{name: "no Reference", packages: plain, want: "App.csproj has no Reference of A.Lib", change: func(t *testing.T, project, config string) {
-			editText(t, project, `Include="A.Lib,`, `Include="Another,`)
+		{name: "Reference in a list", packages: plain, want: "App.csproj has the Reference of A.Lib in a list", change: func(t *testing.T, project, config string) {
+			editText(t, project, `Include="A.Lib, Version=1.0.0.0, Culture=neutral, PublicKeyToken=null"`, `Include="A.Lib;Another"`)
 		}},
 		{name: "two References", packages: plain, want: "App.csproj has more than one Reference of A.Lib", change: func(t *testing.T, project, config string) {
 			editText(t, project, reference, reference+"</Reference>\n"+reference)

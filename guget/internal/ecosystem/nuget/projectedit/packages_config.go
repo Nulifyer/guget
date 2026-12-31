@@ -2,6 +2,7 @@ package projectedit
 
 import (
 	"bytes"
+	"cmp"
 	"encoding/xml"
 	"errors"
 	"fmt"
@@ -128,6 +129,16 @@ func (e *element) assembly() string {
 	return strings.TrimSpace(name)
 }
 
+// lists reports whether e's Include is a list with assembly in it.
+func (e *element) lists(assembly string) bool {
+	include, _ := e.attr("Include")
+	parts := strings.Split(include, ";")
+	return len(parts) > 1 && slices.ContainsFunc(parts, func(part string) bool {
+		name, _, _ := strings.Cut(part, ",")
+		return strings.EqualFold(strings.TrimSpace(name), assembly)
+	})
+}
+
 // patch is new text for data[start:end].
 type patch struct {
 	start, end int
@@ -135,7 +146,7 @@ type patch struct {
 }
 
 func applyPatches(data []byte, patches []patch) ([]byte, error) {
-	slices.SortStableFunc(patches, func(a, b patch) int { return a.start - b.start })
+	slices.SortStableFunc(patches, func(a, b patch) int { return cmp.Or(a.start-b.start, a.end-b.end) })
 	var out []byte
 	at := 0
 	for _, p := range patches {
@@ -232,6 +243,8 @@ func SetReferences(pending []editplan.Change, path string, was []string, now []A
 		var found *element
 		for _, ref := range all {
 			switch {
+			case ref.lists(assembly):
+				return nil, fmt.Errorf("%s has the Reference of %s in a list", file, assembly)
 			case !strings.EqualFold(ref.assembly(), assembly):
 			case ref.conditional:
 				return nil, fmt.Errorf("the Reference of %s in %s has a condition", assembly, file)
@@ -248,22 +261,17 @@ func SetReferences(pending []editplan.Change, path string, was []string, now []A
 		separator = "/"
 	}
 	var patches []patch
-	var edited []*element
-	referenced := len(was) == 0
+	includes := map[*element]string{} // as edited, "" for one removed
 	for _, assembly := range was {
 		ref, err := find(assembly)
 		if err != nil {
 			return editplan.Change{}, err
 		}
-		referenced = referenced || ref != nil
 		if ref == nil || slices.ContainsFunc(now, func(n AssemblyReference) bool { return strings.EqualFold(n.Assembly, assembly) }) {
 			continue
 		}
 		patches = append(patches, removal(data, ref))
-		edited = append(edited, ref)
-	}
-	if !referenced {
-		return editplan.Change{}, fmt.Errorf("%s has no Reference of %s", file, was[0])
+		includes[ref] = ""
 	}
 	var added []AssemblyReference
 	for _, n := range now {
@@ -275,7 +283,7 @@ func SetReferences(pending []editplan.Change, path string, was []string, now []A
 			added = append(added, n)
 			continue
 		}
-		edited = append(edited, ref)
+		includes[ref] = n.Include
 		p, err := updateReference(data, ref, n, folder+strings.ReplaceAll(escape(n.Path), "/", separator), newline)
 		if err != nil {
 			return editplan.Change{}, fmt.Errorf("%s: %w", file, err)
@@ -283,11 +291,15 @@ func SetReferences(pending []editplan.Change, path string, was []string, now []A
 		patches = append(patches, p...)
 	}
 	if len(added) > 0 {
-		p, err := addReferences(data, root, all, edited, added, folder, separator, newline)
+		var items []newItem
+		for _, n := range added {
+			items = append(items, newItem{n.Include, [][2]string{{"HintPath", folder + strings.ReplaceAll(escape(n.Path), "/", separator)}, {"Private", "True"}}})
+		}
+		p, err := addItems(data, root, "Reference", items, includes, newline)
 		if err != nil {
 			return editplan.Change{}, fmt.Errorf("%s: %w", file, err)
 		}
-		patches = append(patches, p)
+		patches = append(patches, p...)
 	}
 	after, err := applyPatches(data, patches)
 	if err != nil {
@@ -371,43 +383,158 @@ func childIndent(data []byte, ref *element, indent string) string {
 	return indent + "  "
 }
 
-// addReferences adds items after the last one edited, else after the last
-// Reference with a HintPath, else after the last one.
-func addReferences(data []byte, root *element, all, edited []*element, added []AssemblyReference, folder, separator, newline string) (patch, error) {
-	var after *element
-	last := func(refs []*element, keep func(*element) bool) {
-		for _, ref := range refs {
-			if after == nil && !ref.conditional && keep(ref) {
-				after = ref
-			} else if after != nil && !ref.conditional && keep(ref) && ref.start > after.start {
-				after = ref
-			}
+// newItem is an item to add, with its metadata as escaped text.
+type newItem struct {
+	include  string
+	metadata [][2]string
+}
+
+// groups are the ItemGroups under e, outside targets, that have no condition.
+func (e *element) groups() []*element {
+	var out []*element
+	for _, c := range e.children {
+		switch {
+		case c.conditional:
+		case c.name == "ItemGroup":
+			out = append(out, c)
+		case c.name == "Choose":
+			out = append(out, c.groups()...)
 		}
 	}
-	any := func(*element) bool { return true }
-	last(edited, any)
-	if after == nil {
-		last(all, func(e *element) bool { return e.child("HintPath") != nil })
-	}
-	if after == nil {
-		last(all, any)
-	}
-	if after == nil {
-		return patch{}, errors.New("it has no Reference to add another one beside")
-	}
-	prefix, indent := tagPrefix(data[after.start:after.tagEnd]), lineIndent(data, after.start)
-	inner := childIndent(data, after, indent)
-	var text strings.Builder
-	for _, n := range added {
-		fmt.Fprintf(&text, `%[1]s<%[2]sReference Include="%[4]s">%[6]s%[3]s<%[2]sHintPath>%[5]s</%[2]sHintPath>%[6]s%[3]s<%[2]sPrivate>True</%[2]sPrivate>%[6]s%[1]s</%[2]sReference>%[6]s`,
-			indent, prefix, inner, escape(n.Include), folder+strings.ReplaceAll(escape(n.Path), "/", separator), newline)
-	}
-	if n := bytes.IndexByte(data[after.end:], '\n'); n >= 0 && len(bytes.TrimSpace(data[after.end:after.end+n])) == 0 {
-		at := after.end + n + 1
-		return patch{at, at, text.String()}, nil
-	}
-	return patch{after.end, after.end, newline + strings.TrimSuffix(text.String(), newline)}, nil
+	return out
 }
+
+// addItems adds items of a type where MSBuild puts them (Project.AddItem): in
+// the first group that has one, before the first whose Include sorts after it.
+// includes are the Includes of items the edit changes, "" for one it removes.
+func addItems(data []byte, root *element, kind string, items []newItem, includes map[*element]string, newline string) ([]patch, error) {
+	var group *element
+	for _, g := range root.groups() {
+		if slices.ContainsFunc(g.children, func(c *element) bool { return c.name == kind }) {
+			group = g
+			break
+		}
+		if group == nil && len(g.children) == 0 && g.tagEnd < g.end && !g.commented {
+			group = g
+		}
+	}
+	type slot struct { // an item there, or a new one
+		old           *element
+		kind, include string
+		text          string
+	}
+	var slots []slot
+	indent, inner, prefix := "", "", tagPrefix(data[root.start:root.tagEnd])
+	if group == nil {
+		indent = childIndent(data, root, lineIndent(data, root.start))
+	} else {
+		indent, prefix = lineIndent(data, group.start), tagPrefix(data[group.start:group.tagEnd])
+		for _, c := range group.children {
+			include, changed := includes[c]
+			if !changed {
+				include, _ = c.attr("Include")
+			}
+			slots = append(slots, slot{old: c, kind: c.name, include: include})
+		}
+	}
+	at := indent + "  "
+	if strings.HasSuffix(indent, "\t") {
+		at = indent + "\t"
+	}
+	if group != nil && len(group.children) > 0 {
+		at = childIndent(data, group, indent)
+	}
+	inner = at + strings.TrimPrefix(at, indent)
+	for _, item := range items {
+		var text strings.Builder
+		fmt.Fprintf(&text, `<%s%s Include="%s"`, prefix, kind, escape(item.include))
+		if len(item.metadata) == 0 {
+			text.WriteString(" />")
+		} else {
+			text.WriteString(">" + newline)
+			for _, m := range item.metadata {
+				fmt.Fprintf(&text, "%s<%[2]s%[3]s>%[4]s</%[2]s%[3]s>%[5]s", inner, prefix, m[0], m[1], newline)
+			}
+			fmt.Fprintf(&text, "%s</%s%s>", at, prefix, kind)
+		}
+		next := slices.IndexFunc(slots, func(s slot) bool {
+			if s.include == "" && s.old != nil && s.kind == kind {
+				return false // removed
+			}
+			if s.kind == kind {
+				return compareFold(item.include, s.include) < 0
+			}
+			return kind < s.kind
+		})
+		if next < 0 {
+			next = len(slots)
+		}
+		slots = slices.Insert(slots, next, slot{kind: kind, include: item.include, text: text.String()})
+	}
+	if group == nil {
+		// MSBuild adds a group after the last one, else after the properties.
+		var after *element
+		for _, c := range root.children {
+			if c.name == "ItemGroup" || c.name == "PropertyGroup" && (after == nil || after.name != "ItemGroup") {
+				after = c
+			}
+		}
+		if after == nil {
+			return nil, errors.New("it has no group to add an item beside")
+		}
+		text := newline + indent + "<" + prefix + "ItemGroup>" + newline
+		for _, s := range slots {
+			text += at + s.text + newline
+		}
+		return []patch{{after.end, after.end, text + indent + "</" + prefix + "ItemGroup>"}}, nil
+	}
+	// Each run of new items goes right after the item before it, or right
+	// before the one after it when it is first.
+	removed := func(s slot) bool { return s.old != nil && s.kind == kind && s.include == "" }
+	var patches []patch
+	var previous *element
+	for i := 0; i < len(slots); i++ {
+		if slots[i].old != nil {
+			if !removed(slots[i]) {
+				previous = slots[i].old
+			}
+			continue
+		}
+		run := []string{slots[i].text}
+		var next *element
+		for i++; i < len(slots) && next == nil; i++ {
+			if slots[i].old == nil {
+				run = append(run, slots[i].text)
+			} else if !removed(slots[i]) {
+				next = slots[i].old
+			}
+		}
+		if next != nil {
+			i-- // for previous
+		}
+		i--
+		text := strings.Join(run, newline+at)
+		switch {
+		case previous != nil:
+			if n := bytes.IndexByte(data[previous.end:], '\n'); n >= 0 && len(bytes.TrimSpace(data[previous.end:previous.end+n])) == 0 {
+				patches = append(patches, patch{previous.end + n + 1, previous.end + n + 1, at + text + newline})
+			} else {
+				patches = append(patches, patch{previous.end, previous.end, newline + at + text})
+			}
+		case next != nil:
+			patches = append(patches, patch{next.start, next.start, text + newline + at})
+		case len(group.children) > 0: // all of them go
+			start := removal(data, group.children[0]).start
+			patches = append(patches, patch{start, start, at + text + newline})
+		default:
+			patches = append(patches, patch{group.tagEnd, group.innerEnd, newline + at + text + newline + indent})
+		}
+	}
+	return patches, nil
+}
+
+// compareFold is String.Compare with StringComparison.OrdinalIgnoreCase.
+func compareFold(a, b string) int { return strings.Compare(strings.ToUpper(a), strings.ToUpper(b)) }
 
 // ConfigEntry is a package element of a packages.config as an update leaves it.
 type ConfigEntry struct {

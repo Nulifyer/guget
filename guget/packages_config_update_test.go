@@ -12,6 +12,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -231,6 +232,8 @@ var packagesConfigUpdates = []packagesConfigCase{
 	{name: "newtonsoft", guget: []string{"Newtonsoft.Json"}, nuget: []string{"-Id", "Newtonsoft.Json"}},
 	{name: "downgrade", guget: []string{"Newtonsoft.Json", "--version", "12.0.2"}, nuget: []string{"-Id", "Newtonsoft.Json", "-Version", "12.0.2"}},
 	{name: "serilog", guget: []string{"Serilog", "--version", "4.0.0"}, nuget: []string{"-Id", "Serilog", "-Version", "4.0.0"}},
+	{name: "many-references", guget: []string{"Serilog", "--version", "4.0.0"}, nuget: []string{"-Id", "Serilog", "-Version", "4.0.0"}},
+	{name: "no-reference", guget: []string{"Serilog", "--version", "4.0.0"}, nuget: []string{"-Id", "Serilog", "-Version", "4.0.0"}},
 	{name: "extensions", guget: []string{"Microsoft.Extensions.Primitives", "--include-needed"}, nuget: []string{"-Id", "Microsoft.Extensions.Primitives"}},
 	{name: "multi", guget: []string{"Lib.Multi"}, nuget: []string{"-Id", "Lib.Multi"}},
 	{name: "references"},
@@ -313,6 +316,17 @@ func projectReferences(t *testing.T, text string) map[string]map[string]string {
 	return out
 }
 
+// referenceOrder are the assemblies of a project file's Reference items.
+func referenceOrder(text string) []string {
+	var out []string
+	for _, match := range referenceName.FindAllStringSubmatch(text, -1) {
+		out = append(out, match[1])
+	}
+	return out
+}
+
+var referenceName = regexp.MustCompile(`<Reference Include="([^",]+)`)
+
 // configEntries are the package elements of a packages.config, by their id as
 // written, with their attributes.
 func configEntries(t *testing.T, text string) map[string]string {
@@ -338,7 +352,8 @@ func configEntries(t *testing.T, text string) map[string]string {
 
 // TestPackagesConfigUpdates compares guget's edits with nuget.exe's. guget
 // keeps what nuget.exe loses and the comparison leaves out: the metadata a
-// Reference already had, the order of the entries, comments and formatting.
+// Reference already had, the order of the entries, comments and formatting. It
+// moves no Reference, where nuget.exe sorts those it updates too.
 func TestPackagesConfigUpdates(t *testing.T) {
 	packages := packagesConfigCases(t)
 	feed := configFeed(t, packages)
@@ -370,6 +385,10 @@ func TestPackagesConfigUpdates(t *testing.T) {
 			}
 			if !maps.EqualFunc(got, want, maps.Equal) {
 				t.Errorf("References\n%v\nnuget.exe\n%v", got, want)
+			}
+			sorted := slices.IsSorted(referenceOrder(readText(t, c.fixture("start", "App.csproj"))))
+			if got, want := referenceOrder(readText(t, project)), referenceOrder(readText(t, c.fixture("nuget", "App.csproj"))); sorted && !slices.Equal(got, want) {
+				t.Errorf("order of the References\n%v\nnuget.exe\n%v", got, want)
 			}
 			if got, want := configEntries(t, readText(t, config)), configEntries(t, readText(t, c.fixture("nuget", "packages.config"))); !maps.Equal(got, want) {
 				t.Errorf("packages.config\n%v\nnuget.exe\n%v", got, want)
