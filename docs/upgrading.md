@@ -176,7 +176,7 @@ as before. For a script written against v1.12.0:
 | A target framework Guget cannot read | The newest version | `null` |
 | A source's vulnerability data cannot be read | `vulnerable` is `false` | `vulnerable` is `null` when no other source reports an advisory. `advisoryError` has the reason, and `--vulnerable` counts these packages in a warning. The exit code is 7, where it was 0 |
 | A source fails | `source NAME unavailable: ...` and `metadata for A unavailable: ...` in `warnings` | One line for each reason, starting with `nuget:` and naming the packages. The row of each package the source was asked for has the reason in `metadataError`. The exit code is still 7, or 3 with no rows when every source fails |
-| A project with a `packages.config` | A warning, `packages.config mutation is not supported`, and no rows for its packages | A read-only row for each package, and no warning. If the project uses `PackageReference`, no rows, and a warning that Guget did not read the file. See [packages.config projects](project-support.md#packagesconfig-projects) |
+| A project with a `packages.config` | A warning, `packages.config mutation is not supported`, and no rows for its packages | A row for each package, and no warning. `update` moves packages that are only assemblies and refuses the others. If the project uses `PackageReference`, no rows, and a warning that Guget did not read the file. See [packages.config projects](project-support.md#packagesconfig-projects) |
 | `--format table` | VERSION OWNER has absolute paths | Paths relative to the workspace. TSV and JSON still have absolute paths |
 
 ## JSON output

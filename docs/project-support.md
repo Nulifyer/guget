@@ -359,7 +359,7 @@ projects work the same way: the edit, then `r` restores.
 | `PackageDownload` | Listed as read-only (`download: true`); it is restore-only and not a dependency. |
 | `Directory.Build.targets` declarations | Listed and edited where written. |
 | `packages.lock.json` | Written by Guget with the edit, as restore would; when Guget leaves it to restore, restore regenerates it, with `--force-evaluate` in locked mode. |
-| `packages.config`, `packages.<ProjectName>.config` beside a project | Listed as read-only, with versions, vulnerabilities, and deprecation; see [packages.config projects](#packagesconfig-projects). |
+| `packages.config`, `packages.<ProjectName>.config` beside a project | Listed with versions, vulnerabilities, and deprecation. `update` moves packages that are only assemblies; see [packages.config projects](#packagesconfig-projects). |
 | .NET tools | Manage through .NET tool commands; Guget's package commands target project references. |
 
 ### packages.config projects
@@ -372,8 +372,31 @@ range counts as a [pinned range](cli.md#pinned-ranges), and a
 `packages.config` comes before `packages.<ProjectName>.config` when both are
 there.
 
-- Guget does not edit the file, so `update`, `add`, and `remove` refuse its
-  packages.
+- `update`, `u`, and `Ctrl+U` move a package that is only assemblies. Guget
+  writes the version in `packages.config` and, in the project file, the
+  `Reference` and `HintPath` of each assembly, as `nuget.exe update` does. It
+  reads the assembly names from the packages of the project's own sources. It
+  keeps comments, the order of the entries, and metadata such as `Aliases` on
+  a `Reference`, which `nuget.exe` loses.
+- A package the new version needs and the file does not list is added at its
+  newest version that fits. One the file lists and that must move too is
+  [asked about](cli.md#packages-that-must-move-too), as in every
+  ecosystem.
+- Guget puts nothing in the `packages` folder. The new `HintPath` points to a
+  folder that `nuget.exe restore` or Visual Studio fills, and `update` names
+  the projects to restore. Neither Guget nor `nuget.exe update` changes binding
+  redirects in `App.config` or `Web.config`.
+- `update` refuses a package when its old version, its new one, or a package
+  the new one adds has content files, build imports, an `init.ps1`,
+  `install.ps1`, or `uninstall.ps1` script, or analyzers. The message names
+  what it has: `Serilog 4.4.2 has build imports`. Without `PACKAGE`, `update`
+  leaves such a package, moves the others, and exits 7. When other projects
+  have the package too, it moves in those and a warning names the project it
+  stays in.
+- `update` also refuses a project whose `packages.config` another project
+  uses, or that has a `packages.lock.json`, and a `Reference` that has a
+  condition, is there twice, or has no `HintPath` into the packages folder.
+- `add` and `remove` refuse these projects.
 - `why`, `graph`, and `T` show which listed package requires which, from the
   package source. A required package that the file does not list is left out.
   `list` does not warn of one, nor of a listed version outside the range
