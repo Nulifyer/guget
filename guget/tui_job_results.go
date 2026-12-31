@@ -2,6 +2,7 @@ package main
 
 import (
 	"fmt"
+	"path/filepath"
 	"regexp"
 	"slices"
 	"strings"
@@ -633,7 +634,9 @@ func (m *App) noteEcoPendingRestore(touched []*ecoProject, changed, locked []str
 // pendingRestoreNote is the status row's reminder of package edits no
 // restore has covered yet: "2 edited files not restored · r", and the
 // lockfiles they leave behind: "1 edited file not restored, 1 lockfile
-// behind · r". A lock file guget wrote with the edit is neither.
+// behind · r". A lock file guget wrote with the edit is neither. The edited
+// projects guget cannot restore follow without a key: "App.csproj: restore in
+// Visual Studio".
 func (m *App) pendingRestoreNote() string {
 	locks := m.lockfilesBehindEdits(m.pendingRestoreChanges)
 	files := slices.DeleteFunc(slices.Clone(m.pendingRestoreChanges), func(file string) bool { return slices.Contains(locks, file) })
@@ -651,21 +654,35 @@ func (m *App) pendingRestoreNote() string {
 	}
 	slices.Sort(files)
 	files = slices.Compact(files)
+	elsewhere := ""
+	switch n := len(m.pendingElsewhere); {
+	case n == 1:
+		elsewhere = styleYellow.Render(m.pendingElsewhere[0] + ": restore in Visual Studio")
+	case n > 1:
+		elsewhere = styleYellow.Render(plural(n, "project") + ": restore in Visual Studio")
+	}
 	if len(files) == 0 {
-		return ""
+		return elsewhere
 	}
 	what := plural(len(files), "edited file") + " not restored"
 	slices.Sort(behind)
 	if n := len(slices.Compact(behind)); n > 0 {
 		what += ", " + plural(n, "lockfile") + " behind"
 	}
-	return styleYellow.Render(what) + styleMuted.Render(" · ") + styleAccentBold.Render(key)
+	note := styleYellow.Render(what) + styleMuted.Render(" · ") + styleAccentBold.Render(key)
+	if elsewhere != "" {
+		note += styleMuted.Render(" · ") + elsewhere
+	}
+	return note
 }
 
 // notePendingRestore adds changed, the files an edit wrote, to the edits
 // no restore has covered yet. The packages.lock.json of each .NET project
-// that reads them is behind unless the edit wrote it too.
+// that reads them is behind unless the edit wrote it too. Files of a project
+// guget cannot restore, its content files too, are no such edits: the project
+// goes to pendingElsewhere.
 func (m *App) notePendingRestore(changed []string) {
+	changed = slices.DeleteFunc(slices.Clone(changed), m.restoredElsewhere)
 	m.pendingRestoreChanges = append(m.pendingRestoreChanges, changed...)
 	for _, lock := range m.lockfilesBehindEdits(changed) {
 		written := slices.Contains(changed, lock)
@@ -677,6 +694,32 @@ func (m *App) notePendingRestore(changed []string) {
 			m.pendingLocksBehind = append(m.pendingLocksBehind, lock)
 		}
 	}
+}
+
+// restoredElsewhere reports whether no restore of guget's covers file, of a
+// project that uses packages.config, and notes the project when it reads file.
+func (m *App) restoredElsewhere(file string) bool {
+	reads := func(p *ecoProject) bool {
+		return samePath(file, p.project.Manifest) || slices.ContainsFunc(p.project.Inputs, func(in string) bool { return samePath(in, file) })
+	}
+	if slices.ContainsFunc(m.nugetProjects(), reads) {
+		return false
+	}
+	found := false
+	for _, p := range m.eco.projects {
+		if restoreRefusal(p) == "" {
+			continue
+		}
+		if reads(p) {
+			found = true
+			if name := ecoProjectName(p); !slices.Contains(m.pendingElsewhere, name) {
+				m.pendingElsewhere = append(m.pendingElsewhere, name)
+			}
+		}
+		rel, err := filepath.Rel(filepath.Dir(p.project.Manifest), file)
+		found = found || err == nil && filepath.IsLocal(rel)
+	}
+	return found
 }
 
 // lockfilesBehindEdits are the packages.lock.json files of the .NET

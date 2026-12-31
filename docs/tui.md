@@ -755,7 +755,9 @@ succeeds. A lockfile Guget leaves to the restore counts too: `1 edited file not
 restored, 1 lockfile behind · r`. When the edited file feeds
 other projects too, such as a shared `Directory.Packages.props` with one
 project selected, both say `R`, which restores them all. So does the reminder
-when an edit of another project waits. A run that takes
+when an edit of another project waits. Guget cannot restore a project that uses
+`packages.config`, so its files do not count, and the reminder names it without
+a key: `App.csproj: restore in Visual Studio`. A run that takes
 under a second states no time.
 If a reload fails while a file is being saved, you can keep browsing the previous
 view. Finish or repair the save, then reload successfully before making changes.

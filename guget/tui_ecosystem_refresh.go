@@ -399,6 +399,9 @@ func (m *App) restoreEverything(key string) ui.Effect {
 	hasDotnet := len(m.nugetProjects()) > 0
 	hasOthers := len(restoreRefreshes(m.eco.projects, nil, m.eco.moves)) > 0
 	if !hasDotnet && !hasOthers {
+		if at := slices.IndexFunc(m.eco.projects, func(p *ecoProject) bool { return restoreRefusal(p) != "" }); at >= 0 {
+			return m.refusalStatus("Not restored", restoreRefusal(m.eco.projects[at]))
+		}
 		return m.refusalStatus("Not restored", "this workspace has no project Guget can restore")
 	}
 	// While either half of an R runs, a second R starts nothing: the

@@ -10,6 +10,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/nulifyer/guget/internal/ui/text"
 )
 
 // packagesConfigFeed has what the packages.config tests list: Core.Lib with a
@@ -284,7 +286,7 @@ func TestPackagesConfigKeys(t *testing.T) {
 	for _, step := range []struct{ key, want string }{
 		{"d", "Not removed: Held.Lib 1.0.5 needs Core.Lib >=1.0.0"},
 		{"r", "Not restored: Web.csproj: dotnet restore does not restore packages.config"},
-		{"R", "Not restored"},
+		{"R", "Not restored: Web.csproj: dotnet restore does not restore packages.config"},
 		{"u", "restore with nuget.exe or Visual Studio"},
 	} {
 		g.press(step.key)
@@ -298,6 +300,55 @@ func TestPackagesConfigKeys(t *testing.T) {
 	g.press("ctrl+u", "y")
 	if text := readText(t, config); !strings.Contains(text, `"Dev.Tool" version="4.1.0"`) || !strings.Contains(text, `"Held.Lib" version="1.1.0"`) || !strings.Contains(g.m.ctx.StatusLine, "restore with nuget.exe or Visual Studio") {
 		t.Errorf("ctrl+u: status %q\n%s", g.m.ctx.StatusLine, text)
+	}
+}
+
+// Files of a packages.config project, its content files too, are not what r
+// restores: the status row names the project without a key, beside the note of
+// the files r covers, and keeps it once those are restored.
+func TestPackagesConfigRestoreNote(t *testing.T) {
+	content := contentVersions(map[string]string{"content/old.txt": "1"}, map[string]string{"content/new.txt": "2", "content/more.css": "2"})
+	workspace := func(t *testing.T, sdk bool) (*goldenApp, string) {
+		root := nugetWorkspace(t, configFeed(t, content))
+		project, _ := madeUpProject(t, root, "A.Lib")
+		webProject(t, project, "    <Content Include=\"old.txt\" />\n")
+		mustWriteFile(t, filepath.Join(filepath.Dir(project), "old.txt"), "1")
+		if sdk {
+			writeCLIProject(t, root, "Sdk", `<Project Sdk="Microsoft.NET.Sdk"><PropertyGroup><TargetFramework>net48</TargetFramework></PropertyGroup><ItemGroup><PackageReference Include="A.Lib" Version="1.0.0" /></ItemGroup></Project>`)
+		}
+		g := newGoldenApp(t, root, 200, 40)
+		g.selectProject("All Projects")
+		g.selectPackage("A.Lib")
+		return g, root
+	}
+	const elsewhere = "App.csproj: restore in Visual Studio"
+	note := func(t *testing.T, g *goldenApp, want string) {
+		t.Helper()
+		if got := text.Strip(g.m.pendingRestoreNote()); got != want {
+			t.Errorf("the note is %q, want %q", got, want)
+		}
+	}
+	for _, keys := range [][]string{{"u"}, {"ctrl+u", "y"}} {
+		g, _ := workspace(t, false)
+		g.press(keys...)
+		note(t, g, elsewhere)
+		for _, key := range []string{"r", "R"} {
+			g.press(key)
+			if status := g.m.ctx.StatusLine; strings.Count(status, "does not restore packages.config") != 1 || g.m.ctx.Restoring {
+				t.Errorf("%s: status %q", key, status)
+			}
+		}
+		note(t, g, elsewhere)
+
+		g, root := workspace(t, true)
+		g.press(keys...)
+		note(t, g, "1 edited file not restored · r · "+elsewhere)
+		if row := statusRow(g.m); !strings.Contains(row, elsewhere) {
+			t.Errorf("status row %q", row)
+		}
+		// r ran, with no dotnet: its result alone.
+		g.handle(restoreResultMsg{projects: 1, only: "Sdk.csproj", covered: g.m.pendingRestoreChanges, doneManifests: []string{filepath.Join(root, "Sdk", "Sdk.csproj")}})
+		note(t, g, elsewhere)
 	}
 }
 
