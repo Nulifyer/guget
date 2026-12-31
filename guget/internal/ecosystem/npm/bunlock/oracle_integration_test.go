@@ -94,7 +94,7 @@ func runBun(t *testing.T, image, dir, registry string, args ...string) (string, 
 	if len(args) == 0 {
 		args = []string{"install"}
 	}
-	argv := []string{"run", "--rm", "--network=host", "-v", dir + ":/w:Z", "-w", "/w",
+	argv := []string{"run", "--rm", "--pull=never", "--network=host", "-v", dir + ":/w:Z", "-w", "/w",
 		"-e", "BUN_CONFIG_REGISTRY=" + registry, "-e", "BUN_INSTALL_CACHE_DIR=/tmp/bun-cache",
 		"-e", "NO_COLOR=1", image, "bun"}
 	argv = append(append(argv, args...), "--lockfile-only", "--no-progress")

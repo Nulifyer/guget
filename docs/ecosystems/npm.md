@@ -778,6 +778,11 @@ does not list yet are added, and those that are gone are dropped, in yarn 4's
 `yarn.lock` too. `bun.lock` gets new projects as well, and Guget leaves it to the
 restore when a project it lists is gone, because `bun install` fails then.
 
+When no copy in the tree fits a new package's peer, Guget adds the version bun
+installs for it, and leaves out an optional peer as bun does. When an edit
+takes away the copy of a locked package's peer, that peer stays without one, as
+bun leaves it.
+
 Guget follows the bun that `packageManager` names; bun 1.5 and later 1.x
 write as 1.4 does, and bun before 1.3 is left to the restore. Without one, a version 2 `bun.lock` is bun 1.4's, and a version 1
 lockfile is written only when both releases write the same. A lockfile from
@@ -785,13 +790,18 @@ bun 1.2, without `configVersion`, gets `"configVersion": 0`, as bun 1.3 and
 later write it. Guget leaves
 `bun.lock` to the restore for:
 
-- a peer bound to a workspace, or one bun would install because no copy
-  in the tree fits it;
+- a peer bound to a workspace;
+- a few edits where bun may bind a dependency or peer to another copy than
+  Guget expects: mostly a direct dependency that moves while a new package still
+  uses its old version, or a package installed for a peer that could share a
+  copy with others;
+- an edit that leaves no package, because bun then deletes `bun.lock`;
 - under bun 1.3, a new package whose dependency more than one version in
   the tree fits, because bun 1.3 takes the one the registry answers with
-  first; a peer the package's folder does not reach, which bun 1.3
-  lists as optional, a new package's peer installed for the peer alone, a
-  package that only an optional peer keeps in `bun.lock`, and dist-tag
+  first; a new package's peer that another new package's peer would install
+  at another version, for the same reason; a peer the package's folder does not
+  reach, which bun 1.3 lists as optional; a package that only an optional peer
+  keeps in `bun.lock`; dist-tag
   dependencies (`latest`) on one name that the projects hold at two
   versions, which bun 1.3 may resolve again; and a dependency of a workspace whose
   path has at most two characters, when an edit elsewhere moves the package

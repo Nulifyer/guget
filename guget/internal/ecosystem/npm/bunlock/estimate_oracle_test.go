@@ -11,6 +11,7 @@ func TestEstimateMatchesBun(t *testing.T) {
 	const (
 		older  = "bun 1.3 resolves it otherwise than 1.4, which guget follows"
 		copies = "two copies of one version resolve their peers apart; guget shows the package once"
+		above  = "bun binds a peer out of range to the copy above; guget gives it one in range until the lockfile is written"
 		dedupe = "bun binds the new packages to the fewest new versions once all are resolved; the lockfile guget writes has it"
 	)
 	estimatetest.Run(t, bunlock.RecordedLocks(t, estimatetest.Document), map[string]string{
@@ -28,5 +29,16 @@ func TestEstimateMatchesBun(t *testing.T) {
 		"stale-workspace-keeps-the-range*/*/outdated":   "bun moves what depends on a package a project moved; the lockfile guget writes has it",
 		"bundle-peer-on-a-prerelease/*/*":               copies,
 		"peer-copies-upper-range-both-sides/*/*":        copies,
+		"peers-*/1.3*/outdated":                         older,
+		"peers-beside-a-locked-unmet-peer/*/*":          above,
+		"peers-new-copy-beside-a-locked-range/*/*":      above,
+		"peers-of-an-installed-peer-provided/*/*":       above,
+		"peers-above-lists-it-as-a-peer/*/*":            above,
+		"peers-no-shared-version/*/*":                   above,
+		"peers-locked-peer-loses-its-copy/*/*":          above,
+		"peers-no-version/*/*":                          above,
+		"peers-peers-in-a-circle/*/*":                   above,
+		"peers-stays-beside-a-locked-peer/*/*":          "bun may keep the old copy for a new package",
+		"peers-tilde-before-a-range/*/*":                "bun keeps the version it finds first; the lockfile guget writes has it",
 	})
 }

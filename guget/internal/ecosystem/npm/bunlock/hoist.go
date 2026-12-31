@@ -42,9 +42,6 @@ type hoister struct {
 	root  *node
 	trees []*tree
 	queue []fill
-	// peerRows are the peer rows placed in a folder of their own: no
-	// copy above served them.
-	peerRows []row
 }
 
 // sortedRows is a package's dependencies in the order bun hoists them:
@@ -120,9 +117,6 @@ func (h *hoister) subtree(parent int, edge *row, hoistRoot int) {
 		}
 		dest := h.trees[at]
 		dest.rows = append(dest.rows, r)
-		if r.dep().Behavior&Peer != 0 {
-			h.peerRows = append(h.peerRows, r)
-		}
 		if _, exists := dest.placed[r.dep().Name]; !exists {
 			dest.placed[r.dep().Name] = r
 		}

@@ -63,7 +63,7 @@ func (g *graph) dedupe() bool {
 		held := map[*node]bool{}
 		for n := range live {
 			for i, t := range first[n] {
-				if n.deps[i].Behavior&Bundled == 0 {
+				if b := n.deps[i].Behavior; b&Bundled == 0 && (b&Peer == 0 || !n.loaded || t == nil || t.loaded) {
 					held[t] = true
 				}
 			}
@@ -81,8 +81,17 @@ func (g *graph) dedupe() bool {
 		}
 	}
 	moved := false
-	for n, res := range cur {
-		moved = moved || !slices.Equal(n.res, res)
+	for _, n := range g.all() {
+		res, ok := cur[n]
+		if !ok {
+			continue
+		}
+		for i, t := range res {
+			if n.res[i] != t {
+				moved = true
+				g.note(deduped, row{n, i})
+			}
+		}
 		n.res = res
 	}
 	return moved

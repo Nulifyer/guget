@@ -1,0 +1,15 @@
+{
+  "lockfileVersion": 2,
+  "configVersion": 1,
+  "workspaces": {
+    "": {
+      "name": "app",
+      "dependencies": {
+        "p4": "2.1.0",
+      },
+    },
+  },
+  "packages": {
+    "p4": ["p4@2.1.0", "http://registry.test/p4/-/p4-2.1.0.tgz", {}, "sha512-e9gj/jzkQ8t2o95Hx6fWqY3dGsFn4r9di8VudhecWxVrT4HJMwZvSnf08siR/6Qhatelg/YYiqBkKTgkS+3+DQ=="],
+  }
+}

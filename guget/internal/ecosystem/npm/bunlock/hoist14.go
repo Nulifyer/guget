@@ -1,5 +1,7 @@
 package bunlock
 
+import "cmp"
+
 // The tree builder of bun 1.4 and 1.5. Before it places a peer, bun binds
 // it to the highest copy in its range; a package with peers is not
 // hoisted above a folder whose copy of a peer would change the copy it
@@ -95,9 +97,13 @@ func (g *graph) hoist14() (*hoister, error) {
 				return nil, err
 			}
 		}
-		p.bindServed()
+		if p.bindServed() {
+			p.lateBound = true
+		}
 		if !p.lateBound {
-			g.rebindPrinted(p.hoister)
+			if g.rebindPrinted(p.hoister) {
+				continue
+			}
 			return p.hoister, nil
 		}
 	}
@@ -253,9 +259,6 @@ func (p *hoistPass) subtree14(parent int, edge *row, hoistRoot int) error {
 			dest.rows = append(dest.rows, r)
 			if _, exists := dest.placed[d.Name]; !exists {
 				dest.placed[d.Name] = r
-			}
-			if d.Behavior&Peer != 0 {
-				p.peerRows = append(p.peerRows, r)
 			}
 			if pkg != nil && len(pkg.deps) > 0 {
 				root := hoistRoot
@@ -555,29 +558,56 @@ func (p *hoistPass) hoistRootResolvesElsewhere(root int, pkg *node, name string)
 }
 
 // bindServed binds each peer a pass recorded as served to its copy,
-// unless the peer is a row of some folder.
-func (p *hoistPass) bindServed() {
+// unless the peer is a row of some folder. It reports whether a package
+// goes with that: one nothing resolves to any more.
+func (p *hoistPass) bindServed() bool {
 	if len(p.served) == 0 {
-		return
+		return false
 	}
-	rows := map[row]bool{}
+	rows, printed := map[row]bool{}, map[*node]bool{}
 	for _, t := range p.trees {
 		for _, r := range t.rows {
+			printed[r.target()] = true
 			if r.dep().Behavior&Peer != 0 {
 				rows[r] = true
 			}
 		}
 	}
+	was := map[*node]bool{}
 	for _, s := range p.served {
-		if !rows[s.r] {
-			s.r.owner.res[s.r.index] = s.n
+		if rows[s.r] {
+			continue
+		}
+		if n := s.r.target(); n != nil && n != s.n && !printed[n] && p.g.alive[n] {
+			was[n] = true
+		}
+		if s.r.owner.loaded && s.r.target() != s.n {
+			p.g.note(lockedRebinds, s.r)
+		}
+		s.r.owner.res[s.r.index] = s.n
+	}
+	return p.g.drop(was)
+}
+
+// drop takes the packages of was that nothing resolves to any more out of
+// the graph, and reports whether there was one.
+func (g *graph) drop(was map[*node]bool) bool {
+	for _, n := range g.live() {
+		for _, t := range n.res {
+			delete(was, t)
 		}
 	}
+	for n := range was {
+		delete(g.alive, n)
+	}
+	return len(was) > 0
 }
 
 // rebindPrinted binds a peer whose package no folder holds to the
-// highest printed copy in its range, as a reload of the lockfile would.
-func (g *graph) rebindPrinted(h *hoister) {
+// highest printed copy in its range, as a reload of the lockfile would, and
+// reports whether a package goes with that.
+func (g *graph) rebindPrinted(h *hoister) bool {
+	was := map[*node]bool{}
 	printed := map[*node]bool{}
 	for _, t := range h.trees {
 		for _, r := range t.rows {
@@ -593,10 +623,14 @@ func (g *graph) rebindPrinted(h *hoister) {
 				continue
 			}
 			if c := g.peerByVersion(d, func(c *node) bool { return printed[c] }); c != nil {
+				if g.alive[t] {
+					was[t] = true
+				}
 				n.res[i] = c
 			}
 		}
 	}
+	return g.drop(was)
 }
 
 // live lists the root, the workspaces, and the packages alive after
@@ -612,21 +646,24 @@ func (g *graph) live() []*node {
 }
 
 // loadPeers14 binds peers as bun 1.4 loads bun.lock: an optional peer to
-// what the path walk gives it, and a required peer to the highest copy
-// in its range, the path walk's only when none is.
+// what a walk from the package's keys gives it, a copy out of range first,
+// else the last key's, and a required peer to the path walk's copy when that
+// is in its range, else to the highest that is.
 func (g *graph) loadPeers14() {
 	for _, n := range g.all() {
 		for i, d := range n.deps {
 			switch {
 			case d.Behavior.isOptionalPeer():
-				if t := n.optRes[i]; t != nil && n.res[i] == nil {
-					n.res[i] = t
+				if n.res[i] == nil && !(n.optMiss[i] && n.optOut[i] != nil) {
+					n.res[i] = cmp.Or(n.optOut[i], n.optLast[i])
 				}
 			case d.Behavior&Peer != 0:
-				if c := g.peerByVersion(d, nil); c != nil {
+				if c := g.peerByVersion(d, nil); c != nil && (n.split[i] || !inRange(d, n.res[i])) {
 					n.res[i] = c
-					delete(n.split, i)
+				} else if n.split[i] {
+					n.res[i] = n.last[i]
 				}
+				delete(n.split, i)
 			}
 		}
 	}

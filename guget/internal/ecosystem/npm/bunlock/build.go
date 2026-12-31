@@ -113,6 +113,11 @@ type node struct {
 	// optLast is the walk from the package's last key that finds one,
 	// which bun 1.3 binds an optional peer to.
 	optLast map[int]*node
+	// optOut is a walk from one of its keys that ends out of range, which
+	// bun 1.4 prefers to the others.
+	optOut map[int]*node
+	// optMiss marks an optional peer that the walk from a key misses.
+	optMiss map[int]bool
 	// split marks peers whose path walk differs from key to key; bun
 	// keeps one binding for them (bindPeers).
 	split map[int]bool
@@ -147,6 +152,22 @@ type graph struct {
 	held map[*node]bool
 	// alive are the packages bun's clean keeps (bun 1.4); nil before it.
 	alive map[*node]bool
+	// late are the new packages a project's peers brought.
+	late map[*node]bool
+	// pinned are the packages asked for by exact version, which a later
+	// range takes even below its own pick's major.
+	pinned map[*node]bool
+	// unmet are the new packages' peers that no published version suits.
+	unmet map[row]bool
+	// resolved are the new packages whose dependencies are.
+	resolved map[*node]bool
+	// beside are the packages installed for a peer, beside those asking.
+	beside map[*node]bool
+	// tops are those of them whose own peers are resolved.
+	tops map[*node]bool
+	// saw has a dependency for each thing the build did of which bun's
+	// result is not certain (checkUnsure).
+	saw map[sign]row
 }
 
 func (g *graph) index(n *node) {
@@ -203,7 +224,7 @@ func parentKey(key string) string {
 
 // load builds the graph a bun.lock describes.
 func load(l *Lockfile) (*graph, error) {
-	g := &graph{byID: map[string]*node{}, byName: map[string][]*node{}, members: map[string]*node{}, docs: map[string]*Packument{}}
+	g := &graph{byID: map[string]*node{}, byName: map[string][]*node{}, members: map[string]*node{}, docs: map[string]*Packument{}, late: map[*node]bool{}, pinned: map[*node]bool{}, resolved: map[*node]bool{}, unmet: map[row]bool{}, saw: map[sign]row{}}
 	keys := map[string]*node{}
 	wsByPath := map[string]*WorkspaceEntry{}
 	for _, w := range l.Workspaces {
@@ -257,7 +278,14 @@ func load(l *Lockfile) (*graph, error) {
 			if d.Behavior.isOptionalPeer() && n.pkg != nil && !n.pkg.Workspace {
 				// bun binds an optional peer only to a package of the
 				// name already in the tree.
-				if t := lookup(keys, key, d.Name); t != nil {
+				t := lookup(keys, key, d.Name)
+				if t == nil {
+					if n.optMiss == nil {
+						n.optMiss = map[int]bool{}
+					}
+					n.optMiss[i] = true
+				}
+				if t != nil {
 					if n.optRes == nil {
 						n.optRes = map[int]*node{}
 					}
@@ -268,6 +296,12 @@ func load(l *Lockfile) (*graph, error) {
 						n.optLast = map[int]*node{}
 					}
 					n.optLast[i] = t
+					if !inRange(d, t) {
+						if n.optOut == nil {
+							n.optOut = map[int]*node{}
+						}
+						n.optOut[i] = t
+					}
 				}
 				continue
 			}
@@ -654,11 +688,35 @@ func (g *graph) resolve(ctx context.Context, owner *node, d Dep) (*node, error) 
 		return nil, fmt.Errorf("no version of %s matches %s", d.Name, want)
 	}
 	mv, _ := npmsemver.Parse(m.Version)
-	for _, c := range g.byName[d.Name] {
-		if npmsemver.Compare(c.semver, mv) == 0 {
-			return c, nil
+	_, exact := exactVersion(want)
+	pin := func(n *node) (*node, error) {
+		if exact {
+			g.pinned[n] = true
 		}
-		if !c.semver.IsPrerelease() && r.Satisfies(c.semver) && (c.loaded || c.semver.Major >= mv.Major || g.rel == bun13) {
+		return n, nil
+	}
+	copies := g.byName[d.Name]
+	if d.Behavior&Peer == 0 && len(g.late) > 0 {
+		// A project's peers come after the dependencies.
+		copies = slices.SortedStableFunc(slices.Values(copies), func(a, b *node) int {
+			switch {
+			case g.late[a] == g.late[b]:
+				return 0
+			case g.late[a]:
+				return 1
+			}
+			return -1
+		})
+	}
+	for _, c := range copies {
+		if npmsemver.Compare(c.semver, mv) == 0 {
+			if _, late := g.saw[peersInstalled]; late && !c.loaded && d.Behavior&Peer == 0 && slices.ContainsFunc(copies, func(o *node) bool { return o.loaded && r.Satisfies(o.semver) }) {
+				g.note(passedLocked, row{owner, slices.IndexFunc(owner.deps, func(o Dep) bool { return depKey(o) == depKey(d) })})
+			}
+			return pin(c)
+		}
+		if !c.semver.IsPrerelease() && r.Satisfies(c.semver) && (c.loaded || c.semver.Major >= mv.Major || g.rel == bun13 || g.pinned[c]) {
+			g.note(tookLower, row{})
 			return c, nil
 		}
 	}
@@ -680,7 +738,10 @@ func (g *graph) resolve(ctx context.Context, owner *node, d Dep) (*node, error) 
 	n.res = make([]*node, len(n.deps))
 	g.index(n)
 	g.appended = append(g.appended, n)
-	return n, nil
+	if d.Behavior&Peer != 0 && (owner.pkg == nil || owner.pkg.Workspace) {
+		g.late[n] = true
+	}
+	return pin(n)
 }
 
 func (g *graph) memberNamed(name string) bool {
@@ -1149,8 +1210,10 @@ func build(ctx context.Context, reg Registry, in Input, held heldFunc, rel relea
 			if strings.HasPrefix(d.Range, "workspace:") {
 				return nil, unsupported("%s's dependency on %s changed to a workspace", p.n.label(), d.Name)
 			}
-			n, err := g.resolve(ctx, p.n, d)
-			if err != nil {
+			var n *node
+			if rel == bun14 && ok && was.d.Behavior == d.Behavior && g.keeps(was.n, d) {
+				n = was.n
+			} else if n, err = g.resolve(ctx, p.n, d); err != nil {
 				return nil, err
 			}
 			if ok && was.d.Behavior == d.Behavior && was.n != nil && was.n != n && was.n.pkg.Name == n.pkg.Name && !n.pkg.Workspace {
@@ -1193,8 +1256,131 @@ func build(ctx context.Context, reg Registry, in Input, held heldFunc, rel relea
 		return &Result{Lockfile: in.Lock, Held: held.notes(g, was)}, nil
 	}
 
-	// The new packages' own dependencies, breadth first.
-	done := map[*node]bool{}
+	if err := g.resolveNew(ctx, queue); err != nil {
+		return nil, err
+	}
+	clear(g.late)
+	resolvePeers := g.resolvePeers13
+	if rel == bun14 {
+		resolvePeers = g.resolvePeers14
+	}
+	if err := resolvePeers(ctx); err != nil {
+		return nil, err
+	}
+
+	// Edges on the package a direct dependency moved off follow it where
+	// their range allows (bun's redirect of moved direct dependencies).
+	if len(pairs) > 0 && rel == bun14 {
+		newOf := map[*node]*node{}
+		for _, p := range pairs {
+			if newOf[p.old] == nil {
+				newOf[p.old] = p.new
+			}
+		}
+		follows := func(n *node, i int) *node {
+			to := newOf[n.res[i]]
+			if to == nil || n.deps[i].Behavior&Workspace != 0 {
+				return nil
+			}
+			if r, ok := parseRange(g.want(n.deps[i])); !ok || !r.Satisfies(to.semver) {
+				return nil
+			}
+			return to
+		}
+		// The packages bun.lock had follow first. A new package's
+		// dependency follows down to a new version only when none of
+		// them still needs the other.
+		needed, reached := map[*node]bool{}, map[*node]bool{}
+		var reach func(n *node)
+		reach = func(n *node) {
+			reached[n] = true
+			for i, t := range n.res {
+				b := n.deps[i].Behavior
+				if t != nil && !reached[t] && !b.isOptionalPeer() && (n.loaded || newOf[t] == nil && b&Peer == 0) && follows(n, i) == nil {
+					reach(t)
+				}
+			}
+		}
+		reach(g.root)
+		for _, loaded := range []bool{true, false} {
+			for _, n := range g.all() {
+				if n.loaded != loaded {
+					continue
+				}
+				for i, was := range n.res {
+					if newOf[was] == nil {
+						continue
+					}
+					to := follows(n, i)
+					switch {
+					case to == nil:
+						needed[was] = needed[was] || loaded && reached[n]
+					case loaded || to.loaded || !needed[was] || n.deps[i].Behavior&Peer != 0 || npmsemver.Compare(to.semver, was.semver) > 0:
+						if !loaded && n.deps[i].Behavior&Peer == 0 {
+							g.note(newFollows, row{n, i})
+						}
+						if n.deps[i].Behavior.isOptionalPeer() && !inRange(n.deps[i], was) {
+							g.note(optionalFollows, row{n, i})
+						}
+						n.res[i] = to
+					default:
+						g.note(newFollows, row{n, i})
+					}
+				}
+			}
+		}
+	}
+	if rel == bun14 {
+		g.clean14()
+	}
+	if err := g.bindPeers(); err != nil {
+		return nil, err
+	}
+	if rel == bun14 {
+		if g.dedupe() {
+			if len(l.Patched) > 0 {
+				return nil, unsupported("bun dedupes the new packages, and keeps patched ones apart")
+			}
+			g.clean14()
+		}
+	} else if err := g.checkDedupe(); err != nil {
+		return nil, err
+	}
+
+	out := &Lockfile{Version: l.Version, ConfigVersion: l.ConfigVersion, Workspaces: l.Workspaces, Packages: map[string]*Package{}, Bundled: map[string]bool{}, Overrides: l.Overrides, Catalogs: cats}
+	h, err := g.hoist(out)
+	if err != nil {
+		return nil, err
+	}
+	if rel == bun14 {
+		if err := g.checkPeers14(); err != nil {
+			return nil, err
+		}
+		if err := g.checkUnsure(); err != nil {
+			return nil, err
+		}
+	} else if err := g.checkPeers(out); err != nil {
+		return nil, err
+	}
+	if rel == bun13 {
+		// bun 1.3 neither reads nor writes these.
+		for _, p := range out.Packages {
+			p.Info.HasInstallScript, p.Info.Libc = false, 0
+		}
+	}
+	if len(out.Packages) == 0 {
+		return nil, unsupported("bun deletes bun.lock when no package is left")
+	}
+	out.Trusted = trust.found(h, rel)
+	out.Patched = patch.found(h)
+	data := out.Write()
+	return &Result{Lockfile: data, Changed: string(data) != string(in.Lock), Held: held.notes(g, was)}, nil
+}
+
+// resolveNew resolves the dependencies other than peers of the packages in
+// queue, breadth first, and of those they bring.
+func (g *graph) resolveNew(ctx context.Context, queue []*node) error {
+	done := g.resolved
 	fetched := 0
 	for len(queue) > 0 {
 		if fetched == 0 {
@@ -1218,13 +1404,12 @@ func build(ctx context.Context, reg Registry, in Input, held heldFunc, rel relea
 		}
 		done[n] = true
 		for i, d := range n.deps {
-			// bun resolves peers once the rest is resolved (bindPeers).
 			if d.Behavior&Peer != 0 {
 				continue
 			}
 			r, err := g.resolve(ctx, n, d)
 			if err != nil {
-				return nil, err
+				return err
 			}
 			n.res[i] = r
 			if !r.loaded && !done[r] {
@@ -1232,67 +1417,7 @@ func build(ctx context.Context, reg Registry, in Input, held heldFunc, rel relea
 			}
 		}
 	}
-
-	// Edges on the package a direct dependency moved off follow it where
-	// their range allows (bun's redirect of moved direct dependencies).
-	if len(pairs) > 0 && rel == bun14 {
-		newOf := map[*node]*node{}
-		for _, p := range pairs {
-			if newOf[p.old] == nil {
-				newOf[p.old] = p.new
-			}
-		}
-		for _, n := range g.all() {
-			for i, d := range n.deps {
-				to := newOf[n.res[i]]
-				if to == nil || d.Behavior&Workspace != 0 {
-					continue
-				}
-				if r, ok := parseRange(g.want(d)); ok && r.Satisfies(to.semver) {
-					n.res[i] = to
-				}
-			}
-		}
-	}
-	if rel == bun14 {
-		g.clean14()
-	}
-	if err := g.bindPeers(); err != nil {
-		return nil, err
-	}
-	if rel == bun14 {
-		if g.dedupe() && len(l.Patched) > 0 {
-			return nil, unsupported("bun dedupes the new packages, and keeps patched ones apart")
-		}
-	} else if err := g.checkDedupe(); err != nil {
-		return nil, err
-	}
-
-	out := &Lockfile{Version: l.Version, ConfigVersion: l.ConfigVersion, Workspaces: l.Workspaces, Packages: map[string]*Package{}, Bundled: map[string]bool{}, Overrides: l.Overrides, Catalogs: cats}
-	h, err := g.hoist(out)
-	if err != nil {
-		return nil, err
-	}
-	if rel == bun14 {
-		if err := g.checkPeers14(); err != nil {
-			return nil, err
-		}
-	} else if err := g.checkPeers(out, h.peerRows); err != nil {
-		return nil, err
-	}
-	if rel == bun13 {
-		if err := g.checkOptionalPeerTargets(out); err != nil {
-			return nil, err
-		}
-		// bun 1.3 neither reads nor writes these.
-		for _, p := range out.Packages {
-			p.Info.HasInstallScript, p.Info.Libc = false, 0
-		}
-	}
-	out.Trusted = trust.found(h, rel)
-	out.Patched = patch.found(h)
-	data := out.Write()
-	return &Result{Lockfile: data, Changed: string(data) != string(in.Lock), Held: held.notes(g, was)}, nil
+	return nil
 }
 
 // unreachable returns a package of the loaded graph that no edge but an
@@ -1323,25 +1448,14 @@ func (g *graph) unreachable() *node {
 	return out
 }
 
-// checkOptionalPeerTargets refuses, for bun 1.3, a package the lockfile
-// drops that an optional peer of a package it keeps was bound to: bun 1.3
-// keeps the edge from the lockfile and with it the package.
-func (g *graph) checkOptionalPeerTargets(out *Lockfile) error {
-	placed := map[string]bool{}
-	for _, p := range out.Packages {
-		placed[p.id()] = true
+// keeps reports whether a dependency whose range changed stays on n, the
+// package it had, though bun.lock may hold a higher one in the range.
+func (g *graph) keeps(n *node, d Dep) bool {
+	if n == nil || n.pkg == nil || n.pkg.Workspace || n.pkg.Name != d.Name || n.semver.IsPrerelease() {
+		return false
 	}
-	for _, n := range g.all() {
-		if n.pkg == nil || !placed[n.pkg.id()] {
-			continue
-		}
-		for i, t := range n.optRes {
-			if !placed[t.pkg.id()] {
-				return unsupported("bun 1.3 keeps %s for %s's optional peer %s", t.label(), n.label(), n.deps[i].Name)
-			}
-		}
-	}
-	return nil
+	r, ok := parseRange(g.want(d))
+	return ok && r.Satisfies(n.semver)
 }
 
 // outOfRange reports whether a kept dependency's package no longer
@@ -1425,13 +1539,16 @@ func (g *graph) bindPeers() error {
 				continue
 			}
 			if c := g.highestSatisfying(d); c != nil {
+				if n.loaded && n.res[i] != nil && n.res[i] != c {
+					g.note(lockedMoves, row{n, i})
+				}
 				n.res[i] = c
 				continue
 			}
 			if n.split[i] {
 				return unsupported("%s's peer %s has no copy in range", n.label(), d.Name)
 			}
-			if n.res[i] == nil {
+			if n.res[i] == nil && !g.unmet[row{n, i}] && !(n.loaded && g.rel == bun14) {
 				return unsupported("bun installs %s's peer %s", n.label(), d.Name)
 			}
 		}
@@ -1458,10 +1575,9 @@ func (g *graph) highestSatisfying(d Dep) *node {
 }
 
 // checkPeers refuses, for bun 1.3, what the builder cannot write as bun
-// 1.3 does: a peer bound to a workspace; a peer of a package no copy
-// above its key serves, which bun 1.3 prints as optional; and a new
-// package's peer placed for itself, whose version bun chose.
-func (g *graph) checkPeers(l *Lockfile, peerRows []row) error {
+// 1.3 does: a peer bound to a workspace; and a peer of a package no copy
+// above its key serves, which bun 1.3 prints as optional.
+func (g *graph) checkPeers(l *Lockfile) error {
 	keys := map[string]*node{}
 	for _, key := range l.Keys {
 		keys[key] = g.byID[l.Packages[key].id()]
@@ -1479,20 +1595,6 @@ func (g *graph) checkPeers(l *Lockfile, peerRows []row) error {
 			if d.Behavior&Peer != 0 && !d.Behavior.isOptionalPeer() && lookup(keys, key, d.Name) == nil {
 				return unsupported("bun 1.3 lists %s's peer %s as optional", n.label(), d.Name)
 			}
-		}
-	}
-	// The packages a dependency other than a peer reaches.
-	regular := map[*Package]bool{}
-	for _, n := range g.live() {
-		for i, d := range n.deps {
-			if d.Behavior&Peer == 0 && n.res[i] != nil && n.res[i].pkg != nil {
-				regular[n.res[i].pkg] = true
-			}
-		}
-	}
-	for _, r := range peerRows {
-		if !r.owner.loaded && !regular[r.target().pkg] {
-			return unsupported("%s's peer %s is installed for the peer alone", r.owner.label(), r.dep().Name)
 		}
 	}
 	return nil

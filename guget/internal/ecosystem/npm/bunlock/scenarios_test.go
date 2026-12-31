@@ -410,10 +410,9 @@ var scenarios = []scenario{
 			pkg("plugin", v("1.0.0", 0).peers("host", "^1.0.0")),
 			pkg("a", v("1.0.0", 0)),
 		},
-		pkg:     `{"name":"app","dependencies":{"a":"^1.0.0"}}`,
-		after:   `{"name":"app","dependencies":{"a":"^1.0.0","plugin":"^1.0.0"}}`,
-		moves:   [][2]string{{"plugin", "1.0.0"}},
-		refused: "bun installs plugin@1.0.0's peer host",
+		pkg:   `{"name":"app","dependencies":{"a":"^1.0.0"}}`,
+		after: `{"name":"app","dependencies":{"a":"^1.0.0","plugin":"^1.0.0"}}`,
+		moves: [][2]string{{"plugin", "1.0.0"}},
 	},
 	{
 		name: "remove-a-peer-target",

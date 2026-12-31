@@ -1,0 +1,21 @@
+{
+  "lockfileVersion": 2,
+  "configVersion": 1,
+  "workspaces": {
+    "": {
+      "name": "root",
+      "dependencies": {
+        "x": "1.0.0",
+      },
+    },
+    "packages/w1": {
+      "name": "w1",
+      "version": "1.0.0",
+    },
+  },
+  "packages": {
+    "w1": ["w1@workspace:packages/w1"],
+
+    "x": ["x@1.0.0", "http://registry.test/x/-/x-1.0.0.tgz", {}, "sha512-25JoNW+CIZc1x2LkPSJTKYdqOpSXHzFY9MTvJmOi3LDIwscDDYih/cNAd4euEzVpJw3kGHISXrO6YbYGW5gcCQ=="],
+  }
+}

@@ -1,0 +1,257 @@
+package bunlock
+
+import (
+	"fmt"
+	"slices"
+	"strings"
+)
+
+func init() {
+	for _, p := range peerScenarios {
+		sc := parseScenario(p.text)
+		sc.name, sc.refused, sc.refusedFor = "peers-"+p.name, p.refused, p.refusedFor
+		scenarios = append(scenarios, sc)
+	}
+}
+
+// peerScenarios are edits whose packages have peers bun resolves. A line is
+// a version of a package with its dependencies and then its peers, + for one
+// published at stage 1 and ? for an optional peer, or a project (root, or a
+// workspace) before and after the edit.
+var peerScenarios = []struct {
+	name, text string
+	refused    string
+	refusedFor map[string]string
+}{
+	// One version for a name that suits all who ask, one's own pick.
+	{name: "no-shared-version", refusedFor: map[string]string{"1.3": "bun 1.3 dedupes"}, text: `
+		m@1.0.0+: ; ^t ^1.0.0 || ^3.0.0
+		n@1.0.0+: ; ^t ^1.0.0 || ^2.0.0
+		t@1.0.0:
+		t@2.0.0:
+		t@3.0.0:
+		k@1.0.0:
+		root: k ^1.0.0 => k ^1.0.0, m ^1.0.0, n ^1.0.0`},
+	{name: "latest-tag", text: `
+		n@1.0.0+: ; ^t *
+		m@1.0.0+: ; ^t >=1.0.0
+		t@1.0.0:
+		t@2.0.0:
+		t@3.0.0:
+		latest t: 2.0.0
+		k@1.0.0:
+		root: k ^1.0.0 => k ^1.0.0, n ^1.0.0, m ^1.0.0`},
+	{name: "beside-a-locked-unmet-peer", text: `
+		h@1.0.0: t ^3.0.0
+		m@1.0.0: ; ^t ^1.0.0
+		r@1.0.0: ; ^t ^3.0.0
+		n@1.0.0+: ; ^t ^2.0.0
+		t@1.0.0:
+		t@2.0.0:
+		t@3.0.0:
+		root: h ^1.0.0, m ^1.0.0, r ^1.0.0 => h ^1.0.0, m ^1.0.0, n ^1.0.0`},
+	{name: "beside-a-served-peer", text: `
+		a@1.0.0: h ^1.0.0, t ^3.0.0
+		h@1.0.0: ; ^t >=3.0.0
+		n@1.0.0+: ; ^t ^1.0.0
+		t@1.0.0:
+		t@3.0.0:
+		root: a ^1.0.0 => a ^1.0.0, n ^1.0.0`},
+	// The peers of packages installed for a peer.
+	{name: "of-an-installed-peer", refusedFor: map[string]string{"1.3": "bun 1.3 dedupes"}, text: `
+		m@1.0.0+: ; ^p ^1.0.0, ^q ^1.0.0
+		p@1.0.0+: ; ^t ^1.0.0 || ^2.0.0
+		q@1.0.0+: ; ^t *
+		t@1.0.0:
+		t@2.0.0:
+		t@3.0.0:
+		k@1.0.0:
+		root: k ^1.0.0 => k ^1.0.0, m ^1.0.0`},
+	{name: "of-an-installed-peer-conflict", refusedFor: map[string]string{"1.3": "bun 1.3 dedupes"}, text: `
+		m@1.0.0+: ; ^p ^1.0.0, ^q ^1.0.0
+		p@1.0.0+: ; ^t ^1.0.0
+		q@1.0.0+: ; ^t ^3.0.0
+		t@1.0.0:
+		t@3.0.0:
+		k@1.0.0:
+		root: k ^1.0.0 => k ^1.0.0, m ^1.0.0`},
+	{name: "of-an-installed-peer-provided", text: `
+		m@1.0.0+: ; ^p ^1.0.0
+		p@1.0.0+: s ^1.0.0, t ^3.0.0
+		s@1.0.0+: ; ^t ^1.0.0
+		t@1.0.0:
+		t@3.0.0:
+		k@1.0.0:
+		root: k ^1.0.0 => k ^1.0.0, m ^1.0.0`},
+	// A copy above, out of range.
+	{name: "provided-by-the-root", text: `
+		m@1.0.0+: ; ^p ^1.0.0
+		p@1.0.0+: ; ^t ^1.0.0
+		t@1.0.0:
+		t@3.0.0:
+		root: t ^3.0.0 => t ^3.0.0, m ^1.0.0`},
+	{name: "provided-by-a-workspace", text: `
+		m@1.0.0+: ; ^p ^1.0.0
+		p@1.0.0+: ; ^t ^1.0.0
+		t@1.0.0:
+		t@3.0.0:
+		root:
+		w0: t ^3.0.0 => t ^3.0.0, m ^1.0.0`},
+	{name: "own-dependency-out-of-range", text: `
+		n@1.0.0+: t ^3.0.0 ; ^t ^1.0.0
+		t@1.0.0:
+		t@3.0.0:
+		k@1.0.0:
+		root: k ^1.0.0 => k ^1.0.0, n ^1.0.0`},
+	{name: "on-the-package-above", text: `
+		n@1.0.0+: c ^1.0.0
+		c@1.0.0+: ; ^n ^3.0.0
+		n@3.0.0:
+		k@1.0.0:
+		root: k ^1.0.0 => k ^1.0.0, n ^1.0.0`},
+	{name: "above-lists-it-as-a-peer", refusedFor: map[string]string{"1.3": "bun 1.3 dedupes"}, text: `
+		z@1.0.0+: n ^1.0.0 ; ^t ^3.0.0
+		n@1.0.0+: ; ^t ^1.0.0
+		t@1.0.0:
+		t@3.0.0:
+		k@1.0.0:
+		root: k ^1.0.0 => k ^1.0.0, z ^1.0.0`},
+	{name: "workspace-has-the-peer", text: `
+		n@1.0.0+: ; ^t ^1.0.0
+		t@1.0.0:
+		t@3.0.0:
+		root:
+		w0: ; ^t ^3.0.0 => n ^1.0.0 ; ^t ^3.0.0`},
+	// No published version suits.
+	{name: "no-version", refusedFor: map[string]string{"1.3": "as optional"}, text: `
+		o@1.0.0: ; ^t? *
+		h@1.0.0: t ^3.0.0
+		h@2.0.0: ; ^q ^9.0.0
+		q@1.0.0:
+		t@3.0.0:
+		root: o ^1.0.0, h ^1.0.0 => o ^1.0.0, h ^2.0.0`},
+	{name: "optional-left-out", text: `
+		n@1.0.0+: ; ^t? ^1.0.0, ^u ^1.0.0
+		t@1.0.0:
+		u@1.0.0:
+		k@1.0.0:
+		root: k ^1.0.0 => k ^1.0.0, n ^1.0.0`},
+	{name: "peers-in-a-circle", text: `
+		p0@2.0.0: ; ^p4 3.0.0
+		p0@3.0.0:
+		p2@2.1.0: p3 ^2.1.0
+		p3@2.1.0: p4 ^3.0.0
+		p4@1.0.0:
+		p4@3.0.0: ; ^p0 *
+		root: p2 ^2.0.0 => p0 2.0.0, p2 ^2.0.0, p4 1.0.0`},
+	{name: "locked-peer-loses-its-copy", text: `
+		o@1.0.0: ; ^t ^2.0.0
+		h@1.0.0: t ^3.0.0
+		h@2.0.0: ; ^q ^1.0.0
+		q@1.0.0:
+		t@3.0.0:
+		t@2.0.0:
+		root: o ^1.0.0, h ^1.0.0, t 3.0.0 => o ^1.0.0, h ^2.0.0`},
+	// A direct dependency moves down, and the package a peer brings
+	// takes it where a locked one keeps the old.
+	{name: "follows-a-lowered-dependency", refused: "another copy of p4", refusedFor: map[string]string{"1.3": "bun 1.3 dedupes"}, text: `
+		p1@3.0.0: p4 *
+		p4@1.0.0: ; ^p1 *
+		p4@2.1.0:
+		root: p4 2.1.0 => p4 1.0.0`},
+	{name: "stays-beside-a-locked-peer", refused: "another copy of p4", refusedFor: map[string]string{"1.3": "bun 1.3 dedupes"}, text: `
+		p1@3.0.0: p4 *
+		p2@1.1.0: ; ^p4 ^2.1.0
+		p4@1.0.0: ; ^p1 *
+		p4@2.1.0:
+		root: p2 >=1.1.0, p4 2.1.0 => p2 >=1.1.0, p4 1.0.0`},
+	{name: "new-copy-beside-a-locked-range", text: `
+		p1@1.1.0: ; ^p2 ^2.0.0
+		p2@1.1.0:
+		p2@2.0.0:
+		p2@2.1.0:
+		q@2.0.0: ; ^p2 ~1.1.0
+		n@3.0.0: ; ^p2 2.0.0
+		root: q 2.0.0, p1 1.1.0 => q 2.0.0, p1 1.1.0, n 3.0.0`},
+	// Versions asked for exactly, which a wider range takes.
+	{name: "exact-before-a-range", text: `
+		x@1.0.0:
+		p5@2.0.0:
+		p5@3.0.0:
+		root: x 1.0.0 => x 1.0.0, p5 2.0.0
+		w1: => p5 >=2.0.0`},
+	{name: "tilde-before-a-range", text: `
+		x@1.0.0:
+		p5@2.0.0:
+		p5@3.0.0:
+		root: x 1.0.0 => x 1.0.0, p5 ~2.0.0
+		w1: => p5 >=2.0.0`},
+}
+
+// parseScenario reads a scenario of peerScenarios.
+func parseScenario(text string) scenario {
+	sc := scenario{}
+	list := func(s string) (deps, peers [][2]string, optional []string) {
+		for _, d := range strings.FieldsFunc(s, func(r rune) bool { return r == ',' || r == ';' }) {
+			name, rng, ok := strings.Cut(strings.TrimSpace(d), " ")
+			if !ok {
+				continue
+			}
+			name, peer := strings.CutPrefix(name, "^")
+			if n, ok := strings.CutSuffix(name, "?"); ok {
+				name, optional = n, append(optional, n)
+			}
+			if peer {
+				peers = append(peers, [2]string{name, rng})
+			} else {
+				deps = append(deps, [2]string{name, rng})
+			}
+		}
+		return deps, peers, optional
+	}
+	manifest := func(head, s string) string {
+		deps, peers, _ := list(s)
+		data, _ := jsonMarshal(ordered{{"dependencies", pairsObj(deps)}, {"peerDependencies", pairsObj(peers)}})
+		return "{" + head + "," + string(data[1:])
+	}
+	for _, line := range strings.Split(strings.TrimSpace(text), "\n") {
+		head, body, _ := strings.Cut(strings.TrimSpace(line), ":")
+		if name, ok := strings.CutPrefix(head, "latest "); ok {
+			i := slices.IndexFunc(sc.registry, func(p fakePackage) bool { return p.name == name })
+			sc.registry[i].latest = map[int]string{0: strings.TrimSpace(body)}
+			continue
+		}
+		if name, version, ok := strings.Cut(head, "@"); ok {
+			f := fakeVersion{}
+			if f.v, ok = strings.CutSuffix(version, "+"); ok {
+				f.stage = 1
+			}
+			f.deps, f.peer, f.peerOptional = list(body)
+			i := slices.IndexFunc(sc.registry, func(p fakePackage) bool { return p.name == name })
+			if i < 0 {
+				i = len(sc.registry)
+				sc.registry = append(sc.registry, fakePackage{name: name})
+			}
+			sc.registry[i].versions = append(sc.registry[i].versions, f)
+			continue
+		}
+		before, after, edited := strings.Cut(body, "=>")
+		if !edited {
+			after = before
+		}
+		if head == "root" {
+			name := `"name":"app"`
+			if strings.Contains(text, "\tw") {
+				name = `"name":"root","workspaces":["packages/*"]`
+			}
+			sc.pkg, sc.after = manifest(name, before), manifest(name, after)
+			continue
+		}
+		if sc.workspaces == nil {
+			sc.workspaces, sc.afterWorkspace = map[string]string{}, map[string]string{}
+		}
+		name := fmt.Sprintf(`"name":%q,"version":"1.0.0"`, head)
+		sc.workspaces["packages/"+head], sc.afterWorkspace["packages/"+head] = manifest(name, before), manifest(name, after)
+	}
+	return sc
+}

@@ -1,0 +1,27 @@
+{
+  "lockfileVersion": 2,
+  "configVersion": 1,
+  "workspaces": {
+    "": {
+      "name": "root",
+      "dependencies": {
+        "p5": "2.0.0",
+        "x": "1.0.0",
+      },
+    },
+    "packages/w1": {
+      "name": "w1",
+      "version": "1.0.0",
+      "dependencies": {
+        "p5": ">=2.0.0",
+      },
+    },
+  },
+  "packages": {
+    "p5": ["p5@2.0.0", "http://registry.test/p5/-/p5-2.0.0.tgz", {}, "sha512-K4X94Ln/gxflozEKVTKGmXBiS+7wB3jtWp4u22HpSnWF2PKfbbL1UW/UZ2BCn0ks4njhNbcGU/9L77Xf6wKM+Q=="],
+
+    "w1": ["w1@workspace:packages/w1"],
+
+    "x": ["x@1.0.0", "http://registry.test/x/-/x-1.0.0.tgz", {}, "sha512-25JoNW+CIZc1x2LkPSJTKYdqOpSXHzFY9MTvJmOi3LDIwscDDYih/cNAd4euEzVpJw3kGHISXrO6YbYGW5gcCQ=="],
+  }
+}
