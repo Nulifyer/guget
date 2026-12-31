@@ -51,5 +51,19 @@ export function findSession(target: SessionTarget): vscode.Terminal | undefined 
     const at = Array.isArray(shellArgs) ? shellArgs.indexOf("--select") : -1;
     return at >= 0 && samePath(shellArgs![at + 1], target.project);
   });
-  return found.filter(terminal => terminal.creationOptions.name === sessionName(target)).at(-1) ?? found.at(-1);
+  const named = found.filter(terminal => terminal.creationOptions.name === sessionName(target));
+  if (!target.project) {
+    // A project can have the folder's name, and its session the folder's tab name.
+    const whole = named.filter(terminal => !selects(terminal));
+    if (whole.length > 0) {
+      return whole.at(-1);
+    }
+  }
+  return named.at(-1) ?? found.at(-1);
+}
+
+// Reports whether the session was opened with --select.
+function selects(terminal: vscode.Terminal): boolean {
+  const { shellArgs } = terminal.creationOptions as vscode.TerminalOptions;
+  return Array.isArray(shellArgs) && shellArgs.includes("--select");
 }

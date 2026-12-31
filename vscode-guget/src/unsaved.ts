@@ -17,9 +17,12 @@ const SKIP = "Open Without Saving";
 export async function offerToSave(folder: string): Promise<boolean> {
   const ids = enabledEcosystems() ?? Object.keys(FALLBACK_MANIFESTS);
   const globs = ids.flatMap(id => [...(FALLBACK_MANIFESTS[id] ?? []), ...(id === "nuget" ? NUGET_SHARED : [])]);
+  // MSBuild also reads the shared files in the folders above.
+  const above = (file: string) => ids.includes("nuget") && matchesAny(path.basename(file), NUGET_SHARED) &&
+    containingFolder([path.dirname(file)], folder) !== undefined;
   const unsaved = vscode.workspace.textDocuments.filter(document =>
     document.isDirty && document.uri.scheme === "file" &&
-    containingFolder([folder], document.uri.fsPath) !== undefined &&
+    (containingFolder([folder], document.uri.fsPath) !== undefined || above(document.uri.fsPath)) &&
     matchesAny(path.basename(document.uri.fsPath), globs));
   if (unsaved.length === 0) {
     return true;

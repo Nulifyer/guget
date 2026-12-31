@@ -795,6 +795,17 @@ test("the only project and a workspace file share the folder's session", async (
   assert.deepEqual(go.terminals.map(t => [t.name, t.shown]), [[`guget: ${path.basename(work)}`, 2]]);
 });
 
+test("a project named as its folder does not take the folder's session", async () => {
+  const base = path.basename(work);
+  const project = `src/${base}/${base}.csproj`;
+  const s = workspaceSession({ "App.slnx": "", [project]: "<Project/>", "src/Web/Web.csproj": "<Project/>" }, [project, "src/Web/Web.csproj"]);
+  await s.activate();
+  await s.commands.get("guget.manage")();
+  await s.commands.get("guget.manageProject")({ fsPath: inWork(project) });
+  await s.commands.get("guget.manage")();
+  assert.deepEqual(s.terminals.map(t => [t.name, t.shown]), [[`guget: ${base}`, 2], [`guget: ${base}`, 1]]);
+});
+
 // An open editor of the file, which saves unless told otherwise.
 const editor = (file, { dirty = true, saves = true, scheme = "file" } = {}) => ({
   uri: { scheme, fsPath: file }, isDirty: dirty, saved: 0,
@@ -816,6 +827,21 @@ test("unsaved manifests are offered for saving before guget opens", async () => 
     assert.deepEqual(documents.map(d => d.saved), [saved, saved], String(choice));
     assert.equal(s.terminals.length, opened, String(choice));
   }
+});
+
+test("an unsaved shared NuGet file above the folder is offered too", async () => {
+  const s = workspaceSession(twoApps, twoAppProjects);
+  await s.activate();
+  const parent = path.dirname(work);
+  const shared = editor(path.join(parent, "Directory.Packages.props"));
+  const others = [editor(path.join(parent, "package.json")), editor(path.join(parent, "other", "Directory.Build.props"))];
+  s.vscode.workspace.textDocuments = [shared, ...others];
+  let asked;
+  s.setAnswer((_kind, message) => { asked = message; return "Save and Open"; });
+  await s.commands.get("guget.manage")();
+  assert.match(asked, /Directory\.Packages\.props has unsaved changes\.$/);
+  assert.deepEqual([shared, ...others].map(d => d.saved), [1, 0, 0]);
+  assert.equal(s.terminals.length, 1);
 });
 
 test("a manifest that cannot be saved keeps guget closed", async () => {
