@@ -1,0 +1,1 @@
+Update-Package jQuery -Version 3.7.1 -FileConflictAction Overwrite

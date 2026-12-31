@@ -1,0 +1,2 @@
+Uninstall-Package Microsoft.AspNet.Razor
+Uninstall-Package Microsoft.AspNet.WebPages
