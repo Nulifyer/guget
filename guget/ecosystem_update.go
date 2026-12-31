@@ -82,7 +82,8 @@ type ecoUpdate struct {
 	// changes are the manifest edits makeChanges planned, each as its own
 	// step made it (filePlan.step), for what is said of them; writes are
 	// the bytes to write. changeRefs[i] is the declaration changes[i]
-	// writes, to changeVersions[i].
+	// writes, to changeVersions[i], which is "" for what a tool rewrites with
+	// its lockfile (settle).
 	changes        []edit.Change
 	changeRefs     []ecoRef
 	changeVersions []string
@@ -818,7 +819,11 @@ func (up *ecoUpdate) writeLocks(ctx context.Context, locks []*lockPlan) error {
 		for _, e := range entries {
 			moves = append(moves, e.moves...)
 		}
-		change, held, rebuilt, left, err := writeLockfile(ctx, plan.writer, plan.lockfile, up.writes(), moves)
+		change, held, rebuilt, left, err := writeLockfile(ctx, plan.writer, plan.lockfile, up.writes(), moves, func(settled edit.Change) error {
+			own, err := up.files.settle(settled)
+			up.addSettled(entries[0].ref, own)
+			return err
+		})
 		if err != nil {
 			return err
 		}
@@ -873,6 +878,14 @@ func (up *ecoUpdate) writeLocks(ctx context.Context, locks []*lockPlan) error {
 		}
 	}
 	return nil
+}
+
+// addSettled adds to up's changes own, which a tool rewrites with the lockfile
+// that the edit of ref moves.
+func (up *ecoUpdate) addSettled(ref ecoRef, own []edit.Change) {
+	for _, change := range own {
+		up.changes, up.changeRefs, up.changeVersions = append(up.changes, change), append(up.changeRefs, ref), append(up.changeVersions, "")
+	}
 }
 
 // saidIn reports whether held, the notes of the adapter that wrote the
@@ -962,12 +975,14 @@ func (e lockEntry) lockedAt(lockfile string, change edit.Change) (version, note 
 // line that names the old entries writer rebuilt (ecosystem.NoteRebuilt),
 // which the log has already. left, when not empty, says why
 // the lockfile is left to restore instead: the adapter does not write it, a
-// registry did not answer, or the tool would refuse the tree too. Only an
-// ended ctx is an error.
-func writeLockfile(ctx context.Context, writer ecosystem.LockWriter, lockfile string, changes []edit.Change, moves []ecosystem.LockMove) (change edit.Change, held []string, rebuilt, left string, err error) {
+// registry did not answer, or the tool would refuse the tree too. settle takes
+// the manifest the tool rewrites with a lockfile that is written
+// (ecosystem.SettleManifest). Only an ended ctx, or settle's, is an error.
+func writeLockfile(ctx context.Context, writer ecosystem.LockWriter, lockfile string, changes []edit.Change, moves []ecosystem.LockMove, settle func(edit.Change) error) (change edit.Change, held []string, rebuilt, left string, err error) {
 	ctx, sp := timing.Start(ctx, timing.Lockfile, "write", lockfile)
 	defer sp.End()
-	change, held, ok, why, err := writer.WriteLock(ecosystem.WithRebuilt(ctx, &rebuilt), lockfile, changes, moves)
+	var settled edit.Change
+	change, held, ok, why, err := writer.WriteLock(ecosystem.WithSettled(ecosystem.WithRebuilt(ctx, &rebuilt), &settled), lockfile, changes, moves)
 	if err != nil && ctx.Err() != nil {
 		return edit.Change{}, nil, "", "", err
 	}
@@ -975,7 +990,10 @@ func writeLockfile(ctx context.Context, writer ecosystem.LockWriter, lockfile st
 		ok, why = false, err.Error()
 	}
 	if ok {
-		return change, held, rebuilt, "", nil
+		if settled.Path != "" {
+			err = settle(settled)
+		}
+		return change, held, rebuilt, "", err
 	}
 	left = filepath.Base(lockfile) + " is left to restore"
 	if why = strings.TrimPrefix(why, filepath.Base(lockfile)+": "); why != "" {
@@ -986,7 +1004,8 @@ func writeLockfile(ctx context.Context, writer ecosystem.LockWriter, lockfile st
 }
 
 // raisedRows are the plan rows of the declarations change raises besides
-// name's (ecosystem.Raiser): an update version row each, raised by name.
+// name's (ecosystem.Raiser): an update version row each, raised by name, or
+// an add or a remove one.
 func raisedRows(adapter ecosystem.Adapter, change edit.Change, name string) []nuget.PlanRow {
 	raiser, ok := adapter.(ecosystem.Raiser)
 	if !ok || change.ReadOnly {
@@ -998,19 +1017,58 @@ func raisedRows(adapter ecosystem.Adapter, change edit.Change, name string) []nu
 		if r.Added {
 			op = "add reference"
 		}
+		if r.Dropped {
+			op = removeOperation
+		}
 		rows = append(rows, nuget.PlanRow{Operation: op, Package: r.Name, Version: r.Version, Path: change.Path, RaisedBy: name})
 	}
 	return rows
 }
 
+// lastingRows are rows, those of one adapter's edits, less what a later edit of
+// the same file undoes: a declaration one step adds or moves and the tool's
+// own rewrite of the file drops (filePlan.settle). wholes are the changes of
+// the files from disk to their end.
+func lastingRows(adapter ecosystem.Adapter, rows []nuget.PlanRow, wholes []edit.Change) []nuget.PlanRow {
+	raiser, ok := adapter.(ecosystem.Raiser)
+	if !ok {
+		return rows
+	}
+	type declaration struct{ path, name string }
+	files, ends := map[string]bool{}, map[declaration]ecosystem.Raise{}
+	for _, whole := range wholes {
+		if whole.ReadOnly {
+			continue
+		}
+		files[whole.Path] = true
+		for _, r := range raiser.Raised(whole, "") {
+			ends[declaration{whole.Path, r.Name}] = r
+		}
+	}
+	return slices.DeleteFunc(rows, func(row nuget.PlanRow) bool {
+		end, changed := ends[declaration{row.Path, row.Package}]
+		switch {
+		case !files[row.Path]:
+			return false
+		case !changed:
+			return row.RaisedBy != "" || row.Operation == removeOperation
+		}
+		return end.Dropped != (row.Operation == removeOperation)
+	})
+}
+
 // raisesNote is the status's word for what changes raise or add besides
 // name's: "raises golang.org/x/net to v0.30.0; adds golang.org/x/image
-// v0.45.0", or "".
+// v0.45.0; drops golang.org/x/sys", or "".
 func raisesNote(adapter ecosystem.Adapter, changes []edit.Change, name string) string {
-	var raised, added []string
+	var raised, added, dropped []string
 	for _, change := range changes {
 		for _, row := range raisedRows(adapter, change, name) {
-			if row.Operation == "add reference" {
+			if row.Operation == removeOperation {
+				if !slices.Contains(dropped, row.Package) {
+					dropped = append(dropped, row.Package)
+				}
+			} else if row.Operation == "add reference" {
 				if part := row.Package + " " + row.Version; !slices.Contains(added, part) {
 					added = append(added, part)
 				}
@@ -1019,6 +1077,19 @@ func raisesNote(adapter ecosystem.Adapter, changes []edit.Change, name string) s
 			}
 		}
 	}
+	// What one step adds or raises and the rewrite of the file drops.
+	added = slices.DeleteFunc(added, func(part string) bool {
+		name, _, _ := strings.Cut(part, " ")
+		at := slices.Index(dropped, name)
+		if at >= 0 {
+			dropped = slices.Delete(dropped, at, at+1)
+		}
+		return at >= 0
+	})
+	raised = slices.DeleteFunc(raised, func(part string) bool {
+		name, _, _ := strings.Cut(part, " ")
+		return slices.Contains(dropped, name)
+	})
 	// The status line names two at most; the plan lists every one.
 	short := func(parts []string) string {
 		if len(parts) <= 2 {
@@ -1032,6 +1103,9 @@ func raisesNote(adapter ecosystem.Adapter, changes []edit.Change, name string) s
 	}
 	if len(added) > 0 {
 		notes = append(notes, "adds "+short(added))
+	}
+	if len(dropped) > 0 {
+		notes = append(notes, "drops "+short(dropped))
 	}
 	return strings.Join(notes, "; ")
 }

@@ -244,7 +244,11 @@ func (r *cliRuntime) planEcoUpdateCommand(ctx context.Context, inv *cliInvocatio
 	if latest && len(up.edited)+len(up.pins) == 0 && up.skipped > 0 {
 		warnings = append(warnings, withheldNotes(refs)...)
 	}
-	doc.Changes, doc.Skipped = append(doc.Changes, updateRows(up, packageID)...), up.skipped+len(up.pins)
+	rows := updateRows(up, packageID)
+	if len(up.changeRefs) > 0 {
+		rows = lastingRows(up.changeRefs[0].project.adapter, rows, up.writes())
+	}
+	doc.Changes, doc.Skipped = append(doc.Changes, rows...), up.skipped+len(up.pins)
 	pending := pendingChanges{}
 	touched := up.touched(projects, pending.add)
 	r.emitNotes(doc, linkedNotes(packageID, up.linked, up.capped))
@@ -449,6 +453,9 @@ func updateRows(up ecoUpdate, packageID string) []nuget.PlanRow {
 		}
 		dep := up.changeRefs[i].project.project.Dependencies[up.changeRefs[i].index]
 		refs, versions := up.writtenWith(up.changeRefs[i], up.changeVersions[i])
+		if up.changeVersions[i] == "" {
+			refs = nil // what a tool rewrites with its lockfile (settle)
+		}
 		for k, ref := range refs {
 			if up.keeps(i, ref, versions[k]) {
 				continue
@@ -469,6 +476,9 @@ func updateRows(up ecoUpdate, packageID string) []nuget.PlanRow {
 			}
 		}
 		for _, raised := range raisedRows(up.changeRefs[i].project.adapter, change, dep.Name) {
+			if up.changeVersions[i] == "" && (up.deferLocks || raised.Package == dep.Name) {
+				raised.RaisedBy = "" // the lockfile's, of several updates, or its own
+			}
 			if !slices.Contains(rows, raised) {
 				rows = append(rows, raised)
 			}

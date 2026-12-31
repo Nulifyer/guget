@@ -217,7 +217,10 @@ func (m *App) fixChanges(f *transitiveFix) []fixChange {
 			continue
 		}
 		line := fixChange{operation: strings.TrimPrefix(c.Operation, "fix: "), move: c.Package + " " + c.Version, path: m.relativePath(c.Path)}
-		if c.from != "" {
+		switch {
+		case c.Operation == removeOperation:
+			line.move = c.Package
+		case c.from != "":
 			line.move = c.Package + " " + c.from + " → " + c.Version
 		}
 		if c.major {

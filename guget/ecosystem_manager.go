@@ -105,7 +105,17 @@ func (c *ecoChangePlan) writeLocks(ctx context.Context, name, version string) er
 		if version != "" && slices.Contains(c.touched, p) {
 			moves = []ecosystem.LockMove{{Name: name, Version: version}}
 		}
-		change, _, rebuilt, left, err := writeLockfile(ctx, writer, lockfile, c.files.pending, moves)
+		change, _, rebuilt, left, err := writeLockfile(ctx, writer, lockfile, c.files.pending, moves, func(settled edit.Change) error {
+			own, err := c.files.settle(settled)
+			for _, change := range own {
+				for _, row := range raisedRows(p.adapter, change, name) {
+					if row.Package != name && !slices.Contains(c.rows, row) {
+						c.rows = append(c.rows, row)
+					}
+				}
+			}
+			return err
+		})
 		if err != nil {
 			return err
 		}
@@ -128,6 +138,7 @@ func (c *ecoChangePlan) writeLocks(ctx context.Context, name, version string) er
 			c.rows = append(c.rows, nuget.PlanRow{Operation: lockfileMoveOperation, Package: name, Version: version, Path: lockfile})
 		}
 	}
+	c.rows = lastingRows(targets[0].adapter, c.rows, c.files.pending)
 	return nil
 }
 
@@ -150,7 +161,11 @@ func (c *ecoChangePlan) addTo(p *ecoProject, planned func(pending []edit.Change)
 			op, at = addRow(p, own, change, version)
 		}
 		c.rows = append(c.rows, nuget.PlanRow{Operation: op, Package: name, Version: at, Path: change.Path})
-		c.rows = append(c.rows, raisedRows(p.adapter, change, name)...)
+		for _, row := range raisedRows(p.adapter, change, name) {
+			if row.Package != name { // the row above has a removal of name
+				c.rows = append(c.rows, row)
+			}
+		}
 	}
 	if !slices.Contains(c.touched, p) {
 		c.touched = append(c.touched, p)
@@ -160,6 +175,7 @@ func (c *ecoChangePlan) addTo(p *ecoProject, planned func(pending []edit.Change)
 
 const (
 	addOperation        = "add reference"
+	removeOperation     = "remove reference"
 	addCentralOperation = "add central version"
 )
 
@@ -583,7 +599,7 @@ func planEcoRemove(ctx context.Context, refs []ecoRef, sharers []*ecoProject) (e
 		dep := ref.project.project.Dependencies[ref.index]
 		err = plan.addTo(ref.project, func(pending []edit.Change) ([]edit.Change, error) {
 			return pm.RemoveDependency(ctx, pending, ref.project.project, ref.index)
-		}, "remove reference", dep.Name, "")
+		}, removeOperation, dep.Name, "")
 		if err != nil {
 			plan.refuse(ref.project, err, err.Error())
 		}

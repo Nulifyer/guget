@@ -220,10 +220,18 @@ func writtenRows(up ecoUpdate, name string, transactions []batchTransaction) []n
 			}
 		}
 	}
-	return slices.DeleteFunc(updateRows(rows, name), func(row nuget.PlanRow) bool {
+	written := slices.DeleteFunc(updateRows(rows, name), func(row nuget.PlanRow) bool {
 		end := ends[[2]string{row.Path, row.Package}]
 		return end != "" && end != row.Version
 	})
+	if len(up.changeRefs) == 0 {
+		return written
+	}
+	var wholes []edit.Change
+	for _, t := range transactions {
+		wholes = append(wholes, t.changes...)
+	}
+	return lastingRows(up.changeRefs[0].project.adapter, written, wholes)
 }
 
 // noteLockfiles notes the old entries a batch rebuilt in the lockfiles, warns

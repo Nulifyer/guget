@@ -126,6 +126,12 @@ func (f *filePlan) plan(planned func(pending []edit.Change) ([]edit.Change, erro
 	return own, nil
 }
 
+// settle puts settled, a file as a tool rewrites it with its lockfile, in
+// place of the steps' edits of it, and returns what it changes besides them.
+func (f *filePlan) settle(settled edit.Change) ([]edit.Change, error) {
+	return f.plan(func([]edit.Change) ([]edit.Change, error) { return []edit.Change{settled}, nil })
+}
+
 // readAhead tells the adapters that can read ahead (ecosystem.AheadReader)
 // every move the updates make in each project, before the first is planned. A
 // project's only move has none to be read beside.

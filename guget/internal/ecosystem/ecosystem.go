@@ -611,8 +611,29 @@ type LockWriter interface {
 	// again, for one): the update then keeps to Commands and the next
 	// restore, and why says what was left to the tool. A writer that
 	// rebuilt old entries past its ordinary resolution names them with
-	// NoteRebuilt.
+	// NoteRebuilt, and one whose tool rewrites the manifest with the
+	// lockfile hands that over with SettleManifest.
 	WriteLock(ctx context.Context, lockfile string, changes []edit.Change, moves []LockMove) (change edit.Change, held []string, ok bool, why string, err error)
+}
+
+type settledKey struct{}
+
+// WithSettled marks ctx for a WriteLock whose caller also writes the
+// manifest SettleManifest hands over, which goes to into.
+func WithSettled(ctx context.Context, into *edit.Change) context.Context {
+	return context.WithValue(ctx, settledKey{}, into)
+}
+
+// SettleManifest hands the caller of WriteLock the edited manifest as the tool
+// leaves it once it has resolved the lockfile (go mod tidy's go.mod): change
+// goes from the file on disk to that, in place of the edit. It is false when
+// the caller takes none, and the writer then leaves the lockfile.
+func SettleManifest(ctx context.Context, change edit.Change) bool {
+	into, ok := ctx.Value(settledKey{}).(*edit.Change)
+	if ok {
+		*into = change
+	}
+	return ok
 }
 
 type rebuiltKey struct{}
@@ -646,19 +667,20 @@ type SectionMover interface {
 	Moved(change edit.Change, name string) bool
 }
 
-// Raiser is an Adapter whose edit of one package can raise or add other
+// Raiser is an Adapter whose edit of one package can raise, add or drop other
 // declarations in the same change, as go get raises the requirements a new
 // version needs. The plan lists each one.
 type Raiser interface {
-	// Raised are the declarations change raises or adds besides name's.
+	// Raised are the declarations change raises or adds besides name's, and
+	// those it drops.
 	Raised(change edit.Change, name string) []Raise
 }
 
-// Raise is a declaration an edit raises, or with Added adds, with another
-// package's.
+// Raise is a declaration an edit raises, or with Added adds, or with Dropped
+// drops, with another package's.
 type Raise struct {
-	Name, Version string
-	Added         bool
+	Name, Version  string
+	Added, Dropped bool
 }
 
 // JointUpdater is an Adapter that can write several declarations of one

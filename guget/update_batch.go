@@ -323,7 +323,21 @@ func writeUpdateBatch(ctx context.Context, updates []ecoUpdate, projects []*ecoP
 					}
 				}
 			}
-			change, held, rebuilt, left, err := writeLockfile(ctx, writer, lockfile, manifests, moves)
+			change, held, rebuilt, left, err := writeLockfile(ctx, writer, lockfile, manifests, moves, func(settled edit.Change) error {
+				own, err := groupFiles.settle(settled)
+				if err != nil {
+					return err
+				}
+				for _, changes := range [][]edit.Change{manifests, merged} {
+					for i, c := range changes {
+						if !c.ReadOnly && c.Path == own[0].Path {
+							changes[i] = groupFiles.writes(own)[0]
+						}
+					}
+				}
+				ups[users[0].item].addSettled(users[0].plan.entries[0].ref, own)
+				return nil
+			})
 			if err != nil {
 				stopped = err // the context ended
 				break
