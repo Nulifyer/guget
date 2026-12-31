@@ -42,6 +42,14 @@ var realProjects = []realProject{
 		"down": {"@typescript-eslint/eslint-plugin": "5.40.0"},
 		"add":  {"eslint-plugin-vue": "^9.0.0"},
 	}},
+	{"mui-pinned", map[string]string{"@mui/material": "5.0.0", "@emotion/react": "11.4.1", "@emotion/styled": "11.3.0", "react": "17.0.2", "react-dom": "17.0.2"}, map[string]map[string]string{
+		"bulk": {"@mui/material": "9.6.0", "@emotion/react": "11.14.0", "@emotion/styled": "11.14.1", "react": "19.3.1", "react-dom": "19.3.1"},
+		"next": {"@mui/material": "^6.0.0-beta.1", "react": "^19.0.0-rc.1", "react-dom": "^19.0.0-rc.1"},
+	}},
+	{"eslint-pinned", map[string]string{"eslint": "8.40.0", "typescript": "5.0.2", "@typescript-eslint/parser": "6.0.0", "@typescript-eslint/eslint-plugin": "6.0.0"}, map[string]map[string]string{
+		"bulk": {"eslint": "10.17.0", "typescript": "6.0.3", "@typescript-eslint/parser": "8.79.0", "@typescript-eslint/eslint-plugin": "8.79.0"},
+		"next": {"eslint": "^9.0.0-rc.0", "@typescript-eslint/parser": "^8.0.0-alpha.1", "@typescript-eslint/eslint-plugin": "^8.0.0-alpha.1"},
+	}},
 	{"vue", map[string]string{"vue": "3.3.0", "vue-router": "4.2.0", "pinia": "2.1.0"}, map[string]map[string]string{
 		"one":  {"vue": "^3.4.0"},
 		"bulk": {"vue": "^3.5.0", "vue-router": "^4.4.0", "pinia": "^2.2.0"},
@@ -166,7 +174,7 @@ one() {
     fi
   done
 }
-if [ -n "$1" ]; then one $1; else cd /w; ls -d */ | tr -d /  | xargs -n1 -P6 sh /w/run.sh; fi
+if [ -n "$1" ]; then one $1; else cd /w; ls -d */ | tr -d /  | xargs -r -n1 -P2 sh /w/run.sh; fi
 `
 
 // TestRealProjectsMatchBun compares the builder with real bun on projects of

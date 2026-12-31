@@ -14,6 +14,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"sort"
 	"strconv"
@@ -184,6 +185,82 @@ func randomScenario(seed int64) scenario {
 	return sc
 }
 
+var randomDep = regexp.MustCompile(`"(p\d)":"([^"]*)"`)
+
+// randomPrerelease is randomScenario with some versions made pre-releases,
+// some unions that start with an exact version, and some latest tags below
+// the highest version.
+func randomPrerelease(seed int64) scenario {
+	sc := randomScenario(seed)
+	r := rand.New(rand.NewSource(-1 - seed))
+	renames := []map[string]string{
+		{"2.0.0": "2.0.0-b.1", "2.1.0": "2.0.0-b.2", "3.0.0": "2.0.0"},
+		{"2.0.0": "2.0.0-b.1", "2.1.0": "2.0.0-b.2", "3.0.0": "3.0.0-b.1"},
+		{"3.0.0": "3.0.0-rc.1"},
+		{"1.0.0": "1.0.0-b.1", "1.1.0": "1.0.0-b.2", "2.0.0": "1.0.0"},
+		{},
+	}
+	exact := r.Float64() < 0.4
+	version := regexp.MustCompile(`\d\.\d\.\d`)
+	names := map[string]map[string]string{}
+	for i := range sc.registry {
+		names[sc.registry[i].name] = renames[r.Intn(len(renames))]
+	}
+	as := func(name, rng string) string {
+		if exact && strings.Contains(rng, "||") {
+			rng = rng[1:]
+		}
+		return version.ReplaceAllStringFunc(rng, func(v string) string {
+			if to, ok := names[name][v]; ok {
+				return to
+			}
+			return v
+		})
+	}
+	for i := range sc.registry {
+		p := &sc.registry[i]
+		for k := range p.versions {
+			f := &p.versions[k]
+			f.v = as(p.name, f.v)
+			for _, list := range [][][2]string{f.deps, f.peer} {
+				for j := range list {
+					list[j][1] = as(list[j][0], list[j][1])
+				}
+			}
+		}
+		if r.Float64() < 0.3 {
+			var at []string
+			for _, f := range p.versions {
+				if f.stage == 0 {
+					at = append(at, f.v)
+				}
+			}
+			p.latest = map[int]string{0: at[r.Intn(len(at))]}
+		}
+	}
+	text := func(s string) string {
+		return randomDep.ReplaceAllStringFunc(s, func(s string) string {
+			m := randomDep.FindStringSubmatch(s)
+			return fmt.Sprintf("%q:%q", m[1], as(m[1], m[2]))
+		})
+	}
+	sc.name, sc.pkg, sc.after = "pre-"+sc.name, text(sc.pkg), text(sc.after)
+	for _, m := range []map[string]string{sc.workspaces, sc.afterWorkspace} {
+		for k := range m {
+			m[k] = text(m[k])
+		}
+	}
+	return sc
+}
+
+// randomCase is the project of a seed, by GUGET_ORACLE_RANDOM_KIND.
+func randomCase(seed int64) scenario {
+	if os.Getenv("GUGET_ORACLE_RANDOM_KIND") == "pre" {
+		return randomPrerelease(seed)
+	}
+	return randomScenario(seed)
+}
+
 // randomScript installs each case in a container: stage 0, then stage 1
 // three times, each with other delays in the registry's answers. bun 1.3
 // waits forever on some of them.
@@ -204,12 +281,13 @@ one() {
   BUN_CONFIG_REGISTRY=$BASE$c/1/ timeout 8 bun install --lockfile-only --frozen-lockfile --no-progress > log 2>&1 || cp log /out/$c/frozen; }
   rm -rf $d /tmp/cache/$c
 }
-if [ -n "$1" ]; then one "$1"; else ls /cases | xargs -n1 -P8 sh /script/run.sh; fi
+if [ -n "$1" ]; then one "$1"; else ls /cases | xargs -r -n1 -P2 sh /script/run.sh; fi
 `
 
 // TestRandomMatchesBun compares the builder with real bun on random
 // projects. GUGET_ORACLE_RANDOM is FROM-TO, the seeds; GUGET_ORACLE_RANDOM_DIR
 // keeps what bun wrote, so that a second run asks bun only for new seeds.
+// GUGET_ORACLE_RANDOM_KIND=pre adds pre-releases. It needs its own folder.
 func TestRandomMatchesBun(t *testing.T) {
 	from, to, ok := strings.Cut(os.Getenv("GUGET_ORACLE_RANDOM"), "-")
 	if !ok {
@@ -236,7 +314,7 @@ func installRandom(t *testing.T, image, out string, lo, hi int64) {
 	for seed := lo; seed < hi; seed++ {
 		id := strconv.FormatInt(seed, 10)
 		if _, err := os.Stat(filepath.Join(out, id)); err != nil {
-			cases[id] = randomScenario(seed)
+			cases[id] = randomCase(seed)
 		}
 	}
 	installCases(t, image, out, cases)
@@ -321,7 +399,7 @@ func compareRandom(t *testing.T, tag, out string, lo, hi int64) {
 			counts["stage 0 failed"]++
 			continue
 		}
-		sc := randomScenario(seed)
+		sc := randomCase(seed)
 		if sc.pkg == sc.after && maps.Equal(sc.workspaces, sc.afterWorkspace) {
 			counts["no edit"]++
 			continue
