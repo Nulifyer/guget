@@ -17,6 +17,8 @@ import (
 	"sort"
 	"strings"
 	"sync"
+
+	"github.com/nulifyer/guget/internal/ecosystem/npm/npmsemver"
 )
 
 // ErrUnsupported marks a change the writer does not write as pnpm would;
@@ -64,6 +66,16 @@ type Input struct {
 	// StrictPeers is set when pnpm's install fails over a peer that a
 	// package outside its range provides (strictPeerDependencies).
 	StrictPeers bool
+}
+
+// since reports whether release or a later one of major writes the
+// lockfile, or one of major the project does not pin exactly.
+func (in Input) since(major int, release string) bool {
+	if in.Major != major {
+		return false
+	}
+	v, ok := parseVersion(in.Version)
+	return !ok || int(v.Major) != major || npmsemver.Compare(v, npmsemver.MustParse(release)) >= 0
 }
 
 // Override is one overrides entry: a selector ("name", "parent>name")
@@ -337,7 +349,7 @@ func build(ctx context.Context, reg Registry, in Input) (*Result, error) {
 	}
 	// The builder works on the lockfile without its peers; the peer pass
 	// resolves them again at the end, as pnpm does.
-	unpeered, peers, err := selfCheckPeers(lf)
+	unpeered, peers, err := selfCheckPeers(lf, in.Major)
 	if err != nil {
 		return nil, err
 	}

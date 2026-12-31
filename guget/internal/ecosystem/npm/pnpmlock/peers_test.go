@@ -4,6 +4,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -24,7 +25,8 @@ func checkPeersOf(t *testing.T, path string) error {
 		// The peer pass works on the layout of pnpm 10.
 		sortImporters(lf, rootOrder)
 	}
-	_, _, err = selfCheckPeers(lf)
+	major, _ := strconv.Atoi(strings.TrimPrefix(filepath.Ext(strings.TrimSuffix(path, ".yaml")), "."))
+	_, _, err = selfCheckPeers(lf, major)
 	return err
 }
 

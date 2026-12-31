@@ -142,3 +142,34 @@ func init() {
 		},
 	)
 }
+
+func init() {
+	// x's peer is an exact version, and v brings a higher one, which pnpm
+	// takes before 10.30.2.
+	exact := scenario{
+		name: "peer-missing-exact",
+		registry: []fakePackage{
+			pkg("v", ver("1.1.0", "g", "^1.0.0")),
+			pkg("x", fakeVersion{v: "1.1.0", peer: map[string]string{"g": "1.0.0"}}),
+			pkg("g", ver("1.0.0"), ver("1.2.0")),
+		},
+		files: map[string]string{"package.json": app("")},
+		after: map[string]string{"package.json": app(`"v":"~1.1.0","x":"~1.1.0"`)},
+	}
+	older := exact
+	older.name, older.majors, older.pnpm = "peer-missing-exact-10.30.1", []int{10}, "10.30.1"
+	scenarios = append(scenarios, exact, older,
+		scenario{
+			// c names x as an optional peer in a narrower range than a's:
+			// pnpm before 12 looks for a version both allow.
+			name: "peer-missing-optional-narrows",
+			registry: []fakePackage{
+				pkg("a", fakeVersion{v: "1.1.0", deps: map[string]string{"c": "~1.1.0"}, peer: map[string]string{"x": ">=1.0.0"}}),
+				pkg("c", fakeVersion{v: "1.1.0", peer: map[string]string{"x": "~1.1.0"}, peerOptional: []string{"x"}}),
+				pkg("x", ver("1.1.0"), ver("2.0.0")),
+			},
+			files: map[string]string{"package.json": app("")},
+			after: map[string]string{"package.json": app(`"a":"~1.1.0"`)},
+		},
+	)
+}

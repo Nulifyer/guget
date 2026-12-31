@@ -695,8 +695,10 @@ restore when:
 - the lockfile read does not come out of Guget's peer resolution as it is,
   or has patched or linked snapshots;
 - pnpm would install a missing peer that a project also names or that two
-  packages ask for in ranges with no version in common, or pick an optional
-  peer again because its versions or ranges changed;
+  packages ask for in ranges with no version in common;
+- pnpm may pick an optional peer again, because its versions or ranges
+  changed, the package that required it is gone, or a package below a project
+  brings a version of its own;
 - `strictPeerDependencies` is on and the edit leaves a package with a peer
   outside its range, because `pnpm install` fails then. A version you pick with
   `v` or `--version` is written under pnpm 9 to 11, because `pnpm add` only

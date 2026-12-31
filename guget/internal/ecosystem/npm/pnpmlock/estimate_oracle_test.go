@@ -21,6 +21,8 @@ func TestEstimateMatchesPnpm(t *testing.T) {
 		"stale-locked-above-what-a-new-package-brings/1[12]/outdated": "since pnpm 11 a version resolved above a new package wins over a locked one",
 		"stale-dependency-of-what-moves/*/outdated":                   "pnpm drops the old dependencies of what moves out of its range",
 		"random-04/*/outdated":                                        "which of pnpm's fetches returns first decides",
+		"peer-missing-exact*/*/outdated":                              "the estimate takes the required version, and pnpm before 10.30.2 a higher one",
+		"peer-missing-optional-narrows/*/outdated":                    "the estimate does not narrow a required peer by an optional one",
 		"compat-*/*/*":                                                compat,
 	})
 }
