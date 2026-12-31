@@ -34,7 +34,7 @@ func (a *Adapter) UpdateVersion(ctx context.Context, pending []edit.Change, proj
 }
 
 // editVersion is UpdateVersion's manifest edit. A requirement of a go.mod
-// that pending already raised to version or past it stays there: another
+// that pending already raised past version stays there: another
 // module needs it, and the highest required version is the one Go selects.
 // dry is goGetEdit's.
 func (a *Adapter) editVersion(ctx context.Context, pending []edit.Change, project ecosystem.Project, index int, version string, dry *drySteps) (edit.Change, error) {
@@ -91,7 +91,7 @@ func (a *Adapter) editVersion(ctx context.Context, pending []edit.Change, projec
 		}
 		for _, r := range f.Require {
 			if r.Mod.Path == name && r.Indirect == (dep.Kind == KindIndirect) {
-				if raised && len(lines) == nth && r.Mod.Version != dep.Spec && cmpVersion(r.Mod.Version, version) >= 0 {
+				if raised && len(lines) == nth && r.Mod.Version != dep.Spec && cmpVersion(r.Mod.Version, version) > 0 {
 					return edit.NewChange(owner, disk, before)
 				}
 				lines = append(lines, r.Syntax)

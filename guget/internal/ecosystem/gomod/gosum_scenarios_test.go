@@ -211,6 +211,19 @@ func sumUniverse() map[string]map[string]map[string]string {
 		"example.com/w": {
 			"v1.0.0": {"go.mod": gomodFile("example.com/w", "1.21", "example.com/lo v1.1.0"), "w.go": goFile("w")},
 		},
+		// k v1.1.0 needs g v1.1.0, whose root package imports z, which needs
+		// c v1.1.0. k imports only g/s.
+		"example.com/g": {
+			"v1.0.0": {"go.mod": gomodFile("example.com/g", "1.21"), "g.go": goFile("g"), "s/s.go": goFile("s")},
+			"v1.1.0": {"go.mod": gomodFile("example.com/g", "1.21", "example.com/z v1.0.0"), "g.go": goFile("g", "example.com/z"), "s/s.go": goFile("s")},
+		},
+		"example.com/k": {
+			"v1.0.0": {"go.mod": gomodFile("example.com/k", "1.21"), "k.go": goFile("k")},
+			"v1.1.0": {"go.mod": gomodFile("example.com/k", "1.21", "example.com/g v1.1.0"), "k.go": goFile("k", "example.com/g/s")},
+		},
+		"example.com/z": {
+			"v1.0.0": {"go.mod": gomodFile("example.com/z", "1.21", "example.com/c v1.1.0"), "z.go": goFile("z")},
+		},
 		"example.com/d": {
 			"v1.0.0": {"go.mod": gomodFile("example.com/d", "1.21"), "d.go": goFile("d")},
 			"v1.1.0": {"go.mod": gomodFile("example.com/d", "1.21", "example.com/c v1.0.0"), "d.go": goFile("d", "example.com/c")},
@@ -561,6 +574,14 @@ var sumScenarios = []sumScenario{
 		later:   map[string]string{"c.go": ""},
 		edit:    bumps("example.com/a", "v1.4.0", "example.com/p", "v1.1.0"),
 		goget:   "example.com/a@v1.4.0 example.com/p@v1.1.0",
+	},
+	{
+		// The first edit raises g to the version the second asks for: go get
+		// of g still loads what it imports, and raises c.
+		name:    "already-raised",
+		project: map[string]string{"go.mod": gomodFile("example.com/m", "1.22", "example.com/c v1.0.0", "example.com/g v1.0.0", "example.com/k v1.0.0"), "main.go": goFile("main", "example.com/c", "example.com/g/s", "example.com/k")},
+		edit:    bumps("example.com/k", "v1.1.0", "example.com/g", "v1.1.0"),
+		goget:   "example.com/k@v1.1.0 example.com/g@v1.1.0",
 	},
 	{
 		name:    "tidy-unpruned-adds",
