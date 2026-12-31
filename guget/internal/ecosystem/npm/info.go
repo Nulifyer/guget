@@ -46,6 +46,9 @@ func (a *Adapter) projectInputs(project ecosystem.Project, dir, lockDir string) 
 		add(filepath.Join(lockDir, candidate.name))
 	}
 	add(filepath.Join(lockDir, "package.json"), filepath.Join(lockDir, "pnpm-workspace.yaml"))
+	if project.Tool == "deno" {
+		add(filepath.Join(lockDir, "deno.json"), filepath.Join(lockDir, "deno.jsonc"))
+	}
 	if project.Tool == "pnpm" {
 		// The hooks pnpm loads to resolve, which the detail names.
 		add(filepath.Join(lockDir, ".pnpmfile.cjs"), filepath.Join(lockDir, ".pnpmfile.mjs"))

@@ -92,7 +92,8 @@ func (s denoSpan) none() bool {
 	return e.set && e.exclusive && e.v.major == 0 && e.v.minor == 0 && e.v.patch == 0
 }
 
-func (s denoSpan) allows(v denoVersion) bool {
+// holds reports whether v is between the span's ends, a pre-release too.
+func (s denoSpan) holds(v denoVersion) bool {
 	if s.start.set {
 		if c := v.compare(s.start.v); c < 0 || c == 0 && s.start.exclusive {
 			return false
@@ -102,6 +103,13 @@ func (s denoSpan) allows(v denoVersion) bool {
 		if c := v.compare(s.end.v); c > 0 || c == 0 && s.end.exclusive {
 			return false
 		}
+	}
+	return true
+}
+
+func (s denoSpan) allows(v denoVersion) bool {
+	if !s.holds(v) {
+		return false
 	}
 	if len(v.pre) == 0 {
 		return true
@@ -202,6 +210,43 @@ type denoReq struct {
 	tag   string // a dist-tag, else ""
 	spans []denoSpan
 	key   string // the same for two that deno takes as equal
+}
+
+// compareDenoReqs is the order deno puts two ranges of a package from
+// deno.json in: tags, then the higher start, then the lower end.
+func compareDenoReqs(a, b *denoReq) int {
+	if a.tag != "" || b.tag != "" {
+		return strings.Compare(b.tag, a.tag)
+	}
+	kind := func(a, b denoBound) int {
+		switch {
+		case a.exclusive == b.exclusive:
+			return 0
+		case a.exclusive:
+			return -1
+		}
+		return 1
+	}
+	bound := func(a, b denoBound, by func() int) int {
+		switch {
+		case a.set && b.set:
+			return by()
+		case a.set:
+			return -1
+		case b.set:
+			return 1
+		}
+		return 0
+	}
+	for i := range min(len(a.spans), len(b.spans)) {
+		x, y := a.spans[i], b.spans[i]
+		c := bound(x.start, y.start, func() int { return cmp.Or(y.start.v.compare(x.start.v), kind(x.start, y.start)) })
+		c = cmp.Or(c, bound(x.end, y.end, func() int { return cmp.Or(x.end.v.compare(y.end.v), kind(y.end, x.end)) }))
+		if c != 0 {
+			return c
+		}
+	}
+	return cmp.Compare(len(a.spans), len(b.spans))
 }
 
 func (r *denoReq) allows(v denoVersion) bool {

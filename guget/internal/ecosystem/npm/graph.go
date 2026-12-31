@@ -879,6 +879,12 @@ func denoGraph(data []byte, lockDir string) (*lockReader, error) {
 	}
 	lock := &denoLock{specifiers: doc.Specifiers}
 	members, _ := workspaceManifests(lockDir)
+	_, others := denoWorkspace(lockDir)
+	for _, path := range others {
+		if m, err := readManifest(path); err == nil && m.Name != "" {
+			members[m.Name] = m
+		}
+	}
 	declared := func(name, spec string) (graphChild, bool) {
 		if members[name] != nil {
 			return graphChild{loc: "workspace:" + name, spec: spec, name: name}, true

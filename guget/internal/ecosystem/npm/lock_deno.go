@@ -5,9 +5,7 @@ import (
 	"cmp"
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
-	"io/fs"
 	"maps"
 	"path/filepath"
 	"regexp"
@@ -81,48 +79,27 @@ func buildDenoLock(ctx context.Context, a *Adapter, lockfile string, read func(s
 			return nil, nil, refuse("deno.lock has %s", k)
 		}
 	}
-	ws := lock.Obj("workspace")
-	var configDeps []string // deno.json's, as deno.lock has them
-	if ws != nil {
-		for _, k := range ws.Keys() {
-			switch k {
-			case "packageJson":
-				for _, k := range ws.Obj(k).Keys() {
-					if k != "dependencies" {
-						return nil, nil, refuse("deno.lock has workspace packageJson %s", k)
-					}
-				}
-			case "dependencies":
-				configDeps = lockStrings(ws.Get(k))
-			default:
-				return nil, nil, refuse("deno.lock has workspace %s", k)
-			}
-		}
+	lists, err := denoLists(lock.Obj("workspace"))
+	if err != nil {
+		return nil, nil, err
 	}
 	dir := filepath.Dir(lockfile)
-	if err := denoConfigMatches(dir, read, configDeps); err != nil {
+	folders, err := denoFolders(dir, read)
+	if err != nil {
+		return nil, nil, err
+	}
+	if err := denoListsMatch(dir, lists, folders); err != nil {
 		return nil, nil, err
 	}
 	extra, err := denoExtras(lock)
 	if err != nil {
 		return nil, nil, err
 	}
-	pkgPath := filepath.Join(dir, "package.json")
-	pkgData, err := read(pkgPath)
-	if err != nil {
-		return nil, nil, err
-	}
-	m, err := parseManifest(pkgPath, pkgData)
-	if err != nil {
-		return nil, nil, err
-	}
-	var raw map[string]json.RawMessage
-	if err := json.Unmarshal(pkgData, &raw); err != nil {
-		return nil, nil, err
-	}
-	for _, field := range []string{"workspaces", "optionalDependencies", "peerDependencies", "overrides", "resolutions"} {
-		if _, ok := raw[field]; ok {
-			return nil, nil, refuse("package.json has %s", field)
+	for _, f := range folders {
+		for _, field := range []string{"overrides", "resolutions"} {
+			if _, ok := f.raw[field]; ok {
+				return nil, nil, refuse("%s has %s", f.name("package.json"), field)
+			}
 		}
 	}
 	for _, mv := range moves {
@@ -131,60 +108,101 @@ func buildDenoLock(ctx context.Context, a *Adapter, lockfile string, read func(s
 		}
 	}
 	all := lockPinsOf(dir, moves)
-	pins, picks := all.any, all.picked[""]
+	pins := all.any
 
-	// The root's requirements, as deno writes them.
+	// The projects' requirements, as deno writes them, in the order deno
+	// takes them: by folder, deno.json's first, then package.json's by name.
+	// One a workspace member meets is listed, and not looked up.
 	type rootReq struct {
 		name, rng, pin string
-		dep            string // the first package.json name for it
 		pick           string // the version the user picked, which rng allows
-		extra          bool   // from deno.json, a jsr package or the code
 	}
 	roots := map[string]rootReq{}
-	var order []string // as deno takes them
-	for _, section := range []string{"dependencies", "devDependencies"} {
-		for _, dep := range m.order[section] {
-			spec, ok := parseYarnSpec(dep, m.sections[section][dep])
+	var order []string
+	now := map[string]*denoList{}
+	for _, f := range folders {
+		list := &denoList{config: f.config}
+		now[f.rel] = list
+		type want struct {
+			req  *denoReq
+			key  string
+			root rootReq
+		}
+		var wants []want
+		for _, i := range f.imports {
+			req, ok := parseDenoReq(i.rng)
 			if !ok {
-				return nil, nil, refuse("%s@%s is not from the registry", dep, m.sections[section][dep])
+				return nil, nil, refuse("guget does not know how deno writes %q", i.rng)
 			}
+			if !denoLinks(folders, i.name, req, nil) {
+				wants = append(wants, want{req: req, key: i.key, root: rootReq{name: i.name, rng: i.rng}})
+			}
+		}
+		slices.SortStableFunc(wants, func(a, b want) int {
+			return cmp.Or(cmp.Compare(a.root.name, b.root.name), compareDenoReqs(a.req, b.req))
+		})
+		declared, err := f.declared(folders[0])
+		if err != nil {
+			return nil, nil, err
+		}
+		for _, d := range declared {
+			spec := d.spec
 			norm, ok := denoRange(spec.rng)
-			if !ok {
+			req, read := parseDenoReq(spec.rng)
+			if !ok || !read {
 				return nil, nil, refuse("guget does not know how deno writes %q", spec.rng)
 			}
-			req := "npm:" + spec.name + "@" + norm
-			pick := picks[dep]
+			key := "npm:" + spec.name + "@" + norm
+			if !slices.Contains(list.pkg, key) {
+				list.pkg = append(list.pkg, key)
+			}
+			if denoLinks(folders, spec.name, req, f) {
+				continue
+			}
+			pick := all.picked[f.rel][d.name]
 			if pick != "" && !satisfiesRange(spec.rng, pick) {
 				pick = ""
 			}
-			if prev, ok := roots[req]; ok {
-				if prev.pin == "" {
-					prev.pin = pins[dep]
-				}
-				if prev.pick == "" {
-					prev.pick = pick
-				}
-				prev.dep = min(prev.dep, dep)
-				roots[req] = prev
+			wants = append(wants, want{key: key, root: rootReq{name: spec.name, rng: spec.rng, pin: pins[d.name], pick: pick}})
+		}
+		slices.Sort(list.pkg)
+		for _, w := range wants {
+			prev, ok := roots[w.key]
+			if !ok {
+				order = append(order, w.key)
+				roots[w.key] = w.root
 				continue
 			}
-			order = append(order, req)
-			roots[req] = rootReq{name: spec.name, rng: spec.rng, dep: dep, pin: pins[dep], pick: pick}
+			if prev.pick != "" && w.root.pick != "" && prev.pick != w.root.pick {
+				return nil, nil, refuse("%s is picked at two versions", prev.name)
+			}
+			prev.pin, prev.pick = cmp.Or(prev.pin, w.root.pin), cmp.Or(prev.pick, w.root.pick)
+			roots[w.key] = prev
 		}
 	}
 
-	pkgReqs := slices.Sorted(maps.Keys(roots))
-	slices.SortStableFunc(order, func(a, b string) int { return cmp.Compare(roots[a].dep, roots[b].dep) })
 	specs := lock.Obj("specifiers")
 
-	// A requirement package.json no longer has unlocks the version it had,
+	// A requirement no project has any more unlocks the version it had,
 	// and with it every requirement locked to that version: deno resolves
 	// those again.
-	removed := map[string]bool{}
-	for _, req := range lockStrings(ws.Obj("packageJson").Get("dependencies")) {
-		if _, ok := roots[req]; !ok && !slices.Contains(configDeps, req) {
-			removed[req] = true
+	removed, listed := map[string]bool{}, map[string]bool{}
+	for _, l := range now {
+		for _, req := range slices.Concat(l.config, l.pkg) {
+			listed[req] = true
 		}
+	}
+	same := true
+	for rel, l := range lists {
+		for _, req := range slices.Concat(l.config, l.pkg) {
+			if !listed[req] {
+				removed[req] = true
+			}
+		}
+		same = same && now[rel] != nil && slices.Equal(l.pkg, now[rel].pkg)
+	}
+	for rel, l := range now {
+		same = same && (lists[rel] != nil || l.empty())
 	}
 	// So does one locked at another version than the one picked for it.
 	repicked := false
@@ -219,7 +237,7 @@ func buildDenoLock(ctx context.Context, a *Adapter, lockfile string, read func(s
 		if _, err := npmsemver.ParseRangeLoose(rng); err != nil {
 			return nil, nil, refuse("guget does not read %s in deno.lock", req)
 		}
-		roots[req] = rootReq{name: name, rng: rng, extra: true}
+		roots[req] = rootReq{name: name, rng: rng}
 	}
 
 	// The lockfile's packages, by id.
@@ -263,7 +281,7 @@ func buildDenoLock(ctx context.Context, a *Adapter, lockfile string, read func(s
 		p.alike = strings.Join(alike, "\n")
 	}
 
-	if !repicked && slices.Equal(pkgReqs, lockStrings(ws.Obj("packageJson").Get("dependencies"))) {
+	if !repicked && same {
 		// What deno resolves is as it was.
 		return data, nil, nil
 	}
@@ -400,7 +418,7 @@ func buildDenoLock(ctx context.Context, a *Adapter, lockfile string, read func(s
 	}
 	slices.Sort(rebuilt)
 	ecosystem.NoteRebuilt(ctx, lockfile, rebuilt)
-	text, err := denoStringify(resolved, final, pkgReqs, configDeps, extra)
+	text, err := denoStringify(resolved, final, now, extra)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -410,8 +428,82 @@ func buildDenoLock(ctx context.Context, a *Adapter, lockfile string, read func(s
 	return []byte(text), held, nil
 }
 
+// denoList is what deno.lock's workspace section has of a folder: what its
+// deno.json asks for, and its package.json.
+type denoList struct{ config, pkg []string }
+
+func (l *denoList) empty() bool { return len(l.config) == 0 && len(l.pkg) == 0 }
+
+// denoLists reads deno.lock's workspace section, by folder ("" for the
+// root).
+func denoLists(ws *arbor.Object) (map[string]*denoList, error) {
+	lists := map[string]*denoList{"": {}}
+	var read func(rel string, o *arbor.Object) error
+	read = func(rel string, o *arbor.Object) error {
+		l := &denoList{}
+		lists[rel] = l
+		for _, k := range o.Keys() {
+			switch {
+			case k == "dependencies":
+				l.config = lockStrings(o.Get(k))
+			case k == "packageJson":
+				for _, k := range o.Obj(k).Keys() {
+					if k != "dependencies" {
+						return refuse("deno.lock has workspace packageJson %s", k)
+					}
+				}
+				l.pkg = lockStrings(o.Obj(k).Get("dependencies"))
+			case k == "members" && rel == "":
+				members := o.Obj(k)
+				for _, m := range members.Keys() {
+					if err := read(m, members.Obj(m)); err != nil {
+						return err
+					}
+				}
+			default:
+				return refuse("deno.lock has workspace %s", k)
+			}
+		}
+		return nil
+	}
+	if ws == nil {
+		return lists, nil
+	}
+	return lists, read("", ws)
+}
+
+// denoListsMatch checks that deno.lock has the workspace's members and what
+// each deno.json asks for, so an install changes nothing but what the
+// package.json files ask for.
+func denoListsMatch(dir string, lists map[string]*denoList, folders []*denoFolder) error {
+	stale := refuse("deno.lock does not match deno.json")
+	has := map[string]bool{}
+	for _, f := range folders {
+		has[f.rel] = true
+		l := lists[f.rel]
+		if l != nil {
+			if !slices.Equal(f.config, l.config) {
+				return stale
+			}
+			continue
+		}
+		// A member with nothing to install is not in deno.lock, and neither
+		// is a new one.
+		if len(f.config) > 0 {
+			return stale
+		}
+	}
+	for rel := range lists {
+		at := filepath.Join(dir, filepath.FromSlash(rel))
+		if !has[rel] && slices.ContainsFunc([]string{"deno.json", "deno.jsonc", "package.json"}, func(f string) bool { return fileExists(filepath.Join(at, f)) }) {
+			return refuse("deno.lock has the workspace member %s, which guget does not find", rel)
+		}
+	}
+	return nil
+}
+
 // denoStringify writes deno.lock version 5 as deno does.
-func denoStringify(specifiers map[string]string, pkgs map[string]*denoPackage, pkgReqs, configDeps []string, extra *denoExtra) (string, error) {
+func denoStringify(specifiers map[string]string, pkgs map[string]*denoPackage, lists map[string]*denoList, extra *denoExtra) (string, error) {
 	var b strings.Builder
 	b.WriteString("{\n  \"version\": \"5\"")
 	specNames := map[string]int{}
@@ -504,12 +596,25 @@ func denoStringify(specifiers map[string]string, pkgs map[string]*denoPackage, p
 		b.WriteString("\n" + indent + "]")
 		return b.String()
 	}
-	var ws []string
-	if len(configDeps) > 0 {
-		ws = append(ws, "    \"dependencies\": "+list("    ", configDeps))
+	fields := func(indent string, l *denoList) []string {
+		var out []string
+		if l != nil && len(l.config) > 0 {
+			out = append(out, indent+"\"dependencies\": "+list(indent, l.config))
+		}
+		if l != nil && len(l.pkg) > 0 {
+			out = append(out, indent+"\"packageJson\": {\n"+indent+"  \"dependencies\": "+list(indent+"  ", l.pkg)+"\n"+indent+"}")
+		}
+		return out
 	}
-	if len(pkgReqs) > 0 {
-		ws = append(ws, "    \"packageJson\": {\n      \"dependencies\": "+list("      ", pkgReqs)+"\n    }")
+	ws := fields("    ", lists[""])
+	var members []string
+	for _, rel := range slices.Sorted(maps.Keys(lists)) {
+		if rel != "" && !lists[rel].empty() {
+			members = append(members, "      "+jsonString(rel)+": {\n"+strings.Join(fields("        ", lists[rel]), ",\n")+"\n      }")
+		}
+	}
+	if len(members) > 0 {
+		ws = append(ws, "    \"members\": {\n"+strings.Join(members, ",\n")+"\n    }")
 	}
 	if len(ws) > 0 {
 		b.WriteString(",\n  \"workspace\": {\n" + strings.Join(ws, ",\n") + "\n  }")
@@ -610,64 +715,6 @@ func denoExtras(lock *arbor.Object) (*denoExtra, error) {
 		*m.keys, *m.vals = keys, vals
 	}
 	return x, nil
-}
-
-// denoConfigKeys are the deno.json fields that change what deno resolves
-// or where it locks it; guget leaves such a project to deno.
-var denoConfigKeys = []string{"workspace", "links", "patch", "scopes", "lock", "importMap"}
-
-// denoConfigMatches checks that deno.json's imports are what deno.lock
-// has as the workspace's dependencies, so an install changes nothing but
-// what package.json asks for.
-func denoConfigMatches(dir string, read func(string) ([]byte, error), locked []string) error {
-	var deps []string
-	found := false
-	for _, name := range []string{"deno.json", "deno.jsonc"} {
-		data, err := read(filepath.Join(dir, name))
-		if errors.Is(err, fs.ErrNotExist) {
-			continue
-		}
-		if err != nil {
-			return err
-		}
-		if found {
-			return refuse("deno.json and deno.jsonc")
-		}
-		found = true
-		var cfg map[string]json.RawMessage
-		if err := json.Unmarshal(stripJSONCTrailingCommas(stripJSONComments(data)), &cfg); err != nil {
-			return fmt.Errorf("%s: %w", name, err)
-		}
-		for _, k := range denoConfigKeys {
-			if _, ok := cfg[k]; ok {
-				return refuse("%s has %s", name, k)
-			}
-		}
-		var imports map[string]any
-		if raw, ok := cfg["imports"]; ok {
-			if err := json.Unmarshal(raw, &imports); err != nil {
-				return fmt.Errorf("%s: imports: %w", name, err)
-			}
-		}
-		for _, v := range imports {
-			target, ok := v.(string)
-			if !ok {
-				return fmt.Errorf("%s: imports: %v is not a string", name, v)
-			}
-			req, ok, err := denoImportReq(target)
-			if err != nil {
-				return err
-			}
-			if ok && !slices.Contains(deps, req) {
-				deps = append(deps, req)
-			}
-		}
-	}
-	slices.Sort(deps)
-	if !slices.Equal(deps, locked) {
-		return refuse("deno.lock does not match deno.json")
-	}
-	return nil
 }
 
 // denoImportRange is the versions deno reads in an import: one partial

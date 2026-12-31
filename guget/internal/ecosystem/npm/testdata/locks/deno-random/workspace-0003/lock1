@@ -1,0 +1,132 @@
+{
+  "version": "5",
+  "specifiers": {
+    "npm:ap@^1.2.0": "1.2.0",
+    "npm:dp@1.2": "1.2.0_cp@2.0.0_ip@2.1.0",
+    "npm:ep@2": "2.0.0_@s+fp@1.2.1_cp@2.0.0_ip@2.1.0",
+    "npm:gp@1": "1.0.0_@s+fp@1.2.1_cp@2.0.0_ip@2.1.0",
+    "npm:hp@1": "1.2.1",
+    "npm:hp@^1.2.0": "1.2.1",
+    "npm:hp@^1.2.1": "1.2.1",
+    "npm:ip@2.1.0": "2.1.0",
+    "npm:ip@^2.1.0": "2.1.0"
+  },
+  "npm": {
+    "@s/fp@1.2.1_cp@2.0.0_ip@2.1.0": {
+      "integrity": "sha512-EG2jQ0H/GnKn+WUUVvb0jPUIXM94lBBJJk8cySjPkYnPQ4R3ODe+e4aSqQs7HOCPOZ8WOXMFe2VVWYYSyswRsg==",
+      "dependencies": [
+        "hp"
+      ],
+      "optionalDependencies": [
+        "ep@1.0.0_cp@2.0.0_ip@2.1.0"
+      ],
+      "tarball": "http://registry.test/@s/fp/-/fp-1.2.1.tgz"
+    },
+    "ap@1.2.0": {
+      "integrity": "sha512-2ebrNDBxQJUVK4PZOWWi5iDBJr5owc8n/OKd4MJEHW4P8gOrM8Rd2kQnnPGWbXQhbwL/bxUrQjGzZ34henKxHw==",
+      "tarball": "http://registry.test/ap/-/ap-1.2.0.tgz"
+    },
+    "bp@1.2.1": {
+      "integrity": "sha512-pfvuQP3jrq98XJ1M+db4fEfSxCuz3w1rj3qBCcV/Rst5ugqVDZ/wu/J/skHqfI1fRf2fUpHBXr1VQ9i4GGxRjw==",
+      "tarball": "http://registry.test/bp/-/bp-1.2.1.tgz"
+    },
+    "cp@2.0.0": {
+      "integrity": "sha512-RP+an7Bg/K7lszd5USK6JsMMftx5AP/VliyFQAh+8L9vQWPN8rgJwH3FrJK/ai/mTANHXna1GovOzzvRstLD7A==",
+      "dependencies": [
+        "ap"
+      ],
+      "tarball": "http://registry.test/cp/-/cp-2.0.0.tgz"
+    },
+    "dp@1.2.0_cp@2.0.0_ip@2.1.0": {
+      "integrity": "sha512-GWw0G2QZBlR584HaLvhj+yqBe7BhUzT9wfMubpy+HIiAzSOUEfuTefWXRVXmyihpvypBRvrxodQTliOZBUNBKw==",
+      "dependencies": [
+        "@s/fp",
+        "ep@1.0.0_cp@2.0.0_ip@2.1.0"
+      ],
+      "tarball": "http://registry.test/dp/-/dp-1.2.0.tgz"
+    },
+    "ep@1.0.0_cp@2.0.0_ip@2.1.0": {
+      "integrity": "sha512-KlKiFSRUxgUNjVNYa64RUSstrO8C+N7bBv/NWCxbaaRfdZ5RuBa/+vWqd72FxHvYUZRrYLag9VXMLQiQGhXF4Q==",
+      "dependencies": [
+        "cp",
+        "ip"
+      ],
+      "tarball": "http://registry.test/ep/-/ep-1.0.0.tgz"
+    },
+    "ep@2.0.0_@s+fp@1.2.1_cp@2.0.0_ip@2.1.0": {
+      "integrity": "sha512-eOmppwNNHVql75zJiB6i+9HSgyFUyJ4a/jRwnTkzhd5amWUlvBDuDQoXZ7/pq68r3ADPmdNSY7LwJ8dh0rIhJg==",
+      "dependencies": [
+        "@s/fp",
+        "gp",
+        "jp"
+      ],
+      "tarball": "http://registry.test/ep/-/ep-2.0.0.tgz"
+    },
+    "gp@1.0.0_@s+fp@1.2.1_cp@2.0.0_ip@2.1.0": {
+      "integrity": "sha512-SrcHi8N4y/Oy9VeYDZw6fKLRxY3WBy4bkObkuj48aQiGwsVpaQ8NIbpvpnjkVJUEaBlrUFZ/SCx4IHN/izCWow==",
+      "dependencies": [
+        "ep@2.0.0_@s+fp@1.2.1_cp@2.0.0_ip@2.1.0"
+      ],
+      "tarball": "http://registry.test/gp/-/gp-1.0.0.tgz"
+    },
+    "hp@1.2.1": {
+      "integrity": "sha512-w1p5jUf5y6D0RGArQZ2DUAbmS/6cUZKa1AlPQi1IiN82viIfNkKYU6zU5opebRSLw1O1Nh3oiQc6acOf1JvcHA==",
+      "dependencies": [
+        "ap",
+        "jp"
+      ],
+      "tarball": "http://registry.test/hp/-/hp-1.2.1.tgz"
+    },
+    "ip@2.1.0": {
+      "integrity": "sha512-pBhWX0Etm6TcU969DnFjIhe1TUo/U11IqcRO12mPJFv7IWkq/kIFQxLAQkOUJmQuOmwTPG0X7NAxCReNv/oEvQ==",
+      "tarball": "http://registry.test/ip/-/ip-2.1.0.tgz"
+    },
+    "jp@1.0.0": {
+      "integrity": "sha512-q9mhtuttJnUhCGoNFrjmgLVPEND+/96iiP7WRi9jqKdTNLbOfYwa5P2p5u4cwV4LVDpGAlkhT3YZjGQu0TI0wg==",
+      "dependencies": [
+        "bp"
+      ],
+      "tarball": "http://registry.test/jp/-/jp-1.0.0.tgz"
+    }
+  },
+  "workspace": {
+    "packageJson": {
+      "dependencies": [
+        "npm:ep@2",
+        "npm:hp@^1.2.0"
+      ]
+    },
+    "members": {
+      "w/a": {
+        "dependencies": [
+          "npm:hp@^1.2.1"
+        ],
+        "packageJson": {
+          "dependencies": [
+            "npm:gp@1",
+            "npm:ip@2.1.0"
+          ]
+        }
+      },
+      "w/a-b": {
+        "dependencies": [
+          "npm:gp@1",
+          "npm:hp@1"
+        ],
+        "packageJson": {
+          "dependencies": [
+            "npm:dp@1.2",
+            "npm:ip@^2.1.0"
+          ]
+        }
+      },
+      "w/b": {
+        "packageJson": {
+          "dependencies": [
+            "npm:ap@^1.2.0"
+          ]
+        }
+      }
+    }
+  }
+}

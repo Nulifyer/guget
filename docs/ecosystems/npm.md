@@ -62,7 +62,8 @@ The configuration files that name registries and settings are listed under
 ### Workspaces
 
 A workspace root lists its members with `workspaces` globs in
-`package.json`, or with `packages` in `pnpm-workspace.yaml`. A glob is
+`package.json`, with `packages` in `pnpm-workspace.yaml`, or, beside a
+`deno.lock`, with `workspace` in `deno.json` or `deno.jsonc`. A glob is
 relative to the root, `*` matches within one folder name, `**` matches
 across folders, and a leading `!` leaves matches out. Members share the
 root's lockfile and configuration.
@@ -620,7 +621,7 @@ the package manager would write it after the edit without installing:
 | `bun.lock` | `bun install --lockfile-only`, bun 1.3 and later 1.x |
 | `yarn.lock` (yarn 1) | `yarn install`, yarn 1.22 |
 | `yarn.lock` (yarn 4) | `yarn install --mode=update-lockfile`, for the yarn `packageManager` names, 4.1 and later 4.x |
-| `deno.lock` | `deno install`, deno 2.9, lockfile version 5, for the `npm:` packages of `package.json`; keeps jsr packages, remote modules, redirects, `deno.json` imports, and peers |
+| `deno.lock` | `deno install`, deno 2.9, lockfile version 5, for the `npm:` packages of every `package.json` in the workspace, peers included; keeps jsr packages, remote modules, redirects, and `deno.json` imports |
 
 Guget resolves the tree itself, asks the registries the project's
 configuration names, and runs no package manager. It never creates a
@@ -826,13 +827,14 @@ Guget leaves `yarn.lock` to the restore for:
 
 Guget leaves `deno.lock` to the restore when:
 
-- it is not version 5, or has workspace members or `packageJson` fields
-  other than `dependencies`;
-- `deno.json` sets `workspace`, `links`, `patch`, `scopes`, `lock`, or
-  `importMap`, its imports differ from the lock, or both `deno.json` and
-  `deno.jsonc` exist;
-- the edit makes deno resolve again an `npm:` package that `package.json`
-  does not name, or one a jsr package needs;
+- it is not version 5, or has `links` or `packageJson` fields other than
+  `dependencies`;
+- a `package.json` sets `overrides` or `resolutions`, or has a dependency
+  from git, a URL, or a directory;
+- a `deno.json` sets `links`, `patch`, `scopes`, `lock`, or `importMap`, its
+  imports differ from the lock, or both `deno.json` and `deno.jsonc` exist;
+- the edit makes deno resolve again an `npm:` package that only a jsr
+  package or the code asks for;
 - a case where deno's own resolution order decides which peers a package
   gets.
 

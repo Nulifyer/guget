@@ -77,12 +77,61 @@ var denoReals = []denoReal{
 			"one":  {"prettier-plugin-tailwindcss": "^0.6.0"},
 			"bulk": {"postcss": "^8.5.0", "autoprefixer": "^10.4.20", "@tailwindcss/forms": "^0.5.9", "prettier": "^3.4.0", "prettier-plugin-tailwindcss": "^0.6.0"},
 			"down": {"postcss": "8.4.31"}}},
+	{name: "ws-npm", // package.json's workspaces, with a root package
+		files: map[string]string{
+			"package.json":              `{"name":"root","private":true,"workspaces":["packages/*"]}`,
+			"packages/ui/package.json":  `{"name":"@w/ui","version":"1.0.0","peerDependencies":{"react":"*"}}`,
+			"packages/app/package.json": `{"name":"@w/app","version":"1.0.0","devDependencies":{"@w/ui":"workspace:*"}}`,
+		},
+		deps: map[string]string{"typescript": "~5.5.4", "eslint": "^8.57.0", "packages/ui:react": "^18.2.0", "packages/ui:@mui/material": "^5.15.0", "packages/ui:@emotion/react": "^11.11.0", "packages/ui:@emotion/styled": "^11.11.0",
+			"packages/app:react": "^18.2.0", "packages/app:react-dom": "^18.2.0", "packages/app:react-redux": "^8.1.0"},
+		edits: map[string]map[string]string{
+			"one":  {"packages/app:react-redux": "^9.1.0"},
+			"bulk": {"eslint": "^9.17.0", "packages/ui:react": "^19.0.0", "packages/ui:@mui/material": "^6.3.0", "packages/app:react": "^19.0.0", "packages/app:react-dom": "^19.0.0", "packages/app:react-redux": "^9.2.0"},
+			"down": {"packages/ui:@mui/material": "5.14.0"}}},
+	{name: "ws-deno", // deno.json's workspace alone, members with their own deno.json
+		files: map[string]string{
+			"deno.json":        `{"workspace":["./api","./web"]}`,
+			"api/package.json": `{"name":"api","version":"1.0.0"}`,
+			"web/package.json": `{"name":"web","version":"1.0.0"}`,
+			"web/deno.json":    `{"imports":{"zod":"npm:zod@^3.22.0","react":"npm:react@18"}}`,
+		},
+		deps: map[string]string{"api:express": "^4.18.0", "api:drizzle-orm": "^0.36.0", "api:postgres": "^3.4.0", "web:vite": "^5.4.0", "web:@vitejs/plugin-react": "^4.2.0", "web:react-dom": "^18.2.0"},
+		edits: map[string]map[string]string{
+			"one":  {"api:express": "^5.0.0"},
+			"bulk": {"api:express": "^5.0.0", "api:drizzle-orm": "^0.38.0", "web:vite": "^6.0.0"},
+			"down": {"web:vite": "5.2.0"}}},
+	{name: "ws-both", // a root with packages of its own, members by glob in deno.json
+		files: map[string]string{
+			"deno.json":              `{"workspace":{"members":["libs/*"]},"imports":{"lodash":"npm:lodash@^4.17.20"}}`,
+			"package.json":           `{"name":"root","private":true}`,
+			"libs/lint/package.json": `{"name":"lint","version":"1.0.0"}`,
+			"libs/view/package.json": `{"name":"view","version":"1.0.0"}`,
+			"libs/empty/deno.json":   `{}`,
+		},
+		deps: map[string]string{"vue": "^3.4.0", "typescript": "~5.5.4", "libs/lint:eslint": "^8.57.0", "libs/lint:@typescript-eslint/parser": "^7.18.0", "libs/lint:@typescript-eslint/eslint-plugin": "^7.18.0",
+			"libs/view:pinia": "^2.1.7", "libs/view:vue-router": "^4.3.0"},
+		edits: map[string]map[string]string{
+			"one":  {"typescript": "~5.7.2"},
+			"bulk": {"vue": "^3.5.13", "typescript": "~5.7.2", "libs/lint:eslint": "^9.17.0", "libs/lint:@typescript-eslint/parser": "^8.18.0", "libs/lint:@typescript-eslint/eslint-plugin": "^8.18.0", "libs/view:pinia": "^3.0.0"},
+			"down": {"libs/view:pinia": "2.1.0"}}},
+	{name: "ws-catalog", // versions from the root's catalog, and two majors side by side
+		files: map[string]string{
+			"package.json":          `{"name":"root","private":true,"workspaces":["apps/*"],"catalog":{"@tanstack/react-query":"^5.17.0"}}`,
+			"apps/old/package.json": `{"name":"old","version":"1.0.0"}`,
+			"apps/new/package.json": `{"name":"new","version":"1.0.0"}`,
+		},
+		deps: map[string]string{"apps/old:react": "^17.0.0", "apps/old:react-dom": "^17.0.0", "apps/old:@tanstack/react-query": "^4.36.0", "apps/new:react": "^18.2.0", "apps/new:react-dom": "^18.2.0", "apps/new:@tanstack/react-query": "catalog:"},
+		edits: map[string]map[string]string{
+			"one":  {"apps/old:@tanstack/react-query": "^5.17.0"},
+			"bulk": {"apps/old:react": "^18.3.0", "apps/old:react-dom": "^18.3.0", "apps/new:react": "^19.0.0", "apps/new:react-dom": "^19.0.0"},
+			"down": {"apps/new:react": "18.2.0", "apps/new:react-dom": "18.2.0"}}},
 }
 
 func (p denoReal) at(edited map[string]string) map[string]string {
 	deps := maps.Clone(p.deps)
 	maps.Copy(deps, edited)
-	folders := map[string]map[string]string{"": {}}
+	folders := map[string]map[string]string{}
 	for key, rng := range deps {
 		folder, name, ok := strings.Cut(key, ":")
 		if !ok {

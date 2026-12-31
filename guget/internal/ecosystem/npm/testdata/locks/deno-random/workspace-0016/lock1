@@ -1,0 +1,87 @@
+{
+  "version": "5",
+  "specifiers": {
+    "npm:ap@^1.2.0": "1.2.0_@s+ip@2.1.0",
+    "npm:ep@*": "1.2.0_@s+ip@2.1.0",
+    "npm:fp@^1.2.1": "1.2.1",
+    "npm:gp@3": "3.0.0"
+  },
+  "npm": {
+    "@s/ip@2.1.0": {
+      "integrity": "sha512-ZaSwwLACUqPK34UbBuFfgA9dxrFW6ALDsyyeRZbO+7t28AIoq0rHmYWMgnpU5K214ymYxY2RTN4L3anm8pwY2Q==",
+      "dependencies": [
+        "ap",
+        "fp"
+      ],
+      "tarball": "http://registry.test/@s/ip/-/ip-2.1.0.tgz"
+    },
+    "ap@1.2.0_@s+ip@2.1.0": {
+      "integrity": "sha512-6r44yLoxCgEluQJolqinzfr8dlO9ZlHoIGBBJ6CSDUtxxsoGf19CCmp899QHOtVHMRPwAGOxirYOOYWk07L+Ew==",
+      "dependencies": [
+        "cp",
+        "jp"
+      ],
+      "tarball": "http://registry.test/ap/-/ap-1.2.0.tgz"
+    },
+    "cp@1.2.1": {
+      "integrity": "sha512-mC+rpwHbfhi07W6II/fbb/emtmFw6HkcflUNYuGzsSjhmbPVhwEUMc/y4ZMIvoMl8cVShZxvg/+4zm1dJlm8yg==",
+      "tarball": "http://registry.test/cp/-/cp-1.2.1.tgz"
+    },
+    "ep@1.2.0_@s+ip@2.1.0": {
+      "integrity": "sha512-SeLNu0UPytjU9i8waiiQtk8ZcQVqq+yWFOCD6PNNksAwE0okvu3vcT0fQaL/VNzrmNQiXjPut1eJwWrI6rruMA==",
+      "dependencies": [
+        "@s/ip"
+      ],
+      "optionalPeers": [
+        "@s/ip"
+      ],
+      "tarball": "http://registry.test/ep/-/ep-1.2.0.tgz"
+    },
+    "fp@1.2.1": {
+      "integrity": "sha512-4hCUV8q9Lz+/wYeamK6vJlSkc/xG25aiemPHvsAVruyutZfUaugsNx5AfeIeUQGUju3VzSabqChPC+ndIlcG4A==",
+      "tarball": "http://registry.test/fp/-/fp-1.2.1.tgz"
+    },
+    "gp@3.0.0": {
+      "integrity": "sha512-0OQtqgFhCZt7Sq5HqejzIoad1aBq4BH8i8vhqs8jBgP6Xu5K2eTLf1HYmWKCFVdA5cGamUADYFnDaSeHDp4okA==",
+      "dependencies": [
+        "ap"
+      ],
+      "tarball": "http://registry.test/gp/-/gp-3.0.0.tgz"
+    },
+    "jp@1.0.0_@s+ip@2.1.0": {
+      "integrity": "sha512-TwtCSbbaNEk6qufzMABMaojvPkBnrG5XKOqLA4WbZin0KcPDE0Wj1qOwAE7jgBbH+Qv0MvHLWBC/KNkgmH6x+w==",
+      "dependencies": [
+        "@s/ip",
+        "gp"
+      ],
+      "tarball": "http://registry.test/jp/-/jp-1.0.0.tgz"
+    }
+  },
+  "workspace": {
+    "packageJson": {
+      "dependencies": [
+        "npm:gp@3"
+      ]
+    },
+    "members": {
+      "w/a": {
+        "packageJson": {
+          "dependencies": [
+            "npm:fp@^1.2.1",
+            "npm:m1@1"
+          ]
+        }
+      },
+      "w/a-b": {
+        "dependencies": [
+          "npm:ep@*"
+        ],
+        "packageJson": {
+          "dependencies": [
+            "npm:ap@^1.2.0"
+          ]
+        }
+      }
+    }
+  }
+}

@@ -1,0 +1,69 @@
+{
+  "version": "5",
+  "specifiers": {
+    "npm:@s/dp@2": "2.0.0_cp@1.0.0",
+    "npm:@s/dp@^1.2.1": "1.2.1_ap@2.0.0_cp@1.0.0_bp@1.0.0",
+    "npm:bp@>=1.0.0": "1.0.0_cp@1.0.0",
+    "npm:cp@1.0.0 || 1.0.0": "1.0.0"
+  },
+  "npm": {
+    "@s/dp@1.2.1_ap@2.0.0_cp@1.0.0_bp@1.0.0": {
+      "integrity": "sha512-C51Gltra6ouzFO40kwg/c13t1yncDQ+ygZAwxCA4jO7KFQRMioxGXPrtEzMjraNmxrNcH7JdnLegZPYoymt8+g==",
+      "dependencies": [
+        "ap",
+        "cp"
+      ],
+      "tarball": "http://registry.test/@s/dp/-/dp-1.2.1.tgz"
+    },
+    "@s/dp@2.0.0_cp@1.0.0": {
+      "integrity": "sha512-9IMbXn2CudIBsUgbtjl0ZQS642BKcfMAkdYHSRMt72hlDQXiq0M2aZ3braZeH0mGHvbug3gSuNiMCLS8p36RMQ==",
+      "dependencies": [
+        "ap"
+      ],
+      "optionalDependencies": [
+        "bp"
+      ],
+      "tarball": "http://registry.test/@s/dp/-/dp-2.0.0.tgz"
+    },
+    "ap@2.0.0_bp@1.0.0_cp@1.0.0": {
+      "integrity": "sha512-GYKoQr9/2jQhH0ohztAdLzDHcJttWJ3+1US2cEZUuFyVssCO4ITjDSH8PCvgl+Nv27S/QY0EJyHGFicFDbBZHw==",
+      "dependencies": [
+        "bp"
+      ],
+      "optionalPeers": [
+        "bp"
+      ],
+      "tarball": "http://registry.test/ap/-/ap-2.0.0.tgz"
+    },
+    "bp@1.0.0_cp@1.0.0": {
+      "integrity": "sha512-y7B6nlvTlowWVt/qJQ+ZD75w0lY5bqCzfjoxP7vmpD6NuqOiqsZdSawY52/2Uy/1zK7GBY+AcdgikH6AjV5T3g==",
+      "dependencies": [
+        "@s/dp@1.2.1_ap@2.0.0_cp@1.0.0_bp@1.0.0",
+        "ap"
+      ],
+      "tarball": "http://registry.test/bp/-/bp-1.0.0.tgz"
+    },
+    "cp@1.0.0": {
+      "integrity": "sha512-+1f8DD1IQZbmh0fcTjwDzxpD4RK982JfLc2Pw86Y9TamdO78iaEalBB4VCN4ImqZQqYpUutpjK4bNTsnk2oRlQ==",
+      "tarball": "http://registry.test/cp/-/cp-1.0.0.tgz"
+    }
+  },
+  "workspace": {
+    "packageJson": {
+      "dependencies": [
+        "npm:@s/dp@2",
+        "npm:bp@>=1.0.0"
+      ]
+    },
+    "members": {
+      "w/b": {
+        "packageJson": {
+          "dependencies": [
+            "npm:@s/dp@^1.2.1",
+            "npm:cp@1.0.0 || 1.0.0"
+          ]
+        }
+      }
+    }
+  }
+}

@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -75,6 +76,7 @@ type workspace struct {
 	root     *manifest // nil for a pnpm workspace without a root package.json
 	pnpm     *yamlNode // pnpm-workspace.yaml, when present
 	pnpmPath string
+	denoPath string   // the deno.json that names members, when one does
 	members  []string // member manifests, excluding the root
 	tool     string
 	lockPath string
@@ -127,8 +129,20 @@ func (a *Adapter) Load(root string, files []string) ([]ecosystem.Project, []stri
 		}
 	}
 
-	// Workspace roots, found from package.json workspaces fields and
-	// pnpm-workspace.yaml files.
+	// deno.json names members too. No walk collects it: it is looked for
+	// from each package.json up.
+	denoRoots := denoWorkspacesOf(candidates)
+	for file := range denoRoots {
+		if filepath.IsAbs(root) && !within(root, file) {
+			outer = append(outer, file)
+		}
+		if pkg := filepath.Join(filepath.Dir(file), "package.json"); fileExists(pkg) && !slices.Contains(candidates, pkg) {
+			candidates = append(candidates, pkg)
+		}
+	}
+
+	// Workspace roots, found from package.json workspaces fields,
+	// pnpm-workspace.yaml files, and deno.json files.
 	workspaces := map[string]*workspace{}
 	for _, file := range candidates {
 		m := load(file)
@@ -158,6 +172,24 @@ func (a *Adapter) Load(root string, files []string) ([]ecosystem.Project, []stri
 		ws.pnpm, ws.pnpmPath = doc, file
 		if packages := doc.get("packages"); packages != nil {
 			ws.members = expandWorkspaceGlobs(dir, packages.items)
+		}
+	}
+
+	for file, members := range denoRoots {
+		dir := filepath.Dir(file)
+		ws := workspaces[dir]
+		if ws == nil {
+			ws = &workspace{dir: dir}
+			if pkg := filepath.Join(dir, "package.json"); fileExists(pkg) {
+				ws.root = load(pkg)
+			}
+			workspaces[dir] = ws
+		}
+		ws.denoPath = file
+		for _, m := range members {
+			if !slices.Contains(ws.members, m) {
+				ws.members = append(ws.members, m)
+			}
 		}
 	}
 
@@ -228,6 +260,8 @@ func (a *Adapter) Load(root string, files []string) ([]ecosystem.Project, []stri
 			project.WorkspaceRoot = filepath.Join(ws.dir, "package.json")
 			if ws.root == nil && ws.pnpmPath != "" {
 				project.WorkspaceRoot = ws.pnpmPath
+			} else if ws.root == nil && ws.denoPath != "" {
+				project.WorkspaceRoot = ws.denoPath
 			}
 			project.Tool, project.Lockfile, lock, lockDir = ws.tool, ws.lockPath, ws.lock, ws.dir
 			if own := filepath.Join(dir, "pnpm-lock.yaml"); ws.ownLocks && fileExists(own) {

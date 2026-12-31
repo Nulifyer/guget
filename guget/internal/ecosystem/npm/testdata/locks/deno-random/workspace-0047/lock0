@@ -1,0 +1,23 @@
+{
+  "version": "5",
+  "specifiers": {
+    "npm:hp@^1.1.0": "1.2.0"
+  },
+  "npm": {
+    "hp@1.2.0": {
+      "integrity": "sha512-cv9s+Jq3BRtd1kb2Q4+xp85Xthwft8JCA03nGPcomhBE9vIXep5jQfbWAyGPqe7HtqeDRf59FfzVMvHumQKOsQ==",
+      "tarball": "http://registry.test/hp/-/hp-1.2.0.tgz"
+    }
+  },
+  "workspace": {
+    "members": {
+      "w/b": {
+        "packageJson": {
+          "dependencies": [
+            "npm:hp@^1.1.0"
+          ]
+        }
+      }
+    }
+  }
+}

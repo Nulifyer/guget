@@ -1,0 +1,81 @@
+{
+  "version": "5",
+  "specifiers": {
+    "npm:ap@3.0.0 || 1.2.0": "3.0.0",
+    "npm:bp@^1.2.1": "1.2.1_cp@2.0.0_ep@3.0.0",
+    "npm:cp@2": "2.0.0",
+    "npm:dp@1": "1.0.0"
+  },
+  "npm": {
+    "ap@3.0.0": {
+      "integrity": "sha512-V60t2UARebu4ImJIslNEwJidns34Z9ZlTwQnKXU+GQ5XPUT1X3gl0lVzPXv4WsL0PIfb0VJeyJo4ZBaz4sy0JQ==",
+      "tarball": "http://registry.test/ap/-/ap-3.0.0.tgz"
+    },
+    "bp@1.2.1_cp@2.0.0_ep@3.0.0": {
+      "integrity": "sha512-SGXr4VNe4iJRY/U0urLYZRQkUIpdoKp1tcZsJkFEO+2RVQoYFkbc9oIwmiR5YxLWB53k4lG7A84adFW9ylcKgg==",
+      "dependencies": [
+        "cp",
+        "ep"
+      ],
+      "tarball": "http://registry.test/bp/-/bp-1.2.1.tgz"
+    },
+    "cp@2.0.0": {
+      "integrity": "sha512-WBBpg+5YUl1odiQ6QlGUT/LLyh6PHJleDlKvwCDcX/WzGiybuBwH34SZ7b92p2FkZ9Q4u19ujNyj0OgaCG7AIA==",
+      "dependencies": [
+        "ap",
+        "ep"
+      ],
+      "tarball": "http://registry.test/cp/-/cp-2.0.0.tgz"
+    },
+    "dp@1.0.0": {
+      "integrity": "sha512-QjCvQlrRYfTiYMKOqT8xsE3irE/CZnkkjGtkc6qgD14KFgPvtEkUKD3KTF4Hhv5i5JhtwjymYypuURIvc3Dhdg==",
+      "dependencies": [
+        "cp"
+      ],
+      "tarball": "http://registry.test/dp/-/dp-1.0.0.tgz"
+    },
+    "ep@3.0.0_cp@2.0.0": {
+      "integrity": "sha512-tbSZCHpIdagKPL1T8M0UEY3DWlO839EsMr6Cj4BWjojZ8iZRJ+IVDmjRcT4LWoT0Viee1Y11+zzQqnXXyeI9kQ==",
+      "dependencies": [
+        "bp",
+        "cp"
+      ],
+      "optionalPeers": [
+        "cp"
+      ],
+      "tarball": "http://registry.test/ep/-/ep-3.0.0.tgz"
+    }
+  },
+  "workspace": {
+    "packageJson": {
+      "dependencies": [
+        "npm:bp@^1.2.1",
+        "npm:cp@2"
+      ]
+    },
+    "members": {
+      "w/a": {
+        "packageJson": {
+          "dependencies": [
+            "npm:cp@2",
+            "npm:dp@1"
+          ]
+        }
+      },
+      "w/a-b": {
+        "packageJson": {
+          "dependencies": [
+            "npm:dp@1"
+          ]
+        }
+      },
+      "w/b": {
+        "packageJson": {
+          "dependencies": [
+            "npm:ap@3.0.0 || 1.2.0"
+          ]
+        }
+      }
+    }
+  }
+}

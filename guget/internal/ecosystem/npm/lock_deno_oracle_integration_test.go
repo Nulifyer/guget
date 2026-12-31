@@ -36,7 +36,8 @@ func denoBatch(t *testing.T, dir, base, flags string) {
 
 // TestDenoRandomGraphs writes deno.lock for GUGET_ORACLE_RANDOM random
 // projects from GUGET_ORACLE_SEED on, and compares it with what deno
-// writes. deno install --frozen has to take guget's too. With
+// writes. deno install --frozen has to take guget's too.
+// GUGET_ORACLE_WORKSPACES makes workspaces of them. With
 // GUGET_ORACLE_RECORD the kept ones are recorded.
 func TestDenoRandomGraphs(t *testing.T) {
 	count, _ := strconv.Atoi(os.Getenv("GUGET_ORACLE_RANDOM"))
@@ -58,7 +59,9 @@ func TestDenoRandomGraphs(t *testing.T) {
 	scs := make([]lockScenario, count)
 	regs := make([]*fakeNpm, count)
 	for i := range scs {
-		scs[i] = denoRandomScenario(first + uint64(i))
+		if scs[i] = denoRandomScenario(first + uint64(i)); os.Getenv("GUGET_ORACLE_WORKSPACES") != "" {
+			scs[i] = denoRandomWorkspace(first + uint64(i))
+		}
 		regs[i] = newFakeNpm(base+scs[i].name+"/", scs[i].registry...)
 		mux.Handle("/"+scs[i].name+"/", http.StripPrefix("/"+scs[i].name, regs[i]))
 		writeScenarioFiles(t, filepath.Join(root, scs[i].name), scs[i].files)
@@ -100,9 +103,12 @@ func TestDenoRandomGraphs(t *testing.T) {
 		writeScenarioFiles(t, dir, sc.files)
 		lock := filepath.Join(dir, "deno.lock")
 		writeScenarioFiles(t, dir, map[string]string{"deno.lock": string(lock0[sc.name])})
-		change := edit.Change{Path: filepath.Join(dir, "package.json"), Before: []byte(sc.files["package.json"]), After: []byte(sc.after["package.json"])}
+		var changes []edit.Change
+		for name, text := range sc.after {
+			changes = append(changes, edit.Change{Path: filepath.Join(dir, filepath.FromSlash(name)), Before: []byte(sc.files[name]), After: []byte(text)})
+		}
 		a := New(Options{HTTP: handlerDoer{mux}, Home: t.TempDir(), Env: envMap(map[string]string{"npm_config_registry": base + sc.name + "/"})})
-		got, _, ok, why, err := a.WriteLock(context.Background(), lock, []edit.Change{change}, nil)
+		got, _, ok, why, err := a.WriteLock(context.Background(), lock, changes, nil)
 		if err != nil || !ok {
 			if err != nil {
 				why = "error: " + err.Error()
@@ -116,7 +122,8 @@ func TestDenoRandomGraphs(t *testing.T) {
 		if got.Path != "" {
 			after = string(got.After)
 		}
-		writeScenarioFiles(t, dir, map[string]string{"deno.lock": after, "package.json": sc.after["package.json"]})
+		writeScenarioFiles(t, dir, sc.after)
+		writeScenarioFiles(t, dir, map[string]string{"deno.lock": after})
 		if after != string(want) {
 			different++
 			t.Errorf("%s differs from deno:\n%s", sc.name, lockDiff(string(want), after))

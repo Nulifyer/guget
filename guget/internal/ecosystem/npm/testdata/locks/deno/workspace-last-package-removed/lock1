@@ -1,0 +1,23 @@
+{
+  "version": "5",
+  "specifiers": {
+    "npm:c@1": "1.0.0"
+  },
+  "npm": {
+    "c@1.0.0": {
+      "integrity": "sha512-1tu26Pm5h5uXfUFozY7D5Ex9UilOl5DgyFUDxBW79jmhXeLCDLRyEaxbfrz3dwwIyrgJL0/0jmmpn9i+SqTiGg==",
+      "tarball": "http://registry.test/c/-/c-1.0.0.tgz"
+    }
+  },
+  "workspace": {
+    "members": {
+      "y": {
+        "packageJson": {
+          "dependencies": [
+            "npm:c@1"
+          ]
+        }
+      }
+    }
+  }
+}

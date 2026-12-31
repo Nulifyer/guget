@@ -745,15 +745,13 @@ func denoScenarios() []lockScenario {
 		switch sc.name {
 		case "latest-tag-and-deprecated":
 			continue
-		case "workspaces":
-			sc.why = "deno.lock has workspace members"
 		case "add-takes-the-newest-over-a-locked-version":
 			// deno keeps b 1.0.0, which a needs, for the new ^1.0.0.
 			sc.held = []string{"b stays at 1.0.0: deno keeps one version where it can"}
 		}
 		out = append(out, sc)
 	}
-	for _, sc := range slices.Concat(pickedScenarios, denoProbes, denoJsrScenarios, denoNameScenarios, denoRefreshScenarios, denoRemoveProbes, denoSharedScenarios, denoPeerProbes) {
+	for _, sc := range slices.Concat(pickedScenarios, denoProbes, denoJsrScenarios, denoNameScenarios, denoRefreshScenarios, denoRemoveProbes, denoSharedScenarios, denoPeerProbes, pickedWorkspaces, memberScenarios, denoWorkspaces) {
 		switch sc.name {
 		case "jsr-npm-dependency-named-once-again":
 			// Dropping s@1.1 unlocks s 1.1.0, which @x/n's npm:s@1 had

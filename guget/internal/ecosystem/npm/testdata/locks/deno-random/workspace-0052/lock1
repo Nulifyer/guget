@@ -1,0 +1,121 @@
+{
+  "version": "5",
+  "specifiers": {
+    "npm:ap@2": "2.0.0",
+    "npm:cp@^1.2.0": "1.2.0",
+    "npm:mp@^1.2.1": "1.2.1_ap@2.0.0_ep@2.1.0_hp@1.0.0"
+  },
+  "npm": {
+    "ap@2.0.0": {
+      "integrity": "sha512-UyXA6CN1LCx8OpbKjvSNcoaGeyXbAfXbEY7bLVeFux7LMK7ZG7aDamjb1i02ox7mRcZq85bkXwO9gtuBui+d/w==",
+      "dependencies": [
+        "bp"
+      ],
+      "tarball": "http://registry.test/ap/-/ap-2.0.0.tgz"
+    },
+    "bp@1.2.0": {
+      "integrity": "sha512-Tee15JC8Vf+HqAZ6kJOXbYsWS1r1gfMD94BG3tFkVwsm3nnTPbpfHew8zPFWHziT/6kOQOJdBxwq3Sf1qrQvjA==",
+      "tarball": "http://registry.test/bp/-/bp-1.2.0.tgz"
+    },
+    "cp@1.2.0": {
+      "integrity": "sha512-IJuuobDi+/9fXlY3J/mFCdbeOKkHAVsh0sWjm/v8hg0JIO7+GImbRiBwk4M8pyugYd/1DR4fdgSrz4zhjuH5Ug==",
+      "tarball": "http://registry.test/cp/-/cp-1.2.0.tgz"
+    },
+    "dp@3.0.0": {
+      "integrity": "sha512-u1x4mzCtMlaukuc5/wtzLTCinx5rkbgIM5pMd+OKqUkdbIDpX/w1rEjGrWkjQDhrPHxV+2LrRmPQDvfzZbeumw==",
+      "tarball": "http://registry.test/dp/-/dp-3.0.0.tgz"
+    },
+    "ep@2.1.0": {
+      "integrity": "sha512-BUaAYdP+t4rP8dcdO4cLdzlt14U7xIN+9ibVtTKYQsP1y/JEyKLcE9jyi1C3mrVW+bIQRAg/Xor4GXioJ5wbxA==",
+      "tarball": "http://registry.test/ep/-/ep-2.1.0.tgz"
+    },
+    "fp@1.1.0": {
+      "integrity": "sha512-7AzkflB6o31yHZptP5TIn4N5H72N4Z4vA2sTcG8adXBgVPP8roltF7q/Ij+q+Ou78xrPIt3uEsz81MWfgcHUSQ==",
+      "dependencies": [
+        "dp"
+      ],
+      "tarball": "http://registry.test/fp/-/fp-1.1.0.tgz"
+    },
+    "gp@1.2.1_ep@2.1.0": {
+      "integrity": "sha512-3fb3vnRlnf+cyttnWtkTCaserweWiS1vETUN/qfW/u4WayAOBqT5Q6nVz1RMwTNNKa9BRurykkSuc5Ayziy95A==",
+      "dependencies": [
+        "ep"
+      ],
+      "tarball": "http://registry.test/gp/-/gp-1.2.1.tgz"
+    },
+    "gp@2.1.0_jp@1.0.0_ep@2.1.0_hp@1.0.0": {
+      "integrity": "sha512-U+0P8lUczc9XlQZXGim4opRy/0Qf3Zuzd7oQ3ajJ1Yyy4CtndTAA4alCwB4CmJO5zojgZxunSfjB8ahpnOn8aA==",
+      "dependencies": [
+        "jp",
+        "kp"
+      ],
+      "tarball": "http://registry.test/gp/-/gp-2.1.0.tgz"
+    },
+    "hp@1.0.0_ep@2.1.0": {
+      "integrity": "sha512-Bi4URAjQtbo9oy5WirYI1lFo4uxNM9ScW0ItzayQDOt/+b9ZlB8/9SnptWG7SZLjAVEO72O6RIl7QBtpc9RQKA==",
+      "dependencies": [
+        "gp@1.2.1_ep@2.1.0"
+      ],
+      "tarball": "http://registry.test/hp/-/hp-1.0.0.tgz"
+    },
+    "ip@2.0.0": {
+      "integrity": "sha512-PU5Z7ez64HSXG574hU/1vISBSYg5lNv7MoYluEy+mSppo6lLIMcSCXo0WFrg2Sfqpce8EZCXCGW5ws4vRUWj7w==",
+      "tarball": "http://registry.test/ip/-/ip-2.0.0.tgz"
+    },
+    "jp@1.0.0_ep@2.1.0_hp@1.0.0": {
+      "integrity": "sha512-V3+A/rOa8grd09rlstqGLKhPb9XH9ut2nFw1qJ3624YdV/nzHXpXrIYKIkXa9nZpAH7follgCAFwr2zC4amKsQ==",
+      "dependencies": [
+        "ep",
+        "hp"
+      ],
+      "tarball": "http://registry.test/jp/-/jp-1.0.0.tgz"
+    },
+    "kp@1.2.1_ep@2.1.0_hp@1.0.0": {
+      "integrity": "sha512-V9fbfpdZ7Bawfj7cDa0fm/bSsxrArou7pNYfAGSwov9EFROJT8aNLrBrLNWWrGL4CrZ01mE+ekpWndH4v7Z8wQ==",
+      "dependencies": [
+        "aliasfp@npm:fp@1.1.0",
+        "gp@2.1.0_jp@1.0.0_ep@2.1.0_hp@1.0.0",
+        "jp"
+      ],
+      "tarball": "http://registry.test/kp/-/kp-1.2.1.tgz"
+    },
+    "lp@1.2.0_ep@2.1.0_hp@1.0.0": {
+      "integrity": "sha512-93oQvLktkM7aQePQZpCq+RZ9c++MwCDN0fxqUBHi8d15SElIE4nliuDjhWUNh1whEiPCD8WwwxtXOckV1md16g==",
+      "dependencies": [
+        "ep",
+        "gp@2.1.0_jp@1.0.0_ep@2.1.0_hp@1.0.0",
+        "jp"
+      ],
+      "optionalPeers": [
+        "ep"
+      ],
+      "tarball": "http://registry.test/lp/-/lp-1.2.0.tgz"
+    },
+    "mp@1.2.1_ap@2.0.0_ep@2.1.0_hp@1.0.0": {
+      "integrity": "sha512-k2Fp5E+OY1rmTrk3lRM/cJMWitI1P16Sx5qFnYCTDMC1MFseX6Nyq5LittmEwASYRVEIkeEBuH4gaOlsLsTGmQ==",
+      "dependencies": [
+        "ap"
+      ],
+      "optionalDependencies": [
+        "ip",
+        "lp"
+      ],
+      "tarball": "http://registry.test/mp/-/mp-1.2.1.tgz"
+    }
+  },
+  "workspace": {
+    "dependencies": [
+      "npm:mp@^1.2.1"
+    ],
+    "members": {
+      "w/b": {
+        "packageJson": {
+          "dependencies": [
+            "npm:ap@2",
+            "npm:cp@^1.2.0"
+          ]
+        }
+      }
+    }
+  }
+}
