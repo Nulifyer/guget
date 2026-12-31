@@ -316,6 +316,9 @@ func TestPackagesConfigBindingRedirects(t *testing.T) {
 		{name: "web", listed: []string{"A.Lib", "User"}, web: true, has: "Web.config", ends: map[string]string{"Web.config": moved}},
 		{name: "library", listed: []string{"A.Lib", "User"}, has: "App.config", ends: map[string]string{"App.config": moved}},
 		{name: "no file", listed: []string{"A.Lib", "User"}, ends: map[string]string{"app.config": moved}, item: `<None Include="app.config" />`},
+		{name: "a folder with a longer version", listed: []string{"A.Lib", "User"}, setup: func(t *testing.T, root string) {
+			editText(t, filepath.Join(root, "App", "App.csproj"), `User.1.0.0\`, `User.1.0.0.0\`)
+		}, ends: map[string]string{"app.config": moved}, item: `<None Include="app.config" />`},
 		{name: "the other kind's file", listed: []string{"A.Lib", "User"}, web: true, has: "App.config", ends: map[string]string{"App.config": redirect, "web.config": moved}, item: `<Content Include="web.config" />`},
 		{name: "not needed", listed: []string{"A.Lib"}, has: "App.config", ends: map[string]string{"App.config": redirect}},
 		{name: "not needed, no file", listed: []string{"A.Lib"}},

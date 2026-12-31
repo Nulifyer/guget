@@ -268,11 +268,17 @@ func (b *bindings) read(ctx context.Context, p *msbuild.ParsedProject, file stri
 		return found
 	}
 	var listed []configRead
+	var inside string
 	if p == b.e.now {
+		// The folder of a package that file is in, by any spelling of its
+		// version, and file's path inside it.
+		parts := strings.Split(file, "/")
 		for _, entry := range b.e.state.listed {
-			if !strings.Contains(lower, "/"+strings.ToLower(entry.ID+"."+folderVersion(entry.Version))+"/") {
+			folder := slices.IndexFunc(parts[:len(parts)-1], func(name string) bool { return isFolderOf(name, entry) })
+			if folder < 0 {
 				continue
 			}
+			inside = strings.Join(parts[folder+1:], "/")
 			at := nugetversion.ParseSemVer(entry.Version)
 			listed = []configRead{{entry.ID, at, b.e.state.target}}
 			if b.e.moved == nil {
@@ -299,7 +305,11 @@ func (b *bindings) read(ctx context.Context, p *msbuild.ParsedProject, file stri
 		return []configAssembly{}
 	case errors.Is(err, fs.ErrNotExist) && listed != nil:
 		if packages, err := b.e.a.configAssets(ctx, b.e.scope, listed); err == nil {
-			return in(packages)
+			for _, a := range packages[0].assemblies {
+				if _, path, _ := strings.Cut(a.file, "/"); strings.EqualFold(path, inside) {
+					return []configAssembly{a}
+				}
+			}
 		}
 	}
 	return nil
