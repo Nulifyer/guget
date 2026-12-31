@@ -1694,6 +1694,10 @@ func (b *builder) carryHoists(out *Node, first *peerResult) (hoisted map[string]
 	for _, k := range []string{"importers", "catalogs", "overrides"} {
 		idle = idle && equalNodes(out.Get(k), b.peers.unpeered.Get(k))
 	}
+	// Where pnpm does not look in the lockfile, an optional peer goes once
+	// nothing else brings it.
+	tiers, picks := b.in.optionalTiers()
+	stays := idle || !picks || tiers.locked
 	hoisted, open = map[string]map[string][2]string{}, map[string][]string{}
 	for _, p := range first.projects {
 		was := b.peers.hoisted[p.id]
@@ -1773,7 +1777,7 @@ func (b *builder) carryHoists(out *Node, first *peerResult) (hoisted map[string]
 			switch {
 			case required && (same || b.picksOptional()):
 				// It takes the required one.
-			case had && same && !(fromRoot(name) && hoisted["."][name][0] != was[name][0]) && !shared(name):
+			case had && same && stays && !(fromRoot(name) && hoisted["."][name][0] != was[name][0]) && !shared(name):
 				keep(name)
 			case !required && b.picksOptional():
 				open[p.id] = append(open[p.id], name)

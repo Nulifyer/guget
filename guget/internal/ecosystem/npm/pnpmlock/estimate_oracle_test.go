@@ -48,6 +48,7 @@ func TestEstimateMatchesPnpm(t *testing.T) {
 		"peercycle-ws-two*/*/outdated":                                "the estimate gives a member the root's package with the root's peers",
 		"depcycle-*/*/outdated":                                       "the estimate keeps the locked version pnpm 11 moves below a moved package",
 		"pick-*/*/outdated":                                           "the estimate gives an optional peer the highest version other packages have, and not the one an outdated lockfile has",
+		"pick-root-only*/*/no-lockfile":                               "the estimate does not give the root an optional peer that a member brings",
 		"optpeer-ws-*/*/no-lockfile":                                  "without a lockfile the estimate reads one project, and not what another one brings for its optional peers",
 	})
 }

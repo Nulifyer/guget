@@ -31,6 +31,12 @@ func init() {
 	add := func(name, before, after string, releases ...string) {
 		sc := scenario{name: "pick-" + name, registry: registry, files: map[string]string{"package.json": app(before)},
 			after: map[string]string{"package.json": app(after)}}
+		if name == "root-only" {
+			// The edit is in a member, and the root's k stays.
+			member := func(deps string) string { return `{"name":"m","version":"1.0.0","dependencies":{` + deps + `}}` }
+			sc.files = map[string]string{"package.json": app(`"k":"1.0.0"`), "pnpm-workspace.yaml": "packages:\n  - packages/*\n", "packages/m/package.json": member(before)}
+			sc.after = map[string]string{"packages/m/package.json": member(after)}
+		}
 		if name == "below" {
 			sc.refused = []int{9}
 		}
@@ -63,4 +69,6 @@ func init() {
 	// The lockfile has one h, but not for a peer.
 	add("unbound", `"h1":"1.0.0"`, `"h1":"1.0.0","h2":"1.0.0","p":"1.0.0"`, older...)
 	add("lockfile-only", `"h1":"1.0.0","p":"1.0.0"`, `"p":"1.1.0"`, older...)
+	// Only an optional peer of the root's is left to take t.
+	add("root-only", `"g":"1.0.0","n":"1.0.0"`, `"n":"1.0.0"`, "10.4.0", "11.18.0", "11.28.7", "12.21.0", "12.25.0")
 }
