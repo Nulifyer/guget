@@ -83,7 +83,9 @@ func TestALockedPackageHoldsAsADeclaredOneDoes(t *testing.T) {
 					if got := readFile(t, filepath.Join(root, "package.json")); !strings.Contains(got, `"react":"`+tc.wrote+`"`) {
 						t.Errorf("declared %v: package.json %s, want react %s", declared, got, tc.wrote)
 					}
-					return strings.ReplaceAll(stdout+stderr, root, "ROOT")
+					// JSON writes each backslash of a Windows path twice.
+					escaped := strings.ReplaceAll(root, `\`, `\\`)
+					return strings.NewReplacer(escaped, "ROOT", root, "ROOT").Replace(stdout + stderr)
 				}
 				locked, declared := run(false), run(true)
 				if tc.name != "listed" && locked != declared {

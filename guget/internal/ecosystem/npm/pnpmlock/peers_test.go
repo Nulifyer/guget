@@ -38,6 +38,7 @@ func TestPeerPassReproducesRecorded(t *testing.T) {
 		t.Fatal("no recorded lockfiles")
 	}
 	for _, f := range files {
+		f = filepath.ToSlash(f)
 		if (strings.Contains(f, "peer-optional-root-or-below") || strings.Contains(f, "optional-peer-root-version-withheld")) && strings.Contains(f, "lock1.") {
 			// guget takes the workspace root's version there, and refuses.
 			continue
