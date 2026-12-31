@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<configuration>
+  <configSections>
+    <!-- for the package -->
+    <section name="a" type="A" />
+  </configSections>
+  <appSettings>
+    <add key="own" value="1" />
+  </appSettings>
+</configuration>
