@@ -150,7 +150,7 @@ var verbEcosystemHelp = map[string][]ecosystemHelpRow{
 		{"Maven/Gradle", "a pom.xml dependency, or a build.gradle line and version catalog entry, and gradle.lockfile where guget can write it."},
 	},
 	"update": {
-		{"NuGet", "the Version where it is owned: the project file, Directory.Packages.props, or the MSBuild property that holds it. Like dotnet package update. For a package of assemblies only, packages.config and the project's References, like nuget.exe update."},
+		{"NuGet", "the Version where it is owned: the project file, Directory.Packages.props, or the MSBuild property that holds it. Like dotnet package update. In a packages.config project, that file, the project's References and Imports, and the package's content files, like nuget.exe update."},
 		{"npm", "the package.json range, keeping its style (^1.2.3 becomes ^2.0.0), or the pnpm catalog entry. Like npm install PACKAGE@VERSION."},
 		{"LibMan", "the library@version in libman.json."},
 		{"Go", "the go.mod require line. Like go get MODULE@VERSION."},

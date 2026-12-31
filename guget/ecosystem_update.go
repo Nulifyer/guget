@@ -136,6 +136,9 @@ type ecoUpdate struct {
 	// left are the projects makeChanges left out because their adapter does
 	// not write the package there (ecosystem.ErrReadOnly).
 	left []leftProject
+	// undone say what the edits leave to the ecosystem's tools
+	// (ecosystem.Update.Warnings).
+	undone []string
 	// unchanged are the skipped declarations, with the version each is at.
 	unchanged         []ecoRef
 	unchangedVersions []string
@@ -412,10 +415,11 @@ type leftProject struct {
 	reason string
 }
 
-// leftNotes say what stays in the projects left out: "A stays at 1.0.0 in
-// App: A 2.0.0 has build imports".
+// leftNotes say what the edits leave to the ecosystem's tools
+// (ecosystem.Update.Warnings), and what stays in the projects left out: "A
+// stays at 1.0.0 in App: no HintPath in App.csproj shows the packages folder".
 func (up *ecoUpdate) leftNotes() []string {
-	var notes []string
+	notes := slices.Clone(up.undone)
 	for _, left := range up.left {
 		dep := left.ref.project.project.Dependencies[left.ref.index]
 		notes = append(notes, fmt.Sprintf("%s stays at %s in %s: %s", dep.Name, dep.Resolved, ecoProjectName(left.ref.project), left.reason))
@@ -450,7 +454,7 @@ func (r *refusedRef) Unwrap() error { return r.error }
 func (up *ecoUpdate) planChanges(ctx context.Context, files *filePlan) (err error) {
 	ctx, sp := timing.Start(ctx, timing.Phase, "plan.changes", "")
 	defer sp.End()
-	up.changes, up.changeRefs, up.changeVersions = nil, nil, nil
+	up.changes, up.changeRefs, up.changeVersions, up.undone = nil, nil, nil, nil
 	up.moves, up.moved, up.movedVersions = nil, nil, nil
 	up.locks, up.locked, up.lockRefs, up.lockVersions, up.held, up.lockLeft, up.lockLeftFiles = nil, nil, nil, nil, nil, nil, nil
 	up.lockPlans, up.lockLeftDependents, up.rebuilt = nil, nil, nil
@@ -505,6 +509,11 @@ func (up *ecoUpdate) planChanges(ctx context.Context, files *filePlan) (err erro
 		if !relocked {
 			if update, err = files.step(ctx, refs, versions, picked); err != nil {
 				return &refusedRef{ref, err}
+			}
+		}
+		for _, warning := range update.Warnings {
+			if !slices.Contains(up.undone, warning) {
+				up.undone = append(up.undone, warning)
 			}
 		}
 		for _, change := range update.Changes {

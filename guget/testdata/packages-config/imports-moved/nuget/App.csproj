@@ -1,0 +1,37 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Project ToolsVersion="15.0" DefaultTargets="Build" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
+  <Import Project="../packages/Imp.Lib.3.0.0/build/netstandard2.0/Imp.Lib.props" Condition="Exists('../packages/Imp.Lib.3.0.0/build/netstandard2.0/Imp.Lib.props')" />
+  <PropertyGroup>
+    <ProjectGuid>{3D9F5F0B-0B6A-4B4C-9C43-0B3C8A6D1C11}</ProjectGuid>
+    <ProjectTypeGuids>{349c5851-65df-11da-9384-00065b846f21};{fae04ec0-301f-11d3-bf4b-00c04f79efbc}</ProjectTypeGuids>
+    <OutputType>Library</OutputType>
+    <RootNamespace>My.App</RootNamespace>
+    <AssemblyName>App</AssemblyName>
+    <TargetFrameworkVersion>v4.8</TargetFrameworkVersion>
+  </PropertyGroup>
+  <ItemGroup>
+    <Reference Include="Imp.Lib, Version=3.0.0.0, Culture=neutral, PublicKeyToken=null">
+      <HintPath>../packages/Imp.Lib.3.0.0/lib/net45/Imp.Lib.dll</HintPath>
+      <Private>True</Private>
+    </Reference>
+    <Reference Include="System" />
+  </ItemGroup>
+  <ItemGroup>
+    <None Include="packages.config" />
+  </ItemGroup>
+  <Import Project="$(MSBuildToolsPath)\Microsoft.CSharp.targets" />
+  <Target Name="EnsureNuGetPackageBuildImports" BeforeTargets="PrepareForBuild">
+    <PropertyGroup>
+      <ErrorText>This project references NuGet package(s) that are missing on this computer. Enable NuGet Package Restore to download them.  For more information, see http://go.microsoft.com/fwlink/?LinkID=322105.The missing file is {0}.</ErrorText>
+    </PropertyGroup>
+    <Error Condition="!Exists('..\packages\Imp.Other.1.0.0\build\Imp.Other.targets')" Text="$([System.String]::Format('$(ErrorText)', '..\packages\Imp.Other.1.0.0\build\Imp.Other.targets'))" />
+    <Error Condition="!Exists('../packages/Imp.Lib.3.0.0/build/netstandard2.0/Imp.Lib.props')" Text="$([System.String]::Format('$(ErrorText)', '../packages/Imp.Lib.3.0.0/build/netstandard2.0/Imp.Lib.props'))" />
+    <Error Condition="!Exists('../packages/Imp.Lib.3.0.0/build/netstandard2.0/Imp.Lib.targets')" Text="$([System.String]::Format('$(ErrorText)', '../packages/Imp.Lib.3.0.0/build/netstandard2.0/Imp.Lib.targets'))" />
+  </Target>
+  <Import Project="..\packages\Imp.Other.1.0.0\build\Imp.Other.targets" Condition="Exists('..\packages\Imp.Other.1.0.0\build\Imp.Other.targets')" />
+  <Import Project="../packages/Imp.Lib.3.0.0/build/netstandard2.0/Imp.Lib.targets" Condition="Exists('../packages/Imp.Lib.3.0.0/build/netstandard2.0/Imp.Lib.targets')" />
+  <!-- To modify your build process, add your task below.
+  <Target Name="BeforeBuild">
+  </Target>
+  -->
+</Project>

@@ -72,8 +72,17 @@ func TestRecordPackagesConfigCases(t *testing.T) {
 			if out, err := exec.Command("podman", args...).CombinedOutput(); err != nil {
 				t.Fatalf("nuget.exe: %v\n%s", err, out)
 			}
-			mustWriteFile(t, c.fixture("nuget", "App.csproj"), readText(t, project))
-			mustWriteFile(t, c.fixture("nuget", "packages.config"), readText(t, config))
+			if !c.whole {
+				mustWriteFile(t, c.fixture("nuget", "App.csproj"), readText(t, project))
+				mustWriteFile(t, c.fixture("nuget", "packages.config"), readText(t, config))
+				return
+			}
+			if err := os.RemoveAll(c.fixture("nuget", "")); err != nil {
+				t.Fatal(err)
+			}
+			for name, text := range folderFiles(t, filepath.Dir(project)) {
+				mustWriteFile(t, c.fixture("nuget", name), text)
+			}
 		})
 	}
 }

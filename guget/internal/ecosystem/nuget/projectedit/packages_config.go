@@ -197,9 +197,9 @@ func (e *element) text(data []byte) (string, bool) {
 	return strings.TrimSpace(string(data[e.tagEnd:e.innerEnd])), len(e.children) == 0 && !e.commented
 }
 
-// PackagesFolder is the packages folder the HintPaths of the project file in
-// data name, as they write it with its last separator: "..\packages\". The
-// HintPath of packageID comes first, then those of others. It is "" when none
+// PackagesFolder is the packages folder the HintPaths and the Imports of the
+// project file in data name, as they write it with its last separator:
+// "..\packages\". Those of packageID come first, then those of others. It is "" when none
 // names one.
 func PackagesFolder(data []byte, packageID string, others []string) (string, error) {
 	root, err := parseElements(data, "Project")
@@ -208,15 +208,21 @@ func PackagesFolder(data []byte, packageID string, others []string) (string, err
 	}
 	for _, id := range append([]string{packageID}, others...) {
 		pattern := regexp.MustCompile(`(?i)^(.*[\\/]|)` + regexp.QuoteMeta(id) + `\.\d[^\\/]*[\\/]`)
+		var paths []string
 		for _, ref := range root.references() {
-			hint := ref.child("HintPath")
-			if hint == nil {
-				continue
-			}
-			if text, plain := hint.text(data); plain {
-				if match := pattern.FindStringSubmatch(text); match != nil {
-					return match[1], nil
+			if hint := ref.child("HintPath"); hint != nil {
+				if text, plain := hint.text(data); plain {
+					paths = append(paths, text)
 				}
+			}
+		}
+		for _, i := range root.imports() {
+			project, _ := i.attr("Project")
+			paths = append(paths, escape(project))
+		}
+		for _, path := range paths {
+			if match := pattern.FindStringSubmatch(path); match != nil {
+				return match[1], nil
 			}
 		}
 	}
@@ -422,6 +428,7 @@ func addItems(data []byte, root *element, kind string, items []newItem, includes
 		old           *element
 		kind, include string
 		text          string
+		gone          bool // the edit removes it
 	}
 	var slots []slot
 	indent, inner, prefix := "", "", tagPrefix(data[root.start:root.tagEnd])
@@ -434,7 +441,7 @@ func addItems(data []byte, root *element, kind string, items []newItem, includes
 			if !changed {
 				include, _ = c.attr("Include")
 			}
-			slots = append(slots, slot{old: c, kind: c.name, include: include})
+			slots = append(slots, slot{old: c, kind: c.name, include: include, gone: changed && include == ""})
 		}
 	}
 	at := indent + "  "
@@ -458,8 +465,8 @@ func addItems(data []byte, root *element, kind string, items []newItem, includes
 			fmt.Fprintf(&text, "%s</%s%s>", at, prefix, kind)
 		}
 		next := slices.IndexFunc(slots, func(s slot) bool {
-			if s.include == "" && s.old != nil && s.kind == kind {
-				return false // removed
+			if s.gone {
+				return false
 			}
 			if s.kind == kind {
 				return compareFold(item.include, s.include) < 0
@@ -490,12 +497,11 @@ func addItems(data []byte, root *element, kind string, items []newItem, includes
 	}
 	// Each run of new items goes right after the item before it, or right
 	// before the one after it when it is first.
-	removed := func(s slot) bool { return s.old != nil && s.kind == kind && s.include == "" }
 	var patches []patch
 	var previous *element
 	for i := 0; i < len(slots); i++ {
 		if slots[i].old != nil {
-			if !removed(slots[i]) {
+			if !slots[i].gone {
 				previous = slots[i].old
 			}
 			continue
@@ -505,7 +511,7 @@ func addItems(data []byte, root *element, kind string, items []newItem, includes
 		for i++; i < len(slots) && next == nil; i++ {
 			if slots[i].old == nil {
 				run = append(run, slots[i].text)
-			} else if !removed(slots[i]) {
+			} else if !slots[i].gone {
 				next = slots[i].old
 			}
 		}

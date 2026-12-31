@@ -24,10 +24,12 @@ import (
 
 // updateConfig is UpdateVersion for a package of a packages.config: its entry
 // and those of the packages the new version adds, and the project file's
-// References of their assemblies, as nuget.exe update leaves them. It refuses
-// a package with more than assemblies, and one that would leave a need of a
-// listed package unmet once all of project.Moved is made. The packages are
-// read from the project's own sources; nothing is unpacked.
+// References of their assemblies, the Imports of their build files and their
+// content files, as nuget.exe update leaves them, but for the files of
+// configContent. What only Visual Studio does is a warning. It refuses an
+// update that would leave a need of a listed package unmet once all of
+// project.Moved is made. The packages are read from the project's own
+// sources; nothing is unpacked.
 // A refusal is an ecosystem.ErrReadOnly, unless a source did not answer.
 func (a *Adapter) updateConfig(ctx context.Context, pending []edit.Change, project ecosystem.Project, d ecosystem.Dependency, version string) (ecosystem.Update, error) {
 	update, err := a.planConfig(ctx, pending, project, d, version)
@@ -117,11 +119,6 @@ func (a *Adapter) writeConfig(ctx context.Context, pending []edit.Change, projec
 	if err != nil {
 		return ecosystem.Update{}, err
 	}
-	for _, read := range slices.Concat(assets[1:], assets[:1]) {
-		if read.kind != "" {
-			return ecosystem.Update{}, fmt.Errorf("%s %s has %s", read.id, read.version, read.kind)
-		}
-	}
 	var old []string
 	for _, r := range assets[0].references {
 		old = append(old, r.Assembly)
@@ -141,29 +138,91 @@ func (a *Adapter) writeConfig(ctx context.Context, pending []edit.Change, projec
 	if err != nil {
 		return ecosystem.Update{}, err
 	}
-	changes := []edit.Change{config}
-	if len(old)+len(references) > 0 {
-		manifest := state.project.FilePath
-		data, err := edit.ReadAfter(pending, manifest)
-		if err != nil {
-			return ecosystem.Update{}, err
-		}
-		folder, err := projectedit.PackagesFolder(data, entry.ID, state.order)
-		if err != nil {
-			return ecosystem.Update{}, fmt.Errorf("read %s: %w", filepath.Base(manifest), err)
-		}
-		if folder == "" && len(references) > 0 {
-			return ecosystem.Update{}, fmt.Errorf("no HintPath in %s shows the packages folder", filepath.Base(manifest))
-		}
-		change, err := projectedit.SetReferences(pending, manifest, old, references, folder)
-		if err != nil {
-			return ecosystem.Update{}, err
-		}
-		if !bytes.Equal(change.Before, change.After) {
-			changes = append(changes, change)
+	manifest := state.project.FilePath
+	data, err := edit.ReadAfter(pending, manifest)
+	if err != nil {
+		return ecosystem.Update{}, err
+	}
+	warnings := configWarnings(assets, data)
+	var oldImports, imports []string
+	for i, read := range assets {
+		if i == 0 {
+			oldImports = read.imports
+		} else {
+			imports = append(imports, read.imports...)
 		}
 	}
-	return ecosystem.Update{Changes: append(changes, a.inputGuards([]*msbuild.ParsedProject{disk})...)}, nil
+	folder, err := projectedit.PackagesFolder(data, entry.ID, state.order)
+	if err != nil {
+		return ecosystem.Update{}, fmt.Errorf("read %s: %w", filepath.Base(manifest), err)
+	}
+	if folder == "" && len(references)+len(imports) > 0 {
+		return ecosystem.Update{}, fmt.Errorf("no HintPath in %s shows the packages folder", filepath.Base(manifest))
+	}
+	// Each edit of the project file is planned on top of the one before.
+	whole := slices.Clone(pending)
+	var last *edit.Change
+	step := func(change edit.Change, err error) error {
+		if err == nil {
+			whole, last = append(whole, change), &change
+		}
+		return err
+	}
+	if len(old)+len(references) > 0 {
+		if err := step(projectedit.SetReferences(whole, manifest, old, references, folder)); err != nil {
+			return ecosystem.Update{}, err
+		}
+	}
+	files, kept, err := a.planContent(ctx, whole, s, state, manifest, assets)
+	if err != nil {
+		return ecosystem.Update{}, err
+	}
+	if len(files) > 0 {
+		_ = step(files[0], nil)
+		files = files[1:]
+	}
+	if len(oldImports)+len(imports) > 0 {
+		if err := step(projectedit.SetImports(whole, manifest, oldImports, imports, folder)); err != nil {
+			return ecosystem.Update{}, err
+		}
+	}
+	changes := []edit.Change{config}
+	if last != nil && !bytes.Equal(last.Before, last.After) {
+		changes = append(changes, *last)
+	}
+	changes = append(append(changes, files...), a.inputGuards([]*msbuild.ParsedProject{disk})...)
+	for _, warning := range kept {
+		warnings = append(warnings, entry.ID+" "+to.String()+": "+warning)
+	}
+	return ecosystem.Update{Changes: changes, Warnings: warnings}, nil
+}
+
+// configWarnings say what only Visual Studio does for the packages of an
+// update from assets[0] to the rest, a line for each: "A 2.0.0: install.ps1
+// not run, analyzers not added". project is the project file.
+func configWarnings(assets []configAssets, project []byte) []string {
+	var out []string
+	for i, read := range assets[1:] {
+		old := i == 0
+		var parts []string
+		switch {
+		case read.install && old && assets[0].uninstall:
+			parts = append(parts, "install.ps1 and "+assets[0].version+" uninstall.ps1 not run")
+		case read.install:
+			parts = append(parts, "install.ps1 not run")
+		case old && assets[0].uninstall:
+			parts = append(parts, assets[0].version+" uninstall.ps1 not run")
+		}
+		if old && assets[0].analyzers && projectedit.AnalyzersOf(project, assets[0].id+"."+assets[0].version) {
+			parts = append(parts, "Analyzer items stay at "+assets[0].version)
+		} else if read.analyzers {
+			parts = append(parts, "analyzers not added")
+		}
+		if len(parts) > 0 {
+			out = append(out, read.id+" "+read.version+": "+strings.Join(parts, ", "))
+		}
+	}
+	return out
 }
 
 // configInfo is the metadata of packages from the project's sources, each

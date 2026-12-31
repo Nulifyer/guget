@@ -3,7 +3,6 @@ package nuget
 import (
 	"archive/zip"
 	"bytes"
-	"slices"
 	"strings"
 	"testing"
 
@@ -21,7 +20,7 @@ func TestReadConfigAssets(t *testing.T) {
 		version string // 2.0.0 when empty
 		extra   string // of the .nuspec's metadata
 		files   []string
-		// want are the references, or the kind, or part of the error.
+		// want are the references, then what else it has, or part of the error.
 		want string
 		err  bool
 	}{
@@ -34,12 +33,17 @@ func TestReadConfigAssets(t *testing.T) {
 		{name: "references", extra: `<references><reference file="B.dll"/></references>`, files: []string{"lib/net45/A.dll", "lib/net45/B.dll"}, want: "A.2.0.0/lib/net45/B.dll"},
 		{name: "nothing", files: []string{"readme.md", "contentFiles/any/any/a.txt", "buildTransitive/A.targets", "tools/net8.0/any/a.dll"}},
 		{name: "SemVer 2", version: "2.0.0-rc.1+build", files: []string{"lib/net45/A.dll"}, want: "A.2.0.0-rc.1/lib/net45/A.dll"},
-		{name: "content", files: []string{"lib/net45/A.dll", "Content/a.txt"}, want: kindContent},
-		{name: "build", files: []string{"lib/net45/A.dll", "build/a.targets"}, want: kindBuild},
+		{name: "content", files: []string{"lib/net45/A.dll", "Content/a.txt"}, want: "A.2.0.0/lib/net45/A.dll a.txt"},
+		{name: "content of a framework", files: []string{"content/net45/sub/a.txt.pp", "content/b.txt", "content/net8.0/c.txt"}, want: "sub/a.txt.pp"},
+		{name: "content of any framework", files: []string{"content/Scripts/a.js", "content/b.txt"}, want: "b.txt Scripts/a.js"},
+		{name: "build", files: []string{"lib/net45/A.dll", "build/a.targets"}, want: "A.2.0.0/lib/net45/A.dll A.2.0.0/build/a.targets"},
+		{name: "build of a standard", files: []string{"build/netstandard2.0/A.targets", "build/A.targets", "build/A.props"}, want: "A.2.0.0/build/netstandard2.0/A.targets"},
+		{name: "folder below a framework's", files: []string{"lib/net45/x/A.dll", "build/net45/x/A.props"}, want: "A.2.0.0/lib/net45/x/A.dll A.2.0.0/build/net45/x/A.props"},
 		{name: "build of another framework", files: []string{"lib/net45/A.dll", "build/net8.0/A.targets"}, want: "A.2.0.0/lib/net45/A.dll"},
 		{name: "build of another name", files: []string{"lib/net45/A.dll", "build/Other.targets"}, want: "A.2.0.0/lib/net45/A.dll"},
-		{name: "script", files: []string{"lib/net45/A.dll", "tools/net45/Install.ps1"}, want: kindScript},
-		{name: "analyzers", files: []string{"lib/net45/A.dll", "analyzers/dotnet/A.dll"}, want: kindAnalyzers},
+		{name: "script", files: []string{"lib/net45/A.dll", "tools/net45/Install.ps1", "tools/net8.0/uninstall.ps1", "tools/init.ps1"}, want: "A.2.0.0/lib/net45/A.dll install"},
+		{name: "uninstall script", files: []string{"tools/uninstall.ps1"}, want: "uninstall"},
+		{name: "analyzers", files: []string{"lib/net45/A.dll", "analyzers/dotnet/A.dll"}, want: "A.2.0.0/lib/net45/A.dll analyzers"},
 		{name: "no folder for it", files: []string{"lib/net8.0/A.dll"}, want: "no assemblies for net48", err: true},
 		{name: "file twice", files: []string{"lib/net45/A.dll", "/lib/net45/A.dll"}, want: "twice", err: true},
 		{name: "unsafe version", version: "../2.0.0", want: "the version", err: true},
@@ -82,11 +86,19 @@ func TestReadConfigAssets(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			paths := []string{got.kind}
+			var paths []string
 			for _, r := range got.references {
 				paths = append(paths, r.Path)
 			}
-			paths = slices.DeleteFunc(paths, func(p string) bool { return p == "" })
+			for _, f := range got.content {
+				paths = append(paths, f.path)
+			}
+			paths = append(paths, got.imports...)
+			for name, has := range map[string]bool{"install": got.install, "uninstall": got.uninstall, "analyzers": got.analyzers} {
+				if has {
+					paths = append(paths, name)
+				}
+			}
 			if strings.Join(paths, " ") != c.want {
 				t.Errorf("got %q, want %q", paths, c.want)
 			}

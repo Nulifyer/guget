@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -19,6 +20,12 @@ func madeUp(id, version string, needs []string, files ...string) configPackage {
 		Needs     []string `json:"needs"`
 	}{".NETFramework4.8", needs})
 	return p
+}
+
+// withTexts gives the last of packages the files of texts.
+func withTexts(packages []configPackage, texts map[string]string) []configPackage {
+	packages[len(packages)-1].Texts = texts
+	return packages
 }
 
 // madeUpProject writes App/App.csproj, which has the packages of ids at 1.0.0
@@ -68,16 +75,18 @@ func TestPackagesConfigUpdateRefusals(t *testing.T) {
 		want     string
 		code     ExitCode // ExitRefused when 0
 	}{
-		{name: "content files", packages: with(nil, []string{"content/readme.txt"}), want: "A.Lib 2.0.0 has content files"},
-		{name: "build imports", packages: with(nil, []string{"build/A.Lib.targets"}), want: "A.Lib 2.0.0 has build imports"},
-		{name: "install script", packages: with(nil, []string{"tools/install.ps1"}), want: "A.Lib 2.0.0 has an install script"},
-		{name: "analyzers", packages: with(nil, []string{"analyzers/dotnet/cs/A.dll"}), want: "A.Lib 2.0.0 has analyzers"},
-		{name: "old version", packages: with([]string{"build/A.Lib.props"}, nil), want: "A.Lib 1.0.0 has build imports"},
-		{name: "new package", packages: append(with(nil, nil, "New.Lib 1.0.0"), madeUp("New.Lib", "1.0.0", nil, "content/a.txt")), want: "New.Lib 1.0.0 has content files"},
+		{name: "content files", packages: with(nil, []string{"content/readme.txt"}), want: "A.Lib 2.0.0: guget cannot tell the item type of readme.txt in a project that is no web application"},
+		{name: "new package", packages: append(with(nil, nil, "New.Lib 1.0.0"), madeUp("New.Lib", "1.0.0", nil, "content/a.txt")), want: "New.Lib 1.0.0: guget cannot tell the item type of a.txt"},
+		{name: "transform", packages: withTexts(with(nil, nil), map[string]string{"content/app.config.install.xdt": `<configuration xmlns:xdt="http://schemas.microsoft.com/XML-Document-Transform"><a xdt:Transform="Replace" /></configuration>`}),
+			want: "App.config: app.config.install.xdt: ", change: func(t *testing.T, project, config string) {
+				mustWriteFile(t, filepath.Join(filepath.Dir(project), "App.config"), "<configuration><a /></configuration>")
+			}},
+		{name: "a property the project computes", packages: withTexts(with(nil, nil), map[string]string{"content/A.cs.pp": "namespace $rootnamespace$ {}"}), want: "A.cs: A.cs.pp: the project gives $rootnamespace$ no plain value"},
+		{name: "path outside the project", packages: withTexts(with(nil, nil), map[string]string{"content/CON:/a.cs": "a"}), want: `the package has the path "CON:/a.cs"`},
 		{name: "need of a listed package", packages: append(with(nil, nil, "B.Lib 2.0.0"), madeUp("B.Lib", "1.0.0", nil), madeUp("B.Lib", "2.0.0", nil)), listed: []string{"B.Lib"},
 			want: "needs 1 more update: B.Lib 1.0.0 -> 2.0.0; pass --include-needed"},
-		{name: "needed package's kind", packages: append(with(nil, nil, "B.Lib 2.0.0"), madeUp("B.Lib", "1.0.0", nil), madeUp("B.Lib", "2.0.0", nil, "build/B.Lib.targets")), listed: []string{"B.Lib"},
-			args: []string{"--include-needed"}, want: "B.Lib 2.0.0 has build imports"},
+		{name: "needed package's kind", packages: append(with(nil, nil, "B.Lib 2.0.0"), madeUp("B.Lib", "1.0.0", nil), madeUp("B.Lib", "2.0.0", nil, "content/b.txt")), listed: []string{"B.Lib"},
+			args: []string{"--include-needed"}, want: "B.Lib 2.0.0: guget cannot tell the item type of b.txt"},
 		{name: "need of a missing package", packages: with(nil, nil, "New.Lib 3.0.0"), want: "no source supplied New.Lib, which A.Lib 2.0.0 needs", code: ExitSource},
 		{name: "shared packages.config", packages: plain, want: "Other.csproj uses packages.config too", change: func(t *testing.T, project, config string) {
 			mustWriteFile(t, filepath.Join(filepath.Dir(project), "Other.csproj"), readText(t, project))
@@ -122,7 +131,7 @@ func TestPackagesConfigUpdateRefusals(t *testing.T) {
 func TestPackagesConfigBulkSkipsWhatItCannotWrite(t *testing.T) {
 	packages := configPackages{Packages: []configPackage{
 		madeUp("A.Needs", "1.0.0", nil), madeUp("A.Needs", "2.0.0", []string{"B.Build 2.0.0"}),
-		madeUp("B.Build", "1.0.0", nil), madeUp("B.Build", "2.0.0", nil, "build/B.Build.targets"),
+		madeUp("B.Build", "1.0.0", nil), madeUp("B.Build", "2.0.0", nil, "content/b.txt"),
 		madeUp("C.Lib", "1.0.0", nil), madeUp("C.Lib", "2.0.0", nil),
 	}}
 	root := nugetWorkspace(t, configFeed(t, packages))
@@ -132,8 +141,14 @@ func TestPackagesConfigBulkSkipsWhatItCannotWrite(t *testing.T) {
 	if code != ExitPartial || !strings.Contains(text, `"A.Needs" version="1.0.0"`) || !strings.Contains(text, `"B.Build" version="1.0.0"`) || !strings.Contains(text, `"C.Lib" version="2.0.0"`) {
 		t.Errorf("code %d\n%s%s\n%s", code, stdout, stderr, text)
 	}
-	if strings.Count(stderr, "warning: B.Build stays at 1.0.0: B.Build 2.0.0 has build imports") != 1 || strings.Count(stderr, "warning: A.Needs stays at 1.0.0: ") != 1 {
+	if strings.Count(stderr, "warning: B.Build stays at 1.0.0: B.Build 2.0.0: guget cannot tell") != 1 || strings.Count(stderr, "warning: A.Needs stays at 1.0.0: ") != 1 {
 		t.Errorf("stderr:\n%s", stderr)
+	}
+	root = nugetWorkspace(t, configFeed(t, packages))
+	madeUpProject(t, root, "A.Needs", "B.Build", "C.Lib")
+	_, stdout, _ = runHermetic(t, "update", "--format", "json", "--project", root)
+	if doc := decodePlan(t, stdout); !slices.ContainsFunc(doc.Warnings, func(w string) bool { return strings.HasPrefix(w, "B.Build stays at 1.0.0: ") }) {
+		t.Errorf("JSON warnings %q", doc.Warnings)
 	}
 }
 
@@ -141,10 +156,10 @@ func TestPackagesConfigBulkSkipsWhatItCannotWrite(t *testing.T) {
 // projects that have it.
 func TestPackagesConfigRefusalLeavesOtherProjects(t *testing.T) {
 	packages := configPackages{Packages: []configPackage{
-		madeUp("A.Lib", "1.0.0", nil), madeUp("A.Lib", "2.0.0", nil, "build/A.Lib.targets"),
+		madeUp("A.Lib", "1.0.0", nil), madeUp("A.Lib", "2.0.0", nil, "content/a.txt"),
 		madeUp("C.Lib", "1.0.0", nil), madeUp("C.Lib", "2.0.0", nil),
 	}}
-	const note = "A.Lib stays at 1.0.0 in App.csproj: A.Lib 2.0.0 has build imports"
+	const note = "A.Lib stays at 1.0.0 in App.csproj: A.Lib 2.0.0: guget cannot tell the item type of a.txt"
 	workspace := func(t *testing.T) (root, sdk, config string) {
 		root = nugetWorkspace(t, configFeed(t, packages))
 		_, config = madeUpProject(t, root, "A.Lib", "C.Lib")
@@ -190,7 +205,7 @@ func TestPackagesConfigRefusalLeavesOtherProjects(t *testing.T) {
 		g := newGoldenApp(t, root, 200, 40)
 		g.selectProject("All Projects")
 		g.press("ctrl+u", "y")
-		if status := g.m.ctx.StatusLine; !strings.HasPrefix(status, "▲ ") || !strings.Contains(status, "1 kept in some projects: A.Lib (A.Lib 2.0.0 has build imports)") {
+		if status := g.m.ctx.StatusLine; !strings.HasPrefix(status, "▲ ") || !strings.Contains(status, "1 kept in some projects: A.Lib (A.Lib 2.0.0: guget cannot tell the item type of a.txt") {
 			t.Errorf("status %q", status)
 		}
 		check(t, sdk, config, "2.0.0")

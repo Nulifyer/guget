@@ -26,20 +26,20 @@ type configAssets struct {
 	// and unpacks the package to the folder id.version.
 	id, version string
 	development bool
-	// kind is what the package has that guget does not write, "" for a package
-	// of assemblies only.
-	kind string
 	// references are its assemblies under lib/ that a project references.
 	references []projectedit.AssemblyReference
+	// content are its files under content/, and contentAny whether they are
+	// those for any framework.
+	content    []contentFile
+	contentAny bool
+	// imports are its files under build/ that a project imports, under the
+	// packages folder.
+	imports []string
+	// install and uninstall are set when it has an install.ps1 and an
+	// uninstall.ps1, which only Visual Studio runs, and analyzers when it has
+	// analyzers, which only Visual Studio adds.
+	install, uninstall, analyzers bool
 }
-
-// The kinds of configAssets. Each says what guget would have to write.
-const (
-	kindContent   = "content files"
-	kindBuild     = "build imports"
-	kindScript    = "an install script"
-	kindAnalyzers = "analyzers"
-)
 
 type configNuspec struct {
 	Metadata struct {
@@ -107,7 +107,13 @@ func readConfigAssets(data []byte, target framework.TargetFramework) (configAsse
 		return configAssets{}, err
 	}
 	var nuspec configNuspec
-	if err := xml.Unmarshal(body, &nuspec); err != nil {
+	if body, err = utf8Text(body); err == nil {
+		decoder := xml.NewDecoder(bytes.NewReader(body))
+		// The declaration of a UTF-16 one still says so.
+		decoder.CharsetReader = func(_ string, text io.Reader) (io.Reader, error) { return text, nil }
+		err = decoder.Decode(&nuspec)
+	}
+	if err != nil {
 		return configAssets{}, fmt.Errorf("read its .nuspec: %w", err)
 	}
 	out := configAssets{
@@ -118,8 +124,9 @@ func readConfigAssets(data []byte, target framework.TargetFramework) (configAsse
 	if !folderName.MatchString(out.id) || !folderName.MatchString(out.version) {
 		return configAssets{}, fmt.Errorf("its .nuspec has the id %q and the version %q", out.id, out.version)
 	}
-	if out.kind, err = kindOf(names, out.id, target); err != nil || out.kind != "" {
-		return out, err
+	slices.SortFunc(names, func(a, b string) int { return strings.Compare(strings.ToUpper(a), strings.ToUpper(b)) })
+	if err := out.readFiles(names, files, target); err != nil {
+		return configAssets{}, err
 	}
 	assemblies, err := libAssemblies(names, &nuspec, target)
 	if err != nil {
@@ -203,7 +210,7 @@ type fileGroup struct {
 }
 
 // fileGroups are the files under folder by framework (GetFileGroups): a file
-// right in folder/<framework>/ has that framework, any other file has any.
+// under folder/<framework>/ has that framework, any other file has any.
 func fileGroups(names []string, folder string) []fileGroup {
 	var out []fileGroup
 	for _, name := range names {
@@ -212,7 +219,7 @@ func fileGroups(names []string, folder string) []fileGroup {
 			continue
 		}
 		group := fileGroup{framework: framework.ParsePackageFramework(""), any: true}
-		if len(parts) == 3 {
+		if len(parts) >= 3 {
 			if f := framework.ParseTargetFramework(parts[1]); !f.IsUnsupported() && !framework.SameFramework(f, group.framework) {
 				group = fileGroup{framework: f}
 			}
@@ -243,34 +250,57 @@ func nearestGroup(groups []fileGroup, target framework.TargetFramework) (*fileGr
 	return &groups[at], nil
 }
 
-// kindOf is what the package id has that guget does not write.
-func kindOf(names []string, id string, target framework.TargetFramework) (string, error) {
+// readFiles sets what out has besides assemblies, of the files names.
+func (out *configAssets) readFiles(names []string, files map[string]*zip.File, target framework.TargetFramework) error {
+	under := func(folder string, names []string) ([]string, bool, error) {
+		groups := fileGroups(names, folder)
+		group, err := nearestGroup(groups, target)
+		if err != nil || group == nil {
+			return nil, len(groups) == 0, err
+		}
+		return group.files, group.any, nil
+	}
+	content, forAny, err := under("content", names)
+	if err != nil {
+		return err
+	}
+	out.contentAny = forAny
+	for _, name := range content {
+		if path.Base(name) == "_._" {
+			continue
+		}
+		data, err := readEntry(files[name], maxAssemblySize)
+		if err != nil {
+			return err
+		}
+		out.content = append(out.content, contentFile{name: name, path: contentPath(name, forAny), data: data})
+	}
 	var imports []string
-	kind := ""
 	for _, name := range names {
-		lower := strings.ToLower(name)
-		top, _, _ := strings.Cut(lower, "/")
-		switch {
-		case top == "content" && path.Base(lower) != "_._":
-			return kindContent, nil
-		case top == "tools" && slices.Contains([]string{"init.ps1", "install.ps1", "uninstall.ps1"}, path.Base(lower)):
-			kind = kindScript
-		case top == "analyzers" && kind == "" && path.Base(lower) != "_._":
-			kind = kindAnalyzers
-		case top == "build" && (path.Base(lower) == strings.ToLower(id)+".props" || path.Base(lower) == strings.ToLower(id)+".targets"):
+		file := strings.ToLower(path.Base(name))
+		if id := strings.ToLower(out.id); file == id+".props" || file == id+".targets" {
 			imports = append(imports, name)
 		}
 	}
-	if len(imports) > 0 {
-		group, err := nearestGroup(fileGroups(imports, "build"), target)
-		if err != nil {
-			return "", err
-		}
-		if group != nil {
-			return kindBuild, nil
-		}
+	if imports, _, err = under("build", imports); err != nil {
+		return err
 	}
-	return kind, nil
+	for _, name := range imports {
+		out.imports = append(out.imports, out.id+"."+out.version+"/"+name)
+	}
+	tools, _, err := under("tools", names)
+	if err != nil {
+		return err
+	}
+	has := func(names []string, file string) bool {
+		return slices.ContainsFunc(names, func(name string) bool { return strings.EqualFold(path.Base(name), file) })
+	}
+	out.install, out.uninstall = has(tools, "install.ps1"), has(tools, "uninstall.ps1")
+	out.analyzers = slices.ContainsFunc(names, func(name string) bool {
+		top, _, _ := strings.Cut(name, "/")
+		return strings.EqualFold(top, "analyzers") && strings.EqualFold(path.Ext(name), ".dll")
+	})
+	return nil
 }
 
 // libAssemblies are the files under lib/ a project of target references

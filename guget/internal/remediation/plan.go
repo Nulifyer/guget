@@ -786,6 +786,7 @@ func Prepare(ctx context.Context, pending []edit.Change, pm ecosystem.PackageMan
 			var u ecosystem.Update
 			u, err = pm.UpdateVersion(ctx, pending, project, dep, f.To)
 			s.Changes, s.Commands, s.Lock = u.Changes, u.Commands, u.Lock
+			s.Note = strings.Join(slices.DeleteFunc(append([]string{s.Note}, u.Warnings...), func(note string) bool { return note == "" }), "; ")
 		case f.Kind == ecosystem.FixOverride && len(f.Frameworks) > 0:
 			s.Changes, err = OverrideFrameworks(ctx, pending, pm, project, f.Package, []Fix{f})
 		case f.Kind == ecosystem.FixOverride:

@@ -454,6 +454,12 @@ func updateRows(up ecoUpdate, packageID string) []nuget.PlanRow {
 				continue
 			}
 			row := updateVersionRow(up, ref, versions[k], change.Path)
+			switch { // a content file of the package
+			case change.Create:
+				row.Operation = "create file"
+			case change.Delete:
+				row.Operation = "delete file"
+			}
 			if slices.Contains(up.with, ref) {
 				row.RaisedBy = packageID
 			}

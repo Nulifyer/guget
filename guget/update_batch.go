@@ -447,6 +447,11 @@ func (up *ecoUpdate) replaceChanges(again ecoUpdate, in func(*ecoProject) bool) 
 		}
 	}
 	up.changes, up.changeRefs, up.changeVersions = changes, refs, versions
+	for _, warning := range again.undone {
+		if !slices.Contains(up.undone, warning) {
+			up.undone = append(up.undone, warning)
+		}
+	}
 	for _, left := range again.left {
 		if !slices.ContainsFunc(up.left, func(l leftProject) bool { return l.ref.project == left.ref.project }) {
 			up.left = append(up.left, left)

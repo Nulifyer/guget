@@ -7,8 +7,15 @@ import (
 )
 
 // Merge is the config file in data with the fragment of a .transform file
-// merged into it.
+// merged into it. A nil data is a file that does not exist yet.
 func Merge(data, fragment []byte) ([]byte, error) {
+	if data == nil {
+		part, err := parse(fragment)
+		if err != nil {
+			return nil, fmt.Errorf("the package's file: %w", err)
+		}
+		data = []byte("<" + part.root().local + " />")
+	}
 	doc, part, err := parseBoth(data, fragment)
 	if err != nil {
 		return nil, err

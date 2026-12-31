@@ -568,6 +568,10 @@ type Update struct {
 	// writes every Lock of one lockfile in one WriteLock; Commands are
 	// then not run. Empty for an adapter that does not write lockfiles.
 	Lock []LockMove
+	// Warnings say what the ecosystem's tools do for the version and the
+	// update leaves out, a line for each package: "A 2.0.0: install.ps1 not
+	// run".
+	Warnings []string
 }
 
 // LockMove is one package a lockfile update moves.

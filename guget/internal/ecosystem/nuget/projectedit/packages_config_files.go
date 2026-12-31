@@ -1,0 +1,364 @@
+package projectedit
+
+import (
+	"fmt"
+	"net/url"
+	"path/filepath"
+	"regexp"
+	"slices"
+	"strings"
+
+	editplan "github.com/nulifyer/guget/internal/edit"
+)
+
+// Property is the value the project file in data gives the property name, and
+// whether it is plain: written once, without a condition or a reference to
+// another property.
+func Property(data []byte, name string) (string, bool) {
+	root, err := parseElements(data, "Project")
+	if err != nil {
+		return "", false
+	}
+	var found []*element
+	for _, group := range root.children {
+		if group.name != "PropertyGroup" {
+			continue
+		}
+		for _, p := range group.children {
+			if strings.EqualFold(p.name, name) {
+				found = append(found, p)
+			}
+		}
+	}
+	if len(found) != 1 || found[0].conditional || found[0].tagEnd == found[0].end {
+		return "", false
+	}
+	raw, plain := found[0].text(data)
+	return unescape(raw), plain && !strings.ContainsAny(raw, "$%@")
+}
+
+func unescape(text string) string {
+	return strings.NewReplacer("&lt;", "<", "&gt;", ">", "&quot;", `"`, "&apos;", "'", "&#39;", "'", "&#34;", `"`, "&amp;", "&").Replace(text)
+}
+
+// AddedFile is a file an edit adds to a project.
+type AddedFile struct {
+	Path string // from the project's folder, with slashes
+	// Follows is the file whose item gives the new one its type, and its place
+	// when that item goes. It is "" for none.
+	Follows string
+}
+
+// SetFiles plans the items of the project file at path for the files an
+// update removes from disk and adds. An added file that has an item keeps it.
+// One with no item to follow gets an item of the type kindOf gives it.
+func SetFiles(pending []editplan.Change, path string, removed []string, added []AddedFile, kindOf func(path string) (string, error)) (editplan.Change, error) {
+	before, data, err := readBoth(pending, path)
+	if err != nil {
+		return editplan.Change{}, err
+	}
+	file := filepath.Base(path)
+	root, err := parseElements(data, "Project")
+	if err != nil {
+		return editplan.Change{}, fmt.Errorf("read %s: %w", file, err)
+	}
+	items := root.items()
+	find := func(path string) (*element, error) {
+		var found *element
+		for _, item := range items {
+			include, _ := item.attr("Include")
+			switch named, listed := names(include, path); {
+			case !named:
+			case item.conditional:
+				return nil, fmt.Errorf("the item of %s in %s has a condition", path, file)
+			case found == nil || !listed:
+				found = item
+			}
+		}
+		return found, nil
+	}
+	newline := newlineOf(data)
+	includes := map[*element]string{}
+	replaced := map[*element]string{}
+	var gone []*element
+	for _, name := range removed {
+		item, err := find(name)
+		if err != nil {
+			return editplan.Change{}, err
+		}
+		if item == nil {
+			continue
+		}
+		include, _ := item.attr("Include")
+		if strings.ContainsAny(include, "*?") {
+			continue // the item takes what is there
+		}
+		if strings.Contains(include, ";") {
+			return editplan.Change{}, fmt.Errorf("%s has the item of %s in a list", file, name)
+		}
+		if !slices.Contains(gone, item) {
+			gone = append(gone, item)
+			includes[item] = ""
+		}
+	}
+	var patches []patch
+	byKind := map[string][]newItem{}
+	var kinds []string
+	for _, add := range added {
+		if item, err := find(add.Path); err != nil {
+			return editplan.Change{}, err
+		} else if item != nil && !slices.Contains(gone, item) {
+			continue
+		}
+		include := strings.ReplaceAll(add.Path, "/", `\`)
+		if strings.ContainsAny(include, "%*?@$();'") {
+			return editplan.Change{}, fmt.Errorf("guget does not write an item of %s", add.Path)
+		}
+		kind := ""
+		if add.Follows != "" {
+			item, err := find(add.Follows)
+			if err != nil {
+				return editplan.Change{}, err
+			}
+			if item != nil {
+				kind = item.name
+				if slices.Contains(gone, item) && replaced[item] == "" {
+					replaced[item] = include
+					includes[item] = include
+					continue
+				}
+			}
+		}
+		if kind == "" {
+			if kind, err = kindOf(add.Path); err != nil {
+				return editplan.Change{}, err
+			}
+		}
+		if byKind[kind] == nil {
+			kinds = append(kinds, kind)
+		}
+		byKind[kind] = append(byKind[kind], newItem{include: include})
+	}
+	for _, item := range gone {
+		if include := replaced[item]; include != "" {
+			prefix := tagPrefix(data[item.start:item.tagEnd])
+			patches = append(patches, patch{item.start, item.end, fmt.Sprintf(`<%s%s Include="%s" />`, prefix, item.name, escape(include))})
+			continue
+		}
+		patches = append(patches, removal(data, item))
+	}
+	for _, kind := range kinds {
+		p, err := addItems(data, root, kind, byKind[kind], includes, newline)
+		if err != nil {
+			return editplan.Change{}, fmt.Errorf("%s: %w", file, err)
+		}
+		patches = append(patches, p...)
+	}
+	after, err := applyPatches(data, patches)
+	if err != nil {
+		return editplan.Change{}, fmt.Errorf("%s: %w", file, err)
+	}
+	return newProjectChange(path, before, after)
+}
+
+// items are the items under e, outside targets.
+func (e *element) items() []*element {
+	var out []*element
+	for _, c := range e.children {
+		switch c.name {
+		case "ItemGroup":
+			out = append(out, c.children...)
+		case "Choose", "When", "Otherwise":
+			out = append(out, c.items()...)
+		}
+	}
+	return out
+}
+
+// names reports whether include, of an item, takes in the file at path, and
+// whether it does so by a list or a pattern.
+func names(include, path string) (named, listed bool) {
+	parts := strings.Split(include, ";")
+	for _, part := range parts {
+		part = strings.TrimPrefix(strings.ReplaceAll(strings.TrimSpace(part), `\`, "/"), "./")
+		if unescaped, err := url.PathUnescape(part); err == nil {
+			part = unescaped
+		}
+		if strings.EqualFold(part, path) {
+			return true, len(parts) > 1
+		}
+		if strings.ContainsAny(part, "*?") && pattern(part).MatchString(path) {
+			return true, true
+		}
+	}
+	return false, false
+}
+
+// pattern is the regular expression of an item's wildcards.
+func pattern(include string) *regexp.Regexp {
+	text := regexp.QuoteMeta(include)
+	text = strings.ReplaceAll(text, `\*\*/`, `(?:.*/)?`)
+	text = strings.ReplaceAll(text, `\*\*`, `.*`)
+	text = strings.ReplaceAll(text, `\*`, `[^/]*`)
+	return regexp.MustCompile("(?i)^" + strings.ReplaceAll(text, `\?`, "[^/]") + "$")
+}
+
+const importTarget = "EnsureNuGetPackageBuildImports"
+
+const importErrorText = "This project references NuGet package(s) that are missing on this computer. Enable NuGet Package Restore to download them.  For more information, see http://go.microsoft.com/fwlink/?LinkID=322105.The missing file is {0}."
+
+// SetImports plans the Import elements of the project file at path for a
+// package: those of the files in was go and those in now are added, .props
+// first in the project and .targets last, each with its line in the target
+// that says a file is missing (MSBuildProjectSystem.AddImport). was and now
+// are under the packages folder, and folder is as for SetReferences.
+func SetImports(pending []editplan.Change, path string, was, now []string, folder string) (editplan.Change, error) {
+	before, data, err := readBoth(pending, path)
+	if err != nil {
+		return editplan.Change{}, err
+	}
+	fail := func(err error) (editplan.Change, error) {
+		return editplan.Change{}, fmt.Errorf("%s: %w", filepath.Base(path), err)
+	}
+	// Each step reads the project as the one before leaves it.
+	step := func(edit func(root *element) []patch) error {
+		root, err := parseElements(data, "Project")
+		if err != nil {
+			return err
+		}
+		data, err = applyPatches(data, edit(root))
+		return err
+	}
+	separator := `\`
+	if strings.Contains(folder, "/") && !strings.Contains(folder, `\`) {
+		separator = "/"
+	}
+	for _, file := range was {
+		if err := step(func(root *element) []patch { return removeImport(data, root, file) }); err != nil {
+			return fail(err)
+		}
+	}
+	for _, file := range now {
+		if strings.Contains(unescape(folder)+file, "'") {
+			return fail(fmt.Errorf("the path %s has a quote", folder+file))
+		}
+		file = folder + strings.ReplaceAll(escape(file), "/", separator)
+		if err := step(func(root *element) []patch { return addImport(data, root, file) }); err != nil {
+			return fail(err)
+		}
+	}
+	return newProjectChange(path, before, data)
+}
+
+// imports are the Import elements of a project's root.
+func (e *element) imports() []*element {
+	var out []*element
+	for _, c := range e.children {
+		switch c.name {
+		case "Import":
+			out = append(out, c)
+		case "ImportGroup":
+			out = append(out, c.imports()...)
+		}
+	}
+	return out
+}
+
+// target is the target of root that says a file is missing.
+func (e *element) target() *element {
+	for _, c := range e.children {
+		if name, _ := c.attr("Name"); c.name == "Target" && strings.EqualFold(name, importTarget) {
+			return c
+		}
+	}
+	return nil
+}
+
+func removeImport(data []byte, root *element, file string) []patch {
+	ends := func(text string) bool {
+		text = "/" + strings.ToLower(strings.ReplaceAll(text, `\`, "/"))
+		return strings.HasSuffix(text, "/"+strings.ToLower(file))
+	}
+	var patches []patch
+	for _, i := range root.imports() {
+		if project, _ := i.attr("Project"); ends(project) {
+			patches = append(patches, removal(data, i))
+		}
+	}
+	target := root.target()
+	if target == nil {
+		return patches
+	}
+	left := 0
+	var errors []patch
+	for _, c := range target.children {
+		condition, _ := c.attr("Condition")
+		inner, isMissing := strings.CutPrefix(strings.ReplaceAll(condition, " ", ""), "!Exists('")
+		if missing, ok := strings.CutSuffix(inner, "')"); c.name == "Error" && isMissing && ok && ends(missing) {
+			errors = append(errors, removal(data, c))
+		} else if c.name != "PropertyGroup" && c.name != "ItemGroup" {
+			left++
+		}
+	}
+	if left == 0 && len(errors) > 0 {
+		return append(patches, removal(data, target))
+	}
+	return append(patches, errors...)
+}
+
+// addImport adds the Import of file, which is escaped.
+func addImport(data []byte, root *element, file string) []patch {
+	for _, i := range root.imports() {
+		if project, _ := i.attr("Project"); strings.EqualFold(project, unescape(file)) {
+			return nil
+		}
+	}
+	newline, prefix := newlineOf(data), tagPrefix(data[root.start:root.tagEnd])
+	indent := childIndent(data, root, "")
+	unit := indent
+	line := fmt.Sprintf(`<%sImport Project="%s" Condition="Exists('%[2]s')" />`, prefix, file)
+	missing := fmt.Sprintf(`<%sError Condition="!Exists('%s')" Text="$([System.String]::Format('$(ErrorText)', '%[2]s'))" />`, prefix, file)
+	var patches []patch
+	last := ""
+	if strings.EqualFold(filepath.Ext(file), ".props") && len(root.children) > 0 {
+		at := root.children[0].start
+		patches = append(patches, patch{at, at, line + newline + indent})
+	} else {
+		last = newline + indent + line
+	}
+	if target := root.target(); target == nil {
+		in := indent + unit
+		last += newline + indent + fmt.Sprintf(`<%sTarget Name="%s" BeforeTargets="PrepareForBuild">`, prefix, importTarget) +
+			newline + in + "<" + prefix + "PropertyGroup>" +
+			newline + in + unit + "<" + prefix + "ErrorText>" + importErrorText + "</" + prefix + "ErrorText>" +
+			newline + in + "</" + prefix + "PropertyGroup>" +
+			newline + in + missing +
+			newline + indent + "</" + prefix + "Target>"
+	} else if len(target.children) > 0 {
+		at := target.children[len(target.children)-1]
+		patches = append(patches, patch{at.end, at.end, newline + lineIndent(data, at.start) + missing})
+	} else {
+		patches = append(patches, patch{target.tagEnd, target.tagEnd, newline + indent + unit + missing + newline + indent})
+	}
+	if last != "" {
+		at := root.tagEnd
+		if n := len(root.children); n > 0 {
+			at = root.children[n-1].end
+		}
+		patches = append(patches, patch{at, at, last})
+	}
+	return patches
+}
+
+// AnalyzersOf reports whether the project file in data has Analyzer items of
+// the files in the package's folder, "Id.1.0.0".
+func AnalyzersOf(data []byte, folder string) bool {
+	root, err := parseElements(data, "Project")
+	if err != nil {
+		return false
+	}
+	return slices.ContainsFunc(root.items(), func(item *element) bool {
+		include, _ := item.attr("Include")
+		return item.name == "Analyzer" && strings.Contains("/"+strings.ToLower(strings.ReplaceAll(include, `\`, "/")), "/"+strings.ToLower(folder)+"/")
+	})
+}

@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"encoding/xml"
 	"fmt"
+	"io/fs"
 	"maps"
 	"net/http"
 	"os"
@@ -38,6 +39,8 @@ type configPackage struct {
 	} `json:"references"`
 	Assemblies []configAssembly `json:"assemblies"`
 	Files      []string         `json:"files"`
+	// Texts are files with their text, where Files are all alike.
+	Texts map[string]string `json:"texts"`
 }
 
 type configAssembly struct {
@@ -130,6 +133,9 @@ func (ps configPackages) nupkg(p configPackage) ([]byte, error) {
 	}
 	for _, file := range p.Files {
 		write(file, []byte(`<Project xmlns="http://schemas.microsoft.com/developer/msbuild/2003" />`))
+	}
+	for _, file := range slices.Sorted(maps.Keys(p.Texts)) {
+		write(file, []byte(p.Texts[file]))
 	}
 	err := z.Close()
 	return out.Bytes(), err
@@ -226,6 +232,10 @@ type packagesConfigCase struct {
 	dir, file, repository string
 	// unchanged is set for an update that leaves the files as they are.
 	unchanged bool
+	// whole compares the project file as text and every other file byte for
+	// byte, where the others compare the References and the entries.
+	whole bool
+	says  string // a warning guget gives, "" for none
 }
 
 var packagesConfigUpdates = []packagesConfigCase{
@@ -253,6 +263,14 @@ var packagesConfigUpdates = []packagesConfigCase{
 	{name: "new-needs-newer-bulk"},
 	{name: "new-in-range"},
 	{name: "allowed-versions", unchanged: true},
+	{name: "imports-added", guget: []string{"Imp.Lib", "--version", "2.0.0"}, nuget: []string{"-Id", "Imp.Lib", "-Version", "2.0.0"}, whole: true},
+	{name: "imports-targets", guget: []string{"Imp.Lib", "--version", "4.0.0"}, nuget: []string{"-Id", "Imp.Lib", "-Version", "4.0.0"}, whole: true},
+	{name: "imports-moved", guget: []string{"Imp.Lib", "--version", "3.0.0"}, nuget: []string{"-Id", "Imp.Lib", "-Version", "3.0.0"}, whole: true},
+	{name: "imports-removed", guget: []string{"Imp.Lib", "--version", "5.0.0"}, nuget: []string{"-Id", "Imp.Lib", "-Version", "5.0.0"}, whole: true},
+	{name: "scripts", guget: []string{"Scr.Lib"}, nuget: []string{"-Id", "Scr.Lib"}, whole: true, says: "Scr.Lib 2.0.0: install.ps1 and 1.0.0 uninstall.ps1 not run, analyzers not added"},
+	{name: "lib-subfolder", guget: []string{"Sub.Lib"}, nuget: []string{"-Id", "Sub.Lib"}, whole: true},
+	{name: "content", guget: []string{"Con.Lib"}, nuget: []string{"-Id", "Con.Lib", "-FileConflictAction", "Overwrite"}, whole: true},
+	{name: "content-framework", guget: []string{"Con.Net"}, nuget: []string{"-Id", "Con.Net", "-FileConflictAction", "Overwrite"}, whole: true},
 }
 
 func (c packagesConfigCase) fixture(side, file string) string {
@@ -270,8 +288,12 @@ func (c packagesConfigCase) write(t *testing.T, root, source string) (project, c
 		file = c.file
 	}
 	project, config = filepath.Join(dir, "App.csproj"), filepath.Join(dir, file)
-	mustWriteFile(t, project, readText(t, c.fixture("start", "App.csproj")))
-	mustWriteFile(t, config, readText(t, c.fixture("start", "packages.config")))
+	for name, text := range folderFiles(t, c.fixture("start", "")) {
+		if name == "packages.config" {
+			name = file
+		}
+		mustWriteFile(t, filepath.Join(dir, filepath.FromSlash(name)), text)
+	}
 	settings := ""
 	if c.repository != "" {
 		settings = `<config><add key="repositoryPath" value="` + c.repository + `" /></config>`
@@ -375,6 +397,28 @@ func TestPackagesConfigUpdates(t *testing.T) {
 			} else if !strings.Contains(stderr, "restore App.csproj with nuget.exe or Visual Studio") {
 				t.Errorf("no word of the restore: %s", stderr)
 			}
+			if strings.Contains(stderr, " not run") && c.says == "" || !strings.Contains(stderr, c.says) {
+				t.Errorf("warnings, want %q:\n%s", c.says, stderr)
+			}
+			if got, want := configEntries(t, readText(t, config)), configEntries(t, readText(t, c.fixture("nuget", "packages.config"))); !maps.Equal(got, want) {
+				t.Errorf("packages.config\n%v\nnuget.exe\n%v", got, want)
+			}
+			if c.whole {
+				got, want := folderFiles(t, filepath.Dir(project)), folderFiles(t, c.fixture("nuget", ""))
+				for _, files := range []map[string]string{got, want} {
+					files["App.csproj"] = strings.ReplaceAll(comparedProject(files["App.csproj"]), `\`, "/")
+					delete(files, "packages.config")
+				}
+				for _, name := range slices.Sorted(maps.Keys(want)) {
+					if got[name] != want[name] {
+						t.Errorf("%s\n%s\nnuget.exe\n%s", name, got[name], want[name])
+					}
+				}
+				if a, b := slices.Sorted(maps.Keys(got)), slices.Sorted(maps.Keys(want)); !slices.Equal(a, b) {
+					t.Errorf("files\n%v\nnuget.exe\n%v", a, b)
+				}
+				return
+			}
 			got, want := projectReferences(t, readText(t, project)), projectReferences(t, readText(t, c.fixture("nuget", "App.csproj")))
 			for name, metadata := range before {
 				for key, value := range metadata {
@@ -390,14 +434,36 @@ func TestPackagesConfigUpdates(t *testing.T) {
 			if got, want := referenceOrder(readText(t, project)), referenceOrder(readText(t, c.fixture("nuget", "App.csproj"))); sorted && !slices.Equal(got, want) {
 				t.Errorf("order of the References\n%v\nnuget.exe\n%v", got, want)
 			}
-			if got, want := configEntries(t, readText(t, config)), configEntries(t, readText(t, c.fixture("nuget", "packages.config"))); !maps.Equal(got, want) {
-				t.Errorf("packages.config\n%v\nnuget.exe\n%v", got, want)
-			}
 			for _, pair := range [][2]string{{project, "App.csproj"}, {config, "packages.config"}} {
 				sameFormat(t, readText(t, c.fixture("start", pair[1])), readText(t, pair[0]))
 			}
 		})
 	}
+}
+
+var contentItem = regexp.MustCompile(`(?m)^ *<(Content|Compile) Include=.*\n`)
+
+// comparedProject is a project file without the items of its content files, and without the
+// line break nuget.exe drops at its end.
+func comparedProject(text string) string {
+	return strings.TrimRight(contentItem.ReplaceAllString(strings.TrimPrefix(text, "\ufeff"), ""), "\n")
+}
+
+func folderFiles(t *testing.T, dir string) map[string]string {
+	t.Helper()
+	out := map[string]string{}
+	err := filepath.WalkDir(dir, func(path string, entry fs.DirEntry, err error) error {
+		if err != nil || entry.IsDir() {
+			return err
+		}
+		rel, err := filepath.Rel(dir, path)
+		out[filepath.ToSlash(rel)] = readText(t, path)
+		return err
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return out
 }
 
 // sameFormat fails when an edit changed more than whole Reference and package

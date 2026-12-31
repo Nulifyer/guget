@@ -295,6 +295,9 @@ type shownUpdate struct {
 	linked []string
 	// passed are what other linked projects need newer for the run's moves.
 	passed []string
+	// undone is what the edits leave to the ecosystem's tools
+	// (ecosystem.Update.Warnings).
+	undone []string
 	// skipped is what the question said the run leaves alone.
 	skipped skippedCounts
 	unread  string
@@ -556,6 +559,7 @@ func (m *App) handleShownWritten(msg shownWrittenMsg) ui.Effect {
 		for _, left := range msg.kept[i].left {
 			s.heldBack = addProblem(s.heldBack, left.reason, it.name)
 		}
+		s.undone = append(s.undone, msg.kept[i].undone...)
 		for _, note := range msg.kept[i].leftNotes() {
 			s.action.Note(logging.LevelWarn, note)
 		}
@@ -734,6 +738,13 @@ func (m *App) shownSummary(s *shownUpdate) (fit, full string, isErr bool) {
 	default:
 		behind = append(behind, fmt.Sprintf("linked projects need %d updates", len(s.passed)))
 	}
+	switch len(s.undone) {
+	case 0:
+	case 1:
+		behind = append(behind, s.undone[0])
+	default:
+		behind = append(behind, fmt.Sprintf("%d warnings, l for logs", len(s.undone)))
+	}
 	parts = append(parts, behind...)
 	if len(s.failed) > 0 {
 		parts = append(parts, fmt.Sprintf("%d failed: %s", problemCount(s.failed), problemsText(s.failed)))
@@ -755,7 +766,7 @@ func (m *App) shownSummary(s *shownUpdate) (fit, full string, isErr bool) {
 	switch {
 	case len(s.failed) > 0:
 		glyph, isErr = "✗ ", true
-	case len(s.refused) > 0 || len(s.heldBack) > 0 || len(s.linked)+len(s.passed) > 0 || s.skipped.unanswered > 0 || s.unread != "" && updated > 0:
+	case len(s.refused) > 0 || len(s.heldBack) > 0 || len(s.linked)+len(s.passed)+len(s.undone) > 0 || s.skipped.unanswered > 0 || s.unread != "" && updated > 0:
 		// Something was left, or written without a check: not a plain ✓.
 		glyph = "▲ "
 	}

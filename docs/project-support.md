@@ -359,7 +359,7 @@ projects work the same way: the edit, then `r` restores.
 | `PackageDownload` | Listed as read-only (`download: true`); it is restore-only and not a dependency. |
 | `Directory.Build.targets` declarations | Listed and edited where written. |
 | `packages.lock.json` | Written by Guget with the edit, as restore would; when Guget leaves it to restore, restore regenerates it, with `--force-evaluate` in locked mode. |
-| `packages.config`, `packages.<ProjectName>.config` beside a project | Listed with versions, vulnerabilities, and deprecation. `update` moves packages that are only assemblies; see [packages.config projects](#packagesconfig-projects). |
+| `packages.config`, `packages.<ProjectName>.config` beside a project | Listed with versions, vulnerabilities, and deprecation. `update` writes them; see [packages.config projects](#packagesconfig-projects). |
 | .NET tools | Manage through .NET tool commands; Guget's package commands target project references. |
 
 ### packages.config projects
@@ -367,17 +367,27 @@ projects work the same way: the edit, then `r` restores.
 Guget lists each package in the `packages.config` beside a project at the
 version written there. It judges newer versions against the project's
 framework, such as `v4.8` in `TargetFrameworkVersion`. An `allowedVersions`
-range counts as a [pinned range](cli.md#pinned-ranges), and a
-`developmentDependency` package has the role `dev`. As in NuGet,
+range counts as a [pinned range](cli.md#pinned-ranges) that only an edit by
+hand goes past, and a `developmentDependency` package has the role `dev`. As in NuGet,
 `packages.config` comes before `packages.<ProjectName>.config` when both are
 there.
 
-- `update`, `u`, and `Ctrl+U` move a package that is only assemblies. Guget
-  writes the version in `packages.config` and, in the project file, the
-  `Reference` and `HintPath` of each assembly, as `nuget.exe update` does. It
-  reads the assembly names from the packages of the project's own sources. It
-  keeps comments, the order of the entries, and metadata such as `Aliases` on
-  a `Reference`, which `nuget.exe` loses.
+- `update`, `u`, and `Ctrl+U` write the version in `packages.config` and, in the
+  project file, the `Reference` and `HintPath` of each assembly, as
+  `nuget.exe update` does. Guget reads the packages from the project's own
+  sources. It keeps comments, the order of the entries, and metadata such as
+  `Aliases` on a `Reference`, which `nuget.exe` loses.
+- Files in the package's `build` folder get their `Import`, and the target
+  `EnsureNuGetPackageBuildImports` its `Error` line, as `nuget.exe` writes
+  them. Those of the old version go.
+- [Content files](#content-files-of-a-packagesconfig-package) are written to the
+  project.
+- Only Visual Studio runs `install.ps1` and `uninstall.ps1` and adds analyzers.
+  The update goes on without them, with a warning such as `Scr.Lib 2.0.0:
+  install.ps1 not run, analyzers not added`. It names a script only when Visual
+  Studio would run it: EntityFramework 6.5.1 has files in `tools/net45`, so on
+  .NET Framework 4.5 and later Visual Studio does not run the `install.ps1` in
+  `tools`.
 - A package the new version needs and the file does not list is added at its
   newest version that fits. One the file lists and that must move too is
   [asked about](cli.md#packages-that-must-move-too), as in every
@@ -386,13 +396,11 @@ there.
   folder that `nuget.exe restore` or Visual Studio fills, and `update` names
   the projects to restore. Neither Guget nor `nuget.exe update` changes binding
   redirects in `App.config` or `Web.config`.
-- `update` refuses a package when its old version, its new one, or a package
-  the new one adds has content files, build imports, an `init.ps1`,
-  `install.ps1`, or `uninstall.ps1` script, or analyzers. The message names
-  what it has: `Serilog 4.4.2 has build imports`. Without `PACKAGE`, `update`
-  leaves such a package, moves the others, and exits 7. When other projects
-  have the package too, it moves in those and a warning names the project it
-  stays in.
+- `update` refuses a package it cannot write whole, such as one with a content
+  file it cannot place. Without `PACKAGE`, it leaves that package with the
+  reason (`A.Lib stays at 1.0.0: ...`), moves the others, and exits 7. When
+  other projects have the package too, it moves in those and a warning names
+  the project it stays in.
 - `update` also refuses a project whose `packages.config` another project
   uses, or that has a `packages.lock.json`, and a `Reference` that has a
   condition, is there twice, or has no `HintPath` into the packages folder.
@@ -410,6 +418,30 @@ there.
 - Guget warns about a `packages.config` that no project uses, and does not read
   it. If a file has an entry Guget cannot read, `list` shows the others, warns,
   and exits 7.
+
+#### Content files of a packages.config package
+
+An update deletes the old version's files, writes the new version's for the
+project's framework, and edits their items in the project file. These rules are
+those of Visual Studio. `nuget.exe update` changes no items, and by default
+deletes a file that both versions have.
+
+- A file you changed stays as it is, with a warning such as `jQuery 3.7.1:
+  Scripts/jquery.js changed, kept`. Line endings do not count as a change.
+- A new file takes the item type of the file it replaces, also when only the
+  version in the name differs (`jquery-3.3.1.js`, `jquery-3.7.1.js`). Another
+  source file of the project's language is `Compile`, and in a web application
+  any other file is `Content`. In other projects Guget cannot tell the type and
+  refuses the package.
+- In a `.pp` file, tokens such as `$rootnamespace$` take the project's value.
+- `web.config.transform` and `app.config.transform` are merged into the config
+  file, and what the old version merged is taken out. `.install.xdt` and
+  `.uninstall.xdt` transforms run too. As with `nuget.exe`, an XDT transform
+  formats the whole config file again.
+- Of XDT, Guget knows `Insert`, `InsertIfMissing`, `Remove`, and the locators
+  `Match` and two forms of `Condition`. It refuses a package with any other, and names the
+  file.
+- A web application gets no `app.config`, and another project no `web.config`.
 
 If ownership cannot be established or a write is refused, inspect the message and
 current project files. Do not assume a displayed editable flag proves that a

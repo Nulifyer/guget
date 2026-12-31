@@ -177,3 +177,71 @@ func TestSetConfigPackages(t *testing.T) {
 		t.Error("an entry that is not listed was updated")
 	}
 }
+
+func TestProperty(t *testing.T) {
+	data := []byte(`<Project><PropertyGroup><RootNamespace>My &amp; App</RootNamespace><Two>1</Two><Computed>$(Two)</Computed><When Condition="'$(X)' == ''">1</When></PropertyGroup><PropertyGroup><Two>2</Two></PropertyGroup></Project>`)
+	for name, want := range map[string]string{"rootnamespace": "My & App", "Two": "", "Computed": "", "When": "", "Missing": ""} {
+		if got, plain := Property(data, name); plain != (want != "") || plain && got != want {
+			t.Errorf("%s: %q, %v", name, got, plain)
+		}
+	}
+}
+
+// The items of files that go and come. Not compared with Visual Studio.
+func TestSetFiles(t *testing.T) {
+	const other = "    <Content Include=\"b.txt\" />\n"
+	content := func(string) (string, error) { return "Content", nil }
+	for _, c := range []struct {
+		name, before, after, err string
+		removed                  []string
+		added                    []AddedFile
+	}{
+		{name: "removed", before: other + "    <Content Include=\"Sub\\A%20b.txt\">\n      <DependentUpon>b.txt</DependentUpon>\n    </Content>\n", after: other, removed: []string{"Sub/A b.txt"}},
+		{name: "successor", before: "    <None Include=\"a-1.0.js\">\n      <X>1</X>\n    </None>\n" + other, after: "    <None Include=\"a-2.0.js\" />\n" + other,
+			removed: []string{"a-1.0.js"}, added: []AddedFile{{Path: "a-2.0.js", Follows: "a-1.0.js"}}},
+		{name: "sorted", before: "    <Content Include=\"a.txt\" />\n    <Content Include=\"c.txt\" />\n", after: "    <Content Include=\"a.txt\" />\n    <Content Include=\"B.txt\" />\n    <Content Include=\"c.txt\" />\n", added: []AddedFile{{Path: "B.txt"}}},
+		{name: "has an item", before: other, after: other, added: []AddedFile{{Path: "B.txt"}}},
+		{name: "wildcard", before: "    <Content Include=\"Sub\\**\\*.txt\" />\n", after: "    <Content Include=\"Sub\\**\\*.txt\" />\n", removed: []string{"Sub/a.txt"}, added: []AddedFile{{Path: "Sub/x/y.txt"}}},
+		{name: "list", before: "    <Content Include=\"a.txt;b.txt\" />\n", removed: []string{"a.txt"}, err: "has the item of a.txt in a list"},
+		{name: "condition", before: "    <Content Include=\"b.txt\" Condition=\"'$(X)' == ''\" />\n", removed: []string{"b.txt"}, err: "has a condition"},
+		{name: "a name items cannot have", before: other, added: []AddedFile{{Path: "a;b.txt"}}, err: "does not write an item of a;b.txt"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			path := writeProject(t, "App.csproj", frameworkProject(c.before))
+			change, err := SetFiles(nil, path, c.removed, c.added, content)
+			if c.err != "" {
+				if err == nil || !strings.Contains(err.Error(), c.err) {
+					t.Fatalf("error %v, want %q", err, c.err)
+				}
+				return
+			}
+			if got, want := planned(t, change, err), frameworkProject(c.after); got != want {
+				t.Errorf("got\n%s\nwant\n%s", got, want)
+			}
+		})
+	}
+}
+
+// The Imports of other packages, and what a project had between them, stay.
+// nuget.exe's own results are the imports cases of TestPackagesConfigUpdates.
+func TestSetImports(t *testing.T) {
+	path := writeProject(t, "App.csproj", frameworkProject(""))
+	const old, now = "A.1.0.0/build/A.targets", "A.2.0.0/build/A.targets"
+	change, err := SetImports(nil, path, nil, []string{old}, `..\packages\`)
+	first := planned(t, change, err)
+	if !strings.Contains(first, `<Import Project="..\packages\A.1.0.0\build\A.targets" Condition="Exists('..\packages\A.1.0.0\build\A.targets')" />`) {
+		t.Fatalf("added:\n%s", first)
+	}
+	path = writeProject(t, "App.csproj", first)
+	change, err = SetImports(nil, path, []string{old}, []string{now}, `..\packages\`)
+	if got, want := planned(t, change, err), strings.ReplaceAll(first, "A.1.0.0", "A.2.0.0"); got != want {
+		t.Errorf("moved\n%s\nwant\n%s", got, want)
+	}
+	change, err = SetImports(nil, path, []string{old}, nil, "")
+	if got := planned(t, change, err); got != frameworkProject("") {
+		t.Errorf("removed\n%s", got)
+	}
+	if _, err := SetImports(nil, path, nil, []string{"A'.1.0.0/build/A.targets"}, ""); err == nil {
+		t.Error("a path with a quote is written")
+	}
+}
