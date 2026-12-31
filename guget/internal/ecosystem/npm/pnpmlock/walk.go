@@ -544,6 +544,9 @@ func (b *builder) keptChildren(ws *walkState, n *gnode, sc *scope, depth, imp in
 				if err != nil {
 					return nil, nil, nil, err
 				}
+				if higher := b.higherDirect(b.prefsFor(alias, sc, -1), version, spec); higher != "" {
+					v = higher
+				}
 				ws.picked[alias] = true
 				if v != version {
 					if err := b.keepsHigher(n.depPath, alias, version, v); err != nil {
@@ -567,10 +570,31 @@ func (b *builder) keptChildren(ws *walkState, n *gnode, sc *scope, depth, imp in
 	return kids, reaches, prevs, nil
 }
 
+// higherDirect is the version above the locked one that a project's own
+// dependency newly has and spec allows, or "": pnpm 11 takes it since
+// 11.8.0, though the locked one weighs more before 11.28.7.
+func (b *builder) higherDirect(p *prefs, version, spec string) string {
+	if !b.in.heavyLock() || !b.in.since(11, "11.8.0") {
+		return ""
+	}
+	var fits []string
+	for key, s := range p.sel {
+		if s.kind == kindVersion && s.weight >= b.directWeight() && s.weight < b.lockWeight() && satisfies(key, spec) {
+			fits = append(fits, key)
+		}
+	}
+	best := maxSatisfying(append(fits, version), "*")
+	if best == version {
+		return ""
+	}
+	return best
+}
+
 // isUpdated reports whether pnpm resolves alias again where the lockfile
-// has it: a name it resolved afresh, in pnpm 11 only a project's own.
+// has it: a name it resolved afresh, in pnpm 11 since 11.28.3 only a
+// project's own.
 func (b *builder) isUpdated(ws *walkState, alias string) bool {
-	if !b.in.since1129() && ws.updated[alias] {
+	if !b.in.since(11, "11.28.3") && ws.updated[alias] {
 		return true
 	}
 	for _, d := range b.direct {
@@ -654,11 +678,11 @@ func (b *builder) freshChildren(ws *walkState, n *gnode, prevDeps map[string]str
 			}
 		}
 		p := b.prefsFor(alias, sc, imp)
-		if (b.in.Major >= 12 || b.in.Major == 11 && !b.in.since1129()) && n.old == nil {
+		if b.in.Major >= 12 && n.old == nil {
 			b.preferResolved(p, alias, sc)
 		}
 		locked := lockedChild(n.old, alias, spec)
-		if locked != "" && b.in.since1129() {
+		if locked != "" && b.in.since(11, "11.28.0") {
 			p = &prefs{}
 			p.add(locked, selector{kindVersion, 1})
 		}

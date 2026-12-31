@@ -18,8 +18,8 @@ func pkgIDs(dp string) []string {
 }
 
 // inPlace is lf edited in place for the projects, or nil where pnpm
-// resolves them.
-func inPlace(lf *Node, in Input, projects []*project) *Node {
+// resolves them. loose is what releases may do that check less of peers.
+func inPlace(lf *Node, in Input, projects []*project, loose bool) *Node {
 	out := lf.Clone()
 	overrides := lf.Get("overrides")
 	importers, snaps, pkgs := out.Get("importers"), index(out.Get("snapshots")), index(out.Get("packages"))
@@ -158,6 +158,15 @@ func inPlace(lf *Node, in Input, projects []*project) *Node {
 					delete(was, alias)
 					continue
 				}
+				if e != nil && loose && pin == "" && satisfies(removeSuffix(e.Str("version")), spec) {
+					entry := NewMap()
+					entry.Set("specifier", NewStr(spec))
+					entry.Set("version", e.Get("version"))
+					now.Set(alias, entry)
+					delete(was, alias)
+					changed = true
+					continue
+				}
 				v := locked(alias, spec)
 				if e != nil && in.Major >= 12 && v != "" && satisfies(removeSuffix(e.Str("version")), spec) {
 					// pnpm 12 keeps one that fits in some edits (directDeps).
@@ -172,11 +181,11 @@ func inPlace(lf *Node, in Input, projects []*project) *Node {
 					v = pin // as pnpm add takes it
 				}
 				if e == nil {
-					if !empty && peerNames[alias] || hasPeers(alias+"@"+v) {
+					if !loose && (!empty && peerNames[alias] || hasPeers(alias+"@"+v)) {
 						return nil
 					}
 				} else if ref := e.Str("version"); ref != v {
-					if hasPeers(alias + "@" + v) {
+					if !loose && hasPeers(alias+"@"+v) {
 						return nil
 					}
 					drop(alias, ref)
@@ -220,6 +229,9 @@ func inPlace(lf *Node, in Input, projects []*project) *Node {
 	keptIDs := map[string]bool{}
 	for dp := range kept {
 		left[dp], keptIDs[pkgID(dp)] = snaps[dp], true
+		if loose {
+			continue
+		}
 		name, _, _ := splitDepPath(dp)
 		if pkgs[pkgID(dp)].Get("peerDependencies").Len() > 0 && (gone[pkgID(dp)] || gone[name+"@"]) {
 			return nil

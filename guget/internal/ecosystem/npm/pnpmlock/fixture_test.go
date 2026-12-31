@@ -276,7 +276,7 @@ type scenario struct {
 	majors []int
 	// refused are the majors the writer refuses the change for.
 	refused []int
-	// pnpm is the pnpm 10 release to record with, when not the default.
+	// pnpm is the release of one major to record with, when not the default.
 	pnpm string
 }
 
@@ -303,7 +303,7 @@ func (sc scenario) filesAt(files map[string]string, major int) map[string]string
 
 // pnpmVersion is the pnpm release sc is recorded with under major.
 func (sc scenario) pnpmVersion(major int) string {
-	if sc.pnpm != "" && major == 10 {
+	if strings.HasPrefix(sc.pnpm, strconv.Itoa(major)+".") {
 		return sc.pnpm
 	}
 	// GUGET_ORACLE_PNPM<major> records and compares another release of

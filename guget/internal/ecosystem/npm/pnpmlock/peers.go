@@ -1614,6 +1614,12 @@ func (b *builder) carryHoists(out *Node, first *peerResult) (map[string]map[stri
 			}
 			hoisted[p.id][name] = [2]string{id, ""}
 		}
+		// fromRoot reports whether the project took name from what pnpm
+		// installed for the workspace root. Before pnpm 11 a package that
+		// gives no range for name loses it with the root's.
+		fromRoot := func(name string) bool {
+			return b.in.Major < 11 && p.id != "." && was[name][0] != "" && was[name][0] == b.peers.hoisted["."][name][0]
+		}
 		for _, name := range slices.Sorted(maps.Keys(first.missingOptional[p.id])) {
 			_, required := first.missing[p.id][name]
 			_, had := was[name]
@@ -1625,7 +1631,7 @@ func (b *builder) carryHoists(out *Node, first *peerResult) (map[string]map[stri
 			switch {
 			case required && same:
 				// It takes the required one.
-			case had && same:
+			case had && same && !(fromRoot(name) && hoisted["."][name][0] != was[name][0]):
 				keep(name)
 			case had:
 				return nil, unsupported("pnpm picks %s again for %s's optional peer", name, projectLabel(p.id))
@@ -1653,7 +1659,7 @@ func (b *builder) carryHoists(out *Node, first *peerResult) (map[string]map[stri
 // pickHoist is the package pnpm installs for project's missing peer name,
 // which ranges ask for: the highest version the graph resolved to that
 // every range allows, else the one the lockfile had for it (old), else the
-// highest of the lockfile's that fits, else the registry's. Before pnpm 11
+// highest of the lockfile's that fits, else the registry's. Before pnpm 11.12
 // it is the highest of the graph's and the lockfile's, in the range or not,
 // unless a range is an exact version, since 10.30.2.
 // guget refuses where pnpm would weigh a project's spec of name too.
@@ -1672,9 +1678,9 @@ func (b *builder) pickHoist(name, project string, ranges, resolved []string, old
 		}
 	}
 	tiers := [][]string{resolved, {old}, locked}
-	if b.in.Major < 11 {
+	if b.in.Major < 11 || b.in.Major == 11 && !b.in.since(11, "11.12.0") {
 		tiers = nil
-		exact := slices.ContainsFunc(ranges, func(rng string) bool { kind, _ := selectorKind(rng); return kind == kindVersion }) && b.in.since(10, "10.30.2")
+		exact := slices.ContainsFunc(ranges, func(rng string) bool { kind, _ := selectorKind(rng); return kind == kindVersion }) && (b.in.Major == 11 || b.in.since(10, "10.30.2"))
 		if best := maxSatisfying(slices.Concat(resolved, locked), "*"); best != "" && (!exact || fits(best)) {
 			if !fits(best) && len(ranges) > 1 {
 				return "", unsupported("pnpm installs %s for %s's missing peer", name, project)

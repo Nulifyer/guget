@@ -701,8 +701,9 @@ restore when:
 - pnpm would install a missing peer that a project also names or that two
   packages ask for in ranges with no version in common;
 - pnpm may pick an optional peer again, because its versions or ranges
-  changed, the package that required it is gone, or a package below a project
-  brings a version of its own;
+  changed, the package that required it is gone, a package below a project
+  brings a version of its own, or a project took it from the workspace root
+  under pnpm 9 or 10 and the root no longer has it;
 - `strictPeerDependencies` is on and the edit leaves a package with a peer
   outside its range, because `pnpm install` fails then. A version you pick with
   `v` or `--version` is written under pnpm 9 to 11, because `pnpm add` only
@@ -720,6 +721,8 @@ restore when:
   edit brings such a package, because pnpm writes the override into the peer
   range it records;
 - a dependency of a dependency has to move without an override;
+- the project pins pnpm 11.18 to 11.28 or 12.15 to 12.19, which may keep a
+  locked version that later releases resolve again;
 - `packageManager` names no exact pnpm 11 release, or no pnpm at all, and only
   later 11 releases add dependencies to a package the edit brings, such as
   `notistack` 3;

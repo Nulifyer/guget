@@ -78,12 +78,23 @@ func (in Input) since(major int, release string) bool {
 	return !ok || int(v.Major) != major || npmsemver.Compare(v, npmsemver.MustParse(release)) >= 0
 }
 
-// since1129 reports whether pnpm 11.29.0 or a later 11 writes the lockfile,
-// or an 11 the project does not pin exactly. It edits in place, keeps the
-// locked dependencies of a package it resolves again, and weighs versions
-// otherwise than earlier releases.
-func (in Input) since1129() bool {
-	return in.since(11, "11.29.0")
+// lightLock reports whether pnpm weighs the versions the lockfile has below
+// all others, as pnpm 11 does since 11.28.7; before, it weighs them highest.
+func (in Input) lightLock() bool {
+	return in.since(11, "11.28.7")
+}
+
+// heavyLock reports whether pnpm 11 before 11.28.7 writes the lockfile.
+func (in Input) heavyLock() bool {
+	return in.Major == 11 && !in.lightLock()
+}
+
+// lockWeight is what a version the lockfile has weighs.
+func (b *builder) lockWeight() int {
+	if b.in.heavyLock() {
+		return 1_000_000
+	}
+	return 1
 }
 
 // Override is one overrides entry: a selector ("name", "parent>name")
@@ -104,23 +115,23 @@ type Result struct {
 // directWeight and resolvedWeight are what a project's own dependency and
 // one resolved above weigh.
 func (b *builder) directWeight() int {
-	if b.in.since1129() {
+	if b.in.lightLock() {
 		return 1_000_000
 	}
 	return 1000
 }
 
 func (b *builder) resolvedWeight() int {
-	if b.in.since1129() {
+	if b.in.lightLock() {
 		return 1000
 	}
 	return 1
 }
 
-// prefer adds s to p: pnpm 11 adds up what a version weighs, the others
-// keep the first.
+// prefer adds s to p: pnpm 11 adds up what a version weighs since 11.28.0,
+// the others keep the first.
 func (b *builder) prefer(p *prefs, key string, s selector) {
-	if b.in.since1129() {
+	if b.in.since(11, "11.28.0") {
 		p.raise(key, s)
 		return
 	}
@@ -394,8 +405,8 @@ func build(ctx context.Context, reg Registry, in Input) (*Result, error) {
 	if err != nil {
 		return nil, err
 	}
-	if in.Major >= 12 || in.since1129() {
-		if out := inPlace(lf, in, projects); out != nil {
+	if in.Major >= 12 || in.since(11, "11.29.0") {
+		if out := inPlace(lf, in, projects, false); out != nil {
 			data, err := Write(out)
 			if err != nil {
 				return nil, err
@@ -468,6 +479,14 @@ func build(ctx context.Context, reg Registry, in Input) (*Result, error) {
 	}
 	if err != nil {
 		return nil, err
+	}
+	if in.Major == 12 && !in.since(12, "12.20.0") || in.since(11, "11.18.0") && !in.since(11, "11.29.0") {
+		// These edit more in place than later releases.
+		if out := inPlace(lf, in, projects, true); out != nil {
+			if other, err := Write(out); err != nil || string(other) != string(data) {
+				return nil, unsupported("pnpm %s may keep what the lockfile has where later releases resolve it again", in.Version)
+			}
+		}
 	}
 	return &Result{Lockfile: data, Changed: string(data) != string(in.Lockfile), Rebuilt: b.rebuilt}, nil
 }
@@ -633,7 +652,11 @@ func (b *builder) staticPrefs(projects []*project) map[string]*prefs {
 		if name == "" {
 			continue
 		}
-		b.prefer(get(name), version, selector{kindVersion, 1})
+		if p := get(name); b.in.Major == 11 {
+			p.raise(version, selector{kindVersion, b.lockWeight()})
+		} else {
+			p.add(version, selector{kindVersion, 1})
+		}
 	}
 	return out
 }
