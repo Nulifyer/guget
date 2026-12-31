@@ -1,0 +1,43 @@
+{
+  "lockfileVersion": 1,
+  "configVersion": 1,
+  "workspaces": {
+    "": {
+      "name": "root",
+      "dependencies": {
+        "q": "1.0.0",
+      },
+    },
+    "packages/w0": {
+      "name": "w0",
+      "version": "1.0.0",
+      "dependencies": {
+        "p0": "1.0.0",
+        "z": "1.0.0",
+      },
+      "peerDependencies": {
+        "p0": "^2.0.0",
+      },
+    },
+    "packages/w1": {
+      "name": "w1",
+      "version": "1.0.0",
+      "dependencies": {
+        "p0": "~2.0.0",
+      },
+    },
+  },
+  "packages": {
+    "p0": ["p0@2.0.0", "http://registry.test/p0/-/p0-2.0.0.tgz", {}, "sha512-IjN4nQp6Awde/c3v382tqctwHQUW9DuI5aYsHEcUO7AYUMo4EEFpjfGGRG77Art3PaY1qttD6n7eejPEWvfoHg=="],
+
+    "q": ["q@1.0.0", "http://registry.test/q/-/q-1.0.0.tgz", { "dependencies": { "p0": "1.0.0" } }, "sha512-7q/1qMWfQOsCYXzXuKRn9qXEWGnStFz4JkJ5BT9nKoewl5PudNg2Y/6Fxhj/FNeWnX+Cr2oW4RxnX/rkEQ99tg=="],
+
+    "w0": ["w0@workspace:packages/w0"],
+
+    "w1": ["w1@workspace:packages/w1"],
+
+    "z": ["z@1.0.0", "http://registry.test/z/-/z-1.0.0.tgz", {}, "sha512-VcgIyamSCuYgU3DiCjDAVWRshw8KMAkGs8oyMw1SE9okRa0Y8Gwefh/ZRMBIVkQwQfBxGT+ixuAc0TXlcewHRQ=="],
+
+    "q/p0": ["p0@1.0.0", "http://registry.test/p0/-/p0-1.0.0.tgz", {}, "sha512-ZMdv25f+68nheDlVEQ1tfWcd191OsdRtTqkbvlxKSa5V1fmI3kZWF6NADylZ/grEDHgTRdHnJRcOavIF28+Ahg=="],
+  }
+}

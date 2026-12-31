@@ -327,7 +327,8 @@ func compareRandom(t *testing.T, tag, out string, lo, hi int64) {
 			continue
 		}
 		runs := []string{read("lock1.1"), read("lock1.2"), read("lock1.3")}
-		varies := runs[0] != runs[1] || runs[0] != runs[2]
+		// bun 1.3 may hang in one run and not in another.
+		varies := slices.ContainsFunc(runs, func(r string) bool { return r != "" && r != runs[0] })
 		if varies {
 			counts["bun varies"]++
 		}
@@ -361,7 +362,7 @@ func compareRandom(t *testing.T, tag, out string, lo, hi int64) {
 			t.Errorf("seed %d: %v, and bun writes", seed, err)
 		case varies:
 			counts["written where bun varies"]++
-			t.Errorf("seed %d: bun's result varies, the builder wrote one", seed)
+			t.Errorf("seed %d: bun's result varies, the builder wrote one\n%s\n%s", seed, describe(sc), lineDiff(runs[0], string(res.Lockfile)))
 		case string(res.Lockfile) == runs[0]:
 			counts["same"]++
 		default:

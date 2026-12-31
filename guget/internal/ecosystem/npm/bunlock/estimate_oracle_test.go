@@ -31,6 +31,8 @@ func TestEstimateMatchesBun(t *testing.T) {
 		"peer-copies-upper-range-both-sides/*/*":        copies,
 		"peers-*/1.3*/outdated":                         older,
 		"peers-workspace-gains-a-package/1.3*/*":        older,
+		"peers-workspace-dependency-and-peer/1.3*/*":    older,
+		"peers-pick-of-a-served-peer/*/*":               "bun picks a version that suits all who ask for the peer; the lockfile guget writes has it",
 		"peers-workspace-change-moves-another/*/*":      "without a lockfile guget resolves a project apart from the others of its workspace",
 		"peers-beside-a-locked-unmet-peer/*/*":          above,
 		"peers-new-copy-beside-a-locked-range/*/*":      above,

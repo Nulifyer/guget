@@ -118,6 +118,8 @@ type node struct {
 	optOut map[int]*node
 	// optMiss marks an optional peer that the walk from a key misses.
 	optMiss map[int]bool
+	// by is the package or project that brought a new package first.
+	by *node
 	// split marks peers whose path walk differs from key to key; bun
 	// keeps one binding for them (bindPeers).
 	split map[int]bool
@@ -716,6 +718,9 @@ func (g *graph) resolve(ctx context.Context, owner *node, d Dep) (*node, error) 
 			return pin(c)
 		}
 		if !c.semver.IsPrerelease() && r.Satisfies(c.semver) && (c.loaded || c.semver.Major >= mv.Major || g.rel == bun13 || g.pinned[c]) {
+			if g.rel == bun13 && !c.loaded && !cameBefore(c, owner) {
+				return nil, unsupported("bun 1.3 dedupes %s's dependency on %s", owner.pkg.id(), d.Name)
+			}
 			g.note(tookLower, row{})
 			return c, nil
 		}
@@ -735,7 +740,7 @@ func (g *graph) resolve(ctx context.Context, owner *node, d Dep) (*node, error) 
 	}
 	p := &Package{Name: d.Name, Version: m.Version, URL: url, Integrity: m.Integrity, Info: info}
 	n := &node{pkg: p, deps: info.Deps, semver: mv}
-	n.res = make([]*node, len(n.deps))
+	n.res, n.by = make([]*node, len(n.deps)), owner
 	g.index(n)
 	g.appended = append(g.appended, n)
 	if d.Behavior&Peer != 0 && (owner.pkg == nil || owner.pkg.Workspace) {
@@ -1200,6 +1205,11 @@ func build(ctx context.Context, reg Registry, in Input, held heldFunc, rel relea
 		old, new *node
 		by       *WorkspaceEntry
 	}
+	if l.Version == 1 {
+		if err := g.checkTwice(); err != nil {
+			return nil, err
+		}
+	}
 	if rel == bun13 {
 		for _, p := range projects {
 			p.settle13()
@@ -1244,6 +1254,9 @@ func build(ctx context.Context, reg Registry, in Input, held heldFunc, rel relea
 					if r, ok := parseRange(g.want(d)); ok {
 						for _, c := range g.byName[was.n.pkg.Name] {
 							if r.Satisfies(c.semver) {
+								if c != was.n && slices.ContainsFunc(p.deps, func(o Dep) bool { return o.Name == d.Name && o.Behavior != d.Behavior }) {
+									return nil, unsupported("bun may give %s another copy of %s", p.n.label(), d.Name)
+								}
 								was.n = c
 								break
 							}
@@ -1517,6 +1530,45 @@ func (g *graph) keeps(n *node, d Dep) bool {
 	}
 	r, ok := parseRange(g.want(d))
 	return ok && r.Satisfies(n.semver)
+}
+
+// cameBefore reports whether c was in the tree before owner asked for its
+// name, whatever order the registry answered in: a project brought it, or a
+// package that brought owner.
+func cameBefore(c, owner *node) bool {
+	if c.by.isProject() {
+		return true
+	}
+	for n := owner; n != nil; n = n.by {
+		if n == c.by {
+			return true
+		}
+	}
+	return false
+}
+
+// outside reports whether d has a version range and n is not in it.
+func outside(d Dep, n *node) bool {
+	_, ok := parseRange(d.Range)
+	return ok && !inRange(d, n)
+}
+
+// checkTwice refuses a project with a dependency and a peer of one name
+// that no one copy suits: bun 1.3 places a copy each, under one key.
+func (g *graph) checkTwice() error {
+	for _, n := range append([]*node{g.root}, g.memberList()...) {
+		for _, d := range n.deps {
+			if d.Behavior&Peer == 0 {
+				continue
+			}
+			for i, o := range n.deps {
+				if o.Name == d.Name && o.Behavior&(Peer|Workspace) == 0 && n.res[i] != nil && (outside(d, n.res[i]) || outside(o, n.res[i])) {
+					return unsupported("%s has %s in two ranges", n.label(), d.Name)
+				}
+			}
+		}
+	}
+	return nil
 }
 
 // outOfRange reports whether a kept dependency's package no longer

@@ -57,6 +57,13 @@ var peerScenarios = []struct {
 		t@1.0.0:
 		t@3.0.0:
 		root: a ^1.0.0 => a ^1.0.0, n ^1.0.0`},
+	{name: "pick-of-a-served-peer", text: `
+		p@1.0.0: ; ^t ^1.0.0
+		n@1.0.0+: ; ^t >=1.1.0
+		t@1.0.0:
+		t@1.1.0+:
+		t@2.0.0+:
+		root: p ^1.0.0 => p ^1.0.0, n ^1.0.0`},
 	// The peers of packages installed for a peer.
 	{name: "of-an-installed-peer", refusedFor: map[string]string{"1.3": "bun 1.3 dedupes"}, text: `
 		m@1.0.0+: ; ^p ^1.0.0, ^q ^1.0.0
@@ -203,6 +210,14 @@ var peerScenarios = []struct {
 		root: p2 ^1.1.0 => p2 ^1.1.0
 		w0: p2 * => p2 *, p0 >=2.1.0
 		w1: p0 1.1.0 =>`},
+	{name: "workspace-dependency-and-peer", refusedFor: map[string]string{"1.3": "in two ranges", "1.4 after 1.3": "in two ranges"}, text: `
+		p0@1.0.0:
+		p0@2.0.0:
+		z@1.0.0:
+		q@1.0.0: p0 1.0.0
+		root: q 1.0.0 => q 1.0.0
+		w0: p0 1.0.0 ; ^p0 ^2.0.0 => p0 1.0.0, z 1.0.0 ; ^p0 ^2.0.0
+		w1: p0 ~2.0.0 => p0 ~2.0.0`},
 	{name: "equal-range", text: `
 		a@0.9.0:
 		b@1.0.0:

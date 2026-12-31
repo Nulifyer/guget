@@ -3,6 +3,7 @@ package bunlock
 import (
 	"cmp"
 	"context"
+	"maps"
 	"slices"
 	"strings"
 
@@ -79,8 +80,8 @@ func (g *graph) ownPeers(ctx context.Context, top *node, settled map[*node]bool)
 
 // sharedPeers resolves the peers of the new packages that dependencies
 // reach from the root, together with what the other packages there ask for: a
-// name gets one version, the pick of one of the packages asking that suits
-// them all. When none does, the copy that suits one of them stays, else the
+// name gets one version, the pick of one of the packages asking, or of one
+// with a copy already, that suits them all. When none does, the copy that suits one of them stays, else the
 // first by name gets its pick, and the others take that copy out of range.
 // It returns the packages it installed.
 func (g *graph) sharedPeers(ctx context.Context, settled map[*node]bool) ([]*node, error) {
@@ -137,9 +138,8 @@ func (g *graph) sharedPeers(ctx context.Context, settled map[*node]bool) ([]*nod
 		if err != nil {
 			return nil, err
 		}
-		chosen := rows[0]
-		found := false
-		for _, r := range rows {
+		chosen, version := rows[0], ""
+		for _, r := range slices.Concat(rows, served[name]) {
 			if _, ok := parseRange(r.dep().Range); !ok {
 				return nil, unsupported("%s's peer %s has range %q", r.owner.label(), name, r.dep().Range)
 			}
@@ -148,14 +148,23 @@ func (g *graph) sharedPeers(ctx context.Context, settled map[*node]bool) ([]*nod
 				return nil, err
 			}
 			if m != nil && suits(m) {
-				chosen, found = r, true
+				chosen, version = r, m.Version
 				break
 			}
 		}
+		found := version != ""
 		var to *node
-		if !found && len(served[name]) > 0 {
+		if found && chosen.target() != nil {
+			// The pick of a peer a lower copy serves comes beside that.
+			d := chosen.dep()
+			d.Range = version
+			was := maps.Clone(g.pinned)
+			if to, err = g.resolve(ctx, chosen.owner, d); err != nil {
+				return nil, err
+			}
+			g.pinned = was // no project or package asks for it exactly
+		} else if !found && len(served[name]) > 0 {
 			to = g.highestSatisfying(served[name][0].dep())
-			g.note(keptServed, rows[0])
 		} else {
 			if err := g.installPeer(ctx, chosen); err != nil {
 				return nil, err
@@ -379,7 +388,6 @@ const (
 	lockedMoves                 // a locked package's peer moves to another copy
 	lockedRebinds               // the same, once the packages are placed
 	peersInstalled              // a package was installed for a peer
-	keptServed                  // no version suits all who ask, and a copy stays
 	noneSuits                   // no version suits all who ask, and one is installed
 	passedLocked                // a range of theirs took a new copy above a locked one
 	deduped                     // a new package takes another new version of a dependency
@@ -398,7 +406,6 @@ func (g *graph) checkUnsure() error {
 		{newFollows, newFollows},
 		{optionalFollows, tookLower},
 		{optionalFollows, lockedRebinds},
-		{keptServed, peersInstalled},
 		{deduped, peersInstalled},
 		{passedLocked, peersInstalled},
 		{noneSuits, lockedMoves},

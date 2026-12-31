@@ -795,6 +795,8 @@ later write it. Guget leaves
   Guget expects: mostly a direct dependency that moves while a new package still
   uses its old version, or a package installed for a peer that could share a
   copy with others;
+- a project that lists one package as a dependency and as a peer, in ranges no
+  one copy fits, when `bun.lock` has version 1;
 - an edit that leaves no package, because bun then deletes `bun.lock`;
 - under bun 1.3, a new package whose dependency more than one version in
   the tree fits, because bun 1.3 takes the one the registry answers with
