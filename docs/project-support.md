@@ -469,11 +469,13 @@ deletes a file that both versions have.
 - A file you changed stays as it is, with a warning such as `jQuery 3.7.1:
   Scripts/jquery.js changed, kept`. Line endings do not count as a change.
 - A new file takes the item type of the file it replaces, also when only the
-  version in the name differs (`jquery-3.3.1.js`, `jquery-3.7.1.js`). Another
-  source file of the project's language is `Compile`, and in a web application
-  any other file is `Content`. In other projects `.js` and `.txt` files are
-  `Content`, and `.map` and `.config` files `None`. Guget cannot tell the type of
-  any other file there and refuses the package.
+  version in the name differs (`jquery-3.3.1.js`, `jquery-3.7.1.js`). Any other
+  new file gets the type Visual Studio gives its extension: `Compile` for source
+  files of the project's language, `TypeScriptCompile` for `.ts` and `.tsx`,
+  `EmbeddedResource` for `.resx`, and `None` for `.xsd`. Scripts, styles, pages,
+  images, and text files such as `.js`, `.css`, `.html`, `.png`, and `.txt` are
+  `Content`. All others are `Content` in a web application and `None` in other
+  projects.
 - In a `.pp` file, tokens such as `$rootnamespace$` and `$ProjectName$` take the
   project's value.
 - `web.config.transform` and `app.config.transform` are merged into the config

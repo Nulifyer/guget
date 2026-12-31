@@ -1,6 +1,7 @@
 package projectedit
 
 import (
+	"fmt"
 	"strings"
 	"testing"
 
@@ -190,7 +191,16 @@ func TestProperty(t *testing.T) {
 // The items of files that go and come. Not compared with Visual Studio.
 func TestSetFiles(t *testing.T) {
 	const other = "    <Content Include=\"b.txt\" />\n"
-	content := func(string) (string, error) { return "Content", nil }
+	content := func(path string) ItemType {
+		if strings.HasSuffix(path, ".xsd") {
+			return ItemType{Kind: "None", Metadata: [][2]string{{"SubType", "Designer"}}}
+		}
+		if strings.HasSuffix(path, ".map") {
+			return ItemType{Kind: "Content", Placed: "None"}
+		}
+		return ItemType{Kind: "Content"}
+	}
+	const schema = "    <None Include=\"%s\">\n      <SubType>Designer</SubType>\n    </None>\n"
 	for _, c := range []struct {
 		name, before, after, err string
 		removed                  []string
@@ -199,6 +209,9 @@ func TestSetFiles(t *testing.T) {
 		{name: "removed", before: other + "    <Content Include=\"Sub\\A%20b.txt\">\n      <DependentUpon>b.txt</DependentUpon>\n    </Content>\n", after: other, removed: []string{"Sub/A b.txt"}},
 		{name: "successor", before: "    <None Include=\"a-1.0.js\">\n      <X>1</X>\n    </None>\n" + other, after: "    <None Include=\"a-2.0.js\" />\n" + other,
 			removed: []string{"a-1.0.js"}, added: []AddedFile{{Path: "a-2.0.js", Follows: "a-1.0.js"}}},
+		{name: "successor with metadata", before: fmt.Sprintf(schema, "a-1.0.xsd") + other, after: fmt.Sprintf(schema, "a-2.0.xsd") + other,
+			removed: []string{"a-1.0.xsd"}, added: []AddedFile{{Path: "a-2.0.xsd", Follows: "a-1.0.xsd"}}},
+		{name: "no place to take", before: other, after: "    <Content Include=\"a.map\" />\n" + other, added: []AddedFile{{Path: "a.map"}}},
 		{name: "sorted", before: "    <Content Include=\"a.txt\" />\n    <Content Include=\"c.txt\" />\n", after: "    <Content Include=\"a.txt\" />\n    <Content Include=\"B.txt\" />\n    <Content Include=\"c.txt\" />\n", added: []AddedFile{{Path: "B.txt"}}},
 		{name: "has an item", before: other, after: other, added: []AddedFile{{Path: "B.txt"}}},
 		{name: "wildcard", before: "    <Content Include=\"Sub\\**\\*.txt\" />\n", after: "    <Content Include=\"Sub\\**\\*.txt\" />\n", removed: []string{"Sub/a.txt"}, added: []AddedFile{{Path: "Sub/x/y.txt"}}},

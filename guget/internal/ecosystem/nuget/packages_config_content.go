@@ -261,6 +261,9 @@ func (c *configContent) add(assets configAssets) error {
 		if err != nil {
 			return err
 		}
+		// The items come in the order the files are added.
+		key := strings.ToLower(target)
+		c.order = append(slices.DeleteFunc(c.order, func(k string) bool { return k == key }), key)
 		state.config = state.config || extension == extInstall || extension == extMerge
 		fail := func(err error) error { return fmt.Errorf("%s: %s: %w", state.path, path.Base(f.name), err) }
 		switch extension {
@@ -490,22 +493,31 @@ func (c *configContent) follows(name string) string {
 	return c.old[at]
 }
 
-// libraryItems are the item types Visual Studio gives files in a project that
-// is no web application, as far as the samples of visual-studio show them.
-var libraryItems = map[string]string{".js": "Content", ".txt": "Content", ".map": "None", ".config": "None"}
+// itemKinds are the item types Visual Studio gives files by extension, but for
+// source files (the samples 19-content-types of visual-studio). Any other file
+// is None, also one the samples have not.
+var itemKinds = map[string]string{".ts": "TypeScriptCompile", ".tsx": "TypeScriptCompile", ".resx": "EmbeddedResource"}
 
-// itemType is the type of item for an added file that follows none.
-func (c *configContent) itemType(file string) (string, error) {
+func init() {
+	for _, extension := range strings.Fields(".ascx .aspx .bmp .css .dll .exe .gif .htm .html .ico .jpg .js .jsx .png .sql .svg .txt .vb .xml .xslt") {
+		itemKinds[extension] = "Content"
+	}
+}
+
+// itemType is the item of an added file that follows none. In a web
+// application a None file but for a schema becomes Content where it is.
+func (c *configContent) itemType(file string) projectedit.ItemType {
+	extension := strings.ToLower(path.Ext(file))
+	kind := cmp.Or(itemKinds[extension], "None")
 	switch {
-	case c.source != "" && strings.EqualFold(path.Ext(file), c.source):
-		return "Compile", nil
-	case c.web:
-		return "Content", nil
+	case c.source != "" && extension == c.source:
+		return projectedit.ItemType{Kind: "Compile", Under: file[:len(file)-len(extension)] + ".xsd"}
+	case extension == ".xsd":
+		return projectedit.ItemType{Kind: kind, Metadata: [][2]string{{"SubType", "Designer"}}}
+	case c.web && kind == "None":
+		return projectedit.ItemType{Kind: "Content", Placed: kind}
 	}
-	if kind := libraryItems[strings.ToLower(path.Ext(file))]; kind != "" {
-		return kind, nil
-	}
-	return "", fmt.Errorf("%s: guget cannot tell the item type of %s in a project that is no web application", c.files[strings.ToLower(file)].by, file)
+	return projectedit.ItemType{Kind: kind}
 }
 
 // planContent plans what the update of assets[0] to the rest does to the
@@ -560,6 +572,9 @@ func (e *configEdit) planContent(ctx context.Context, pending []edit.Change, ass
 		return nil, nil, err
 	}
 	change, err := projectedit.SetFiles(pending, manifest, removed, added, c.itemType)
+	if named := (*projectedit.ItemNameError)(nil); errors.As(err, &named) {
+		err = fmt.Errorf("%s: %w", c.files[strings.ToLower(named.Path)].by, err)
+	}
 	if err != nil {
 		return nil, nil, err
 	}

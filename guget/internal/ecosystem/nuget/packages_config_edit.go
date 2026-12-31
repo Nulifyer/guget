@@ -322,5 +322,5 @@ func itemOf(pending []edit.Change, manifest string, config edit.Change) (edit.Ch
 	} else {
 		added = []projectedit.AddedFile{{Path: name}}
 	}
-	return projectedit.SetFiles(pending, manifest, removed, added, func(string) (string, error) { return "None", nil })
+	return projectedit.SetFiles(pending, manifest, removed, added, func(string) projectedit.ItemType { return projectedit.ItemType{Kind: "None"} })
 }

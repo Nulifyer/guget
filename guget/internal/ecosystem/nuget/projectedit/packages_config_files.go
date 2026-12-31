@@ -3,6 +3,7 @@ package projectedit
 import (
 	"fmt"
 	"net/url"
+	pathpkg "path"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -49,23 +50,43 @@ type AddedFile struct {
 	Follows string
 }
 
+// ItemType is the item a file gets in a project.
+type ItemType struct {
+	Kind string
+	// Placed is the type the item has when it is put in its place, before it
+	// gets Kind. It is "" for Kind.
+	Placed   string
+	Metadata [][2]string
+	// Under is a file whose item, if the project has one, this one names in
+	// DependentUpon.
+	Under string
+}
+
+// ItemNameError is an added file whose name guget does not write in an item.
+type ItemNameError struct{ Path string }
+
+func (e *ItemNameError) Error() string { return "guget does not write an item of " + e.Path }
+
 // SetFiles plans the items of the project file at path for the files an
-// update removes from disk and adds. An added file that has an item keeps it.
-// One with no item to follow gets an item of the type kindOf gives it.
-func SetFiles(pending []editplan.Change, path string, removed []string, added []AddedFile, kindOf func(path string) (string, error)) (editplan.Change, error) {
+// update removes from disk and adds, in the order they come. An added file
+// that has an item keeps it. One with no item to follow gets the item typeOf
+// gives it.
+func SetFiles(pending []editplan.Change, path string, removed []string, added []AddedFile, typeOf func(path string) ItemType) (editplan.Change, error) {
 	before, data, err := readBoth(pending, path)
 	if err != nil {
 		return editplan.Change{}, err
 	}
 	file := filepath.Base(path)
+	fail := func(err error) (editplan.Change, error) {
+		return editplan.Change{}, fmt.Errorf("%s: %w", file, err)
+	}
 	root, err := parseElements(data, "Project")
 	if err != nil {
 		return editplan.Change{}, fmt.Errorf("read %s: %w", file, err)
 	}
-	items := root.items()
 	find := func(path string) (*element, error) {
 		var found *element
-		for _, item := range items {
+		for _, item := range root.items() {
 			include, _ := item.attr("Include")
 			switch named, listed := names(include, path); {
 			case !named:
@@ -78,8 +99,6 @@ func SetFiles(pending []editplan.Change, path string, removed []string, added []
 		return found, nil
 	}
 	newline := newlineOf(data)
-	includes := map[*element]string{}
-	replaced := map[*element]string{}
 	var gone []*element
 	for _, name := range removed {
 		item, err := find(name)
@@ -98,12 +117,22 @@ func SetFiles(pending []editplan.Change, path string, removed []string, added []
 		}
 		if !slices.Contains(gone, item) {
 			gone = append(gone, item)
-			includes[item] = ""
 		}
 	}
-	var patches []patch
-	byKind := map[string][]newItem{}
-	var kinds []string
+	// under is the DependentUpon of an item of type t.
+	under := func(t ItemType) [][2]string {
+		isIt := func(add AddedFile) bool { return strings.EqualFold(add.Path, t.Under) }
+		if item, err := find(t.Under); t.Under == "" || !slices.ContainsFunc(added, isIt) && (err != nil || item == nil || slices.Contains(gone, item)) {
+			return nil
+		}
+		return [][2]string{{"DependentUpon", escape(pathpkg.Base(t.Under))}}
+	}
+	type addition struct {
+		item newItem
+		kind string
+	}
+	var additions []addition
+	replaced := map[*element]newItem{}
 	for _, add := range added {
 		if item, err := find(add.Path); err != nil {
 			return editplan.Change{}, err
@@ -112,53 +141,59 @@ func SetFiles(pending []editplan.Change, path string, removed []string, added []
 		}
 		include := strings.ReplaceAll(add.Path, "/", `\`)
 		if strings.ContainsAny(include, "%*?@$();'") {
-			return editplan.Change{}, fmt.Errorf("guget does not write an item of %s", add.Path)
+			return editplan.Change{}, &ItemNameError{add.Path}
 		}
-		kind := ""
+		t := typeOf(add.Path)
+		var follows *element
 		if add.Follows != "" {
-			item, err := find(add.Follows)
-			if err != nil {
-				return editplan.Change{}, err
-			}
-			if item != nil {
-				kind = item.name
-				if slices.Contains(gone, item) && replaced[item] == "" {
-					replaced[item] = include
-					includes[item] = include
-					continue
-				}
-			}
-		}
-		if kind == "" {
-			if kind, err = kindOf(add.Path); err != nil {
+			if follows, err = find(add.Follows); err != nil {
 				return editplan.Change{}, err
 			}
 		}
-		if byKind[kind] == nil {
-			kinds = append(kinds, kind)
+		if follows != nil && follows.name != t.Kind {
+			t = ItemType{Kind: follows.name}
 		}
-		byKind[kind] = append(byKind[kind], newItem{include: include})
-	}
-	for _, item := range gone {
-		if include := replaced[item]; include != "" {
-			prefix := tagPrefix(data[item.start:item.tagEnd])
-			patches = append(patches, patch{item.start, item.end, fmt.Sprintf(`<%s%s Include="%s" />`, prefix, item.name, escape(include))})
+		item := newItem{include: include, metadata: append(slices.Clone(t.Metadata), under(t)...)}
+		if _, taken := replaced[follows]; follows != nil && slices.Contains(gone, follows) && !taken {
+			replaced[follows] = item
 			continue
 		}
-		patches = append(patches, removal(data, item))
-	}
-	for _, kind := range kinds {
-		p, err := addItems(data, root, kind, byKind[kind], includes, newline)
-		if err != nil {
-			return editplan.Change{}, fmt.Errorf("%s: %w", file, err)
+		kind := t.Kind
+		if t.Placed != "" {
+			kind, item.becomes = t.Placed, t.Kind
 		}
-		patches = append(patches, p...)
+		additions = append(additions, addition{item, kind})
 	}
-	after, err := applyPatches(data, withoutEmptied(data, root, patches))
-	if err != nil {
-		return editplan.Change{}, fmt.Errorf("%s: %w", file, err)
+	var patches []patch
+	for _, item := range gone {
+		next, ok := replaced[item]
+		if !ok {
+			patches = append(patches, removal(data, item))
+			continue
+		}
+		at := lineIndent(data, item.start)
+		inner := at + "  "
+		if strings.HasSuffix(at, "\t") {
+			inner = at + "\t"
+		}
+		patches = append(patches, patch{item.start, item.end, next.text(tagPrefix(data[item.start:item.tagEnd]), item.name, at, inner, newline)})
 	}
-	return newProjectChange(path, before, after)
+	if data, err = applyPatches(data, withoutEmptied(data, root, patches)); err != nil {
+		return fail(err)
+	}
+	// Each item is put in the project as the one before leaves it.
+	for _, add := range additions {
+		if root, err = parseElements(data, "Project"); err != nil {
+			return fail(err)
+		}
+		if patches, err = addItems(data, root, add.kind, []newItem{add.item}, nil, newline); err != nil {
+			return fail(err)
+		}
+		if data, err = applyPatches(data, patches); err != nil {
+			return fail(err)
+		}
+	}
+	return newProjectChange(path, before, data)
 }
 
 // items are the items under e, outside targets.

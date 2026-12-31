@@ -75,8 +75,8 @@ func TestPackagesConfigUpdateRefusals(t *testing.T) {
 		want     string
 		code     ExitCode // ExitRefused when 0
 	}{
-		{name: "content files", packages: with(nil, []string{"content/readme.css"}), want: "A.Lib 2.0.0: guget cannot tell the item type of readme.css in a project that is no web application"},
-		{name: "new package", packages: append(with(nil, nil, "New.Lib 1.0.0"), madeUp("New.Lib", "1.0.0", nil, "content/a.css")), want: "New.Lib 1.0.0: guget cannot tell the item type of a.css"},
+		{name: "content files", packages: with(nil, []string{"content/readme@.css"}), want: "A.Lib 2.0.0: guget does not write an item of readme@.css"},
+		{name: "new package", packages: append(with(nil, nil, "New.Lib 1.0.0"), madeUp("New.Lib", "1.0.0", nil, "content/a@.css")), want: "New.Lib 1.0.0: guget does not write an item of a@.css"},
 		{name: "transform", packages: withTexts(with(nil, nil), map[string]string{"content/app.config.install.xdt": `<configuration xmlns:xdt="http://schemas.microsoft.com/XML-Document-Transform"><a xdt:Transform="Replace" /></configuration>`}),
 			want: "App.config: app.config.install.xdt: ", change: func(t *testing.T, project, config string) {
 				mustWriteFile(t, filepath.Join(filepath.Dir(project), "App.config"), "<configuration><a /></configuration>")
@@ -85,8 +85,8 @@ func TestPackagesConfigUpdateRefusals(t *testing.T) {
 		{name: "path outside the project", packages: withTexts(with(nil, nil), map[string]string{"content/CON:/a.cs": "a"}), want: `the package has the path "CON:/a.cs"`},
 		{name: "need of a listed package", packages: append(with(nil, nil, "B.Lib 2.0.0"), madeUp("B.Lib", "1.0.0", nil), madeUp("B.Lib", "2.0.0", nil)), listed: []string{"B.Lib"},
 			want: "needs 1 more update: B.Lib 1.0.0 -> 2.0.0; pass --include-needed"},
-		{name: "needed package's kind", packages: append(with(nil, nil, "B.Lib 2.0.0"), madeUp("B.Lib", "1.0.0", nil), madeUp("B.Lib", "2.0.0", nil, "content/b.css")), listed: []string{"B.Lib"},
-			args: []string{"--include-needed"}, want: "B.Lib 2.0.0: guget cannot tell the item type of b.css"},
+		{name: "needed package's kind", packages: append(with(nil, nil, "B.Lib 2.0.0"), madeUp("B.Lib", "1.0.0", nil), madeUp("B.Lib", "2.0.0", nil, "content/b@.css")), listed: []string{"B.Lib"},
+			args: []string{"--include-needed"}, want: "B.Lib 2.0.0: guget does not write an item of b@.css"},
 		{name: "need of a missing package", packages: with(nil, nil, "New.Lib 3.0.0"), want: "no source supplied New.Lib, which A.Lib 2.0.0 needs", code: ExitSource},
 		{name: "shared packages.config", packages: plain, want: "Other.csproj uses packages.config too", change: func(t *testing.T, project, config string) {
 			mustWriteFile(t, filepath.Join(filepath.Dir(project), "Other.csproj"), readText(t, project))
@@ -185,7 +185,7 @@ func TestPackagesConfigNothingForTheFramework(t *testing.T) {
 func TestPackagesConfigBulkSkipsWhatItCannotWrite(t *testing.T) {
 	packages := configPackages{Packages: []configPackage{
 		madeUp("A.Needs", "1.0.0", nil), madeUp("A.Needs", "2.0.0", []string{"B.Build 2.0.0"}),
-		madeUp("B.Build", "1.0.0", nil), madeUp("B.Build", "2.0.0", nil, "content/b.css"),
+		madeUp("B.Build", "1.0.0", nil), madeUp("B.Build", "2.0.0", nil, "content/b@.css"),
 		madeUp("C.Lib", "1.0.0", nil), madeUp("C.Lib", "2.0.0", nil),
 	}}
 	root := nugetWorkspace(t, configFeed(t, packages))
@@ -195,7 +195,7 @@ func TestPackagesConfigBulkSkipsWhatItCannotWrite(t *testing.T) {
 	if code != ExitPartial || !strings.Contains(text, `"A.Needs" version="1.0.0"`) || !strings.Contains(text, `"B.Build" version="1.0.0"`) || !strings.Contains(text, `"C.Lib" version="2.0.0"`) {
 		t.Errorf("code %d\n%s%s\n%s", code, stdout, stderr, text)
 	}
-	if strings.Count(stderr, "warning: B.Build stays at 1.0.0: B.Build 2.0.0: guget cannot tell") != 1 || strings.Count(stderr, "warning: A.Needs stays at 1.0.0: ") != 1 {
+	if strings.Count(stderr, "warning: B.Build stays at 1.0.0: B.Build 2.0.0: guget does not write an item") != 1 || strings.Count(stderr, "warning: A.Needs stays at 1.0.0: ") != 1 {
 		t.Errorf("stderr:\n%s", stderr)
 	}
 	root = nugetWorkspace(t, configFeed(t, packages))
@@ -209,10 +209,10 @@ func TestPackagesConfigBulkSkipsWhatItCannotWrite(t *testing.T) {
 	g := newGoldenApp(t, root, 300, 40)
 	g.selectProject("All Projects")
 	g.press("ctrl+u", "y")
-	if status := g.m.ctx.StatusLine; !strings.Contains(status, "B.Build at 1.0.0 (B.Build 2.0.0: guget cannot tell") {
+	if status := g.m.ctx.StatusLine; !strings.Contains(status, "B.Build at 1.0.0 (B.Build 2.0.0: guget does not write an item") {
 		t.Errorf("status %q", status)
 	}
-	if !strings.Contains(g.logged(), "B.Build stays at 1.0.0: B.Build 2.0.0: guget cannot tell") {
+	if !strings.Contains(g.logged(), "B.Build stays at 1.0.0: B.Build 2.0.0: guget does not write an item") {
 		t.Errorf("log:\n%s", g.logged())
 	}
 }
@@ -221,10 +221,10 @@ func TestPackagesConfigBulkSkipsWhatItCannotWrite(t *testing.T) {
 // projects that have it.
 func TestPackagesConfigRefusalLeavesOtherProjects(t *testing.T) {
 	packages := configPackages{Packages: []configPackage{
-		madeUp("A.Lib", "1.0.0", nil), madeUp("A.Lib", "2.0.0", nil, "content/a.css"),
+		madeUp("A.Lib", "1.0.0", nil), madeUp("A.Lib", "2.0.0", nil, "content/a@.css"),
 		madeUp("C.Lib", "1.0.0", nil), madeUp("C.Lib", "2.0.0", nil),
 	}}
-	const note = "A.Lib stays at 1.0.0 in App.csproj: A.Lib 2.0.0: guget cannot tell the item type of a.css"
+	const note = "A.Lib stays at 1.0.0 in App.csproj: A.Lib 2.0.0: guget does not write an item of a@.css"
 	workspace := func(t *testing.T) (root, sdk, config string) {
 		root = nugetWorkspace(t, configFeed(t, packages))
 		_, config = madeUpProject(t, root, "A.Lib", "C.Lib")
@@ -270,7 +270,7 @@ func TestPackagesConfigRefusalLeavesOtherProjects(t *testing.T) {
 		g := newGoldenApp(t, root, 200, 40)
 		g.selectProject("All Projects")
 		g.press("ctrl+u", "y")
-		if status := g.m.ctx.StatusLine; !strings.HasPrefix(status, "▲ ") || !strings.Contains(status, "1 kept in some projects: A.Lib (A.Lib 2.0.0: guget cannot tell the item type of a.css") {
+		if status := g.m.ctx.StatusLine; !strings.HasPrefix(status, "▲ ") || !strings.Contains(status, "1 kept in some projects: A.Lib (A.Lib 2.0.0: guget does not write an item of a@.css") {
 			t.Errorf("status %q", status)
 		}
 		check(t, sdk, config, "2.0.0")

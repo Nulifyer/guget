@@ -315,7 +315,7 @@ func SetReferences(pending []editplan.Change, path string, was []string, now []A
 				items = append(items, newItem{include: n.Include})
 				continue
 			}
-			items = append(items, newItem{n.identity(), [][2]string{{"HintPath", folder + strings.ReplaceAll(escape(n.Path), "/", separator)}}})
+			items = append(items, newItem{include: n.identity(), metadata: [][2]string{{"HintPath", folder + strings.ReplaceAll(escape(n.Path), "/", separator)}}})
 		}
 		p, err := addItems(data, root, "Reference", items, includes, newline)
 		if err != nil {
@@ -417,6 +417,24 @@ func childIndent(data []byte, ref *element, indent string) string {
 type newItem struct {
 	include  string
 	metadata [][2]string
+	// becomes is the type the item gets once it has the place of its first
+	// one, or "" when it keeps that.
+	becomes string
+}
+
+// text is the element of n at the indentation at, with its metadata at inner.
+func (n newItem) text(prefix, kind, at, inner, newline string) string {
+	var text strings.Builder
+	fmt.Fprintf(&text, `<%s%s Include="%s"`, prefix, kind, escape(n.include))
+	if len(n.metadata) == 0 {
+		return text.String() + " />"
+	}
+	text.WriteString(">" + newline)
+	for _, m := range n.metadata {
+		fmt.Fprintf(&text, "%s<%[2]s%[3]s>%[4]s</%[2]s%[3]s>%[5]s", inner, prefix, m[0], m[1], newline)
+	}
+	fmt.Fprintf(&text, "%s</%s%s>", at, prefix, kind)
+	return text.String()
 }
 
 // groups are the ItemGroups under e, outside targets, that have no condition.
@@ -439,8 +457,14 @@ func (e *element) groups() []*element {
 // includes are the Includes of items the edit changes, "" for one it removes.
 func addItems(data []byte, root *element, kind string, items []newItem, includes map[*element]string, newline string) ([]patch, error) {
 	var group *element
+	has := func(g *element) bool {
+		return slices.ContainsFunc(g.children, func(c *element) bool { return c.name == kind })
+	}
+	if n := len(items); n > 0 && items[n-1].becomes != "" && !slices.ContainsFunc(root.groups(), has) {
+		kind = items[n-1].becomes // no place to take
+	}
 	for _, g := range root.groups() {
-		if slices.ContainsFunc(g.children, func(c *element) bool { return c.name == kind }) {
+		if has(g) {
 			group = g
 			break
 		}
@@ -477,17 +501,6 @@ func addItems(data []byte, root *element, kind string, items []newItem, includes
 	}
 	inner = at + strings.TrimPrefix(at, indent)
 	for _, item := range items {
-		var text strings.Builder
-		fmt.Fprintf(&text, `<%s%s Include="%s"`, prefix, kind, escape(item.include))
-		if len(item.metadata) == 0 {
-			text.WriteString(" />")
-		} else {
-			text.WriteString(">" + newline)
-			for _, m := range item.metadata {
-				fmt.Fprintf(&text, "%s<%[2]s%[3]s>%[4]s</%[2]s%[3]s>%[5]s", inner, prefix, m[0], m[1], newline)
-			}
-			fmt.Fprintf(&text, "%s</%s%s>", at, prefix, kind)
-		}
 		next := slices.IndexFunc(slots, func(s slot) bool {
 			if s.gone {
 				return false
@@ -500,7 +513,8 @@ func addItems(data []byte, root *element, kind string, items []newItem, includes
 		if next < 0 {
 			next = len(slots)
 		}
-		slots = slices.Insert(slots, next, slot{kind: kind, include: item.include, text: text.String()})
+		becomes := cmp.Or(item.becomes, kind)
+		slots = slices.Insert(slots, next, slot{kind: becomes, include: item.include, text: item.text(prefix, becomes, at, inner, newline)})
 	}
 	if group == nil {
 		// MSBuild adds a group after the last one, else after the properties.

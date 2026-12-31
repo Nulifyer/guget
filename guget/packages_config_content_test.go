@@ -89,22 +89,54 @@ func TestPackagesConfigContentItems(t *testing.T) {
 	}
 }
 
-// In a project that is no web application, the item types and the values of
-// the tokens are those of the Visual Studio sample 04-content-library, and
-// the types of a script and its map those of 02-jquery-library.
-func TestPackagesConfigLibraryContent(t *testing.T) {
-	packages := contentVersions(nil, map[string]string{"content/a.txt": "2", "content/a.js": "2", "content/a.min.map": "2", "content/B.cs.pp": "$ProjectName$ $filename$ $TargetFrameworkMoniker$"})
-	root := nugetWorkspace(t, configFeed(t, packages))
-	project, _ := madeUpProject(t, root, "A.Lib")
-	code, stdout, stderr := runHermetic(t, "update", "A.Lib", "--project", root)
-	files := folderFiles(t, filepath.Dir(project))
-	if code != ExitSuccess || files["B.cs"] != "App App.csproj .NETFramework,Version=v4.8" {
-		t.Errorf("code %d, B.cs %q\n%s%s", code, files["B.cs"], stdout, stderr)
-	}
-	for _, item := range []string{`<Content Include="a.txt" />`, `<Content Include="a.js" />`, `<None Include="a.min.map" />`, `<Compile Include="B.cs" />`} {
-		if strings.Count(files["App.csproj"], item) != 1 {
-			t.Errorf("no %s:\n%s", item, files["App.csproj"])
-		}
+// The items of new files are those of the Visual Studio samples
+// 19-content-types, and None for a kind they have not. A web application's
+// None files turn to Content where they are, each before the last. The values
+// of the tokens are those of 04-content-library.
+func TestPackagesConfigContentTypes(t *testing.T) {
+	packages := contentVersions(nil, map[string]string{
+		"content/a.CSS": "2", "content/a.map": "2", "content/a.xsd": "2", "content/a.cs": "2", "content/a.resx": "2", "content/a.ts": "2",
+		"content/a.unknown": "2", "content/LICENSE": "2", "content/B.cs.pp": "$ProjectName$ $filename$ $TargetFrameworkMoniker$",
+	})
+	const (
+		compiled = "    <Compile Include=\"a.cs\">\n      <DependentUpon>a.xsd</DependentUpon>\n    </Compile>\n    <Compile Include=\"B.cs\" />\n"
+		schema   = "    <None Include=\"a.xsd\">\n      <SubType>Designer</SubType>\n    </None>\n"
+		style    = "    <Content Include=\"a.CSS\" />\n"
+		rest     = "  <ItemGroup>\n    <TypeScriptCompile Include=\"a.ts\" />\n  </ItemGroup>\n"
+	)
+	for _, c := range []struct {
+		name  string
+		web   bool
+		items []string
+	}{
+		{"library", false, []string{compiled, style, rest, `<EmbeddedResource Include="a.resx" />`,
+			"    <None Include=\"a.map\" />\n    <None Include=\"a.unknown\" />\n" + schema + "    <None Include=\"LICENSE\" />\n"}},
+		{"web", true, []string{compiled, style, rest, `<EmbeddedResource Include="a.resx" />`,
+			"    <Content Include=\"LICENSE\" />\n    <Content Include=\"a.unknown\" />\n    <Content Include=\"a.map\" />\n" + schema}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			root := nugetWorkspace(t, configFeed(t, packages))
+			project, _ := madeUpProject(t, root, "A.Lib")
+			if c.web {
+				webProject(t, project, "")
+			}
+			before := readText(t, project)
+			code, stdout, stderr := runHermetic(t, "update", "A.Lib", "--project", root)
+			files := folderFiles(t, filepath.Dir(project))
+			if code != ExitSuccess || files["B.cs"] != "App App.csproj .NETFramework,Version=v4.8" {
+				t.Errorf("code %d, B.cs %q\n%s%s", code, files["B.cs"], stdout, stderr)
+			}
+			for _, items := range c.items {
+				if strings.Count(files["App.csproj"], items) != 1 {
+					t.Errorf("no\n%s\nin\n%s", items, files["App.csproj"])
+				}
+			}
+			code, _, stderr = runHermetic(t, "remove", "A.Lib", "--project", root)
+			files = folderFiles(t, filepath.Dir(project))
+			if code != ExitSuccess || len(files) != 1 || strings.Contains(files["App.csproj"], "Content") || len(files["App.csproj"]) >= len(before) {
+				t.Errorf("remove: code %d %s\n%q", code, stderr, files)
+			}
+		})
 	}
 }
 
