@@ -1029,7 +1029,8 @@ func CoveredByHold(ref Ref, target string) bool {
 // HoldCrossing is how an update of d to target treats d's hold: crosses
 // reports that target is outside it, and spec is the hold rewritten to
 // target in its own form ("~5.4.2" to "~7.0.2", "18.x" to "19.x"), empty
-// when the hold has no form to keep (an explicitly bounded range) and must
+// when the hold has no form to keep (an explicitly bounded range) or is not
+// Guget's to write (Dependency.HoldByHand), and must
 // be edited by hand. A declaration that is no hold, or a pin, never
 // crosses.
 func HoldCrossing(d ecosystem.Dependency, v ecosystem.Versioning, target string) (crosses bool, spec string) {
@@ -1039,7 +1040,9 @@ func HoldCrossing(d ecosystem.Dependency, v ecosystem.Versioning, target string)
 	if m, ok := v.Matches(holdSpec(d), target); ok && m {
 		return false, ""
 	}
-	spec, _ = v.Rewrite(holdSpec(d), target)
+	if !d.HoldByHand {
+		spec, _ = v.Rewrite(holdSpec(d), target)
+	}
 	return true, spec
 }
 

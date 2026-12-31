@@ -90,17 +90,19 @@ func nothingNewer(moves []model.SettledMove) int {
 }
 
 // heldBack counts the outdated declarations s leaves alone for an exact pin,
-// and those for a hold with nothing newer inside it. One that --include-pinned
-// cannot take past its range (Bound) is in neither.
-func (s bulkSettlement) heldBack() (pinned, held int) {
+// those for a hold with nothing newer inside it, and those for such a hold
+// that --include-pinned cannot take past its range (Bound).
+func (s bulkSettlement) heldBack() (pinned, held, bound int) {
 	for _, move := range s.Moves {
 		switch {
 		case move.Own == "":
 		case move.Why == model.WhyPinned:
 			pinned++
-		case move.Why == model.WhyHeld && !move.Bound:
+		case move.Why == model.WhyHeld && move.Bound:
+			bound++
+		case move.Why == model.WhyHeld:
 			held++
 		}
 	}
-	return pinned, held
+	return pinned, held, bound
 }

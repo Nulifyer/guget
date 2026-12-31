@@ -125,8 +125,9 @@ type SettledMove struct {
 	// update writes for its package, rather than of a definition it writes
 	// for another one.
 	SameEntry bool
-	// Bound is set with IncludePinned for a declaration kept inside its hold,
-	// whether or not it moves there, as the hold has no form to go past it.
+	// Bound is set for a declaration kept inside its hold, as the hold has no
+	// form to go past it: one with nothing newer inside, and with
+	// IncludePinned also one that moves there.
 	Bound bool
 	// Lacks is set for a sharer whose source does not list To (IgnoreNeeds).
 	Lacks bool
@@ -225,7 +226,7 @@ func settleOnce(ws *Workspace, req SettleRequest, rows rowMemo) Settlement {
 		for _, ref := range refs {
 			row := rows.of(ref, "")
 			own, loading := pick(row)
-			bound := req.IncludePinned && ref.Dependency().Edit.Supported && row.BoundHold()
+			bound := (own == "" || req.IncludePinned) && ref.Dependency().Edit.Supported && row.BoundHold()
 			m := SettledMove{Ref: ref, Of: of, At: row.Current, Own: cmp.Or(own, row.PastHold), Bound: bound}
 			if bound && own == "" && req.Needs == HoldBack {
 				m.Why = WhyHeld

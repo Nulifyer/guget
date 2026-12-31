@@ -202,6 +202,10 @@ type Dependency struct {
 	// it. The TUI calls a hold "pinned", as people do. A PeerRange is a
 	// hold whatever its form, and does not move inside itself either.
 	Held bool `json:"held,omitempty"`
+	// HoldByHand is true for a Held declaration whose hold Guget does not
+	// write, whatever its form: a packages.config's allowedVersions, which
+	// stands beside the version. Only an edit by hand goes past it.
+	HoldByHand bool `json:"-"`
 	// PinsFor are the manifests of the projects whose restores take the
 	// version although no project declares the package: a NuGet
 	// PackageVersion under CentralPackageTransitivePinningEnabled sets the

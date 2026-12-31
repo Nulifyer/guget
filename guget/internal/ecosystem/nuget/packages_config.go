@@ -67,9 +67,9 @@ func ConfigDependencies(p *msbuild.ParsedProject) []ecosystem.Dependency {
 			dep.Role = ecosystem.RoleDev
 		}
 		if allowed, ok := nugetversion.ParseVersionRange(entry.AllowedVersions); ok && entry.AllowedVersions != "" {
-			pinned, held := msbuild.IsExactLock(entry.AllowedVersions), nugetversion.Held(entry.AllowedVersions)
-			if (pinned || held) && allowed.Satisfies(nugetversion.ParseSemVer(entry.Version)) {
-				dep.EffectiveSpec, dep.Pinned, dep.Held = entry.AllowedVersions, pinned, held && !pinned
+			held := msbuild.IsExactLock(entry.AllowedVersions) || nugetversion.Held(entry.AllowedVersions)
+			if held && allowed.Satisfies(nugetversion.ParseSemVer(entry.Version)) {
+				dep.EffectiveSpec, dep.Held, dep.HoldByHand = entry.AllowedVersions, true, true
 			} else {
 				dep.Notes = append(dep.Notes, ecosystem.Note{Label: "allowedVersions", Text: entry.AllowedVersions})
 			}

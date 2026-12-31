@@ -329,3 +329,43 @@ func TestPackagesConfigKeys(t *testing.T) {
 	}
 	unchanged()
 }
+
+// --include-pinned is named only for a hold it moves.
+func TestPackagesConfigIncludePinnedHintIsTrue(t *testing.T) {
+	packages := configPackages{Packages: []configPackage{madeUp("A.Lib", "1.0.0", nil), madeUp("A.Lib", "2.0.0", nil)}}
+	const byHand = "Guget cannot rewrite the range of A.Lib; edit by hand to go past it"
+	for _, c := range []struct {
+		name, allowed string
+		reference     bool
+		want          string
+	}{
+		{"allowedVersions", "[1.0,2.0)", false, byHand},
+		{"exact allowedVersions", "[1.0.0]", false, byHand},
+		{"floating allowedVersions", "1.*", false, byHand},
+		{"PackageReference range", "[1.0,2.0)", true, byHand},
+		{"PackageReference pin", "[1.0.0]", true, "pass --include-pinned to update them"},
+		{"PackageReference float", "1.*", true, "pass --include-pinned to update them"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			root := nugetWorkspace(t, configFeed(t, packages))
+			if c.reference {
+				writeCLIProject(t, root, "App", `<Project Sdk="Microsoft.NET.Sdk"><PropertyGroup><TargetFramework>net48</TargetFramework></PropertyGroup><ItemGroup><PackageReference Include="A.Lib" Version="`+c.allowed+`" /></ItemGroup></Project>`)
+			} else {
+				_, config := madeUpProject(t, root, "A.Lib")
+				editText(t, config, `targetFramework="net48"`, `targetFramework="net48" allowedVersions="`+c.allowed+`"`)
+			}
+			unchanged := nothingWritten(t, root)
+			_, _, stderr := runHermetic(t, "update", "--project", root)
+			if strings.Count(stderr, c.want) != 1 || strings.Contains(stderr, "--include-pinned") != (c.want != byHand) {
+				t.Errorf("want %q:\n%s", c.want, stderr)
+			}
+			unchanged()
+			for _, args := range [][]string{{}, {"--include-pinned"}} {
+				_, _, stderr = runHermetic(t, append([]string{"update", "A.Lib", "--dry-run", "--project", root}, args...)...)
+				if strings.Contains(stderr, "pass --include-pinned") != (c.want != byHand && len(args) == 0) {
+					t.Errorf("update A.Lib %v:\n%s", args, stderr)
+				}
+			}
+		})
+	}
+}

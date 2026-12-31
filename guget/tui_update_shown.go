@@ -70,8 +70,8 @@ type ecoCount struct {
 func planShown(shown []packageRow, settled bulkSettlement) shownUpdatePlan {
 	plan := shownUpdatePlan{settled: settled}
 	byEco := map[ecosystem.ID]int{}
-	pinned, held := plan.settled.heldBack()
-	plan.pinned = pinned + held
+	pinned, held, bound := plan.settled.heldBack()
+	plan.pinned = pinned + held + bound
 	for _, move := range plan.settled.withoutFollowers().Moves {
 		if move.Why == model.WhyReadOnly && move.Own != "" {
 			plan.readOnly++

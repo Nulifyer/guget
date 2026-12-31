@@ -229,11 +229,13 @@ func (r *cliRuntime) planEcoUpdateCommand(ctx context.Context, inv *cliInvocatio
 			if !route.explicitFiles {
 				where = ecoProjectName(row.project()) + ": "
 			}
-			flags := "--version " + row.Stable
-			if row.Dep.Held || row.Dep.Pinned {
-				flags = "--include-pinned " + flags
+			how := "--version " + row.Stable + " updates " + packageID + " anyway"
+			if crosses, spec := model.HoldCrossing(row.Dep, row.Versioning(), row.Stable); crosses && spec == "" {
+				how = "edit " + row.Dep.EffectiveSpec + " by hand to go past it"
+			} else if row.Dep.Held || row.Dep.Pinned {
+				how = "--include-pinned " + how
 			}
-			warnings = append(warnings, fmt.Sprintf("%snothing newer %s; %s updates %s anyway", where, row.notOfferedWhy(), flags, packageID))
+			warnings = append(warnings, fmt.Sprintf("%snothing newer %s; %s", where, row.notOfferedWhy(), how))
 		}
 		for _, note := range unsureNotes(&request.row) {
 			warnings = append(warnings, note.text(packageID))

@@ -75,7 +75,7 @@ func settleEcoUpdate(s bulkSettlement, projects, targets []*ecoProject, listed [
 		}
 	}
 
-	out.pinned, out.held = s.heldBack()
+	out.pinned, out.held, _ = s.heldBack()
 	out.skipped = s.outdatedLeft()
 	var movedRefs []model.Ref
 	var movedTo []string
