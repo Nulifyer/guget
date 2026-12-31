@@ -31,10 +31,10 @@ Out: publishing packages, SDK/toolchain/global tool upgrades, packages.config, a
 
 ## Current state
 Phase: stable gate. The newest v2.0.0-rc tag is the newest pre-release.
-Plan: the owner tries the newest rc; run the tests on the Windows VM; write the release notes; tag stable on the owner's word.
+Plan: the owner tried rc.27 and it works on their `packages.config` project (2026-12-31). What that day's checks found is fixed on local main after the rc. Left: push main, green CI and Integration, the release notes, and the tag, each on the owner's word.
 Dependencies: the owner's word for stable.
-Integration: everything is on main; an rc is tagged only on a commit with green CI and Integration.
-Next action: ask the owner whether the newest rc can become stable.
+Integration: everything is on local main; an rc is tagged only on a commit with green CI and Integration. At 351ee61d, not pushed: gofmt, every vet and the race suite (48 packages ok); the suite on the Windows VM (48 ok, the main package 711 s); the 31 Visual Studio samples with real packages; the v1.12.0 comparison (423 scenarios, 267 differ, none without an upgrading row, restore refuses main in 10); the TUI in the legacy Windows console (`u`, `Ctrl+U`, `r` on a `packages.config` project).
+Next action: the owner says whether main is pushed, and whether it becomes rc.28 or 2.0.0.
 
 ## Decisions
 | Decision | Reason | Evidence |
