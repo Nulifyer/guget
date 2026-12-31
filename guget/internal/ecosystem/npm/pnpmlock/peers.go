@@ -992,6 +992,14 @@ func peerSatisfies(version, rng string) (ok, sure bool) {
 	return satisfies(version, rng), true
 }
 
+// fitsAll reports whether version is in every range.
+func fitsAll(version string, ranges []string) bool {
+	return !slices.ContainsFunc(ranges, func(rng string) bool {
+		ok, _ := peerSatisfies(version, rng)
+		return !ok
+	})
+}
+
 // peerProject is a project as the peer pass sees it.
 type peerProject struct {
 	id   string
@@ -1781,6 +1789,13 @@ func (b *builder) checkOptional(res *peerResult) error {
 				for id := range res.below[p.id][name] {
 					versions = append(versions, res.g.pkgs[id].version)
 				}
+			}
+			if b.in.Major >= 11 && !fitsAll(version, fromRoot[name]) && slices.ContainsFunc(res.reachable(p), func(v *variant) bool {
+				return v.pkg.hasKid(name) && slices.ContainsFunc(v.kids, func(k *variant) bool { return k.ownProv[name] != nil })
+			}) {
+				// A package below has it for another one there. It is the
+				// project's then, and pnpm keeps it from those it does not fit.
+				return unsupported("pnpm may leave %s out for %s's optional peer", name, projectLabel(p.id))
 			}
 			for _, v := range versions {
 				if v != version {

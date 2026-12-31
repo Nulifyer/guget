@@ -1,0 +1,64 @@
+lockfileVersion: '9.0'
+
+settings:
+  autoInstallPeers: true
+  excludeLinksFromLockfile: false
+
+catalogs:
+  default:
+    t:
+      specifier: 1.0.0
+      version: 1.0.0
+
+importers:
+
+  .:
+    dependencies:
+      f:
+        specifier: 1.0.0
+        version: 1.0.0
+      t:
+        specifier: 'catalog:'
+        version: 1.0.0
+
+  packages/m:
+    dependencies:
+      k:
+        specifier: 1.0.0
+        version: 1.0.0
+      n:
+        specifier: 1.0.0
+        version: 1.0.0
+
+packages:
+
+  f@1.0.0:
+    resolution: {integrity: sha512-0KlaeUOz9Hm2ET9ZvWQDi+SiRfRG1oT1P0so/C/xXVNfs9VIm4T477nE1qKNRyilvMOFjZzWJdw+lD9aqCNuwg==}
+
+  k@1.0.0:
+    resolution: {integrity: sha512-6d/VPj376Ba1Ite2qgprMXspSQ/PfoC4gS/n8tE2ohYXZo0evtvDVaNAHI0WrJxv3tyIhaTCPfgUEKicK7bFgA==}
+
+  n@1.0.0:
+    resolution: {integrity: sha512-yTWDDpeVwbkQfXCojsBr3BNStLaGaWt4sTv+GfwGISVKkyrx/0OTq0BWGjBsbpDiBB3wvCx0ZubIdu8Bsi7T8A==}
+
+  t@1.0.0:
+    resolution: {integrity: sha512-u1Foytewv+PqJ0ZOfgF0l4DQzKI8aoJquRwJ8eaEByaSIZc5W3e/uRzGYliUvyQMl/SeTyIXwsVMkZzRwCNJOQ==}
+
+  t@1.1.0:
+    resolution: {integrity: sha512-aTKHsBGFQ46ASofEXUTPG/9f6fruVO604jTmmzLtn4C0/NN4L4BxGLBcFkNwz0f/jGrXC8A7g84UAGi5r5pPbA==}
+
+snapshots:
+
+  f@1.0.0:
+    dependencies:
+      t: 1.1.0
+
+  k@1.0.0:
+    dependencies:
+      t: 1.1.0
+
+  n@1.0.0: {}
+
+  t@1.0.0: {}
+
+  t@1.1.0: {}

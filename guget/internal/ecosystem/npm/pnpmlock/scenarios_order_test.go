@@ -59,5 +59,46 @@ func init() {
 			majors:  []int{10, 11, 12},
 			refused: []int{11, 12},
 		},
+		scenario{
+			// The root's catalog entry moves t down, and pnpm 11 prefers
+			// what it says for k's t too.
+			name: "catalog-moves-down-elsewhere",
+			registry: []fakePackage{
+				pkg("t", ver("1.0.0"), ver("1.1.0")),
+				pkg("k", ver("1.0.0", "t", "^1.0.0")),
+				pkg("f", ver("1.0.0", "t", "~1.1.0")),
+				pkg("n", ver("1.0.0")),
+			},
+			files: map[string]string{
+				"package.json":            app(`"f":"1.0.0","t":"catalog:"`),
+				"pnpm-workspace.yaml":     "packages:\n  - packages/*\ncatalog:\n  t: ~1.1.0\n",
+				"packages/m/package.json": `{"name":"m","version":"1.0.0","dependencies":{"n":"1.0.0"}}` + "\n",
+			},
+			after: map[string]string{
+				"pnpm-workspace.yaml":     "packages:\n  - packages/*\ncatalog:\n  t: 1.0.0\n",
+				"packages/m/package.json": `{"name":"m","version":"1.0.0","dependencies":{"k":"1.0.0","n":"1.0.0"}}` + "\n",
+			},
+			majors: []int{10, 11, 12},
+		},
+		scenario{
+			// v has z for j, so pnpm 11 and 12 take that z for m, and not
+			// the root's. It does not fit e, which goes without.
+			name: "optional-peer-root-version-withheld",
+			registry: []fakePackage{
+				pkg("z", ver("1.0.0")),
+				pkg("j", fakeVersion{v: "1.0.0", peer: map[string]string{"z": "^1.0.0"}}),
+				pkg("v", ver("1.0.0", "j", "1.0.0", "z", "1.0.0")),
+				pkg("e", fakeVersion{v: "1.0.0", peer: map[string]string{"z": "~1.1.0"}, peerOptional: []string{"z"}}),
+			},
+			files: map[string]string{
+				"package.json":            app(`"z":"1.0.0"`),
+				"pnpm-workspace.yaml":     "packages:\n  - packages/*\n",
+				"packages/m/package.json": `{"name":"m","version":"1.0.0","dependencies":{"v":"1.0.0"}}` + "\n",
+			},
+			after: map[string]string{
+				"packages/m/package.json": `{"name":"m","version":"1.0.0","dependencies":{"e":"1.0.0","v":"1.0.0"}}` + "\n",
+			},
+			refused: []int{11, 12},
+		},
 	)
 }

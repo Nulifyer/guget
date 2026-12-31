@@ -633,6 +633,9 @@ func (b *builder) staticPrefs(projects []*project) map[string]*prefs {
 		maps.Copy(all, p.m.OptionalDependencies)
 		for _, name := range slices.Sorted(maps.Keys(all)) {
 			spec := b.override(name, all[name])
+			if entry, err := b.effectiveSpec(name, spec); err == nil && b.in.since(11, "11.28.3") {
+				spec = entry
+			}
 			kind, _ := selectorKind(spec)
 			if kind == "" {
 				continue

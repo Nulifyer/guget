@@ -1,0 +1,5 @@
+{
+  "package.json": "{\"name\":\"app\",\"version\":\"1.0.0\",\"dependencies\":{\"f\":\"1.0.0\",\"t\":\"catalog:\"}}\n",
+  "packages/m/package.json": "{\"name\":\"m\",\"version\":\"1.0.0\",\"dependencies\":{\"k\":\"1.0.0\",\"n\":\"1.0.0\"}}\n",
+  "pnpm-workspace.yaml": "packages:\n  - packages/*\ncatalog:\n  t: 1.0.0\n"
+}

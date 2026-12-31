@@ -32,6 +32,8 @@ func TestEstimateMatchesPnpm(t *testing.T) {
 		"compat-*/*/*":                                                compat,
 		"workspace-order-per-project/*/*":                             "the order in which pnpm resolves the projects decides",
 		"override-same-as-spec-removed/10/outdated":                   "pnpm 10 keeps the locked version when an override goes",
+		"catalog-moves-down-elsewhere/11/outdated":                    "the estimate does not weigh what another project's catalog entry names",
+		"optional-peer-root-version-withheld/*/outdated":              "the estimate gives a member the root's version for an optional peer it does not fit",
 		"peer-raises-dependency/12/outdated":                          "pnpm 12 moves a project's own dependency for a peer",
 	})
 }

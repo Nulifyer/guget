@@ -704,6 +704,8 @@ restore when:
   changed, the package that required it is gone, a package below a project
   brings a version of its own, or a project took it from the workspace root
   under pnpm 9 or 10 and the root no longer has it;
+- under pnpm 11 and 12, the workspace root has an optional peer outside the
+  range a project's package asks for, and a package below brings it too;
 - `strictPeerDependencies` is on and the edit leaves a package with a peer
   outside its range, because `pnpm install` fails then. A version you pick with
   `v` or `--version` is written under pnpm 9 to 11, because `pnpm add` only
