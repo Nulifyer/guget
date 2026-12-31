@@ -138,7 +138,7 @@ func (c *ecoChangePlan) writeLocks(ctx context.Context, name, version string) er
 			c.rows = append(c.rows, nuget.PlanRow{Operation: lockfileMoveOperation, Package: name, Version: version, Path: lockfile})
 		}
 	}
-	c.rows = lastingRows(targets[0].adapter, c.rows, c.files.pending)
+	c.rows = lastingRows(targets[0].adapter, c.rows, c.files.rewritten())
 	return nil
 }
 

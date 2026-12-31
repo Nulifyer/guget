@@ -246,7 +246,7 @@ func (r *cliRuntime) planEcoUpdateCommand(ctx context.Context, inv *cliInvocatio
 	}
 	rows := updateRows(up, packageID)
 	if len(up.changeRefs) > 0 {
-		rows = lastingRows(up.changeRefs[0].project.adapter, rows, up.writes())
+		rows = lastingRows(up.changeRefs[0].project.adapter, rows, up.files.rewritten())
 	}
 	doc.Changes, doc.Skipped = append(doc.Changes, rows...), up.skipped+len(up.pins)
 	pending := pendingChanges{}

@@ -227,11 +227,11 @@ func writtenRows(up ecoUpdate, name string, transactions []batchTransaction) []n
 	if len(up.changeRefs) == 0 {
 		return written
 	}
-	var wholes []edit.Change
+	var rewritten []edit.Change
 	for _, t := range transactions {
-		wholes = append(wholes, t.changes...)
+		rewritten = append(rewritten, t.rewritten...)
 	}
-	return lastingRows(up.changeRefs[0].project.adapter, written, wholes)
+	return lastingRows(up.changeRefs[0].project.adapter, written, rewritten)
 }
 
 // noteLockfiles notes the old entries a batch rebuilt in the lockfiles, warns

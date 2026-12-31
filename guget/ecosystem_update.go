@@ -1025,21 +1025,18 @@ func raisedRows(adapter ecosystem.Adapter, change edit.Change, name string) []nu
 	return rows
 }
 
-// lastingRows are rows, those of one adapter's edits, less what a later edit of
-// the same file undoes: a declaration one step adds or moves and the tool's
-// own rewrite of the file drops (filePlan.settle). wholes are the changes of
-// the files from disk to their end.
-func lastingRows(adapter ecosystem.Adapter, rows []nuget.PlanRow, wholes []edit.Change) []nuget.PlanRow {
+// lastingRows are rows, those of one adapter's edits, less what the tool's own
+// rewrite of a file undoes: a declaration one step adds or moves that the
+// file ends without, or at another version. rewritten are those files' changes
+// from disk to their end (filePlan.rewritten).
+func lastingRows(adapter ecosystem.Adapter, rows []nuget.PlanRow, rewritten []edit.Change) []nuget.PlanRow {
 	raiser, ok := adapter.(ecosystem.Raiser)
 	if !ok {
 		return rows
 	}
 	type declaration struct{ path, name string }
 	files, ends := map[string]bool{}, map[declaration]ecosystem.Raise{}
-	for _, whole := range wholes {
-		if whole.ReadOnly {
-			continue
-		}
+	for _, whole := range rewritten {
 		files[whole.Path] = true
 		for _, r := range raiser.Raised(whole, "") {
 			ends[declaration{whole.Path, r.Name}] = r
@@ -1047,13 +1044,10 @@ func lastingRows(adapter ecosystem.Adapter, rows []nuget.PlanRow, wholes []edit.
 	}
 	return slices.DeleteFunc(rows, func(row nuget.PlanRow) bool {
 		end, changed := ends[declaration{row.Path, row.Package}]
-		switch {
-		case !files[row.Path]:
+		if !files[row.Path] {
 			return false
-		case !changed:
-			return row.RaisedBy != "" || row.Operation == removeOperation
 		}
-		return end.Dropped != (row.Operation == removeOperation)
+		return !changed || end.Dropped != (row.Operation == removeOperation) || end.Version != row.Version && !end.Dropped
 	})
 }
 
@@ -1072,8 +1066,9 @@ func raisesNote(adapter ecosystem.Adapter, changes []edit.Change, name string) s
 				if part := row.Package + " " + row.Version; !slices.Contains(added, part) {
 					added = append(added, part)
 				}
-			} else if part := row.Package + " to " + row.Version; !slices.Contains(raised, part) {
-				raised = append(raised, part)
+			} else {
+				raised = slices.DeleteFunc(raised, func(part string) bool { return strings.HasPrefix(part, row.Package+" to ") })
+				raised = append(raised, row.Package+" to "+row.Version)
 			}
 		}
 	}

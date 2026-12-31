@@ -76,6 +76,9 @@ func (b *updateBatch) savedRefs(item int) []ecoRef {
 type batchTransaction struct {
 	changes []edit.Change
 	items   []int
+	// rewritten are those of changes a tool rewrote with its lockfile
+	// (filePlan.rewritten).
+	rewritten []edit.Change
 	// result is what the write did, empty in a dry run, and err why the
 	// transaction could not be made or saved.
 	result edit.Result
@@ -406,7 +409,7 @@ func writeUpdateBatch(ctx context.Context, updates []ecoUpdate, projects []*ecoP
 		if len(merged) == 0 {
 			continue
 		}
-		saved := batchTransaction{changes: merged, items: groupItems}
+		saved := batchTransaction{changes: merged, items: groupItems, rewritten: groupFiles.rewritten()}
 		transaction, err := edit.NewPlan(merged...)
 		if err == nil && apply != nil {
 			saved.result, err = apply(ctx, transaction)

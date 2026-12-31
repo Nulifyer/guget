@@ -25,6 +25,8 @@ type filePlan struct {
 	moves map[plannedMove]string
 	// asked are the moves an adapter relied on (ecosystem.Project.Moved).
 	asked map[plannedMove]bool
+	// settled are the paths of the files settle rewrote.
+	settled []string
 }
 
 // plannedMove is a package an update moves in the project of manifest.
@@ -129,7 +131,23 @@ func (f *filePlan) plan(planned func(pending []edit.Change) ([]edit.Change, erro
 // settle puts settled, a file as a tool rewrites it with its lockfile, in
 // place of the steps' edits of it, and returns what it changes besides them.
 func (f *filePlan) settle(settled edit.Change) ([]edit.Change, error) {
-	return f.plan(func([]edit.Change) ([]edit.Change, error) { return []edit.Change{settled}, nil })
+	own, err := f.plan(func([]edit.Change) ([]edit.Change, error) { return []edit.Change{settled}, nil })
+	for _, change := range own {
+		f.settled = append(f.settled, change.Path)
+	}
+	return own, err
+}
+
+// rewritten are the whole changes, from disk to their end, of the files
+// settle rewrote.
+func (f *filePlan) rewritten() []edit.Change {
+	var out []edit.Change
+	for _, c := range f.pending {
+		if !c.ReadOnly && slices.Contains(f.settled, c.Path) {
+			out = append(out, c)
+		}
+	}
+	return out
 }
 
 // readAhead tells the adapters that can read ahead (ecosystem.AheadReader)
