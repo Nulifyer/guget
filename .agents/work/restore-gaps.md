@@ -13,8 +13,8 @@ Guget writes the lockfile itself in the cases the supervisor listed as left to r
 ## Acceptance checks
 - [ ] Python: Poetry, PDM and pip-compile lockfiles are written when an edit adds or drops packages other than the one edited
 - [x] deno: `deno.lock` is written for packages with peer dependencies and for workspaces
-- [ ] bun: `bun.lock` is written when a new package's peer has no copy in the tree that fits
-- [ ] pnpm: `pnpm-lock.yaml` is written for the real cases left on 2026-12-30 (MUI's optional `@types/react`, `ajv-formats` in a webpack project, the release-age gate)
+- [x] bun: `bun.lock` is written when a new package's peer has no copy in the tree that fits (three random seeds still differ; see Findings)
+- [x] pnpm: `pnpm-lock.yaml` is written for the real cases left on 2026-12-30 (MUI's optional `@types/react`, `ajv-formats` in a webpack project, the release-age gate)
 - [ ] Go: `go.mod` and `go.sum` are written as `go mod tidy` leaves them where an edit needs it
 - [ ] A bulk update stops at a locked package's peer range where the tool's install would fail, in every npm-family tool
 - [ ] For each: 0 lockfiles that differ from the tool's in the worker's recorded and random runs and in the supervisor's own run on real packages; what is still left is listed with its reason in [lockfile-refusals.md](../reference/lockfile-refusals.md)
@@ -25,11 +25,11 @@ In: the six items above, one worker each, in `guget/internal/ecosystem/{pypi,npm
 Out: `packages.config` editing ([packages-config.md](packages-config.md)); the older counts in lockfile-refusals.md that the supervisor did not list (NuGet package pruning, bun `trustedDependencies`, yarn `resolutions`, Gradle plugins).
 
 ## Current state
-Phase: five workers run
+Phase: deno, pnpm and bun merged; Python and Go run
 Plan: one worker per item in its own worktree; the supervisor reviews each return, reruns real packages against the tool in containers, merges; then the release steps of CONTRIBUTING.md.
 Dependencies: none
 Integration: local main is 54 commits ahead of origin/main; nothing after rc.26 is pushed. The owner's word for rc.27 is given for the moment no question or item is open (DECISIONS.md 2026-12-30-follow-the-tools).
-Next action: review each worker's return (Python, deno, bun, pnpm and Go run since 2026-12-30); then brief the peer-range hold, which waits for the pnpm worker
+Next action: brief the peer-range hold (pnpm is merged); review the Go worker's second return and the Python worker's first; the bun worker's follow-up covers the three random seeds, pre-release ranges and MUI's bulk update
 
 ## Decisions
 | Decision | Reason | Evidence |
@@ -43,11 +43,17 @@ Next action: review each worker's return (Python, deno, bun, pnpm and Go run sin
 | Two wrong writes the deno worker found and fixed before merge: deno 2.9 holds back versions under a day old and guget did not; deno walks some tables in an order guget cannot know, so guget tries 64 orders and leaves the file when they disagree | the worker's report on c5e390c8 | fixed |
 | guget does not see a deno project without a `package.json`: the `npm:` imports of `deno.json` are not read as dependencies | the supervisor's run: `no .NET projects or package manifests` | open, outside this task; recorded in docs/ecosystems/npm.md Limits |
 | Left for deno: jsr packages that need an npm package resolved again; lockfile version 4 (deno 2.2 resolves differently and the file does not say which deno reads it) | the worker's report | open, not planned |
+| Three faults already on main that the pnpm worker fixed: a workspace member that took a package from the root got the root's peers; guget applied `overrides` from `pnpm-workspace.yaml` under pnpm 10.4.0, which ignores them; `guget update` did not end on some dependency cycles for pnpm 11.28.0 and later | the worker's report on df7070ed; in rc.26 | fixed |
+| bun: 3 of about 27,900 random lockfiles differ from bun's (seeds 26767 and 27953 on bun 1.4 and later, 4266 on bun 1.3), all small registries dense with circular peers; main before had 8 different in the first 300 seeds | the worker's report on 1e60f20f | open, sent back for a refusal that covers them |
+| bun, left on real packages: a range that names a pre-release (9 of the worker's 48 real edits per release); MUI's bulk update on bun 1.5 (`bun may give @mui/system@5.18.0 another copy of @emotion/react`); eslint's bulk update on bun 1.3 (`bun 1.3 dedupes the new versions of hashery`) | the worker's report; the supervisor's run | open, sent back |
+| pnpm, left on real packages: jest (`pretty-format` depends on an `npm:` alias), optional peers in workspaces (MUI, redux), eslint in a workspace on 11 and 12 | the worker's report; not rerun | open, not planned |
 | Where each gap stood on 2026-12-30 | [one-update-flow.md](one-update-flow.md) Findings and Changes; lockfile-refusals.md | input |
 
 ## Changes
 | Path or artifact | Change | Verification |
 | --- | --- | --- |
+| `guget/internal/ecosystem/npm/pnpmlock` (`gate.go`, `cycles.go`, `ownpeers.go`, `peers.go`, `overrides.go`), `npm/lock_pnpm.go` (30eadf24..df7070ed) | pnpm-lock.yaml is written under a release-age gate, for a name that is a peer and a dependency, for optional peers picked again, peer cycles and an override that names a peer | gofmt, every vet and the race suite on the rebased tip with bun (48 packages ok). The supervisor's real-registry run on pnpm 10.34.10, 11.29.1 and 12.30.1: 39 rows, 36 written the same as pnpm's install, 3 by-design questions, 0 left, 0 different (webpack and MUI were left before). The worker's counts, not rerun: real projects 161 same, 19 left; random sets 3,828 same, 2,114 left; 0 different |
+| `guget/internal/ecosystem/npm/bunlock` (`peers14.go`, `peers13.go`, `build.go`, `hoist14.go`), `npm/outdated.go` (ff8db6cf..1e60f20f) | bun.lock is written where bun picks a version for a missing peer | the same suite run. The supervisor's real-registry run on bun 1.5.0 and 1.3.14: 26 rows, 22 written the same as bun's install, 2 by-design questions, 2 left, 0 different. The worker's counts, not rerun: real projects 111 same, 33 left, 0 different; random seeds 27,869 same, 719 left, 3 different |
 | `guget/internal/ecosystem/npm` deno files (`deno_graph.go`, `deno_range.go`, `deno_registry.go`, `deno_workspace.go`, `deno_gate.go`, `lock_deno.go`), `docs/ecosystems/npm.md` (63d8dc35..c5e390c8) | `deno.lock` version 5 is written for packages with peers and in workspaces; update targets in deno projects wait one day by default as deno 2.9 does | gofmt, every vet and the race suite on the rebased branch (47 packages ok). The supervisor's real-registry run with deno 2.9.9: 13 single-project cases and 4 workspace cases, 15 written the same as `deno install`, 2 by-design questions, 0 different, `deno install --frozen` accepts each. The worker's counts, not rerun: recorded 77 same, 1 left; 1,750 random projects 1,664 same, 86 left; 1,300 random workspaces 1,138 same, 84 left; 0 different |
 
 ## Risks and unknowns
