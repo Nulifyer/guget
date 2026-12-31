@@ -116,8 +116,13 @@ type node struct {
 	// optOut is a walk from one of its keys that ends out of range, which
 	// bun 1.4 prefers to the others.
 	optOut map[int]*node
+	// optTwo marks an optional peer that has two of those.
+	optTwo map[int]bool
 	// optMiss marks an optional peer that the walk from a key misses.
 	optMiss map[int]bool
+	// forPeer marks a new package installed for a peer, or that one so
+	// installed brought.
+	forPeer bool
 	// by is the package or project that brought a new package first.
 	by *node
 	// split marks peers whose path walk differs from key to key; bun
@@ -159,6 +164,11 @@ type graph struct {
 	// pinned are the packages asked for by exact version, which a later
 	// range takes even below its own pick's major.
 	pinned map[*node]bool
+	// before are the copies of the projects' peers ahead of bindPeers.
+	before map[row]*node
+	// alt are the locked copies in range of the dependencies that took a
+	// new one.
+	alt map[row]*node
 	// unmet are the new packages' peers that no published version suits.
 	unmet map[row]bool
 	// resolved are the new packages whose dependencies are.
@@ -167,6 +177,8 @@ type graph struct {
 	beside map[*node]bool
 	// tops are those of them whose own peers are resolved.
 	tops map[*node]bool
+	// peered is set once a package was installed for a peer.
+	peered bool
 	// saw has a dependency for each thing the build did of which bun's
 	// result is not certain (checkUnsure).
 	saw map[sign]row
@@ -226,7 +238,7 @@ func parentKey(key string) string {
 
 // load builds the graph a bun.lock describes.
 func load(l *Lockfile) (*graph, error) {
-	g := &graph{byID: map[string]*node{}, byName: map[string][]*node{}, members: map[string]*node{}, docs: map[string]*Packument{}, late: map[*node]bool{}, pinned: map[*node]bool{}, resolved: map[*node]bool{}, unmet: map[row]bool{}, saw: map[sign]row{}}
+	g := &graph{byID: map[string]*node{}, byName: map[string][]*node{}, members: map[string]*node{}, docs: map[string]*Packument{}, late: map[*node]bool{}, pinned: map[*node]bool{}, resolved: map[*node]bool{}, unmet: map[row]bool{}, saw: map[sign]row{}, before: map[row]*node{}, alt: map[row]*node{}}
 	keys := map[string]*node{}
 	wsByPath := map[string]*WorkspaceEntry{}
 	for _, w := range l.Workspaces {
@@ -300,8 +312,9 @@ func load(l *Lockfile) (*graph, error) {
 					n.optLast[i] = t
 					if !inRange(d, t) {
 						if n.optOut == nil {
-							n.optOut = map[int]*node{}
+							n.optOut, n.optTwo = map[int]*node{}, map[int]bool{}
 						}
+						n.optTwo[i] = n.optTwo[i] || n.optOut[i] != nil && n.optOut[i] != t
 						n.optOut[i] = t
 					}
 				}
@@ -781,9 +794,26 @@ func (g *graph) resolve(ctx context.Context, owner *node, d Dep) (*node, error) 
 			return -1
 		})
 	}
+	if g.rel == bun14 && d.Behavior&Peer == 0 {
+		at := row{owner, slices.IndexFunc(owner.deps, func(o Dep) bool { return depKey(o) == depKey(d) })}
+		for _, c := range copies {
+			if !c.loaded || !r.Satisfies(c.semver) {
+				continue
+			}
+			// Once peers are installed, bun takes the locked copy over a
+			// new one another package brought.
+			if g.peered && c.semver.Major >= mv.Major && !slices.ContainsFunc(copies, func(o *node) bool {
+				return !o.loaded && o.by.isProject() && r.Satisfies(o.semver)
+			}) {
+				return c, nil
+			}
+			g.alt[at] = c
+			break
+		}
+	}
 	for _, c := range copies {
 		if npmsemver.Compare(c.semver, mv) == 0 {
-			if _, late := g.saw[peersInstalled]; late && !c.loaded && d.Behavior&Peer == 0 && slices.ContainsFunc(copies, func(o *node) bool { return o.loaded && r.Satisfies(o.semver) }) {
+			if g.peered && !c.loaded && d.Behavior&Peer == 0 && slices.ContainsFunc(copies, func(o *node) bool { return o.loaded && r.Satisfies(o.semver) }) {
 				g.note(passedLocked, row{owner, slices.IndexFunc(owner.deps, func(o Dep) bool { return depKey(o) == depKey(d) })})
 			}
 			return pin(c)
@@ -792,7 +822,6 @@ func (g *graph) resolve(ctx context.Context, owner *node, d Dep) (*node, error) 
 			if g.rel == bun13 && !c.loaded && !cameBefore(c, owner) {
 				return nil, unsupported("bun 1.3 dedupes %s's dependency on %s", owner.pkg.id(), d.Name)
 			}
-			g.note(tookLower, row{})
 			return c, nil
 		}
 	}
@@ -812,6 +841,7 @@ func (g *graph) resolve(ctx context.Context, owner *node, d Dep) (*node, error) 
 	p := &Package{Name: d.Name, Version: m.Version, URL: url, Integrity: m.Integrity, Info: info}
 	n := &node{pkg: p, deps: info.Deps, semver: mv}
 	n.res, n.by = make([]*node, len(n.deps)), owner
+	n.forPeer = g.peered || d.Behavior&Peer != 0
 	g.index(n)
 	g.appended = append(g.appended, n)
 	if d.Behavior&Peer != 0 && (owner.pkg == nil || owner.pkg.Workspace) {
@@ -1474,19 +1504,18 @@ func build(ctx context.Context, reg Registry, in Input, held heldFunc, rel relea
 						continue
 					}
 					to := follows(n, i)
+					if n.forPeer && to != nil && n.deps[i].Behavior&Peer == 0 && npmsemver.Compare(to.semver, was.semver) < 0 {
+						g.note(peerFollows, row{n, i})
+					}
 					switch {
 					case to == nil:
 						needed[was] = needed[was] || loaded && reached[n]
 					case loaded || to.loaded || !needed[was] || n.deps[i].Behavior&Peer != 0 || npmsemver.Compare(to.semver, was.semver) > 0:
-						if !loaded && n.deps[i].Behavior&Peer == 0 {
-							g.note(newFollows, row{n, i})
-						}
 						if n.deps[i].Behavior.isOptionalPeer() && !inRange(n.deps[i], was) {
 							g.note(optionalFollows, row{n, i})
 						}
 						n.res[i] = to
-					default:
-						g.note(newFollows, row{n, i})
+						delete(g.alt, row{n, i})
 					}
 				}
 			}
@@ -1723,6 +1752,9 @@ func (g *graph) bindPeers() error {
 			if d.Behavior&Peer == 0 {
 				continue
 			}
+			if n.isProject() {
+				g.before[row{n, i}] = n.res[i]
+			}
 			if _, ok := g.overrides[d.Name]; ok {
 				// bun binds an overridden peer by the override, apart
 				// from the copies already installed.
@@ -1735,8 +1767,8 @@ func (g *graph) bindPeers() error {
 				continue
 			}
 			if c := g.highestSatisfying(d); c != nil {
-				if n.loaded && n.res[i] != nil && n.res[i] != c {
-					g.note(lockedMoves, row{n, i})
+				if g.rel == bun14 && n.res[i] != c && outside(d, n.res[i]) && n.loaded && !n.isProject() && g.newCopies(d.Name) > 1 {
+					g.note(unmetMoves, row{n, i})
 				}
 				n.res[i] = c
 				continue
@@ -1750,6 +1782,17 @@ func (g *graph) bindPeers() error {
 		}
 	}
 	return nil
+}
+
+// newCopies counts the versions of name this build resolved.
+func (g *graph) newCopies(name string) int {
+	k := 0
+	for _, c := range g.byName[name] {
+		if !c.loaded {
+			k++
+		}
+	}
+	return k
 }
 
 func (g *graph) highestSatisfying(d Dep) *node {

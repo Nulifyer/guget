@@ -47,14 +47,15 @@ func (g *graph) dedupe() bool {
 	for _, n := range g.all() {
 		first[n] = n.res
 	}
-	initial := d.reachable(first)
+	// What a locked copy brings that a new one was taken over counts at first.
+	initial := d.reachable(first, g.alt)
 	var cur binding
 	for {
 		live := initial
 		cur = first
 		for {
 			cur = d.settle(cur, live)
-			after := d.reachable(cur)
+			after := d.reachable(cur, nil)
 			if maps.Equal(after, live) {
 				break
 			}
@@ -97,7 +98,8 @@ func (g *graph) dedupe() bool {
 	return moved
 }
 
-func (d *deduper) reachable(b binding) map[*node]bool {
+// reachable are the packages the projects reach through b, and through also.
+func (d *deduper) reachable(b binding, also map[row]*node) map[*node]bool {
 	seen := map[*node]bool{}
 	var walk func(n *node)
 	walk = func(n *node) {
@@ -108,6 +110,7 @@ func (d *deduper) reachable(b binding) map[*node]bool {
 		for i, t := range b[n] {
 			if n.deps[i].Behavior&Bundled == 0 {
 				walk(t)
+				walk(also[row{n, i}])
 			}
 		}
 	}
@@ -125,7 +128,7 @@ func (d *deduper) settle(cur binding, live map[*node]bool) binding {
 	var best binding
 	for {
 		next, voted := d.vote(cur, live, voters)
-		after := d.reachable(next)
+		after := d.reachable(next, nil)
 		for n := range after {
 			if !voters[n] {
 				if best != nil {
@@ -188,7 +191,13 @@ func (d *deduper) voteOn(candidates []*node, edges []dedupeEdge, cur, next bindi
 		dep := edge.owner.deps[edge.i]
 		at := slices.Index(candidates, cur[edge.owner][edge.i])
 		allows[e] = make([]bool, len(candidates))
-		project := edge.owner.pkg == nil || edge.owner.pkg.Workspace
+		project := edge.owner.isProject()
+		if was := d.g.before[row{edge.owner, edge.i}]; was != nil {
+			// A project's peer still has the copy it had.
+			if c := slices.Index(candidates, was); c >= 0 {
+				at = c
+			}
+		}
 		var r npmsemver.Range
 		ranged := false
 		if !project && !candidates[at].loaded {

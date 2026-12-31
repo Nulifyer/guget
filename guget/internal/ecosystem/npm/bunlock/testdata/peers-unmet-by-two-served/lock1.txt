@@ -1,0 +1,35 @@
+{
+  "lockfileVersion": 2,
+  "configVersion": 1,
+  "workspaces": {
+    "": {
+      "name": "app",
+      "dependencies": {
+        "a": "^1.0.0",
+        "b": "^1.0.0",
+        "n": "^1.0.0",
+        "x": "^1.0.0",
+        "y": "^1.0.0",
+      },
+    },
+  },
+  "packages": {
+    "a": ["a@1.0.0", "http://registry.test/a/-/a-1.0.0.tgz", { "peerDependencies": { "t": "^1.0.0" } }, "sha512-BoNad5L/AoiQ5aOjDnUAY0ryCxN8zOi6YSuUHEMhVvvYo75DCXXfcPVm5+zH4S5OLhTBSy6pzl7nRPif5HJ+zg=="],
+
+    "b": ["b@1.0.0", "http://registry.test/b/-/b-1.0.0.tgz", { "peerDependencies": { "t": "^2.0.0" } }, "sha512-rvuTjHRyMaudIs/tikVReyCJbskRgzfQCL3heP1CbunNx74i80bkF7KECPuN2c+smvIRLvdA6kU7ojcmdWN5Ig=="],
+
+    "n": ["n@1.0.0", "http://registry.test/n/-/n-1.0.0.tgz", { "peerDependencies": { "t": "^3.0.0" } }, "sha512-yTWDDpeVwbkQfXCojsBr3BNStLaGaWt4sTv+GfwGISVKkyrx/0OTq0BWGjBsbpDiBB3wvCx0ZubIdu8Bsi7T8A=="],
+
+    "t": ["t@1.0.0", "http://registry.test/t/-/t-1.0.0.tgz", {}, "sha512-u1Foytewv+PqJ0ZOfgF0l4DQzKI8aoJquRwJ8eaEByaSIZc5W3e/uRzGYliUvyQMl/SeTyIXwsVMkZzRwCNJOQ=="],
+
+    "x": ["x@1.0.0", "http://registry.test/x/-/x-1.0.0.tgz", { "dependencies": { "t": "^1.0.0" } }, "sha512-25JoNW+CIZc1x2LkPSJTKYdqOpSXHzFY9MTvJmOi3LDIwscDDYih/cNAd4euEzVpJw3kGHISXrO6YbYGW5gcCQ=="],
+
+    "y": ["y@1.0.0", "http://registry.test/y/-/y-1.0.0.tgz", { "dependencies": { "t": "^2.0.0" } }, "sha512-6aAuq7ZMQrx2CvTNUK9ln92vxWcGeuXii4bpvuM3q16Lwm9A22mskJu9zHBdClRrXHKLGPT/vilQfyzDyQyLDw=="],
+
+    "b/t": ["t@2.0.0", "http://registry.test/t/-/t-2.0.0.tgz", {}, "sha512-TpC4zsk10fqSK8THjTQp6Q+1RBLSW+RiPb7A+qViLHd0AffEuXp+a+pzLoQTD9EeegNUgOLdMQ87Y4olQT57YQ=="],
+
+    "n/t": ["t@2.0.0", "http://registry.test/t/-/t-2.0.0.tgz", {}, "sha512-TpC4zsk10fqSK8THjTQp6Q+1RBLSW+RiPb7A+qViLHd0AffEuXp+a+pzLoQTD9EeegNUgOLdMQ87Y4olQT57YQ=="],
+
+    "y/t": ["t@2.0.0", "http://registry.test/t/-/t-2.0.0.tgz", {}, "sha512-TpC4zsk10fqSK8THjTQp6Q+1RBLSW+RiPb7A+qViLHd0AffEuXp+a+pzLoQTD9EeegNUgOLdMQ87Y4olQT57YQ=="],
+  }
+}

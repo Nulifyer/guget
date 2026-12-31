@@ -1,0 +1,33 @@
+{
+  "lockfileVersion": 1,
+  "configVersion": 1,
+  "workspaces": {
+    "": {
+      "name": "app",
+      "dependencies": {
+        "p1": "2.1.0",
+        "p2": "^1.0.0",
+        "p3": "~2.1.0",
+      },
+    },
+  },
+  "packages": {
+    "p1": ["p1@2.1.0", "http://registry.test/p1/-/p1-2.1.0.tgz", { "dependencies": { "p2": "~3.0.0" }, "peerDependencies": { "p5": "~3.0.0" } }, "sha512-NCm8tnXBPkStYRc6v94o7UWtb0WvaLYEH6m865JBXt0Pnf7F5j+YyQD5o3y+zm2XaRAY1KepbfbNAJbzoJdHRQ=="],
+
+    "p2": ["p2@1.0.0", "http://registry.test/p2/-/p2-1.0.0.tgz", { "dependencies": { "p6": "1.1.0" }, "peerDependencies": { "p1": "*" } }, "sha512-dvrDoRZJ/2qEt/USsxLKzbVErIXi/TS1VE1s4J9qPAgQ1uKkPIJwpt5bNcc3NbSHBCO/QEyQF/hZOCjUzoeNjw=="],
+
+    "p3": ["p3@2.1.0", "http://registry.test/p3/-/p3-2.1.0.tgz", { "dependencies": { "p4": "^2.1.0" }, "peerDependencies": { "p2": "3.0.0", "p6": "^1.0.0" } }, "sha512-JVuPyK1x9fNSbJm9M9dMg8pKvby9SCzVNgmxfd4vKpIZ8jNMhwUsNKNLio+RYwF4fnBaVGSgJK+9t/R78oH0ag=="],
+
+    "p4": ["p4@2.1.0", "http://registry.test/p4/-/p4-2.1.0.tgz", { "peerDependencies": { "p1": "*" }, "optionalPeers": ["p1"] }, "sha512-e9gj/jzkQ8t2o95Hx6fWqY3dGsFn4r9di8VudhecWxVrT4HJMwZvSnf08siR/6Qhatelg/YYiqBkKTgkS+3+DQ=="],
+
+    "p5": ["p5@3.0.0", "http://registry.test/p5/-/p5-3.0.0.tgz", { "dependencies": { "p6": "^1.0.0" }, "peerDependencies": { "p1": "2.1.0" } }, "sha512-5ZWNeB81buKYZjbI47okmoDP+5hvDauL5ixuFpp3XlUrHMJ737zpvHsi4I8/kLJRSXjBfu+ilQvSSgqHW6X/Iw=="],
+
+    "p6": ["p6@1.1.0", "http://registry.test/p6/-/p6-1.1.0.tgz", { "peerDependencies": { "p5": "^1.0.0" } }, "sha512-tkr3CFxSFf0xv0KH2HCmVgmW86WLepI54jBcHfBw9b329jEW1FSssaphxTYAVY6KvARdnV6jYOpTYft4N2bCjA=="],
+
+    "p1/p2": ["p2@3.0.0", "http://registry.test/p2/-/p2-3.0.0.tgz", { "dependencies": { "p3": "2.1.0" }, "peerDependencies": { "p1": "~1.0.0" } }, "sha512-FcBTd3kC1RXJe1qItEfT523WahmfRd9UMlk3owK/eBbdqF0SgNvyQmPnBSM5rhnqgJof2Sx9QNlEefpZ0/weBQ=="],
+
+    "p5/p6": ["p6@1.0.0", "http://registry.test/p6/-/p6-1.0.0.tgz", {}, "sha512-+Rjn5gdEWIbn7EDTAk7u6jb2UuCwOP64F+yxIyP4wQdfBwuzQUuji9aI0UQxf93uVot6AKZnsJIPLpz7YN0Y5w=="],
+
+    "p1/p2/p3": ["p3@2.1.0", "http://registry.test/p3/-/p3-2.1.0.tgz", { "dependencies": { "p4": "^2.1.0" }, "peerDependencies": { "p2": "3.0.0", "p6": "^1.0.0" } }, "sha512-JVuPyK1x9fNSbJm9M9dMg8pKvby9SCzVNgmxfd4vKpIZ8jNMhwUsNKNLio+RYwF4fnBaVGSgJK+9t/R78oH0ag=="],
+  }
+}

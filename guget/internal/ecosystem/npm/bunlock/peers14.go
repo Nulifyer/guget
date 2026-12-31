@@ -24,7 +24,7 @@ func (g *graph) resolvePeers14(ctx context.Context) error {
 	settled := map[*node]bool{}
 	tops, err := g.sharedPeers(ctx, settled)
 	for err == nil && len(tops) > 0 {
-		g.note(peersInstalled, row{})
+		g.peered = true
 		if err = g.resolveNew(ctx, slices.Clone(tops)); err != nil {
 			break
 		}
@@ -81,8 +81,9 @@ func (g *graph) ownPeers(ctx context.Context, top *node, settled map[*node]bool)
 // sharedPeers resolves the peers of the new packages that dependencies
 // reach from the root, together with what the other packages there ask for: a
 // name gets one version, the pick of one of the packages asking, or of one
-// with a copy already, that suits them all. When none does, the copy that suits one of them stays, else the
-// first by name gets its pick, and the others take that copy out of range.
+// with a copy already, that suits them all. When none does, the highest copy
+// that suits one of them stays, else the first by name gets its pick, and the
+// others take that copy out of range.
 // It returns the packages it installed.
 func (g *graph) sharedPeers(ctx context.Context, settled map[*node]bool) ([]*node, error) {
 	had := len(g.appended)
@@ -139,7 +140,7 @@ func (g *graph) sharedPeers(ctx context.Context, settled map[*node]bool) ([]*nod
 			return nil, err
 		}
 		chosen, version := rows[0], ""
-		for _, r := range slices.Concat(rows, served[name]) {
+		for _, r := range slices.Concat(rows, served[name], unmet[name]) {
 			if _, ok := parseRange(r.dep().Range); !ok {
 				return nil, unsupported("%s's peer %s has range %q", r.owner.label(), name, r.dep().Range)
 			}
@@ -164,15 +165,16 @@ func (g *graph) sharedPeers(ctx context.Context, settled map[*node]bool) ([]*nod
 			}
 			g.pinned = was // no project or package asks for it exactly
 		} else if !found && len(served[name]) > 0 {
-			to = g.highestSatisfying(served[name][0].dep())
+			for _, r := range served[name] {
+				if c := g.highestSatisfying(r.dep()); to == nil || npmsemver.Compare(c.semver, to.semver) > 0 {
+					to = c
+				}
+			}
 		} else {
 			if err := g.installPeer(ctx, chosen); err != nil {
 				return nil, err
 			}
 			to = chosen.target()
-			if !found {
-				g.note(noneSuits, chosen)
-			}
 		}
 		for _, r := range rows {
 			if r.target() == nil {
@@ -201,7 +203,7 @@ func (g *graph) openPeers(n *node) []row {
 func (g *graph) serve(r row, up map[*node][]row, top *node) bool {
 	to := g.highestSatisfying(r.dep())
 	if to == nil {
-		to = g.provider(r.owner, r.dep().Name, up, top)
+		to = g.provider(r, up, top)
 	}
 	if to == nil {
 		return false
@@ -233,6 +235,9 @@ func (g *graph) installPeer(ctx context.Context, r row) error {
 		return err
 	}
 	r.owner.res[r.index] = n
+	if g.rel == bun14 && !n.loaded && n.semver.IsPrerelease() {
+		g.note(prereleaseForPeer, r)
+	}
 	return nil
 }
 
@@ -283,13 +288,37 @@ func (g *graph) dependents(peers bool) map[*node][]row {
 	return up
 }
 
-// provider is the copy of name that a package above n depends on, or is. A
-// package installed for a peer sits beside the one that asks for it, so
-// that one's dependencies provide it nothing, and what only that package
+// provider is the copy of a peer's name that a package above its owner
+// provides. It notes where the ways up from the owner disagree.
+func (g *graph) provider(r row, up map[*node][]row, top *node) *node {
+	n, name := r.owner, r.dep().Name
+	to := g.provides(n, name, up[n], up, top, false)
+	if g.provides(n, name, up[n], up, top, true) != to {
+		g.note(waysDiffer, r)
+	}
+	ways, none := map[*node]bool{}, false
+	for k := range up[n] {
+		if c := g.provides(n, name, up[n][k:k+1], up, top, false); c != nil {
+			ways[c] = true
+		} else {
+			none = true
+		}
+	}
+	if len(ways) > 1 || len(ways) == 1 && none && top == g.root {
+		g.note(waysDiffer, r)
+	}
+	return to
+}
+
+// provides is the copy of name that a package above n depends on, or is,
+// going up from n by from. A package installed for a peer sits beside the
+// one that asks for it, so that one's dependencies provide it nothing, on
+// any way up or, with near, on that way alone, and what only that package
 // brings is not above it. Past the first round (top is not the root) the
 // peers of the packages above provide too.
-func (g *graph) provider(n *node, name string, up map[*node][]row, top *node) *node {
+func (g *graph) provides(n *node, name string, from []row, up map[*node][]row, top *node, near bool) *node {
 	asker := map[*node]bool{}
+	hops := map[*node]int{} // over peers, on the way there
 	seen, under := map[*node]bool{n: true}, map[*node]bool{}
 	queue := []*node{n}
 	for len(queue) > 0 {
@@ -298,17 +327,27 @@ func (g *graph) provider(n *node, name string, up map[*node][]row, top *node) *n
 		if g.tops[at] {
 			g.brought(at, under)
 		}
-		for _, r := range up[at] {
+		above := up[at]
+		if at == n {
+			above = from
+		}
+		if near {
+			clear(asker)
+		}
+		for _, r := range above {
 			if r.dep().Behavior&Peer != 0 && !at.loaded && g.beside[at] && inRange(r.dep(), at) {
 				asker[r.owner] = true
 			}
 		}
-		for _, r := range up[at] {
+		for _, r := range above {
 			peer := r.dep().Behavior&Peer != 0
 			if !peer && under[r.owner] || peer && !at.loaded && !(g.beside[at] && inRange(r.dep(), at)) {
 				continue
 			}
 			if r.owner != n && r.owner.name() == name && (!peer || !at.loaded) {
+				if hops[at] > 1 {
+					g.note(waysDiffer, row{n, slices.IndexFunc(n.deps, func(d Dep) bool { return d.Name == name })})
+				}
 				return r.owner
 			}
 			if r.owner != n && !asker[r.owner] && !peer {
@@ -321,6 +360,10 @@ func (g *graph) provider(n *node, name string, up map[*node][]row, top *node) *n
 			}
 			if !seen[r.owner] {
 				seen[r.owner] = true
+				hops[r.owner] = hops[at]
+				if peer {
+					hops[r.owner]++
+				}
 				queue = append(queue, r.owner)
 			}
 		}
@@ -378,19 +421,18 @@ func (g *graph) regularly(top *node) []*node {
 }
 
 // A sign is something a build did that alone is as bun does, and of which
-// a few together are not.
+// some pairs are not certain to be.
 type sign int
 
 const (
-	tookLower       sign = iota // a range took a copy below the registry's pick
-	newFollows                  // a new package has the old copy of a moved dependency
-	optionalFollows             // an optional peer out of range follows a moved dependency
-	lockedMoves                 // a locked package's peer moves to another copy
-	lockedRebinds               // the same, once the packages are placed
-	peersInstalled              // a package was installed for a peer
-	noneSuits                   // no version suits all who ask, and one is installed
-	passedLocked                // a range of theirs took a new copy above a locked one
-	deduped                     // a new package takes another new version of a dependency
+	optionalFollows   sign = iota // an optional peer out of range follows a moved dependency
+	lockedRebinds                 // a locked package's peer moves once the packages are placed
+	passedLocked                  // a range took a new copy above a locked one after peers were installed
+	deduped                       // a package takes another version of a dependency in the end
+	peerFollows                   // a package installed for a peer follows a dependency moved down
+	unmetMoves                    // a locked package's unmet peer has the choice of new copies
+	prereleaseForPeer             // a pre-release was installed for a peer
+	waysDiffer                    // the ways up from a package disagree on its peer, or cross two peers
 )
 
 func (g *graph) note(s sign, r row) {
@@ -403,23 +445,29 @@ func (g *graph) note(s sign, r row) {
 // than the builder in random projects, though in few of them.
 func (g *graph) checkUnsure() error {
 	for _, c := range [][2]sign{
-		{newFollows, newFollows},
-		{optionalFollows, tookLower},
 		{optionalFollows, lockedRebinds},
-		{deduped, peersInstalled},
-		{passedLocked, peersInstalled},
-		{noneSuits, lockedMoves},
+		{passedLocked, deduped},
+		{peerFollows, peerFollows},
+		{unmetMoves, unmetMoves},
+		{prereleaseForPeer, prereleaseForPeer},
+		{waysDiffer, waysDiffer},
 	} {
 		r, ok := g.saw[c[0]]
 		if _, both := g.saw[c[1]]; ok && both {
 			return unsupported("bun may give %s another copy of %s", r.owner.label(), r.dep().Name)
 		}
 	}
-	// An optional peer in range of different copies from one key of the
-	// package to the next.
+	// A peer that one key of the package gives another copy than the next:
+	// a required one out of range, or an optional one, both in range or both
+	// out of it.
 	for _, n := range g.live() {
+		for i := range n.last {
+			if outside(n.deps[i], n.res[i]) {
+				return unsupported("bun may give %s another copy of %s", n.label(), n.deps[i].Name)
+			}
+		}
 		for i, t := range n.optRes {
-			if t != n.optLast[i] && n.optOut[i] == nil && n.res[i] != nil {
+			if (n.optTwo[i] || t != n.optLast[i] && n.optOut[i] == nil) && n.res[i] != nil {
 				return unsupported("bun may give %s another copy of %s", n.label(), n.deps[i].Name)
 			}
 		}

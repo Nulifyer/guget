@@ -1,0 +1,24 @@
+{
+  "lockfileVersion": 1,
+  "configVersion": 1,
+  "workspaces": {
+    "": {
+      "name": "app",
+      "dependencies": {
+        "p2": "3.0.0",
+        "p3": "~2.1.0",
+      },
+    },
+  },
+  "packages": {
+    "p1": ["p1@1.0.0", "http://registry.test/p1/-/p1-1.0.0.tgz", {}, "sha512-0Vce/vG8gTZI6ICYiikkw/S7y5ZGz9WcEGnl+CGJOWRpzxa1/9gf5UBB8pgbd1Pa8RccY5tCoLh/bq/5MOfQkw=="],
+
+    "p2": ["p2@3.0.0", "http://registry.test/p2/-/p2-3.0.0.tgz", { "dependencies": { "p3": "2.1.0" }, "peerDependencies": { "p1": "~1.0.0" } }, "sha512-FcBTd3kC1RXJe1qItEfT523WahmfRd9UMlk3owK/eBbdqF0SgNvyQmPnBSM5rhnqgJof2Sx9QNlEefpZ0/weBQ=="],
+
+    "p3": ["p3@2.1.0", "http://registry.test/p3/-/p3-2.1.0.tgz", { "dependencies": { "p4": "^2.1.0" }, "peerDependencies": { "p2": "3.0.0", "p6": "^1.0.0" } }, "sha512-JVuPyK1x9fNSbJm9M9dMg8pKvby9SCzVNgmxfd4vKpIZ8jNMhwUsNKNLio+RYwF4fnBaVGSgJK+9t/R78oH0ag=="],
+
+    "p4": ["p4@2.1.0", "http://registry.test/p4/-/p4-2.1.0.tgz", { "peerDependencies": { "p1": "*" }, "optionalPeers": ["p1"] }, "sha512-e9gj/jzkQ8t2o95Hx6fWqY3dGsFn4r9di8VudhecWxVrT4HJMwZvSnf08siR/6Qhatelg/YYiqBkKTgkS+3+DQ=="],
+
+    "p6": ["p6@1.0.0", "http://registry.test/p6/-/p6-1.0.0.tgz", {}, "sha512-+Rjn5gdEWIbn7EDTAk7u6jb2UuCwOP64F+yxIyP4wQdfBwuzQUuji9aI0UQxf93uVot6AKZnsJIPLpz7YN0Y5w=="],
+  }
+}

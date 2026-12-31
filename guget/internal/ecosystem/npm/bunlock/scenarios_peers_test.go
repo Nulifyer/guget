@@ -242,6 +242,53 @@ var peerScenarios = []struct {
 		b@1.1.0+:
 		root:
 		w1: a ^0.9.0, b ^1.0.0 => a ~0.9.0, b ^1.1.0`},
+	// Which copy counts when bun shares versions.
+	{name: "workspace-peer-in-dedupe", refusedFor: map[string]string{"1.3": "w0@workspace:packages/w0 has p2 in two ranges"}, text: `
+		p0@2.1.0: ; ^p2 ~1.1.0
+		p1@0.9.0: ; ^p0 ^2.1.0, ^p5 ^3.0.0
+		p1@3.0.0+: p6 ^3.0.0, p7 *
+		p2@1.1.0: p7 ^2.1.0, p5 ^3.0.0
+		p2@3.0.0: p6 *; ^p5? ^3.0.0, ^p3 >=2.1.0
+		p3@3.0.0: ; ^p0 ^3.0.0
+		p4@1.1.0: p6 0.9.0; ^p1? ^0.9.0, ^p5 ^3.0.0
+		p5@3.0.0: ; ^p3? ^3.0.0
+		p6@0.9.0: p7 *
+		p6@3.0.0+:
+		p7@2.1.0:
+		root: p1 *, p7 ^2.1.0 => p7 ~2.1.0
+		w0: p1 ^0.9.0, p3 >=3.0.0, p7 ^2.1.0; ^p2 1.1.0 => p1 ^3.0.0, p2 >=3.0.0, p3 >=3.0.0, p7 ^2.1.0; ^p2 1.1.0
+		w1: p1 ~0.9.0, p4 ^1.1.0; ^p6 *`},
+	{name: "locked-copy-counts-in-dedupe", refusedFor: map[string]string{"1.3": "bun 1.3 dedupes"}, text: `
+		p0@1.0.0+: p4 >=1.1.0, p2 ^2.0.0; ^p3? >=1.1.0, ^p1? 2.1.0
+		p0@3.0.0: p1 ~2.1.0, p2 2.0.0; ^p3? ^1.0.0, ^p4? ^1.0.0
+		p1@2.1.0: p4 ^1.0.0
+		p2@2.0.0: ; ^p0 ^2.1.0
+		p3@1.0.0: p4 ^1.0.0; ^p2 ^2.0.0, ^p1? ^2.1.0
+		p3@2.1.0:
+		p4@1.0.0: ; ^p3 ^1.0.0, ^p1 ~2.1.0
+		p4@1.1.0+:
+		root: p0 ^3.0.0, p3 ^1.1.0 || ^2.1.0 => p0 ~1.0.0, p3 1.0.0`},
+	{name: "locked-copy-once-peers-came", refusedFor: map[string]string{"1.3": "bun 1.3 dedupes"}, text: `
+		p1@1.0.0:
+		p1@2.1.0: p2 ~3.0.0; ^p5 ~3.0.0
+		p2@1.0.0+: p6 1.1.0; ^p1 *
+		p2@3.0.0: p3 2.1.0; ^p1 ~1.0.0
+		p3@2.1.0: p4 ^2.1.0; ^p2 3.0.0, ^p6 ^1.0.0
+		p4@2.1.0: ; ^p1? *
+		p5@3.0.0: p6 ^1.0.0; ^p1 2.1.0
+		p6@1.0.0:
+		p6@1.1.0+: ; ^p5 ^1.0.0
+		root: p2 3.0.0, p3 ~2.1.0 => p1 2.1.0, p2 ^1.0.0, p3 ~2.1.0`},
+	{name: "unmet-by-two-served", text: `
+		a@1.0.0: ; ^t ^1.0.0
+		b@1.0.0: ; ^t ^2.0.0
+		n@1.0.0+: ; ^t ^3.0.0
+		t@1.0.0:
+		t@2.0.0:
+		t@3.0.0:
+		x@1.0.0: t ^1.0.0
+		y@1.0.0: t ^2.0.0
+		root: a ^1.0.0, b ^1.0.0, x ^1.0.0, y ^1.0.0 => a ^1.0.0, b ^1.0.0, n ^1.0.0, x ^1.0.0, y ^1.0.0`},
 	{name: "own-peer-of-a-changed-workspace", text: `
 		p0@2.0.0: ; ^p2? ^2.1.0, ^p4 ^1.1.0
 		p1@3.0.0: p4 ~1.1.0; ^p3 *, ^p0 ~2.0.0
@@ -253,15 +300,6 @@ var peerScenarios = []struct {
 		p5@2.0.0: ; ^p1 ^3.0.0, ^p4 ^2.0.0
 		root: p2 ^2.1.0, p5 ~2.0.0 => p2 ^2.1.0, p5 ^2.0.0
 		w0: p1 ^3.0.0, p5 *; ^p4 ~2.0.0 => p3 ^1.0.0, p5 *; ^p4 ~2.0.0`},
-	{name: "two-new-versions-apart", text: `
-		a@1.0.0+: h ^1.0.0, i ^1.0.0
-		b@1.0.0+: h ^3.0.0, i ^3.0.0
-		h@1.0.0: i ^1.0.0
-		h@3.0.0: i ^3.0.0
-		i@1.0.0:
-		i@3.0.0:
-		k@1.0.0:
-		root: k ^1.0.0 => a ^1.0.0, b ^1.0.0, k ^1.0.0`},
 	// Ranges that name a pre-release, or start with an exact version.
 	{name: "prerelease-picks", text: `
 		a@1.0.0:
@@ -314,6 +352,15 @@ var peerScenarios = []struct {
 		t@2.0.0-b.1:
 		t@2.0.0-b.2+:
 		root: k ^1.0.0, s ^1.0.0, t ^2.0.0-b.1 => k ^1.0.0, s ^2.0.0-b.1, t ^2.0.0-b.2`},
+	{name: "two-new-versions-apart", text: `
+		a@1.0.0+: h ^1.0.0, i ^1.0.0
+		b@1.0.0+: h ^3.0.0, i ^3.0.0
+		h@1.0.0: i ^1.0.0
+		h@3.0.0: i ^3.0.0
+		i@1.0.0:
+		i@3.0.0:
+		k@1.0.0:
+		root: k ^1.0.0 => a ^1.0.0, b ^1.0.0, k ^1.0.0`},
 }
 
 // parseScenario reads a scenario of peerScenarios.
