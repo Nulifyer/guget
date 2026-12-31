@@ -835,9 +835,9 @@ later write it. Guget leaves
 
 - a peer bound to a workspace;
 - a few edits where bun may bind a dependency or peer to another copy than
-  Guget expects: mostly a direct dependency that moves while a new package still
-  uses its old version, or a package installed for a peer that could share a
-  copy with others;
+  Guget expects: mostly a package installed for a peer, when the packages above
+  provide that peer in different ways, when the version is a pre-release, or
+  when a dependency moved down;
 - a project that lists one package as a dependency and as a peer, in ranges no
   one copy fits, when `bun.lock` has version 1;
 - an edit that leaves no package, because bun then deletes `bun.lock`;
@@ -856,7 +856,14 @@ later write it. Guget leaves
   onto fewer versions;
 - a new project with a `bin`, or with no name or one the lockfile already has;
 - overrides other than a package name to a version range, overrides of a
-  peer, and overrides that `package.json` changes;
+  package that another one has as a peer, an override that `package.json`
+  removes, and one it adds or changes when the name is a workspace or an
+  optional dependency, or when, under bun 1.3, another range changes only in
+  how it is written;
+- a range that names a pre-release and has build metadata, or starts with a
+  partial version, such as `1 || ^2.0.0-b.1`, when bun's choice depends on
+  `latest`; and, under bun 1.3, a bare version after another comparator, such
+  as `>=1.0.0 2.0.0`;
 - bundled dependencies in `package.json`; catalogs and
   `patchedDependencies` outside the root's; `catalog:default`, and catalog
   entries other than a version range;
