@@ -26,7 +26,7 @@ var estimateDiffers = map[string]string{
 	"pdm/add-for-one-platform/outdated":                             "a lockfile is not called outdated for a requirement under a marker",
 	"pip-tools/pip-compile-marker-that-stops-to-hold/outdated":      "a compiled file is not called outdated for a requirement under a marker",
 	"pip-tools/pyproject-with-a-marker-in-an-extra/*":               "pip-compile lists an extra's requirement whatever its marker says",
-	"*/*stale-entry-with-a-newer-pre-release/outdated":              "guget's graph takes a pre-release when any range names one, as in <2.0a0, and the tools took the final release",
+	"p[di]*/*stale-entry-with-a-newer-pre-release/outdated":         "guget's graph takes a pre-release when any range names one, as in <2.0a0, and PDM and pip-compile only for the range they meet first",
 }
 
 // TestEstimateMatchesTheTools compares the graph guget resolves in memory

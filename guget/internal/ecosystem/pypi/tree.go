@@ -59,6 +59,9 @@ type lockPkg struct {
 	declared bool
 	// extras are those it was locked with, where the lockfile says so.
 	extras []string
+	// unasked are those a Poetry lockfile names without the requirements,
+	// since nothing asked for them.
+	unasked []string
 	// direct is set for a compiled requirement that is there for an input
 	// file, and inputs are those the lockfile names.
 	direct bool
@@ -303,13 +306,23 @@ func poetryTree(data []byte) (*lockTree, error) {
 			np.elsewhere = "path" // a directory or a file
 		}
 		optionalIn := map[string][]string{}
+		listed := map[string]bool{}
+		for name := range p.Dependencies {
+			listed[normalize(name)] = true
+		}
 		for _, extra := range sortedKeys(p.Extras) {
+			asked := len(p.Extras[extra]) == 0
 			for _, req := range p.Extras[extra] {
 				if r, err := parseRequirement(req); err == nil {
 					optionalIn[normalize(r.name)] = append(optionalIn[normalize(r.name)], extra)
+					asked = asked || listed[normalize(r.name)] || normalize(r.name) == normalize(p.Name)
 				} else if name := strings.Fields(req); len(name) > 0 {
 					optionalIn[normalize(name[0])] = append(optionalIn[normalize(name[0])], extra)
+					asked = asked || listed[normalize(name[0])]
 				}
+			}
+			if !asked {
+				np.unasked = append(np.unasked, normalize(extra))
 			}
 		}
 		for _, name := range sortedKeys(p.Dependencies) {
