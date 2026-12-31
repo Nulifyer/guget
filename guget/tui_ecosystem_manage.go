@@ -552,6 +552,9 @@ func (m *App) applyEcoUpdate(up ecoUpdate, name, written string, follow bool) ui
 		if err := up.makeChanges(ctx, &filePlan{}); err != nil {
 			return ecoWrite{problem: err.Error()}
 		}
+		for _, note := range up.leftNotes() {
+			unusable = strings.TrimPrefix(unusable+"; "+note, "; ")
+		}
 		// The manifest edits leave their lockfiles behind, unless guget
 		// wrote them too, and a move inside the declared spec that guget
 		// cannot write waits for r: nothing runs a tool.
@@ -742,9 +745,12 @@ func (m *App) writeEcoChanges(refused, start, name string, plan func(context.Con
 // until then, and the hint says so: "; lockfile behind, r restores". The
 // lockfiles guget wrote itself, locked, are not behind.
 func ecoLockfileHint(touched []*ecoProject, locked ...string) string {
-	if slices.ContainsFunc(touched, workspaceRestore) {
+	if slices.ContainsFunc(touched, restoresWithDotnet) {
 		// NuGet's projects need a restore to take an edit.
 		return "; r restores"
+	}
+	if packagesConfigNote(touched) != "" {
+		return "; restore with " + packagesConfigRestorers
 	}
 	behind := ""
 	if slices.ContainsFunc(touched, func(p *ecoProject) bool { return p.project.Lockfile != "" && !lockedIn(p, locked) }) {

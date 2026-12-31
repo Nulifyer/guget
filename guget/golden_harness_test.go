@@ -369,6 +369,7 @@ type goldenFeedVersion struct {
 	deprecation string // message; empty is not deprecated
 	alternate   string // alternate package of the deprecation
 	notes       string // nuspec releaseNotes
+	assembly    bool   // the .nupkg has lib/net45/<id>.dll
 }
 
 // goldenFeedPackage is a package on the fake feed. fail answers the
@@ -455,9 +456,28 @@ func (f *goldenFeed) serve(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		f.nuspec(w, r, parts[0], parts[1])
+	case strings.HasPrefix(path, "/flat/") && strings.HasSuffix(path, ".nupkg"):
+		f.nupkg(w, r)
 	default:
 		http.NotFound(w, r)
 	}
+}
+
+// nupkg serves a package with its assembly, or an empty one.
+func (f *goldenFeed) nupkg(w http.ResponseWriter, r *http.Request) {
+	parts := strings.Split(strings.TrimPrefix(r.URL.Path, "/flat/"), "/")
+	p := f.packages[parts[0]]
+	for _, v := range p.versions {
+		if len(parts) == 3 && v.version == parts[1] {
+			out := configPackage{ID: p.id, Version: v.version}
+			if v.assembly {
+				out.Assemblies = []configAssembly{{Path: "lib/net45/" + p.id + ".dll", Version: v.version + ".0"}}
+			}
+			serveNupkg(w, configPackages{}, out)
+			return
+		}
+	}
+	http.NotFound(w, r)
 }
 
 func (f *goldenFeed) registration(w http.ResponseWriter, r *http.Request, id string) {

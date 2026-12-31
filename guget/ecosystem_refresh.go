@@ -378,7 +378,7 @@ func ecoRefreshRefusal(p *ecoProject) string {
 
 // canRestore reports whether guget restore, --restore, and r restore p.
 func canRestore(p *ecoProject) bool {
-	return workspaceRestore(p) && restoreRefusal(p) == "" || ecoRefreshRefusal(p) == ""
+	return restoresWithDotnet(p) || ecoRefreshRefusal(p) == ""
 }
 
 // restoreRefusal is why the tool that restores p's ecosystem does not restore
@@ -389,6 +389,36 @@ func restoreRefusal(p *ecoProject) string {
 	}
 	return ""
 }
+
+// restoresWithDotnet reports whether dotnet restore restores p.
+func restoresWithDotnet(p *ecoProject) bool { return workspaceRestore(p) && restoreRefusal(p) == "" }
+
+// leavesRestore reports whether an update of touched leaves guget restore
+// something to do: nothing does when guget restores none of them.
+func leavesRestore(touched []*ecoProject) bool {
+	return len(touched) == 0 || slices.ContainsFunc(touched, func(p *ecoProject) bool { return restoreRefusal(p) == "" })
+}
+
+// packagesConfigNote says how to restore the packages.config projects of
+// edited, or is "": guget does not.
+func packagesConfigNote(edited []*ecoProject) string {
+	var names []string
+	for _, p := range edited {
+		if name := ecoProjectName(p); restoreRefusal(p) != "" && !slices.Contains(names, name) {
+			names = append(names, name)
+		}
+	}
+	switch {
+	case len(names) == 0:
+		return ""
+	case len(names) > 3:
+		names = []string{plural(len(names), "project")}
+	}
+	return fmt.Sprintf("restore %s with %s", strings.Join(names, ", "), packagesConfigRestorers)
+}
+
+// packagesConfigRestorers are what restores a packages.config.
+const packagesConfigRestorers = "nuget.exe or Visual Studio"
 
 // addRefusal is why p takes no new package, or nil.
 func addRefusal(p *ecoProject) error {

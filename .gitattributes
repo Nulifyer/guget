@@ -27,6 +27,9 @@ guget/internal/ecosystem/nuget/testdata/lockwrite/** -text
 # .NET assemblies the metadata reader's tests read.
 guget/internal/ecosystem/nuget/clrname/testdata/** -text
 
+# Projects before and after nuget.exe update, byte for byte; one has CRLF.
+guget/testdata/packages-config/** -text
+
 # yarn and deno lockfiles recorded byte for byte; one keeps yarn's CRLF output.
 guget/internal/ecosystem/npm/testdata/locks/** -text
 

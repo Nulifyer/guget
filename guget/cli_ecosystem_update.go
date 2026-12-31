@@ -218,6 +218,7 @@ func (r *cliRuntime) planEcoUpdateCommand(ctx context.Context, inv *cliInvocatio
 		}
 		return mutationPlan{}, inv.fail(code, "edit refused: %v", err)
 	}
+	warnings = append(warnings, up.leftNotes()...)
 	if note := readOnlyNote(up, packageID); note != "" {
 		warnings = append(warnings, note)
 	}
@@ -597,8 +598,13 @@ func (r *cliRuntime) ecoMutationPlan(doc *planDocument, args cliArgs, changes []
 			targets = append(targets, p)
 		}
 	}
+	var notes []string
+	if note := packagesConfigNote(targets); note != "" {
+		notes = append(notes, note)
+	}
+	targets = slices.DeleteFunc(targets, func(p *ecoProject) bool { return restoreRefusal(p) != "" })
 	if len(targets) == 0 {
-		return plan, nil
+		return plan, notes
 	}
 	if steps := planEcoRestoreEdited(projects, targets, nil, pending, moves); len(steps) > 0 {
 		root := doc.Workspace
@@ -608,7 +614,7 @@ func (r *cliRuntime) ecoMutationPlan(doc *planDocument, args cliArgs, changes []
 		}
 	}
 	if args.bools["restore"] {
-		return plan, nil
+		return plan, notes
 	}
 	// The lockfiles guget wrote with the change are not behind.
 	behind := slices.DeleteFunc(slices.Clone(touched), func(p *ecoProject) bool { return lockedIn(p, locked) })
@@ -624,7 +630,7 @@ func (r *cliRuntime) ecoMutationPlan(doc *planDocument, args cliArgs, changes []
 	if hint := workspaceRestoreHint(doc.Workspace, changes, touched, projects, locked, pending, doc.LockfilesBehind); hint != "" {
 		warnings = append(warnings, hint)
 	}
-	return plan, warnings
+	return plan, append(warnings, notes...)
 }
 
 // unimportedAdd is the module rows add to the go.mod at manifest, one of
@@ -656,7 +662,7 @@ func unimportedAdd(manifest string, rows []nuget.PlanRow, changes []edit.Change,
 func workspaceRestoreSteps(changes []edit.Change, touched, projects []*ecoProject, pending pendingChanges, behind []lockfileBehindRow) []cliRestoreStep {
 	var targets []*ecoProject
 	for _, p := range touched {
-		if workspaceRestore(p) {
+		if restoresWithDotnet(p) {
 			targets = append(targets, p)
 		}
 	}

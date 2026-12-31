@@ -679,7 +679,7 @@ func (a *Adapter) RemoveRefusal(project ecosystem.Project, dep int) string {
 		return fmt.Sprintf("%s is a PackageDownload in %s; guget does not edit it", d.Name, filepath.Base(d.VersionOwner))
 	}
 	if InPackagesConfig(d) {
-		return d.Edit.Reason
+		return PackagesConfigReason
 	}
 	if !project.Imported && d.Kind == globalKind && d.ReferenceOwner != "" {
 		return fmt.Sprintf("%s is a GlobalPackageReference in %s; remove it from all projects", d.Name, filepath.Base(d.ReferenceOwner))

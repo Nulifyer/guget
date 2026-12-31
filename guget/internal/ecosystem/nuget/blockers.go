@@ -50,6 +50,9 @@ func (a *Adapter) Blockers(project ecosystem.Project, dep int, to ecosystem.Publ
 	}
 	d := project.Dependencies[dep]
 	if InPackagesConfig(d) {
+		if s := a.configState(project); s != nil {
+			return s.blockers(project, d, nugetversion.ParseSemVer(to.Version))
+		}
 		return nil
 	}
 	sharers := a.sharers(graph, workspace, p, project, d)
@@ -93,11 +96,17 @@ func (a *Adapter) Limits(project ecosystem.Project, dep int, to ecosystem.Publis
 	workspace, graph, sources, err, gen := a.workspace, a.graph, a.sources, a.sourcesErr, a.metadataGen
 	a.mu.Unlock()
 	d := project.Dependencies[dep]
-	if p == nil || err != nil || p.TargetFrameworks.Len() == 0 && len(d.PinsFor) == 0 || InPackagesConfig(d) {
+	if p == nil || err != nil || p.TargetFrameworks.Len() == 0 && len(d.PinsFor) == 0 {
 		return nil
 	}
+	var limits []ecosystem.Blocker
+	if !InPackagesConfig(d) {
+		limits = a.limitBlockers(project, d.Name, nugetversion.ParseSemVer(to.Version), a.sharers(graph, workspace, p, project, d), graph, gen, sources)
+	} else if s := a.configState(project); s != nil {
+		limits = s.limits(project, d, nugetversion.ParseSemVer(to.Version))
+	}
 	var out []ecosystem.Blocker
-	for _, b := range a.limitBlockers(project, d.Name, nugetversion.ParseSemVer(to.Version), a.sharers(graph, workspace, p, project, d), graph, gen, sources) {
+	for _, b := range limits {
 		if b.Minimum == "" && b.Limit != "" {
 			out = append(out, b)
 		}
@@ -110,7 +119,13 @@ func (a *Adapter) UpperBounded(project ecosystem.Project, dep int, to ecosystem.
 	a.mu.Lock()
 	p, sources, err := a.parsed[project.Manifest], a.sources, a.sourcesErr
 	a.mu.Unlock()
-	if p == nil || err != nil || InPackagesConfig(project.Dependencies[dep]) {
+	if p == nil || err != nil {
+		return nil
+	}
+	if d := project.Dependencies[dep]; InPackagesConfig(d) {
+		if s := a.configState(project); s != nil {
+			return s.upperBounded(d, nugetversion.ParseSemVer(to.Version))
+		}
 		return nil
 	}
 	info, want := a.cachedInfo(sources)(p, project.Dependencies[dep].Name), nugetversion.ParseSemVer(to.Version)
@@ -204,6 +219,8 @@ type limitMemo struct {
 	indirectNeeds map[[3]string][]Need
 	// linkedNeeds is each answer of LinkedBlockers, by the same.
 	linkedNeeds map[[3]string][]Need
+	// configs are the packages.config files, as far as asked.
+	configs map[*msbuild.ParsedProject]*configState
 	// views is each answer of frameworkViews.
 	views map[*msbuild.ParsedProject][]*msbuild.ParsedProject
 }
@@ -414,7 +431,7 @@ var pastEveryBound = nugetversion.ParseSemVer("2147483647.0.0")
 // started afresh when either changed. The caller holds limitMu.
 func (a *Adapter) limitMemoLocked(graph *ProjectGraph, gen uint64) *limitMemo {
 	if a.limits == nil || a.limits.graph != graph || a.limits.gen != gen {
-		a.limits = &limitMemo{graph: graph, gen: gen, installed: newBoundMemo(), companions: map[companionAsked][]ecosystem.Blocker{}, indirectNeeds: map[[3]string][]Need{}, linkedNeeds: map[[3]string][]Need{}, views: map[*msbuild.ParsedProject][]*msbuild.ParsedProject{}}
+		a.limits = &limitMemo{graph: graph, gen: gen, installed: newBoundMemo(), companions: map[companionAsked][]ecosystem.Blocker{}, indirectNeeds: map[[3]string][]Need{}, linkedNeeds: map[[3]string][]Need{}, views: map[*msbuild.ParsedProject][]*msbuild.ParsedProject{}, configs: map[*msbuild.ParsedProject]*configState{}}
 	}
 	return a.limits
 }

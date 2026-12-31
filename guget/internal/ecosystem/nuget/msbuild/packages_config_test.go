@@ -67,7 +67,7 @@ func TestPackagesConfigOfAProject(t *testing.T) {
 }
 
 func TestParsePackagesConfig(t *testing.T) {
-	config := parsePackagesConfig([]byte("\ufeff" + `<?xml version="1.0" encoding="utf-8"?>
+	config := ParsePackagesConfig([]byte("\ufeff" + `<?xml version="1.0" encoding="utf-8"?>
 <packages>
   <package id="A" version="1.0.0" targetFramework="net48" allowedVersions="[1.0,2.0)" developmentDependency="true" />
   <package id="B" version="2.0.0.1-rc.1" />
@@ -82,13 +82,13 @@ func TestParsePackagesConfig(t *testing.T) {
 		`<packages><package id="B" version="1.0.0" /><package id="b" version="2.0.0" /></packages>`: "b is listed twice",
 		`<packages><package id="B" version="1.0.0" allowedVersions="[2" /></packages>`:              `B has no valid allowedVersions: "[2"`,
 	} {
-		config := parsePackagesConfig([]byte(text))
+		config := ParsePackagesConfig([]byte(text))
 		if config.Problem != problem || len(config.Packages) != 1 || config.Packages[0] != (ConfigPackage{ID: "B", Version: "1.0.0"}) {
 			t.Errorf("%s: %+v", text, config)
 		}
 	}
 	for _, text := range []string{"", "<packages>", "<Project />"} {
-		if config := parsePackagesConfig([]byte(text)); config.Problem == "" || len(config.Packages) != 0 {
+		if config := ParsePackagesConfig([]byte(text)); config.Problem == "" || len(config.Packages) != 0 {
 			t.Errorf("%q: %+v", text, config)
 		}
 	}

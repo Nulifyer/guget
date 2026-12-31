@@ -1,0 +1,35 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Project ToolsVersion="15.0" DefaultTargets="Build" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
+  <Import Project="$(MSBuildExtensionsPath)\$(MSBuildToolsVersion)\Microsoft.Common.props" Condition="Exists('$(MSBuildExtensionsPath)\$(MSBuildToolsVersion)\Microsoft.Common.props')" />
+  <PropertyGroup>
+    <Configuration Condition=" '$(Configuration)' == '' ">Debug</Configuration>
+    <Platform Condition=" '$(Platform)' == '' ">AnyCPU</Platform>
+    <ProjectGuid>{3D9F5F0B-0B6A-4B4C-9C43-0B3C8A6D1C11}</ProjectGuid>
+    <OutputType>Library</OutputType>
+    <RootNamespace>App</RootNamespace>
+    <AssemblyName>App</AssemblyName>
+    <TargetFrameworkVersion>v4.8</TargetFrameworkVersion>
+    <OutputPath>bin\Debug\</OutputPath>
+  </PropertyGroup>
+  <ItemGroup>
+    <!-- framework -->
+    <Reference Include="Lib.A, Version=2.0.0.0, Culture=neutral, PublicKeyToken=d58239f17a2fe280">
+      <HintPath>../packages/Lib.Multi.2.0.0/lib/net472/Lib.A.dll</HintPath>
+      <Private>True</Private>
+    </Reference>
+    <Reference Include="Lib.C, Version=2.1.0.0, Culture=neutral, PublicKeyToken=null">
+      <HintPath>../packages/Lib.Multi.2.0.0/lib/net472/Lib.C.dll</HintPath>
+      <Private>True</Private>
+    </Reference>
+    <Reference Include="Lib.X86, Version=1.2.3.4, Culture=neutral, PublicKeyToken=ed3c389a6b36aaae">
+      <HintPath>../packages/Lib.Multi.2.0.0/lib/net472/Lib.X86.dll</HintPath>
+      <Private>True</Private>
+    </Reference>
+    <Reference Include="System" />
+    <Reference Include="System.Core" />
+  </ItemGroup>
+  <ItemGroup>
+    <None Include="packages.config" />
+  </ItemGroup>
+  <Import Project="$(MSBuildToolsPath)\Microsoft.CSharp.targets" />
+</Project>

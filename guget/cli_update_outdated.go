@@ -245,6 +245,10 @@ func (r *cliRuntime) runUpdateOutdated(ctx context.Context, inv *cliInvocation, 
 	if !args.bools["restore"] {
 		noteBehind() // dry run or not
 	}
+	if done.note != "" {
+		doc.Warnings = append(doc.Warnings, done.note)
+		r.emitWarnings([]string{done.note})
+	}
 	if dryRun {
 		if args.bools["restore"] {
 			doc.Restore = "skipped-dry-run"

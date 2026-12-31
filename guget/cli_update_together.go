@@ -15,13 +15,15 @@ import (
 
 // togetherResult is what updateTogether did: how many packages it updated,
 // the ecosystems it edited, the moves inside declared specs that wait for a
-// restore, and how many .NET projects need one besides those whose lockfiles
-// are behind.
+// restore, how many .NET projects need one besides those whose lockfiles
+// are behind, and what it says of packages.config projects
+// (packagesConfigNote).
 type togetherResult struct {
 	updated int
 	edited  []string
 	moves   pendingMoves
 	dotnet  int
+	note    string
 }
 
 // updateTogether writes update without PACKAGE: it plans every package once,
@@ -96,10 +98,11 @@ func (r *cliRuntime) updateTogether(ctx context.Context, inv *cliInvocation, doc
 			}
 			warnings[i] = append(warnings[i], fmt.Sprintf("%s (%s) not written%s: %s", p.name, p.ecosystem, where, reason))
 		}
+		warnings[i] = append(warnings[i], batch.kept[i].leftNotes()...)
 		if !failed || batch.saved(i) {
 			r.noteUpdated(doc, p, batch.kept[i], batch, projects)
 			done.updated++
-			if !slices.Contains(done.edited, p.ecosystem) && batch.saved(i) {
+			if !slices.Contains(done.edited, p.ecosystem) && batch.saved(i) && leavesRestore(batch.kept[i].touched(projects, nil)) {
 				done.edited = append(done.edited, p.ecosystem)
 			}
 		}
@@ -141,6 +144,7 @@ func (r *cliRuntime) updateTogether(ctx context.Context, inv *cliInvocation, doc
 			}
 		}
 	}
+	done.note = packagesConfigNote(batch.touched)
 	done.dotnet = len(workspaceRestoreSteps(written, batch.touched, projects, nil, doc.LockfilesBehind))
 	for i := range doc.Changes {
 		doc.Changes[i].Path = show(doc.Changes[i].Path)
@@ -199,7 +203,7 @@ func writtenRows(up ecoUpdate, name string, transactions []batchTransaction) []n
 	rows.changes, rows.changeRefs, rows.changeVersions = nil, nil, nil
 	for i, change := range up.changes {
 		if raiser, ok := up.changeRefs[i].project.adapter.(ecosystem.Raiser); ok && !change.ReadOnly {
-			if bytes.Equal(change.Before, change.After) {
+			if up.changeRefs[i].project.project.Ecosystem != ecosystem.NuGet && bytes.Equal(change.Before, change.After) {
 				continue // an update before it went as far
 			}
 			readEnds(raiser, change.Path)

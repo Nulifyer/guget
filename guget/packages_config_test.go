@@ -20,8 +20,8 @@ func packagesConfigFeed(t *testing.T) *goldenFeed {
 	net45, modern := []string{".NETFramework4.5"}, []string{"net10.0"}
 	return newGoldenFeed(t, []goldenFeedPackage{
 		{id: "Core.Lib", description: "The base.", authors: "Fake", versions: []goldenFeedVersion{
-			{version: "1.0.0", frameworks: net45, vulnerable: 3},
-			{version: "1.5.0", frameworks: net45},
+			{version: "1.0.0", frameworks: net45, vulnerable: 3, assembly: true},
+			{version: "1.5.0", frameworks: net45, assembly: true},
 			{version: "2.0.0", frameworks: modern},
 		}},
 		{id: "Held.Lib", description: "Held back.", authors: "Fake", versions: []goldenFeedVersion{
@@ -138,7 +138,7 @@ func TestListShowsPackagesConfig(t *testing.T) {
 		if got != want[row.Package] {
 			t.Errorf("%s: %s, want %s", row.Package, got, want[row.Package])
 		}
-		if !row.Direct || row.EditSupported || !strings.Contains(deref(row.EditReason), "packages.config") || deref(row.Kind) != "packages.config" ||
+		if !row.Direct || !row.EditSupported || deref(row.EditReason) != "" || deref(row.Kind) != "packages.config" ||
 			row.ProjectPath != project || deref(row.VersionOwner) != config || deref(row.TargetFramework) != "net48" {
 			t.Errorf("%s: %+v", row.Package, row)
 		}
@@ -163,13 +163,10 @@ func TestWhyAndGraphReadPackagesConfig(t *testing.T) {
 	}
 }
 
-func TestPackagesConfigEditsAreRefused(t *testing.T) {
+func TestPackagesConfigAddRemoveAndRestoreAreRefused(t *testing.T) {
 	root, _ := packagesConfigWorkspace(t)
 	unchanged := nothingWritten(t, root)
 	for _, args := range [][]string{
-		{"update", "Core.Lib"},
-		{"update", "Core.Lib", "--version", "1.5.0"},
-		{"update", "Held.Lib", "--include-pinned"},
 		{"add", "Old.Lib"},
 		{"add", "New.Lib", "--version", "1.0.0", "--file", "Web/Web.csproj"},
 		{"remove", "Core.Lib"},
@@ -181,10 +178,6 @@ func TestPackagesConfigEditsAreRefused(t *testing.T) {
 		if code != ExitRefused || !strings.Contains(stderr, "packages.config") {
 			t.Errorf("%v: code %d\n%s%s", args, code, stdout, stderr)
 		}
-	}
-	code, _, stderr := runHermetic(t, "update", "--project", root)
-	if code != ExitSuccess || !strings.Contains(stderr, "3 outdated read-only declaration(s)") || !strings.Contains(stderr, "packages.config") {
-		t.Errorf("update: code %d, %s", code, stderr)
 	}
 	unchanged()
 }
@@ -224,7 +217,7 @@ func TestPackagesConfigBesidePackageReferences(t *testing.T) {
 		t.Fatalf("add: code %d %s\n%s", code, stderr, text)
 	}
 	code, _, stderr = runHermetic(t, "update", "Core.Lib", "--project", root)
-	if text := readText(t, mixed); code != ExitSuccess || !strings.Contains(text, `Include="Core.Lib" Version="1.5.0"`) || !strings.Contains(stderr, "1 read-only declaration(s)") {
+	if text := readText(t, mixed); code != ExitSuccess || !strings.Contains(text, `Include="Core.Lib" Version="1.5.0"`) || !strings.Contains(readText(t, filepath.Join(root, "Web", "packages.config")), `id="Core.Lib" version="1.5.0"`) {
 		t.Fatalf("update: code %d %s\n%s", code, stderr, text)
 	}
 	// restore leaves Web.csproj to other tools and says so.
@@ -284,7 +277,7 @@ func TestPackagesConfigFramesGolden(t *testing.T) {
 	}{
 		{"packages-config-vulnerable-140x40", nil, "Core.Lib"},
 		{"packages-config-held-140x40", nil, "Held.Lib"},
-		{"packages-config-update-refused-140x40", []string{"u"}, "Dev.Tool"},
+		{"packages-config-update-140x40", []string{"u"}, "Dev.Tool"},
 		{"packages-config-graph-140x40", []string{"T"}, "Core.Lib"},
 		{"packages-config-search-140x40", []string{"/", "text:Lib"}, "Core.Lib"},
 	} {
@@ -299,24 +292,29 @@ func TestPackagesConfigFramesGolden(t *testing.T) {
 	}
 }
 
-func TestPackagesConfigKeysAreRefused(t *testing.T) {
-	root, _ := packagesConfigWorkspace(t)
+func TestPackagesConfigKeys(t *testing.T) {
+	root, project := packagesConfigWorkspace(t)
+	config := filepath.Join(root, "Web", "packages.config")
 	g := newGoldenApp(t, root, 140, 40)
 	g.selectProject("Web.csproj")
 	g.selectPackage("Core.Lib")
 	for _, step := range []struct{ key, want string }{
-		{"u", "Not updated: read-only, guget does not edit packages.config; edit Web/packages.config"},
-		{"U", "Not updated: read-only"},
-		{"v", "No version picker: read-only"},
-		{"d", "Not removed: read-only"},
+		{"d", "Not removed: guget only updates packages in packages.config"},
 		{"r", "Not restored: Web.csproj: dotnet restore does not restore packages.config"},
 		{"R", "Not restored"},
-		{"ctrl+u", "skipped: 3 read-only"},
+		{"u", "restore with nuget.exe or Visual Studio"},
 	} {
 		g.press(step.key)
 		if status := filepath.ToSlash(g.m.ctx.StatusLine); g.m.activeOverlay() != nil || !strings.Contains(status, step.want) {
 			t.Errorf("%s: status %q lacks %q", step.key, status, step.want)
 		}
+	}
+	if text := readText(t, project); !strings.Contains(text, `Include="Core.Lib, Version=1.5.0.0, Culture=neutral`) || !strings.Contains(text, `<HintPath>..\packages\Core.Lib.1.5.0\lib\net45\Core.Lib.dll</HintPath>`) {
+		t.Errorf("u wrote:\n%s", text)
+	}
+	g.press("ctrl+u", "y")
+	if text := readText(t, config); !strings.Contains(text, `"Dev.Tool" version="4.1.0"`) || !strings.Contains(text, `"Held.Lib" version="1.1.0"`) || !strings.Contains(g.m.ctx.StatusLine, "restore with nuget.exe or Visual Studio") {
+		t.Errorf("ctrl+u: status %q\n%s", g.m.ctx.StatusLine, text)
 	}
 	// A package it does not have yet cannot be added, from either view.
 	mustWriteFile(t, filepath.Join(root, "Web", "packages.config"), `<packages><package id="Dev.Tool" version="4.0.0" /></packages>`)
@@ -325,7 +323,7 @@ func TestPackagesConfigKeysAreRefused(t *testing.T) {
 	for _, view := range []string{"Web.csproj", "All Projects"} {
 		g.selectProject(view)
 		g.press("/", "text:Core", "enter")
-		if status := g.m.ctx.StatusLine; g.m.activeOverlay() != nil || !strings.Contains(status, "Not added: guget does not edit packages.config") {
+		if status := g.m.ctx.StatusLine; g.m.activeOverlay() != nil || !strings.Contains(status, "Not added: guget only updates packages in packages.config") {
 			t.Errorf("/ in %s: status %q", view, status)
 		}
 	}

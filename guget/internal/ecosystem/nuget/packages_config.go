@@ -21,9 +21,9 @@ import (
 const packagesConfigKind = "packages.config"
 
 const (
-	// PackagesConfigReason is why a package of a packages.config project is
-	// read-only.
-	PackagesConfigReason = "guget does not edit packages.config"
+	// PackagesConfigReason is why guget adds no package to a packages.config
+	// and removes none.
+	PackagesConfigReason = "guget only updates packages in packages.config"
 	// PackagesConfigRestore is why guget restore leaves the project out.
 	PackagesConfigRestore = "dotnet restore does not restore packages.config; use nuget.exe restore or Visual Studio"
 )
@@ -39,10 +39,10 @@ func (a *Adapter) UsesPackagesConfig(project ecosystem.Project) bool {
 
 // InPackagesConfig reports whether dep is an entry of a packages.config. It
 // is at exactly the version written there, and takes part in no restore of
-// PackageReference items, so nothing limits it or is limited by it.
+// PackageReference items: only the file's other entries limit it (configState).
 func InPackagesConfig(dep ecosystem.Dependency) bool { return dep.Kind == packagesConfigKind }
 
-// ConfigDependencies are the entries of p's packages.config, read-only.
+// ConfigDependencies are the entries of p's packages.config.
 // allowedVersions, the range nuget.exe update stays in, is the effective spec
 // when it has the version in use, so that it holds the package as a range
 // does.
@@ -50,6 +50,7 @@ func ConfigDependencies(p *msbuild.ParsedProject) []ecosystem.Dependency {
 	if p.PackagesConfig == nil {
 		return nil
 	}
+	reason := configReadOnly(p)
 	var deps []ecosystem.Dependency
 	for _, entry := range p.PackagesConfig.Packages {
 		dep := ecosystem.Dependency{
@@ -60,7 +61,7 @@ func ConfigDependencies(p *msbuild.ParsedProject) []ecosystem.Dependency {
 			Resolved:       entry.Version,
 			ReferenceOwner: p.PackagesConfig.Path,
 			VersionOwner:   p.PackagesConfig.Path,
-			Edit:           ecosystem.EditSupport{Reason: PackagesConfigReason},
+			Edit:           ecosystem.EditSupport{Supported: reason == "", Reason: reason},
 		}
 		if entry.Development {
 			dep.Role = ecosystem.RoleDev
@@ -163,7 +164,11 @@ func (s scope) dependenciesOf(ctx context.Context, name, version string, target 
 	if at < 0 {
 		return nil, fmt.Errorf("no source has %s", version)
 	}
-	groups := metadata.Info.Versions[at].DependencyGroups
+	return nearestDependencies(metadata.Info.Versions[at].DependencyGroups, target)
+}
+
+// nearestDependencies are the dependencies of the group NuGet uses for target.
+func nearestDependencies(groups []feed.DependencyGroup, target framework.TargetFramework) ([]feed.PackageDependency, error) {
 	candidates := make([]framework.TargetFramework, len(groups))
 	for i, group := range groups {
 		candidates[i] = framework.ParsePackageFramework(group.TargetFramework)

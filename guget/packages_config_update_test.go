@@ -1,0 +1,407 @@
+package main
+
+import (
+	"archive/zip"
+	"bytes"
+	"encoding/hex"
+	"encoding/json"
+	"encoding/xml"
+	"fmt"
+	"maps"
+	"net/http"
+	"os"
+	"path"
+	"path/filepath"
+	"slices"
+	"strconv"
+	"strings"
+	"sync"
+	"testing"
+
+	"github.com/nulifyer/guget/internal/ecosystem/nuget/clrname"
+	"github.com/nulifyer/guget/internal/ecosystem/nuget/clrname/clrnametest"
+)
+
+// configPackage is a package of the packages.config cases: the needs, files
+// and assembly names of a real one, or of one made up.
+type configPackage struct {
+	ID      string `json:"id"`
+	Version string `json:"version"`
+	Groups  []struct {
+		Framework string   `json:"framework"`
+		Needs     []string `json:"needs"` // "Id range"
+	} `json:"groups"`
+	References []struct {
+		Framework string   `json:"framework"`
+		Files     []string `json:"files"`
+	} `json:"references"`
+	Assemblies []configAssembly `json:"assemblies"`
+	Files      []string         `json:"files"`
+}
+
+type configAssembly struct {
+	Path    string `json:"path"`
+	Version string `json:"version"`
+	Culture string `json:"culture"`
+	Token   string `json:"token"`
+	X86     bool   `json:"x86"`
+	Native  bool   `json:"native"`
+}
+
+type configPackages struct {
+	Keys     map[string]string `json:"keys"` // public keys by token
+	Packages []configPackage   `json:"packages"`
+}
+
+var casePackages = sync.OnceValues(func() (configPackages, error) {
+	var out configPackages
+	data, err := os.ReadFile("testdata/packages-config/packages.json")
+	if err == nil {
+		err = json.Unmarshal(data, &out)
+	}
+	return out, err
+})
+
+func packagesConfigCases(t *testing.T) configPackages {
+	t.Helper()
+	out, err := casePackages()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return out
+}
+
+// nupkg is p as a .nupkg.
+func (ps configPackages) nupkg(p configPackage) ([]byte, error) {
+	var out bytes.Buffer
+	z := zip.NewWriter(&out)
+	write := func(name string, data []byte) {
+		if f, err := z.Create(name); err == nil {
+			_, _ = f.Write(data) // a buffer takes all
+		}
+	}
+	var spec strings.Builder
+	fmt.Fprintf(&spec, `<?xml version="1.0"?><package xmlns="http://schemas.microsoft.com/packaging/2013/05/nuspec.xsd"><metadata><id>%s</id><version>%s</version><authors>a</authors><description>d</description>`, p.ID, p.Version)
+	if len(p.References) > 0 {
+		spec.WriteString("<references>")
+		for _, g := range p.References {
+			fmt.Fprintf(&spec, `<group targetFramework="%s">`, g.Framework)
+			for _, file := range g.Files {
+				fmt.Fprintf(&spec, `<reference file="%s"/>`, file)
+			}
+			spec.WriteString("</group>")
+		}
+		spec.WriteString("</references>")
+	}
+	spec.WriteString("<dependencies>")
+	for _, g := range p.Groups {
+		if g.Framework != "" {
+			fmt.Fprintf(&spec, `<group targetFramework="%s">`, g.Framework)
+		}
+		for _, need := range g.Needs {
+			id, versions, _ := strings.Cut(need, " ")
+			fmt.Fprintf(&spec, `<dependency id="%s" version="%s"/>`, id, versions)
+		}
+		if g.Framework != "" {
+			spec.WriteString("</group>")
+		}
+	}
+	spec.WriteString("</dependencies></metadata></package>")
+	write(p.ID+".nuspec", []byte(spec.String()))
+	for _, a := range p.Assemblies {
+		data := []byte("MZ, not .NET")
+		if !a.Native {
+			n := clrname.Name{Name: strings.TrimSuffix(path.Base(a.Path), ".dll"), Culture: a.Culture, AnyCPU: !a.X86}
+			for i, part := range strings.Split(a.Version, ".") {
+				v, err := strconv.ParseUint(part, 10, 16)
+				if err != nil {
+					return nil, err
+				}
+				n.Version[i] = uint16(v)
+			}
+			var err error
+			if n.PublicKey, err = hex.DecodeString(ps.Keys[a.Token]); err != nil {
+				return nil, err
+			}
+			data = clrnametest.Assembly(n)
+		}
+		write(a.Path, data)
+	}
+	for _, file := range p.Files {
+		write(file, []byte(`<Project xmlns="http://schemas.microsoft.com/developer/msbuild/2003" />`))
+	}
+	err := z.Close()
+	return out.Bytes(), err
+}
+
+// configFeed is the index URL of a feed with packages.
+func configFeed(t *testing.T, packages configPackages) string {
+	t.Helper()
+	return watchedConfigFeed(t, packages, func(string) {})
+}
+
+// watchedConfigFeed is configFeed, which calls asked with each path asked for.
+func watchedConfigFeed(t *testing.T, packages configPackages, asked func(path string)) string {
+	t.Helper()
+	byID := map[string][]configPackage{}
+	for _, p := range packages.Packages {
+		byID[strings.ToLower(p.ID)] = append(byID[strings.ToLower(p.ID)], p)
+	}
+	normalized := func(version string) string {
+		return map[string]string{"3.0.0.0": "3.0.0", "3.01.0": "3.1.0"}[version]
+	}
+	var url string
+	srv := serveHTTP(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		asked(r.URL.Path)
+		if r.URL.Path == "/v3/index.json" {
+			fmt.Fprintf(w, `{"version":"3.0.0","resources":[{"@id":"%[1]s/registration/","@type":"RegistrationsBaseUrl/3.6.0"},{"@id":"%[1]s/flat/","@type":"PackageBaseAddress/3.0.0"}]}`, url)
+			return
+		}
+		parts := strings.Split(strings.Trim(r.URL.Path, "/"), "/")
+		if len(parts) < 3 || byID[parts[1]] == nil {
+			http.NotFound(w, r)
+			return
+		}
+		versions := byID[parts[1]]
+		of := func(p configPackage) string {
+			if v := normalized(p.Version); v != "" {
+				return v
+			}
+			return p.Version
+		}
+		if parts[0] == "registration" {
+			var items []any
+			for _, p := range versions {
+				var groups []any
+				for _, g := range p.Groups {
+					var needs []any
+					for _, need := range g.Needs {
+						id, versions, _ := strings.Cut(need, " ")
+						if !strings.ContainsAny(versions, "[(") {
+							versions = "[" + versions + ", )"
+						}
+						needs = append(needs, map[string]string{"id": id, "range": versions})
+					}
+					groups = append(groups, map[string]any{"targetFramework": g.Framework, "dependencies": needs})
+				}
+				items = append(items, map[string]any{"catalogEntry": map[string]any{"id": p.ID, "version": of(p), "listed": true, "dependencyGroups": groups}})
+			}
+			_ = json.NewEncoder(w).Encode(map[string]any{"count": 1, "items": []any{map[string]any{
+				"count": len(items), "lower": of(versions[0]), "upper": of(versions[len(versions)-1]), "items": items,
+			}}})
+			return
+		}
+		at := slices.IndexFunc(versions, func(p configPackage) bool { return of(p) == parts[2] })
+		if at < 0 || !strings.HasSuffix(r.URL.Path, ".nupkg") {
+			http.NotFound(w, r)
+			return
+		}
+		serveNupkg(w, packages, versions[at])
+	}))
+	t.Cleanup(srv.Close)
+	url = srv.URL
+	return url + "/v3/index.json"
+}
+
+func serveNupkg(w http.ResponseWriter, packages configPackages, p configPackage) {
+	data, err := packages.nupkg(p)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	_, _ = w.Write(data)
+}
+
+// packagesConfigCase is an update of the project in
+// testdata/packages-config/<name>/start, and of nuget.exe's result in nuget
+// beside it (TestRecordPackagesConfigCases).
+type packagesConfigCase struct {
+	name  string
+	guget []string // after update
+	nuget []string // after nuget.exe update S.sln
+	// dir is the project's folder, file its packages.config and repository
+	// the packages folder a nuget.config names; App, packages.config and
+	// none when empty.
+	dir, file, repository string
+	// unchanged is set for an update that leaves the files as they are.
+	unchanged bool
+}
+
+var packagesConfigUpdates = []packagesConfigCase{
+	{name: "newtonsoft", guget: []string{"Newtonsoft.Json"}, nuget: []string{"-Id", "Newtonsoft.Json"}},
+	{name: "downgrade", guget: []string{"Newtonsoft.Json", "--version", "12.0.2"}, nuget: []string{"-Id", "Newtonsoft.Json", "-Version", "12.0.2"}},
+	{name: "serilog", guget: []string{"Serilog", "--version", "4.0.0"}, nuget: []string{"-Id", "Serilog", "-Version", "4.0.0"}},
+	{name: "extensions", guget: []string{"Microsoft.Extensions.Primitives", "--include-needed"}, nuget: []string{"-Id", "Microsoft.Extensions.Primitives"}},
+	{name: "multi", guget: []string{"Lib.Multi"}, nuget: []string{"-Id", "Lib.Multi"}},
+	{name: "references"},
+	{name: "root-lib"},
+	{name: "native"},
+	{name: "metadata", guget: []string{"Odd.Version", "--version", "2.0.0"}, nuget: []string{"-Id", "Odd.Version", "-Version", "2.0.0"}},
+	{name: "id-casing", guget: []string{"Odd.Version", "--version", "2.0.0"}, nuget: []string{"-Id", "Odd.Version", "-Version", "2.0.0"}},
+	{name: "version-text", guget: []string{"Odd.Version", "--version", "3.0.0"}, nuget: []string{"-Id", "Odd.Version", "-Version", "3.0.0"}},
+	{name: "version-zero"},
+	{name: "crlf-bom"},
+	{name: "named-config", file: "packages.App.config"},
+	{name: "nested", dir: "src/App"},
+	{name: "repository-path", repository: "ext/libs"},
+	{name: "cap-moves", guget: []string{"Up.Core", "--include-needed"}, nuget: []string{"-Id", "Up.Core", "-Version", "2.0.0"}},
+	{name: "cap-bulk"},
+	{name: "new-needs-newer", guget: []string{"Pick.Root", "--include-needed"}, nuget: []string{"-Id", "Pick.Root"}},
+	{name: "new-needs-newer-bulk"},
+	{name: "new-in-range"},
+	{name: "allowed-versions", unchanged: true},
+}
+
+func (c packagesConfigCase) fixture(side, file string) string {
+	return filepath.Join("testdata", "packages-config", c.name, side, file)
+}
+
+// write puts the case's project in root and returns its two files.
+func (c packagesConfigCase) write(t *testing.T, root, source string) (project, config string) {
+	t.Helper()
+	dir, file := filepath.Join(root, "App"), "packages.config"
+	if c.dir != "" {
+		dir = filepath.Join(root, filepath.FromSlash(c.dir))
+	}
+	if c.file != "" {
+		file = c.file
+	}
+	project, config = filepath.Join(dir, "App.csproj"), filepath.Join(dir, file)
+	mustWriteFile(t, project, readText(t, c.fixture("start", "App.csproj")))
+	mustWriteFile(t, config, readText(t, c.fixture("start", "packages.config")))
+	settings := ""
+	if c.repository != "" {
+		settings = `<config><add key="repositoryPath" value="` + c.repository + `" /></config>`
+	}
+	mustWriteFile(t, filepath.Join(root, "nuget.config"), `<configuration><packageSources><clear /><add key="cases" value="`+source+`" allowInsecureConnections="true" /></packageSources>`+settings+`</configuration>`)
+	return project, config
+}
+
+// projectReferences are the Reference items of a project file, each with its
+// Include and metadata, by assembly name. HintPaths are written with
+// backslashes: nuget.exe under Mono writes slashes. The processor, which
+// Visual Studio adds and nuget.exe does not, is left out.
+func projectReferences(t *testing.T, text string) map[string]map[string]string {
+	t.Helper()
+	var project struct {
+		Groups []struct {
+			References []struct {
+				Include  string `xml:"Include,attr"`
+				Metadata []struct {
+					XMLName xml.Name
+					Text    string `xml:",chardata"`
+				} `xml:",any"`
+			} `xml:"Reference"`
+		} `xml:"ItemGroup"`
+	}
+	if err := xml.Unmarshal([]byte(text), &project); err != nil {
+		t.Fatal(err)
+	}
+	out := map[string]map[string]string{}
+	for _, g := range project.Groups {
+		for _, r := range g.References {
+			name, _, _ := strings.Cut(r.Include, ",")
+			if out[name] != nil {
+				t.Errorf("two References of %s", name)
+			}
+			out[name] = map[string]string{"Include": strings.Replace(r.Include, ", processorArchitecture=MSIL", "", 1)}
+			for _, m := range r.Metadata {
+				out[name][m.XMLName.Local] = strings.ReplaceAll(m.Text, "/", `\`)
+			}
+		}
+	}
+	return out
+}
+
+// configEntries are the package elements of a packages.config, by their id as
+// written, with their attributes.
+func configEntries(t *testing.T, text string) map[string]string {
+	t.Helper()
+	var config struct {
+		Packages []struct {
+			Attributes []xml.Attr `xml:",any,attr"`
+		} `xml:"package"`
+	}
+	if err := xml.Unmarshal([]byte(text), &config); err != nil {
+		t.Fatal(err)
+	}
+	out := map[string]string{}
+	for _, p := range config.Packages {
+		attributes := map[string]string{}
+		for _, a := range p.Attributes {
+			attributes[a.Name.Local] = a.Value
+		}
+		out[attributes["id"]] = fmt.Sprint(attributes)
+	}
+	return out
+}
+
+// TestPackagesConfigUpdates compares guget's edits with nuget.exe's. guget
+// keeps what nuget.exe loses and the comparison leaves out: the metadata a
+// Reference already had, the order of the entries, comments and formatting.
+func TestPackagesConfigUpdates(t *testing.T) {
+	packages := packagesConfigCases(t)
+	feed := configFeed(t, packages)
+	for _, c := range packagesConfigUpdates {
+		t.Run(c.name, func(t *testing.T) {
+			root := nugetWorkspace(t, feed)
+			if err := os.Remove(filepath.Join(root, "NuGet.Config")); err != nil {
+				t.Fatal(err)
+			}
+			project, config := c.write(t, root, feed)
+			before := projectReferences(t, readText(t, project))
+			unchanged := nothingWritten(t, root)
+			code, stdout, stderr := runHermetic(t, append(append([]string{"update"}, c.guget...), "--project", root)...)
+			if code != ExitSuccess {
+				t.Fatalf("code %d\n%s%s", code, stdout, stderr)
+			}
+			if c.unchanged {
+				unchanged()
+			} else if !strings.Contains(stderr, "restore App.csproj with nuget.exe or Visual Studio") {
+				t.Errorf("no word of the restore: %s", stderr)
+			}
+			got, want := projectReferences(t, readText(t, project)), projectReferences(t, readText(t, c.fixture("nuget", "App.csproj")))
+			for name, metadata := range before {
+				for key, value := range metadata {
+					if want[name] != nil && key != "Include" && key != "HintPath" {
+						want[name][key] = value
+					}
+				}
+			}
+			if !maps.EqualFunc(got, want, maps.Equal) {
+				t.Errorf("References\n%v\nnuget.exe\n%v", got, want)
+			}
+			if got, want := configEntries(t, readText(t, config)), configEntries(t, readText(t, c.fixture("nuget", "packages.config"))); !maps.Equal(got, want) {
+				t.Errorf("packages.config\n%v\nnuget.exe\n%v", got, want)
+			}
+			for _, pair := range [][2]string{{project, "App.csproj"}, {config, "packages.config"}} {
+				sameFormat(t, readText(t, c.fixture("start", pair[1])), readText(t, pair[0]))
+			}
+		})
+	}
+}
+
+// sameFormat fails when an edit changed more than whole Reference and package
+// elements: the lines without them are as they were, and so are the line
+// endings and the BOM.
+func sameFormat(t *testing.T, before, after string) {
+	t.Helper()
+	rest := func(text string) string {
+		var out strings.Builder
+		inside := false
+		for _, line := range strings.SplitAfter(text, "\n") {
+			opens := strings.Contains(line, "<Reference ") && !strings.Contains(line, "/>")
+			if !opens && !inside && !strings.Contains(line, "<package ") {
+				out.WriteString(line)
+			}
+			inside = (inside || opens) && !strings.Contains(line, "</Reference>")
+		}
+		return out.String()
+	}
+	if rest(before) != rest(after) {
+		t.Errorf("other lines changed:\n%s\nbefore:\n%s", after, before)
+	}
+	if strings.Contains(before, "\r\n") && strings.Count(after, "\n") != strings.Count(after, "\r\n") {
+		t.Errorf("mixed line endings:\n%q", after)
+	}
+}

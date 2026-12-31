@@ -1253,7 +1253,7 @@ func (r *cliRuntime) packageRows(ctx context.Context, snapshot *workspaceSnapsho
 				row := newPackageRow(project, dep.Name, framework)
 				row.RequestedExpression, row.ResolvedVersion = stringPtr(dep.Spec), stringPtr(dep.Resolved)
 				row.setOwners(paths.show(dep.ReferenceOwner), paths.show(dep.VersionOwner))
-				row.Direct, row.EditReason = true, stringPtr(dep.Edit.Reason)
+				row.Direct, row.EditSupported, row.EditReason = true, dep.Edit.Supported, stringPtr(dep.Edit.Reason)
 				row.Locked, row.Held = dep.Pinned, dep.Held
 				row.Kind, row.Role = stringPtr(dep.Kind), stringPtr(string(dep.Role))
 				rows = append(rows, row)

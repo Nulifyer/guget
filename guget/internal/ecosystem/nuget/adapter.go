@@ -98,6 +98,9 @@ type Adapter struct {
 	dependencies      map[string]feed.PackageMetadata
 	dependenciesAsked map[string]bool
 
+	// configPackages are the packages of packages.config files read so far.
+	configPackages configAssetsCache
+
 	// limitMu guards limits, the limits worked out for the current graph
 	// and metadataGen.
 	limitMu sync.Mutex
@@ -860,6 +863,9 @@ func (a *Adapter) parsedProject(project ecosystem.Project) (*msbuild.ParsedProje
 // to where the project, evaluated again from the pending files, has the
 // version written.
 func (a *Adapter) UpdateVersion(ctx context.Context, pending []edit.Change, project ecosystem.Project, dep int, version string) (ecosystem.Update, error) {
+	if dep >= 0 && dep < len(project.Dependencies) && InPackagesConfig(project.Dependencies[dep]) {
+		return a.updateConfig(ctx, pending, project, project.Dependencies[dep], version)
+	}
 	changes, err := a.editVersion(ctx, pending, project, dep, version)
 	if err != nil {
 		return ecosystem.Update{}, err
@@ -980,7 +986,7 @@ func (a *Adapter) editVersion(ctx context.Context, pending []edit.Change, projec
 		return nil, fmt.Errorf("no dependency %d in %s", dep, project.Manifest)
 	}
 	d := project.Dependencies[dep]
-	if d.Role == ecosystem.RoleDownload || InPackagesConfig(d) {
+	if d.Role == ecosystem.RoleDownload {
 		return nil, errors.New(d.Edit.Reason)
 	}
 	parsed, err := a.planReading(project, pending, false)
@@ -1124,7 +1130,7 @@ func (a *Adapter) UpdateVersions(ctx context.Context, pending []edit.Change, pro
 		} else if !strings.EqualFold(name, d.Name) {
 			return ecosystem.Update{}, fmt.Errorf("%s and %s are not one package", name, d.Name)
 		}
-		if d.Role == ecosystem.RoleDownload || InPackagesConfig(d) {
+		if d.Role == ecosystem.RoleDownload {
 			return ecosystem.Update{}, errors.New(d.Edit.Reason)
 		}
 		frameworks := declarationFrameworks(parsed, d)

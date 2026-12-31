@@ -78,7 +78,7 @@ func readPackagesConfig(project *ParsedProject, evaluation *Evaluation, read fun
 			return err
 		}
 		project.InputRevisions[path] = sha256.Sum256(data)
-		config := parsePackagesConfig(data)
+		config := ParsePackagesConfig(data)
 		config.Path = path
 		project.PackagesConfig = config
 		break
@@ -87,10 +87,10 @@ func readPackagesConfig(project *ParsedProject, evaluation *Evaluation, read fun
 	return nil
 }
 
-// parsePackagesConfig reads the package elements NuGet does
+// ParsePackagesConfig reads the package elements NuGet does
 // (PackagesConfigReader). NuGet refuses the whole file for what is a Problem
 // here.
-func parsePackagesConfig(data []byte) *PackagesConfig {
+func ParsePackagesConfig(data []byte) *PackagesConfig {
 	var file struct {
 		XMLName  xml.Name
 		Packages []struct {

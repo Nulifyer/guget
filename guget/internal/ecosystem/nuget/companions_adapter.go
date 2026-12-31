@@ -105,7 +105,7 @@ type dependencyRequest struct {
 }
 
 func (a *Adapter) unread(moves []ecosystem.PlannedMove, prereleases bool) []dependencyRequest {
-	out := a.unreadIndirect(nil, moves)
+	out := a.unreadConfig(a.unreadIndirect(nil, moves), moves)
 	s, ok := a.companionState(prereleases)
 	if !ok || !s.ceilings.Any() {
 		return out
@@ -121,6 +121,28 @@ func (a *Adapter) unread(moves []ecosystem.PlannedMove, prereleases bool) []depe
 		}
 		for _, sharer := range a.sharers(s.graph, s.workspace, p, move.Project, d) {
 			out = a.addUnread(out, s, sharer, d.Name, nugetversion.ParseSemVer(move.To))
+		}
+	}
+	return out
+}
+
+// unreadConfig adds to out the packages to read for what moves add to a
+// packages.config.
+func (a *Adapter) unreadConfig(out []dependencyRequest, moves []ecosystem.PlannedMove) []dependencyRequest {
+	a.mu.Lock()
+	parsed, sources := a.parsed, a.sources
+	a.mu.Unlock()
+	for _, move := range moves {
+		if move.Dep < 0 || move.Dep >= len(move.Project.Dependencies) || !InPackagesConfig(move.Project.Dependencies[move.Dep]) {
+			continue
+		}
+		s := a.configState(move.Project)
+		if s == nil {
+			continue
+		}
+		unread := s.unread(move.Project.Dependencies[move.Dep], nugetversion.ParseSemVer(move.To))
+		for _, id := range slices.Sorted(maps.Keys(unread)) {
+			out = a.addRequest(out, sources, id, unread[id], parsed[move.Project.Manifest])
 		}
 	}
 	return out

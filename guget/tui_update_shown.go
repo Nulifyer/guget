@@ -553,6 +553,12 @@ func (m *App) handleShownWritten(msg shownWrittenMsg) ui.Effect {
 			it.ended = !msg.saved(i)
 			s.failed = addProblem(s.failed, reason, it.name)
 		}
+		for _, left := range msg.kept[i].left {
+			s.heldBack = addProblem(s.heldBack, left.reason, it.name)
+		}
+		for _, note := range msg.kept[i].leftNotes() {
+			s.action.Note(logging.LevelWarn, note)
+		}
 	}
 	for _, save := range msg.transactions {
 		if save.err != nil || len(save.result.Changed) == 0 {
@@ -878,7 +884,7 @@ func (m *App) shownSummary(s *shownUpdate) (fit, full string, isErr bool) {
 // does what R does; in a project it covers that project.
 func (m *App) shownHint(s *shownUpdate) string {
 	unique := m.shownProjects(s)
-	restores := slices.ContainsFunc(unique, workspaceRestore)
+	restores := slices.ContainsFunc(unique, restoresWithDotnet)
 	var others []*ecoProject
 	for _, p := range unique {
 		if !workspaceRestore(p) {
@@ -887,6 +893,9 @@ func (m *App) shownHint(s *shownUpdate) string {
 	}
 	steps := restoreRefreshes(others, nil, s.moves)
 	if !restores && len(steps) == 0 {
+		if packagesConfigNote(unique) != "" {
+			return "; restore with " + packagesConfigRestorers
+		}
 		return ""
 	}
 	key := "r"
