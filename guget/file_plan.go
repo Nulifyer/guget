@@ -7,6 +7,7 @@ import (
 
 	"github.com/nulifyer/guget/internal/ecosystem"
 	"github.com/nulifyer/guget/internal/edit"
+	"github.com/nulifyer/guget/internal/model"
 	"github.com/nulifyer/guget/internal/timing"
 )
 
@@ -20,6 +21,49 @@ type filePlan struct {
 	// they write, from the file on disk to what the last step leaves, and
 	// each guard once.
 	pending []edit.Change
+	// moves is what the whole update moves, by project and package.
+	moves map[plannedMove]string
+	// asked are the moves an adapter relied on (ecosystem.Project.Moved).
+	asked map[plannedMove]bool
+}
+
+// plannedMove is a package an update moves in the project of manifest.
+type plannedMove struct{ manifest, pkg string }
+
+func plannedMoveOf(ref ecoRef) plannedMove {
+	p := ref.project
+	return plannedMove{p.project.Manifest, model.PackageKey(p.project.Ecosystem, p.project.Dependencies[ref.index].Name)}
+}
+
+// add records the moves of refs to versions, before the first is planned.
+func (f *filePlan) add(refs []ecoRef, versions []string) {
+	if f.moves == nil {
+		f.moves, f.asked = map[plannedMove]string{}, map[plannedMove]bool{}
+	}
+	for i, ref := range refs {
+		f.moves[plannedMoveOf(ref)] = versions[i]
+	}
+}
+
+// drop forgets the moves of refs, which stay after all.
+func (f *filePlan) drop(refs []ecoRef) {
+	for _, ref := range refs {
+		delete(f.moves, plannedMoveOf(ref))
+	}
+}
+
+// moved is project with what the update moves (ecosystem.Project.Moved).
+func (f *filePlan) moved(project ecosystem.Project) ecosystem.Project {
+	id := project.Ecosystem
+	project.Moved = &ecosystem.Moves{To: func(manifest, name string) string {
+		move := plannedMove{manifest, model.PackageKey(id, name)}
+		to := f.moves[move]
+		if to != "" {
+			f.asked[move] = true
+		}
+		return to
+	}}
+	return project
 }
 
 // step plans moving refs[i] to versions[i] on top of the steps before it:
@@ -31,7 +75,7 @@ type filePlan struct {
 func (f *filePlan) step(ctx context.Context, refs []ecoRef, versions []string, picked bool) (ecosystem.Update, error) {
 	var update ecosystem.Update
 	own, err := f.plan(func(pending []edit.Change) (_ []edit.Change, err error) {
-		update, err = planUpdate(ctx, pending, refs, versions, picked)
+		update, err = planUpdate(ctx, pending, f.moved(refs[0].project.project), refs, versions, picked)
 		return update.Changes, err
 	})
 	if err != nil {
@@ -111,21 +155,21 @@ func readAhead(ctx context.Context, updates []ecoUpdate) {
 	}
 }
 
-// planUpdate has the adapter plan refs' update (step).
-func planUpdate(ctx context.Context, pending []edit.Change, refs []ecoRef, versions []string, picked bool) (ecosystem.Update, error) {
+// planUpdate has the adapter plan refs' update of project (step).
+func planUpdate(ctx context.Context, pending []edit.Change, project ecosystem.Project, refs []ecoRef, versions []string, picked bool) (ecosystem.Update, error) {
 	first := refs[0].project
 	if picker, ok := first.adapter.(ecosystem.PickUpdater); ok && picked && len(refs) == 1 {
-		return picker.UpdatePicked(ctx, pending, first.project, refs[0].index, versions[0])
+		return picker.UpdatePicked(ctx, pending, project, refs[0].index, versions[0])
 	}
 	joint, ok := first.adapter.(ecosystem.JointUpdater)
 	if !ok || len(refs) == 1 {
-		return first.adapter.UpdateVersion(ctx, pending, first.project, refs[0].index, versions[0])
+		return first.adapter.UpdateVersion(ctx, pending, project, refs[0].index, versions[0])
 	}
 	deps := make([]int, len(refs))
 	for i, ref := range refs {
 		deps[i] = ref.index
 	}
-	return joint.UpdateVersions(ctx, pending, first.project, deps, versions)
+	return joint.UpdateVersions(ctx, pending, project, deps, versions)
 }
 
 // writes are the changes a transaction takes for steps' own changes: the

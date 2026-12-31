@@ -15,6 +15,10 @@ var ErrNoSource = errors.New("no source to ask")
 // for the version and did not.
 var ErrNoAnswer = errors.New("no answer from a source")
 
+// ErrReadOnly matches an UpdateVersion error that says guget does not write
+// this project's declaration, which leaves those of other projects to move.
+var ErrReadOnly = errors.New("read-only")
+
 // NotFound is an error with text that matches ErrPackageNotFound.
 func NotFound(text string) error { return &markedError{text, ErrPackageNotFound} }
 
@@ -23,6 +27,9 @@ func NoSource(text string) error { return &markedError{text, ErrNoSource} }
 
 // NoAnswer is an error with text that matches ErrNoAnswer.
 func NoAnswer(text string) error { return &markedError{text, ErrNoAnswer} }
+
+// ReadOnly is an error with text that matches ErrReadOnly.
+func ReadOnly(text string) error { return &markedError{text, ErrReadOnly} }
 
 type markedError struct {
 	text string

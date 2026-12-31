@@ -115,14 +115,46 @@ func writeUpdateBatch(ctx context.Context, updates []ecoUpdate, projects []*ecoP
 		return up, changes, true
 	}
 	readAhead(ctx, updates)
-	files := &filePlan{}
-	var changes []planned
-	ups := make([]ecoUpdate, len(updates))
-	for i, up := range updates {
-		if up, edits, ok := plan(i, up, files); ok {
-			ups[i] = up
-			changes = append(changes, edits...)
+	// An update planned because a refused one was to move too is planned again
+	// without that one, and one that relied on a project left out too.
+	planAll := func(items []int, of func(item int) ecoUpdate) (*filePlan, map[int]ecoUpdate, []planned) {
+		from := map[int]ecoUpdate{}
+		for _, item := range items {
+			from[item] = of(item)
 		}
+		for {
+			files := &filePlan{}
+			for _, item := range items {
+				files.add(from[item].edited, from[item].versions)
+			}
+			ups, changes := map[int]ecoUpdate{}, []planned(nil)
+			var left []int
+			again := false
+			for _, item := range items {
+				up, edits, ok := plan(item, from[item], files)
+				again = again || slices.ContainsFunc(from[item].edited, func(ref ecoRef) bool {
+					return files.asked[plannedMoveOf(ref)] && (!ok || !slices.Contains(up.edited, ref))
+				})
+				if !ok {
+					files.drop(from[item].edited)
+					continue
+				}
+				from[item] = up
+				left, ups[item], changes = append(left, item), up, append(changes, edits...)
+			}
+			if items = left; !again {
+				return files, ups, changes
+			}
+		}
+	}
+	all := make([]int, len(updates))
+	for i := range all {
+		all[i] = i
+	}
+	files, made, changes := planAll(all, func(item int) ecoUpdate { return updates[item] })
+	ups := make([]ecoUpdate, len(updates))
+	for i, up := range made {
+		ups[i] = up
 	}
 	// Projects joined by a file they both write are one transaction.
 	parent := map[*ecoProject]*ecoProject{}
@@ -232,20 +264,19 @@ func writeUpdateBatch(ctx context.Context, updates []ecoUpdate, projects []*ecoP
 					others = append(others, c.item)
 				}
 			}
-			group, groupFiles = nil, &filePlan{}
-			for _, item := range others {
+			var again map[int]ecoUpdate
+			groupFiles, again, group = planAll(others, func(item int) ecoUpdate {
 				elsewhere := map[int]*model.Blocker{}
 				for j, ref := range updates[item].edited {
 					if find(ref.project) != root {
 						elsewhere[j] = nil
 					}
 				}
-				again, edits, ok := plan(item, updates[item].without(elsewhere), groupFiles)
-				group = append(group, edits...)
-				if ok {
-					// What is said of it is what is written now.
-					ups[item].replaceChanges(again, func(p *ecoProject) bool { return find(p) == root })
-				}
+				return updates[item].without(elsewhere)
+			})
+			for item, up := range again {
+				// What is said of it is what is written now.
+				ups[item].replaceChanges(up, func(p *ecoProject) bool { return find(p) == root })
 			}
 		}
 		for _, item := range all {
@@ -416,6 +447,11 @@ func (up *ecoUpdate) replaceChanges(again ecoUpdate, in func(*ecoProject) bool) 
 		}
 	}
 	up.changes, up.changeRefs, up.changeVersions = changes, refs, versions
+	for _, left := range again.left {
+		if !slices.ContainsFunc(up.left, func(l leftProject) bool { return l.ref.project == left.ref.project }) {
+			up.left = append(up.left, left)
+		}
+	}
 }
 
 // splitSaved is up with only the edits and moves in the projects saved

@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -132,6 +133,9 @@ type ecoUpdate struct {
 	pins []ecoRef
 	// readOnlyReason is the adapter's reason for the first read-only one.
 	readOnlyReason string
+	// left are the projects makeChanges left out because their adapter does
+	// not write the package there (ecosystem.ErrReadOnly).
+	left []leftProject
 	// unchanged are the skipped declarations, with the version each is at.
 	unchanged         []ecoRef
 	unchangedVersions []string
@@ -375,8 +379,60 @@ func modelRefs(refs []ecoRef) ([]model.Ref, map[*model.Project]*ecoProject) {
 // registry (LibMan for a version's file list, npm and Python for the
 // version their tool would pick), so the TUI runs it off the event loop.
 // It runs no command. Each edit is planned on top of those already in
-// files; when one is refused, the update is, and files stays as it was.
-func (up *ecoUpdate) makeChanges(ctx context.Context, files *filePlan) (err error) {
+// files; when one is refused, the update is, and files stays as it was. A
+// project whose adapter does not write the package there
+// (ecosystem.ErrReadOnly) is left out while the update has another.
+func (up *ecoUpdate) makeChanges(ctx context.Context, files *filePlan) error {
+	for {
+		err := up.planChanges(ctx, files)
+		var refused *refusedRef
+		if !errors.As(err, &refused) || !errors.Is(err, ecosystem.ErrReadOnly) {
+			return err
+		}
+		drop := map[int]*model.Blocker{}
+		var stay []ecoRef
+		for i, ref := range up.edited {
+			if ref.project == refused.ref.project {
+				drop[i], stay = nil, append(stay, ref)
+			}
+		}
+		if len(stay) == len(up.edited) {
+			return err
+		}
+		files.drop(stay)
+		*up = up.without(drop)
+		up.left = append(up.left, leftProject{stay[0], err.Error()})
+	}
+}
+
+// leftProject is a project makeChanges left out, by its declaration that
+// stays, and why.
+type leftProject struct {
+	ref    ecoRef
+	reason string
+}
+
+// leftNotes say what stays in the projects left out: "A stays at 1.0.0 in
+// App: A 2.0.0 has build imports".
+func (up *ecoUpdate) leftNotes() []string {
+	var notes []string
+	for _, left := range up.left {
+		dep := left.ref.project.project.Dependencies[left.ref.index]
+		notes = append(notes, fmt.Sprintf("%s stays at %s in %s: %s", dep.Name, dep.Resolved, ecoProjectName(left.ref.project), left.reason))
+	}
+	return notes
+}
+
+// refusedRef is a refused step's error, with its declaration.
+type refusedRef struct {
+	ref ecoRef
+	error
+}
+
+func (r *refusedRef) Unwrap() error { return r.error }
+
+// planChanges is makeChanges with no project left out.
+func (up *ecoUpdate) planChanges(ctx context.Context, files *filePlan) (err error) {
 	ctx, sp := timing.Start(ctx, timing.Phase, "plan.changes", "")
 	defer sp.End()
 	up.changes, up.changeRefs, up.changeVersions = nil, nil, nil
@@ -384,6 +440,7 @@ func (up *ecoUpdate) makeChanges(ctx context.Context, files *filePlan) (err erro
 	up.locks, up.locked, up.lockRefs, up.lockVersions, up.held, up.lockLeft, up.lockLeftFiles = nil, nil, nil, nil, nil, nil, nil
 	up.lockPlans, up.lockLeftDependents, up.rebuilt = nil, nil, nil
 	up.files = files
+	files.add(up.edited, up.versions)
 	defer func(before []edit.Change) {
 		if err != nil {
 			files.pending = before
@@ -432,7 +489,7 @@ func (up *ecoUpdate) makeChanges(ctx context.Context, files *filePlan) (err erro
 		update, relocked := up.relock(ref, up.versions[i])
 		if !relocked {
 			if update, err = files.step(ctx, refs, versions, picked); err != nil {
-				return err
+				return &refusedRef{ref, err}
 			}
 		}
 		for _, change := range update.Changes {
